@@ -37,6 +37,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbWebSearch: CheckBox
     private lateinit var tvJarvisStatus: TextView
     private lateinit var tvResult: TextView
+    private var voice: Voice? = null
 
     private val importLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -108,6 +109,19 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(Intent(this, DiagnosticActivity::class.java))
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
+        val tvVoice = findViewById<TextView>(R.id.tvVoice)
+        voice = Voice(this, onState = { _, info -> tvVoice.text = info })
+        findViewById<Button>(R.id.btnVoiceTest).setOnClickListener {
+            val ok = voice?.speak("Olá! A voz do Casa no Carro está funcionando.", "teste", flush = true) == true
+            tvVoice.text = if (ok) (voice?.info ?: "") + " Se você não ouviu nada, aumente o volume de mídia." else (voice?.info ?: "Sem voz.")
+        }
+        findViewById<Button>(R.id.btnVoiceInstall).setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://f-droid.org/pt_BR/packages/com.github.olga_yakovleva.rhvoice.android/")))
+            } catch (e: Exception) {
+                tvVoice.text = "Abra no navegador: f-droid.org e procure por RHVoice."
+            }
+        }
         findViewById<Button>(R.id.btnNotifAccess).setOnClickListener {
             openSystemScreen(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         }
@@ -151,6 +165,11 @@ class SettingsActivity : AppCompatActivity() {
         } catch (e: Exception) {
             tvResult.text = "A central não abriu essa tela. Veja no LEIA-ME como liberar pelo ADB."
         }
+    }
+
+    override fun onDestroy() {
+        voice?.shutdown()
+        super.onDestroy()
     }
 
     private fun fillFields() {

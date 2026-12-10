@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationManagerCompat
 import java.util.Locale
 
@@ -17,31 +16,23 @@ import java.util.Locale
  * ele sai da notificação direto para a voz do carro.
  * Notificações de outros contatos e de outros apps são ignoradas.
  */
-class JarvisListener : NotificationListenerService(), TextToSpeech.OnInitListener {
+class JarvisListener : NotificationListenerService() {
 
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private var voice: Voice? = null
     private var waiting: String? = null
     private var lastKey = ""
     private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
-        tts = TextToSpeech(this, this)
+        voice = Voice(this, onState = { ready, _ ->
+            if (ready) { waiting?.let { speak(it) }; waiting = null }
+        })
     }
 
     override fun onDestroy() {
-        tts?.shutdown()
+        voice?.shutdown()
         super.onDestroy()
-    }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            val r = tts?.setLanguage(Locale("pt", "BR"))
-            ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
-            waiting?.let { speak(it) }
-            waiting = null
-        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -94,8 +85,8 @@ class JarvisListener : NotificationListenerService(), TextToSpeech.OnInitListene
             cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" entregue à tela do app para falar"
             main.post { screen.invoke(message, line) }
         } else {
-            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" falada pelo serviço (voz pronta: $ttsReady)"
-            if (ttsReady) speak(line) else waiting = line
+            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" falada pelo serviço (${voice?.info})"
+            if (voice?.ready == true) speak(line) else waiting = line
         }
     }
 
@@ -103,7 +94,7 @@ class JarvisListener : NotificationListenerService(), TextToSpeech.OnInitListene
         java.text.SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(java.util.Date())
 
     private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "jarvis")
+        voice?.speak(text, "jarvis", flush = false)
     }
 
     companion object {

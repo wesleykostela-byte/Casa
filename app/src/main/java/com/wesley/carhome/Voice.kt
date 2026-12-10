@@ -1,0 +1,105 @@
+package com.wesley.carhome
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
+
+/**
+ * Voz do app (motor de fala do Android). Procura, entre os motores instalados na
+ * central, um que fale português; se o padrão não falar, tenta os outros.
+ * `info` diz em português o que encontrou, para mostrar na tela.
+ */
+class Voice(
+    private val ctx: Context,
+    private val onDone: (utteranceId: String) -> Unit = {},
+    private val onState: (ready: Boolean, info: String) -> Unit = { _, _ -> },
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private var tts: TextToSpeech? = null
+    private val queue = mutableListOf<String?>(null)   // null = motor padrão do sistema
+    private val tried = mutableListOf<String>()
+    private var found: List<String> = emptyList()
+    private var closed = false
+
+    @Volatile var ready = false
+        private set
+    @Volatile var info = "procurando a voz da central..."
+        private set
+
+    init { tryNext() }
+
+    private fun tryNext() {
+        if (closed) return
+        if (queue.isEmpty()) {
+            ready = false
+            info = if (found.isEmpty()) "A central não tem nenhum motor de voz instalado."
+            else "Nenhum motor de voz da central fala português (encontrados: ${found.joinToString()})."
+            main.post { onState(false, info) }
+            return
+        }
+        val engine = queue.removeAt(0)
+        val holder = arrayOfNulls<TextToSpeech>(1)
+        val listener = TextToSpeech.OnInitListener { status -> main.post { handle(holder[0], engine, status) } }
+        holder[0] = try {
+            if (engine == null) TextToSpeech(ctx, listener) else TextToSpeech(ctx, listener, engine)
+        } catch (e: Exception) {
+            null
+        }
+        if (holder[0] == null) tryNext()
+    }
+
+    private fun handle(t: TextToSpeech?, engine: String?, status: Int) {
+        if (closed || t == null) { t?.shutdown(); return }
+        val name = engine ?: (try { t.defaultEngine } catch (e: Exception) { null }) ?: "padrão"
+
+        // na primeira tentativa, descobre os outros motores instalados
+        if (engine == null) {
+            found = try { t.engines.map { it.name } } catch (e: Exception) { emptyList() }
+            for (other in found) if (other != name && other !in queue) queue.add(other)
+        }
+        tried.add(name)
+
+        if (status == TextToSpeech.SUCCESS && setPortuguese(t)) {
+            tts = t
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) { main.post { onDone(utteranceId.orEmpty()) } }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { main.post { onDone(utteranceId.orEmpty()) } }
+            })
+            ready = true
+            info = "Voz pronta (motor: $name)."
+            onState(true, info)
+        } else {
+            try { t.shutdown() } catch (e: Exception) { }
+            tryNext()
+        }
+    }
+
+    private fun setPortuguese(t: TextToSpeech): Boolean {
+        for (locale in listOf(Locale("pt", "BR"), Locale("pt"), Locale("pt", "PT"))) {
+            val r = try { t.setLanguage(locale) } catch (e: Exception) { TextToSpeech.LANG_NOT_SUPPORTED }
+            if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) return true
+        }
+        return false
+    }
+
+    /** Fala o texto. Devolve false se a central não tem voz (aí nada é falado). */
+    fun speak(text: String, utteranceId: String, flush: Boolean): Boolean {
+        val t = tts
+        if (!ready || t == null) return false
+        val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        return t.speak(text, mode, null, utteranceId) == TextToSpeech.SUCCESS
+    }
+
+    fun stop() { try { tts?.stop() } catch (e: Exception) { } }
+
+    fun shutdown() {
+        closed = true
+        ready = false
+        try { tts?.shutdown() } catch (e: Exception) { }
+    }
+}

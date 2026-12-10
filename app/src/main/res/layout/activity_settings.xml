@@ -77,6 +77,29 @@
             android:inputType="textPassword" />
 
         <TextView style="@style/Section" android:text="Voz" />
+        <TextView
+            android:id="@+id/tvVoice"
+            style="@style/Label"
+            android:text="Procurando a voz da central..." />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <Button
+                android:id="@+id/btnVoiceTest"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Testar voz"
+                android:textAllCaps="false" />
+            <Button
+                android:id="@+id/btnVoiceInstall"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Baixar motor de voz (RHVoice)"
+                android:textAllCaps="false" />
+        </LinearLayout>
         <CheckBox
             android:id="@+id/cbListenOnOpen"
             style="@style/Check"

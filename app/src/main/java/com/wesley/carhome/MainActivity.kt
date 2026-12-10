@@ -11,8 +11,6 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -33,15 +31,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var cfg: Config
     private var tuya: TuyaClient? = null
     private var claude: ClaudeClient? = null
     private var lights: List<Light> = emptyList()
 
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private lateinit var voice: Voice
+    private var voiceWarned = false
 
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
@@ -84,7 +82,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnGate = findViewById(R.id.btnGate)
         btnMic = findViewById(R.id.btnMic)
 
-        tts = TextToSpeech(this, this)
+        voice = Voice(
+            this,
+            onDone = { id -> if (id == UTT_REOPEN) reopenMicIfWanted() },
+            onState = { ready, info -> if (!ready) warnNoVoice(info) },
+        )
 
         btnGate.setOnClickListener { onGateClick() }
         btnMic.setOnClickListener { if (listening) stopListening() else listen() }
@@ -112,8 +114,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (listening) stopListening()
             appendLog("Jarvis: $text")
             statusView.text = "Resposta do Jarvis."
-            if (ttsReady) tts?.speak(line, TextToSpeech.QUEUE_ADD, null, UTT_PLAIN)
-            else appendLog("(A voz da central não está pronta; a resposta ficou só na tela.)")
+            if (!voice.speak(line, UTT_PLAIN, flush = false)) warnNoVoice(voice.info)
         }
     }
 
@@ -137,7 +138,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         JarvisListener.onReply = null
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
-        tts?.shutdown()
+        voice.shutdown()
         super.onDestroy()
     }
 
@@ -315,7 +316,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     // ---------- ouvir ----------
 
     private fun listen() {
-        tts?.stop()
+        voice.stop()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             listenWithDialog()
             return
@@ -571,27 +572,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     // ---------- falar ----------
 
-    override fun onInit(status: Int) {
-        if (status != TextToSpeech.SUCCESS) return
-        val r = tts?.setLanguage(Locale("pt", "BR"))
-        ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) {
-                if (utteranceId == UTT_REOPEN) runOnUiThread { reopenMicIfWanted() }
-            }
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {}
-        })
-    }
-
     /** Fala a resposta; no modo conversa, volta a ouvir quando terminar de falar. */
     private fun speak(text: String, reopenMic: Boolean) {
-        if (ttsReady) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, if (reopenMic) UTT_REOPEN else UTT_PLAIN)
-        } else if (reopenMic) {
-            reopenMicIfWanted()
+        val spoke = voice.speak(text, if (reopenMic) UTT_REOPEN else UTT_PLAIN, flush = true)
+        if (!spoke) {
+            warnNoVoice(voice.info)
+            if (reopenMic) reopenMicIfWanted()
         }
+    }
+
+    /** Avisa uma vez, na tela, que a central não tem voz e o que fazer. */
+    private fun warnNoVoice(info: String) {
+        if (voiceWarned || voice.ready) return
+        voiceWarned = true
+        appendLog("⚠ Sem voz: $info As respostas ficam só na tela. Para o app falar, instale um motor de voz com português na central (veja Configurações > Voz).")
     }
 
     private fun reopenMicIfWanted() {
