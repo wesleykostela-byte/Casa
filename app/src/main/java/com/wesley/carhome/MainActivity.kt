@@ -230,28 +230,42 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    /** Abre o Maps ou o Waze já com o destino. */
-    private fun doNavigate(destination: String, app: String?): String {
+    /**
+     * Abre o Waze ou o Maps já com o destino.
+     * No Waze, um lugar com nome ou endereço é convertido em coordenadas, para a navegação
+     * começar sem toque na tela. Pedidos genéricos ("posto mais próximo") vão pela busca do Waze.
+     */
+    private fun doNavigate(destination: String, app: String?, nearby: Boolean): String {
         if (destination.isBlank()) return "Faltou o destino."
-        val first = if ((app ?: cfg.navApp).lowercase().contains("waze")) "waze" else "maps"
+        val first = if ((app ?: cfg.navApp).lowercase().contains("maps")) "maps" else "waze"
         val order = if (first == "waze") listOf("waze", "maps") else listOf("maps", "waze")
         for (which in order) {
-            val intent = if (which == "waze") {
-                Intent(Intent.ACTION_VIEW, Uri.parse("waze://?q=" + Uri.encode(destination) + "&navigate=yes"))
-                    .setPackage("com.waze")
+            val message: String
+            val intent: Intent
+            if (which == "waze") {
+                val place = if (nearby) null else Geo.lookup(destination)
+                val uri = if (place != null) {
+                    message = "Navegação iniciada no Waze para ${place.name}."
+                    "waze://?ll=${place.lat},${place.lon}&navigate=yes"
+                } else {
+                    message = "Abri o Waze com a busca por $destination. Falta tocar no resultado para confirmar."
+                    "waze://?q=" + Uri.encode(destination) + "&navigate=yes"
+                }
+                intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage("com.waze")
             } else {
-                Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(destination)))
+                message = "Rota para $destination aberta no Google Maps."
+                intent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(destination)))
                     .setPackage("com.google.android.apps.maps")
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 startActivity(intent)
-                return "Rota para $destination aberta no ${if (which == "waze") "Waze" else "Google Maps"}."
+                return message
             } catch (e: ActivityNotFoundException) {
                 // tenta o outro app
             }
         }
-        return "Nem o Google Maps nem o Waze estão instalados na multimídia."
+        return "Nem o Waze nem o Google Maps estão instalados na multimídia."
     }
 
     /** Manda a mensagem para o Jarvis pelo WhatsApp da multimídia. */
@@ -463,7 +477,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         else doSetLight(light, ligar)
                     }
                 }
-                "navegar" -> doNavigate(args.optString("destino"), args.optString("app").ifBlank { null })
+                "navegar" -> doNavigate(args.optString("destino"), args.optString("app").ifBlank { null }, args.optBoolean("perto_de_mim", false))
                 "enviar_ao_jarvis" -> doSendJarvis(args.optString("mensagem"))
                 else -> "Ferramenta desconhecida: $name"
             }
@@ -509,7 +523,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 "Abre o aplicativo de navegação da multimídia com a rota até um destino.",
                 JSONObject()
                     .put("destino", JSONObject().put("type", "string")
-                        .put("description", "Endereço ou nome do lugar, o mais completo possível (com cidade quando o usuário disser)"))
+                        .put("description", "Endereço ou nome do lugar, o mais completo possível: inclua a cidade e o estado sempre que o usuário disser ou der para saber pela conversa"))
+                    .put("perto_de_mim", JSONObject().put("type", "boolean")
+                        .put("description", "true quando o pedido é genérico e depende de onde o carro está (ex.: posto de gasolina mais próximo, uma farmácia); false para um lugar com nome ou um endereço"))
                     .put("app", JSONObject().put("type", "string").put("enum", JSONArray().put("maps").put("waze"))
                         .put("description", "Só preencha se o usuário pedir um app específico")),
                 listOf("destino")

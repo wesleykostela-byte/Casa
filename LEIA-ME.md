@@ -122,7 +122,7 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 ## Rota
 
-- Padrão: **Waze**. Ele abre com o destino pesquisado e pode pedir um toque para confirmar o lugar.
+- Padrão: **Waze**. Para um lugar com nome ou um endereço, o app descobre as coordenadas (pelo OpenStreetMap) e o Waze já começa a navegar; o app fala o lugar que encontrou, para você conferir. Se não achar o lugar, ou se o pedido for genérico ("posto mais próximo"), o Waze abre na busca e pede um toque para confirmar.
 - Para o **Google Maps**, que começa a navegar direto, troque nas Configurações ou diga "pelo Maps".
 - Se o app preferido não estiver instalado, ele tenta o outro.
 
