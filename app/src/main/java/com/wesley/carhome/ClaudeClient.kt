@@ -21,6 +21,8 @@ class ClaudeClient(val apiKey: String, val model: String) {
 
     private val history = mutableListOf<JSONObject>()
 
+    private var toolRan = false
+
     /** Vira true se a API recusar a pesquisa na web (ex.: desativada na conta). */
     @Volatile var webSearchRefused = false
         private set
@@ -39,61 +41,115 @@ class ClaudeClient(val apiKey: String, val model: String) {
         exec: (String, JSONObject) -> String,
     ): String {
         val snapshot = history.toList()
-        var searchedThisTurn = false
         try {
-            history.add(JSONObject().put("role", "user").put("content", userText))
-            trim()
-            repeat(6) {
-                val resp = try {
-                    post(requestBody(system, tools, webSearch && !webSearchRefused))
-                } catch (e: IOException) {
-                    // a conta pode estar com a pesquisa na web desativada: tenta de novo sem ela
-                    val msg = e.message.orEmpty().lowercase()
-                    if (webSearch && !webSearchRefused && (msg.contains("web search") || msg.contains("web_search"))) {
-                        webSearchRefused = true
-                        post(requestBody(system, tools, false))
-                    } else throw e
+            return runTurn(userText, tools, system, webSearch, exec)
+        } catch (e: IOException) {
+            history.clear()
+            // Um 400 com conversa anterior quase sempre é histórico que a API não aceita:
+            // recomeça a conversa e tenta este pedido mais uma vez, sozinho.
+            // (só se nenhuma ação já tiver sido executada, para nunca acionar o portão duas vezes)
+            if (snapshot.isNotEmpty() && !toolRan && e.message.orEmpty().startsWith("API 400")) {
+                try {
+                    return runTurn(userText, tools, system, webSearch, exec)
+                } catch (e2: Exception) {
+                    history.clear()
+                    throw e2
                 }
-                val content = resp.getJSONArray("content")
-                history.add(JSONObject().put("role", "assistant").put("content", content))
-
-                if (usedWebSearch(content)) searchedThisTurn = true
-                val stop = resp.optString("stop_reason")
-                // pesquisa longa: a API pausa e pede para continuar do mesmo ponto
-                if (stop == "pause_turn") return@repeat
-
-                if (stop != "tool_use") {
-                    val text = textOf(content).ifBlank { "Feito." }
-                    // Guarda só o texto: os resultados de pesquisa são grandes e custariam tokens a cada nova fala.
-                    // A marca abaixo fica só no histórico (não é falada) para o modelo saber, nas próximas falas,
-                    // que aquela resposta veio de uma pesquisa de verdade.
-                    val stored = if (searchedThisTurn || usedWebSearch(content)) "$SEARCH_MARK $text" else text
-                    history[history.size - 1] = JSONObject().put("role", "assistant").put("content", stored)
-                    return text
-                }
-
-                val results = JSONArray()
-                for (i in 0 until content.length()) {
-                    val block = content.getJSONObject(i)
-                    if (block.optString("type") == "tool_use") {
-                        val out = exec(block.getString("name"), block.optJSONObject("input") ?: JSONObject())
-                        results.put(
-                            JSONObject()
-                                .put("type", "tool_result")
-                                .put("tool_use_id", block.getString("id"))
-                                .put("content", out)
-                        )
-                    }
-                }
-                history.add(JSONObject().put("role", "user").put("content", results))
             }
-            return "Não consegui concluir o pedido."
+            history.addAll(snapshot)
+            throw e
         } catch (e: Exception) {
             // desfaz esta rodada para o histórico não ficar quebrado
             history.clear()
             history.addAll(snapshot)
             throw e
         }
+    }
+
+    /**
+     * Uma fala do usuário até a resposta final. No fim, tudo o que aconteceu no meio
+     * (chamadas de ferramenta, resultados de pesquisa) é trocado por UMA mensagem de texto,
+     * de modo que o histórico seja sempre só "usuário / assistente" e a API nunca o recuse.
+     */
+    private fun runTurn(
+        userText: String,
+        tools: JSONArray,
+        system: String,
+        webSearch: Boolean,
+        exec: (String, JSONObject) -> String,
+    ): String {
+        toolRan = false
+        history.add(JSONObject().put("role", "user").put("content", userText))
+        trim()
+        val turnStart = history.size
+        var searched = false
+        val actions = mutableListOf<String>()
+        val spoken = StringBuilder()
+        var finished = false
+
+        for (round in 0 until 6) {
+            val resp = try {
+                post(requestBody(system, tools, webSearch && !webSearchRefused))
+            } catch (e: IOException) {
+                // a conta pode estar com a pesquisa na web desativada: tenta de novo sem ela
+                val msg = e.message.orEmpty().lowercase()
+                if (webSearch && !webSearchRefused && (msg.contains("web search") || msg.contains("web_search"))) {
+                    webSearchRefused = true
+                    post(requestBody(system, tools, false))
+                } else throw e
+            }
+            val content = resp.getJSONArray("content")
+            history.add(JSONObject().put("role", "assistant").put("content", content))
+            if (usedWebSearch(content)) searched = true
+
+            val stop = resp.optString("stop_reason")
+            // pesquisa longa: a API pausa e pede para continuar do mesmo ponto
+            if (stop == "pause_turn") continue
+
+            if (stop != "tool_use") {
+                spoken.append(textOf(content))
+                finished = true
+                break
+            }
+
+            val results = JSONArray()
+            for (i in 0 until content.length()) {
+                val block = content.getJSONObject(i)
+                if (block.optString("type") == "tool_use") {
+                    val name = block.getString("name")
+                    toolRan = true
+                    val out = exec(name, block.optJSONObject("input") ?: JSONObject())
+                    actions.add("$name: $out")
+                    results.put(
+                        JSONObject()
+                            .put("type", "tool_result")
+                            .put("tool_use_id", block.getString("id"))
+                            .put("content", out)
+                    )
+                }
+            }
+            history.add(JSONObject().put("role", "user").put("content", results))
+        }
+
+        // o modelo às vezes imita as marcas internas do histórico: tira antes de falar
+        val clean = spoken.toString()
+            .replace(SEARCH_MARK, "")
+            .replace(Regex("\\[ações executadas:[^\\]]*\\]"), "")
+            .trim()
+        val text = when {
+            clean.isNotBlank() -> clean
+            finished -> "Feito."
+            else -> "Não consegui concluir o pedido."
+        }
+
+        // troca o miolo desta rodada por uma única mensagem de texto
+        while (history.size > turnStart) history.removeAt(history.size - 1)
+        val stored = StringBuilder()
+        if (searched) stored.append(SEARCH_MARK).append(' ')
+        if (actions.isNotEmpty()) stored.append(ACTIONS_MARK).append(' ').append(actions.joinToString("; ")).append("] ")
+        stored.append(text)
+        history.add(JSONObject().put("role", "assistant").put("content", stored.toString()))
+        return text
     }
 
     private fun requestBody(system: String, tools: JSONArray, webSearch: Boolean): JSONObject {
@@ -147,6 +203,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
 
     companion object {
         const val SEARCH_MARK = "[pesquisa na web feita]"
+        const val ACTIONS_MARK = "[ações executadas:"
     }
 
     private fun post(body: JSONObject): JSONObject {

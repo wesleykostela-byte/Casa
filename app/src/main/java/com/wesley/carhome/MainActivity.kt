@@ -542,6 +542,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             Só acione o portão quando o usuário pedir isso claramente.
             Quando o usuário pedir algo de trabalho ou disser para perguntar ou avisar o Jarvis, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis: diga apenas que a mensagem foi enviada.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
+            No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.
             Você ainda não controla vidros nem ar-condicionado do carro; se pedirem, diga que isso ainda não está disponível.
             Agora são $now (relógio da central, fuso $zone). Use isso para responder data e hora.
             $search
