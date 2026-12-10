@@ -21,6 +21,10 @@ class ClaudeClient(val apiKey: String, val model: String) {
 
     private val history = mutableListOf<JSONObject>()
 
+    /** Vira true se a API recusar a pesquisa na web (ex.: desativada na conta). */
+    @Volatile var webSearchRefused = false
+        private set
+
     fun sameConfig(key: String, m: String) = key == apiKey && m == model
 
     @Synchronized
@@ -31,6 +35,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
         userText: String,
         tools: JSONArray,
         system: String,
+        webSearch: Boolean,
         exec: (String, JSONObject) -> String,
     ): String {
         val snapshot = history.toList()
@@ -38,18 +43,28 @@ class ClaudeClient(val apiKey: String, val model: String) {
             history.add(JSONObject().put("role", "user").put("content", userText))
             trim()
             repeat(6) {
-                val body = JSONObject()
-                    .put("model", model)
-                    .put("max_tokens", 1024)
-                    .put("system", system)
-                    .put("tools", tools)
-                    .put("messages", JSONArray(history))
-                val resp = post(body)
+                val resp = try {
+                    post(requestBody(system, tools, webSearch && !webSearchRefused))
+                } catch (e: IOException) {
+                    // a conta pode estar com a pesquisa na web desativada: tenta de novo sem ela
+                    val msg = e.message.orEmpty().lowercase()
+                    if (webSearch && !webSearchRefused && (msg.contains("web search") || msg.contains("web_search"))) {
+                        webSearchRefused = true
+                        post(requestBody(system, tools, false))
+                    } else throw e
+                }
                 val content = resp.getJSONArray("content")
                 history.add(JSONObject().put("role", "assistant").put("content", content))
 
-                if (resp.optString("stop_reason") != "tool_use") {
-                    return textOf(content).ifBlank { "Feito." }
+                val stop = resp.optString("stop_reason")
+                // pesquisa longa: a API pausa e pede para continuar do mesmo ponto
+                if (stop == "pause_turn") return@repeat
+
+                if (stop != "tool_use") {
+                    val text = textOf(content).ifBlank { "Feito." }
+                    // guarda só o texto: os resultados de pesquisa são grandes e custariam tokens a cada nova fala
+                    history[history.size - 1] = JSONObject().put("role", "assistant").put("content", text)
+                    return text
                 }
 
                 val results = JSONArray()
@@ -76,11 +91,36 @@ class ClaudeClient(val apiKey: String, val model: String) {
         }
     }
 
+    private fun requestBody(system: String, tools: JSONArray, webSearch: Boolean): JSONObject {
+        val all = JSONArray()
+        for (i in 0 until tools.length()) all.put(tools.get(i))
+        if (webSearch) {
+            all.put(
+                JSONObject()
+                    .put("type", "web_search_20250305")
+                    .put("name", "web_search")
+                    .put("max_uses", 3)
+                    .put(
+                        "user_location", JSONObject()
+                            .put("type", "approximate")
+                            .put("country", "BR")
+                            .put("timezone", java.util.TimeZone.getDefault().id)
+                    )
+            )
+        }
+        return JSONObject()
+            .put("model", model)
+            .put("max_tokens", 1024)
+            .put("system", system)
+            .put("tools", all)
+            .put("messages", JSONArray(history))
+    }
+
     /** Mantém só as últimas trocas, sempre começando numa fala de texto do usuário. */
     private fun trim() {
         while (history.size > 24) {
             history.removeAt(0)
-            while (history.isNotEmpty() && history[0].opt("content") !is String) history.removeAt(0)
+            while (history.isNotEmpty() && !(history[0].optString("role") == "user" && history[0].opt("content") is String)) history.removeAt(0)
         }
     }
 
@@ -88,7 +128,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
         val sb = StringBuilder()
         for (i in 0 until content.length()) {
             val b = content.getJSONObject(i)
-            if (b.optString("type") == "text") sb.append(b.optString("text")).append(' ')
+            if (b.optString("type") == "text") sb.append(b.optString("text"))
         }
         return sb.toString().trim()
     }

@@ -54,6 +54,10 @@
             android:id="@+id/etModel"
             style="@style/Field"
             android:inputType="text" />
+        <CheckBox
+            android:id="@+id/cbWebSearch"
+            style="@style/Check"
+            android:text="Permitir pesquisa na internet (cobrada por pesquisa)" />
 
         <TextView style="@style/Section" android:text="Tuya Cloud (portão e luzes)" />
         <TextView style="@style/Label" android:text="Data center" />

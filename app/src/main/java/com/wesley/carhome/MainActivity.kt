@@ -428,11 +428,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         statusView.text = "Pensando..."
         val tools = buildTools()
         val system = systemPrompt()
+        val webSearch = cfg.webSearch
         lifecycleScope.launch {
             var leftApp = false
             val reply = try {
                 withContext(Dispatchers.IO) {
-                    c.chat(text, tools, system) { name, args ->
+                    c.chat(text, tools, system, webSearch) { name, args ->
                         if (name == "navegar" || name == "enviar_ao_jarvis") leftApp = true
                         execTool(name, args)
                     }
@@ -526,6 +527,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun systemPrompt(): String {
         val names = if (lights.isEmpty()) "nenhuma" else lights.joinToString { it.name }
+        val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
+        val zone = java.util.TimeZone.getDefault().id
+        val search = if (cfg.webSearch && claude?.webSearchRefused != true)
+            "Você pode pesquisar na internet quando a pergunta depender de informação atual (notícias, clima, preços, horários, resultados); pesquise sem pedir permissão e responda com o que achou, sem ler endereços de sites."
+        else
+            "Você não tem pesquisa na internet nesta sessão."
         return """
             Você é o assistente de voz na central multimídia do carro do usuário (um BYD King) e fala português do Brasil.
             O usuário está dirigindo e não toca na tela: responda em no máximo duas frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
@@ -534,6 +541,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             Quando o usuário pedir algo de trabalho ou disser para perguntar ou avisar o Jarvis, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis: diga apenas que a mensagem foi enviada.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             Você ainda não controla vidros nem ar-condicionado do carro; se pedirem, diga que isso ainda não está disponível.
+            Agora são $now (relógio da central, fuso $zone). Use isso para responder data e hora.
+            $search
             Luzes cadastradas: $names.
         """.trimIndent()
     }

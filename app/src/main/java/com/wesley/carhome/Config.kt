@@ -76,6 +76,11 @@ class Config(ctx: Context) {
         get() = flag("listen_on_open", true)
         set(v) = putFlag("listen_on_open", v)
 
+    /** Deixar o Claude pesquisar na internet (cobrado por pesquisa na API). */
+    var webSearch: Boolean
+        get() = flag("web_search", true)
+        set(v) = putFlag("web_search", v)
+
     fun lights(): List<Light> = parseLights(lightsText)
 
     /**

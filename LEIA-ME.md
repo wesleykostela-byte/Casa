@@ -127,6 +127,7 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 ## Ajustes
 
+- **Pesquisa na internet:** vem ligada. O Claude pesquisa quando a pergunta pede informação atual. A API cobra US$ 10 a cada 1.000 pesquisas, mais os tokens dos resultados. Dá para desligar nas Configurações. Se a pesquisa estiver desativada na sua conta da Anthropic Console, o app segue funcionando sem ela.
 - **Modelo:** vem `claude-haiku-5-5` (rápido e barato). Pode trocar por `claude-sonnet-5-5` nas Configurações.
 - **Comando do portão:** relés Tuya normalmente usam `switch_1`. O app manda "liga", espera 1 s e manda "desliga", como apertar o controle.
 - **Lâmpada que não responde:** algumas usam `switch_1` em vez de `switch_led`. Escreva `Sala=DEVICEID:switch_1`.

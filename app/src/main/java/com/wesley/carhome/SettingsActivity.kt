@@ -34,6 +34,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbReadJarvis: CheckBox
     private lateinit var cbConversation: CheckBox
     private lateinit var cbListenOnOpen: CheckBox
+    private lateinit var cbWebSearch: CheckBox
     private lateinit var tvJarvisStatus: TextView
     private lateinit var tvResult: TextView
 
@@ -69,6 +70,7 @@ class SettingsActivity : AppCompatActivity() {
         cbReadJarvis = findViewById(R.id.cbReadJarvis)
         cbConversation = findViewById(R.id.cbConversation)
         cbListenOnOpen = findViewById(R.id.cbListenOnOpen)
+        cbWebSearch = findViewById(R.id.cbWebSearch)
         tvJarvisStatus = findViewById(R.id.tvJarvisStatus)
         tvResult = findViewById(R.id.tvResult)
 
@@ -146,6 +148,7 @@ class SettingsActivity : AppCompatActivity() {
         cbReadJarvis.isChecked = cfg.readJarvis
         cbConversation.isChecked = cfg.conversationMode
         cbListenOnOpen.isChecked = cfg.listenOnOpen
+        cbWebSearch.isChecked = cfg.webSearch
     }
 
     private fun save() {
@@ -163,6 +166,7 @@ class SettingsActivity : AppCompatActivity() {
         cfg.readJarvis = cbReadJarvis.isChecked
         cfg.conversationMode = cbConversation.isChecked
         cfg.listenOnOpen = cbListenOnOpen.isChecked
+        cfg.webSearch = cbWebSearch.isChecked
     }
 
     private fun testTuya() {
