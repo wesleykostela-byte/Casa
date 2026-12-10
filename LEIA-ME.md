@@ -100,6 +100,14 @@ A central da BYD costuma vir **sem** voz em português no Android. Por isso o ap
 - Se a central tiver um motor de voz do Android com português, o app usa esse; senão, usa a embutida.
 - Por causa da voz, o APK ficou grande (por volta de 100 MB).
 
+## Chamar a voz pelo volante
+
+Dois toques rápidos no botão de **mudo** do volante trazem o app para a frente, já ouvindo, de qualquer tela.
+
+- Depende das mesmas liberações do Jarvis: toque em **Liberar as duas pelo ADB da central** depois de atualizar.
+- O mudo continua funcionando normalmente (dois toques = muda e desmuda).
+- Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. Se aparecer um código diferente de 164 ou 91, escreva esse código no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla e será preciso outro caminho.
+
 ## Jarvis pelo WhatsApp
 
 Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta como aparelho complementar.

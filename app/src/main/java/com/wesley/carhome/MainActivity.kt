@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private var listening = false
     private var resumed = false
     private var firstOpen = true
+    private var listenRequested = false
 
     private var gateArmed = false
     private val handler = Handler(Looper.getMainLooper())
@@ -88,6 +89,7 @@ class MainActivity : AppCompatActivity() {
             onState = { ready, info -> if (!ready) warnNoVoice(info) },
         )
 
+        if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) listenRequested = true
         btnGate.setOnClickListener { onGateClick() }
         btnMic.setOnClickListener { if (listening) stopListening() else listen() }
         findViewById<Button>(R.id.btnAllOn).setOnClickListener {
@@ -118,10 +120,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_LISTEN, false)) {
+            listenRequested = true
+            if (resumed) startRequestedListen()
+        }
+    }
+
+    private fun startRequestedListen() {
+        listenRequested = false
+        voice.stop()
+        handler.postDelayed({ if (resumed && !listening) listen() }, 350)
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
         loadConfig()
+        if (listenRequested) { firstOpen = false; startRequestedListen() }
         if (firstOpen) {
             firstOpen = false
             if (cfg.listenOnOpen && claude != null) handler.postDelayed({ if (resumed) listen() }, 900)
@@ -601,6 +618,7 @@ class MainActivity : AppCompatActivity() {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     companion object {
+        const val EXTRA_LISTEN = "ouvir"
         private const val REQ_MIC = 7
         private const val UTT_REOPEN = "resposta_reabrir"
         private const val UTT_PLAIN = "resposta"

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.CountDownLatch
@@ -66,6 +68,37 @@ class WhatsAppSender : AccessibilityService() {
             findByDescription(node.getChild(i), depth + 1)?.let { return it }
         }
         return null
+    }
+
+    private var lastWakeDown = 0L
+
+    /**
+     * Teclas físicas (volante). Dois toques seguidos na tecla de mudo trazem o app para
+     * a frente já ouvindo. A tecla NÃO é bloqueada: o carro continua tratando o mudo normalmente.
+     */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val cfg = Config(this)
+            val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
+            cfg.lastKeySeen = "código ${event.keyCode} (${KeyEvent.keyCodeToString(event.keyCode)}) às $time"
+            if (cfg.wheelWake && event.keyCode in cfg.wakeKeys()) {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastWakeDown in 1..800) {
+                    lastWakeDown = 0
+                    wake()
+                } else {
+                    lastWakeDown = now
+                }
+            }
+        }
+        return false
+    }
+
+    private fun wake() {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_LISTEN, true)
+        try { startActivity(intent) } catch (e: Exception) { }
     }
 
     override fun onInterrupt() {}

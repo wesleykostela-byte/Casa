@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="sender_description">Usado só para apertar o botão Enviar do WhatsApp quando você manda, por voz, uma mensagem ao Jarvis. Não lê outras telas nem outros aplicativos.</string>
+    <string name="sender_description">Usado para duas coisas: apertar o botão Enviar do WhatsApp quando você manda, por voz, uma mensagem ao Jarvis; e perceber dois toques no botão de mudo do volante para ativar a voz. Não lê outras telas nem outros aplicativos.</string>
 </resources>

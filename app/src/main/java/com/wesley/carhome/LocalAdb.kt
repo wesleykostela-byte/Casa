@@ -64,6 +64,10 @@ object LocalAdb {
             val r2 = adb.shell("settings put secure enabled_accessibility_services '$value' 2>&1; settings put secure accessibility_enabled 1 2>&1")
             log.append("Acessibilidade: ").append(r2.allOutput.trim().ifBlank { "ok" }).append('\n')
 
+            // deixa o app vir para a frente quando é chamado pelo volante ou volta do WhatsApp
+            val r3 = adb.shell("appops set $pkg SYSTEM_ALERT_WINDOW allow 2>&1")
+            log.append("Abrir por cima: ").append(r3.allOutput.trim().ifBlank { "ok" }).append('\n')
+
             log.toString().trim()
         }
     }

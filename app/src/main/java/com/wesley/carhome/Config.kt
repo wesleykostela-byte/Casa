@@ -93,6 +93,23 @@ class Config(ctx: Context) {
         get() = s("last_jarvis_event", "nenhuma notificação do WhatsApp vista ainda")
         set(v) = put("last_jarvis_event", v)
 
+    /** Dois toques no botão de mudo do volante chamam a voz. */
+    var wheelWake: Boolean
+        get() = flag("wheel_wake", true)
+        set(v) = putFlag("wheel_wake", v)
+
+    /** Códigos de tecla que contam como "mudo" (164 = mudo do volume, 91 = mudo do microfone). */
+    var wakeKeyCodes: String
+        get() = s("wake_key_codes", "164,91")
+        set(v) = put("wake_key_codes", v.ifBlank { "164,91" })
+
+    fun wakeKeys(): Set<Int> = wakeKeyCodes.split(',', ' ', ';').mapNotNull { it.trim().toIntOrNull() }.toSet()
+
+    /** Diagnóstico: última tecla física que o app viu. */
+    var lastKeySeen: String
+        get() = s("last_key_seen", "nenhuma tecla vista ainda")
+        set(v) = put("last_key_seen", v)
+
     fun lights(): List<Light> = parseLights(lightsText)
 
     /**

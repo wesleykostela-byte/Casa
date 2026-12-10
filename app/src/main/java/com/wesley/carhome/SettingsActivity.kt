@@ -35,6 +35,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbConversation: CheckBox
     private lateinit var cbListenOnOpen: CheckBox
     private lateinit var cbWebSearch: CheckBox
+    private lateinit var cbWheel: CheckBox
+    private lateinit var etWakeKeys: EditText
     private lateinit var tvJarvisStatus: TextView
     private lateinit var tvResult: TextView
     private var voice: Voice? = null
@@ -72,6 +74,8 @@ class SettingsActivity : AppCompatActivity() {
         cbConversation = findViewById(R.id.cbConversation)
         cbListenOnOpen = findViewById(R.id.cbListenOnOpen)
         cbWebSearch = findViewById(R.id.cbWebSearch)
+        cbWheel = findViewById(R.id.cbWheel)
+        etWakeKeys = findViewById(R.id.etWakeKeys)
         tvJarvisStatus = findViewById(R.id.tvJarvisStatus)
         tvResult = findViewById(R.id.tvResult)
 
@@ -143,6 +147,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun updateJarvisStatus() {
         val read = if (JarvisListener.isEnabled(this)) "liberada" else "NÃO liberada"
         val send = if (WhatsAppSender.isEnabled(this)) "liberado" else "NÃO liberado"
+        findViewById<TextView>(R.id.tvLastKey).text = "Última tecla vista pelo app: ${cfg.lastKeySeen}"
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"
     }
 
@@ -178,6 +183,8 @@ class SettingsActivity : AppCompatActivity() {
         cbConversation.isChecked = cfg.conversationMode
         cbListenOnOpen.isChecked = cfg.listenOnOpen
         cbWebSearch.isChecked = cfg.webSearch
+        cbWheel.isChecked = cfg.wheelWake
+        etWakeKeys.setText(cfg.wakeKeyCodes)
     }
 
     private fun save() {
@@ -196,6 +203,8 @@ class SettingsActivity : AppCompatActivity() {
         cfg.conversationMode = cbConversation.isChecked
         cfg.listenOnOpen = cbListenOnOpen.isChecked
         cfg.webSearch = cbWebSearch.isChecked
+        cfg.wheelWake = cbWheel.isChecked
+        cfg.wakeKeyCodes = etWakeKeys.text.toString()
     }
 
     private fun testTuya() {
