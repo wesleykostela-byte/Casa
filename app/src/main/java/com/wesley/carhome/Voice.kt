@@ -30,17 +30,23 @@ class Voice(
     @Volatile var info = "procurando a voz da central..."
         private set
 
-    init { tryNext() }
+    init {
+        if (Config(ctx).embeddedVoice) useEmbedded() else tryNext()
+    }
+
+    private fun useEmbedded() {
+        embedded = true
+        ready = true
+        info = "Usando a voz embutida do app."
+        LocalTts.prepare(ctx)
+        main.post { onState(true, info) }
+    }
 
     private fun tryNext() {
         if (closed) return
         if (queue.isEmpty()) {
             // a central não tem motor de voz com português: usa a voz que vem dentro do app
-            embedded = true
-            ready = true
-            info = "Usando a voz embutida do app."
-            LocalTts.prepare(ctx)
-            main.post { onState(true, info) }
+            useEmbedded()
             return
         }
         val engine = queue.removeAt(0)

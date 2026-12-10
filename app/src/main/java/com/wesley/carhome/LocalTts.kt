@@ -2,7 +2,9 @@ package com.wesley.carhome
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -43,15 +45,25 @@ object LocalTts {
         val mine = epoch.get()
         exec.execute {
             if (!ensure(app)) { onDone(); return@execute }
+            val focus = requestFocus(app)
             try {
+                var seconds = 0f
+                val started = System.currentTimeMillis()
                 for (part in split(text)) {
                     if (epoch.get() != mine) return@execute
                     val audio = engine!!.generate(text = part, sid = 0, speed = 1.0f)
                     if (epoch.get() != mine) return@execute
+                    if (audio.sampleRate > 0) seconds += audio.samples.size.toFloat() / audio.sampleRate
                     play(audio.samples, audio.sampleRate, mine)
                 }
+                val took = (System.currentTimeMillis() - started) / 1000f
+                state = if (seconds > 0f)
+                    "Voz embutida: falou %.1f s de áudio (levou %.1f s no total).".format(seconds, took)
+                else "Voz embutida: o motor não gerou áudio para esse texto."
             } catch (e: Throwable) {
-                state = "A voz embutida falhou ao falar: ${e.message}"
+                state = "A voz embutida falhou ao falar: ${e.javaClass.simpleName}: ${e.message}"
+            } finally {
+                focus?.let { abandonFocus(app, it) }
             }
             if (epoch.get() == mine) onDone()
         }
@@ -61,6 +73,27 @@ object LocalTts {
     fun stop() {
         epoch.incrementAndGet()
         try { track?.pause(); track?.flush() } catch (e: Exception) { }
+    }
+
+    /** Pede a vez no som do carro (abaixa a música enquanto fala). */
+    private fun requestFocus(ctx: Context): AudioFocusRequest? = try {
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .build()
+        am.requestAudioFocus(req)
+        req
+    } catch (e: Throwable) {
+        null
+    }
+
+    private fun abandonFocus(ctx: Context, req: AudioFocusRequest) {
+        try { (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(req) } catch (e: Throwable) { }
     }
 
     private fun ensure(ctx: Context): Boolean {

@@ -77,6 +77,10 @@
             android:inputType="textPassword" />
 
         <TextView style="@style/Section" android:text="Voz" />
+        <CheckBox
+            android:id="@+id/cbEmbedded"
+            style="@style/Check"
+            android:text="Usar a voz embutida do app (recomendado)" />
         <TextView
             android:id="@+id/tvVoice"
             style="@style/Label"
@@ -90,8 +94,10 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:backgroundTint="@color/mic"
                 android:text="Testar voz"
-                android:textAllCaps="false" />
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF" />
         </LinearLayout>
         <CheckBox
             android:id="@+id/cbWheel"

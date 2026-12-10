@@ -19,6 +19,8 @@ import kotlinx.coroutines.withContext
 
 class SettingsActivity : AppCompatActivity() {
 
+    private companion object { const val UTT_TEST = "teste" }
+
     private lateinit var cfg: Config
     private lateinit var etKey: EditText
     private lateinit var etModel: EditText
@@ -121,12 +123,50 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnDumpGateApp).setOnClickListener { dumpGateApp() }
         findViewById<Button>(R.id.btnTestGate).setOnClickListener { testGate() }
         val tvVoice = findViewById<TextView>(R.id.tvVoice)
-        voice = Voice(this, onState = { _, info -> tvVoice.text = info })
-        findViewById<Button>(R.id.btnVoiceTest).setOnClickListener {
-            voice?.speak("Olá! A voz do Casa no Carro está funcionando.", "teste", flush = true)
-            tvVoice.text = "Falando o teste... (na primeira vez pode levar uns segundos)"
-            tvVoice.postDelayed({ tvVoice.text = (voice?.status() ?: "") + " Se não ouviu nada, aumente o volume de mídia." }, 6000)
+        val cbEmbedded = findViewById<CheckBox>(R.id.cbEmbedded)
+        cbEmbedded.isChecked = cfg.embeddedVoice
+        cbEmbedded.setOnCheckedChangeListener { _, checked ->
+            cfg.embeddedVoice = checked
+            voice?.shutdown()
+            voice = newVoice(tvVoice)
         }
+        voice = newVoice(tvVoice)
+        findViewById<Button>(R.id.btnVoiceTest).setOnClickListener {
+            testRunning = true
+            tvVoice.text = "Testando a voz... na primeira vez pode levar até 40 segundos. Aguarde a janela com o resultado."
+            voice?.speak("Olá! A voz do Casa no Carro está funcionando.", UTT_TEST, flush = true)
+            tvVoice.postDelayed({ if (testRunning) showVoiceResult("O teste não terminou em 60 segundos.") }, 60_000)
+        }
+    }
+
+    private var testRunning = false
+
+    private fun newVoice(tvVoice: TextView): Voice = Voice(
+        this,
+        onDone = { id -> if (id == UTT_TEST && testRunning) showVoiceResult("O teste terminou.") },
+        onState = { _, info -> tvVoice.text = info },
+    )
+
+    /** Mostra, numa janela, tudo o que ajuda a entender por que a voz saiu ou não saiu. */
+    private fun showVoiceResult(head: String) {
+        testRunning = false
+        val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val vol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        val muted = am.isStreamMute(android.media.AudioManager.STREAM_MUSIC)
+        val text = head + "\n\n" +
+            "Voz: " + (voice?.status() ?: "sem voz") + "\n" +
+            "Volume de mídia: $vol de $max" + (if (muted) " (NO MUDO)" else "") + "\n\n" +
+            "Se você não ouviu a frase: tire o som do mudo, aumente o volume de mídia e teste de novo. " +
+            "Se mesmo assim não sair, mande uma foto desta janela."
+        findViewById<TextView>(R.id.tvVoice).text = text
+        try {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Resultado do teste de voz")
+                .setMessage(text)
+                .setPositiveButton("OK", null)
+                .show()
+        } catch (e: Exception) { }
     }
 
     override fun onResume() {

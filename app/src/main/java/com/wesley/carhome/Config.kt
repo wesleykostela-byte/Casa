@@ -120,6 +120,11 @@ class Config(ctx: Context) {
         get() = s("last_key_seen", "nenhuma tecla vista ainda")
         set(v) = put("last_key_seen", v)
 
+    /** Usar sempre a voz que vem dentro do app (não depender do motor de voz da central). */
+    var embeddedVoice: Boolean
+        get() = flag("embedded_voice", true)
+        set(v) = putFlag("embedded_voice", v)
+
     fun lights(): List<Light> = parseLights(lightsText)
 
     /**
