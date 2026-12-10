@@ -5,8 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -14,67 +14,138 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Serviço de acessibilidade que só faz uma coisa: quando o app acabou de abrir
- * uma conversa do WhatsApp com a mensagem já escrita, aperta o botão "Enviar"
- * e volta para o Casa no Carro. Fora desse momento ele não faz nada.
+ * Serviço de acessibilidade do app. Faz só o que o app pede, na hora em que pede:
+ *  1. aperta "Enviar" no WhatsApp quando você manda mensagem ao Jarvis;
+ *  2. aperta um botão em outro app instalado (ex.: o app do portão), a seu pedido;
+ *  3. percebe dois toques no mudo do volante para chamar a voz.
+ * Fora desses momentos ele ignora tudo o que passa na tela.
+ * (O nome da classe ficou "WhatsAppSender" para a liberação já feita continuar valendo.)
  */
 class WhatsAppSender : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private var lastWakeDown = 0L
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!armed) return
-        if (System.currentTimeMillis() > deadline) { armed = false; return }
+        val t = task ?: return
+        if (System.currentTimeMillis() > t.deadline) { task = null; return }
         val pkg = event?.packageName?.toString() ?: return
-        if (pkg !in WHATSAPP_PACKAGES) return
+        if (pkg !in t.packages) return
         val root = rootInActiveWindow ?: return
+        if (root.packageName?.toString() !in t.packages) return
 
-        val button = root.findAccessibilityNodeInfosByViewId("$pkg:id/send")
-            ?.firstOrNull { it.isEnabled }
-            ?: findByDescription(root)
-            ?: return
+        val button = findTarget(root, pkg, t) ?: return
+        task = null
+        val clicked = clickNode(button)
+        if (clicked) t.latch.countDown()
 
-        armed = false
-        val clicked = button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        if (clicked) latch?.countDown()
-
-        // Sai da conversa: enquanto ela estiver aberta na tela, o WhatsApp não gera
-        // a notificação da resposta e o carro não tem o que ler.
-        leaveWhatsApp(0)
+        // dá tempo de o comando sair e então deixa o app
+        leaveApp(t, 0, if (t.whatsapp) 800L else 2500L)
     }
 
-    private fun leaveWhatsApp(step: Int) {
-        handler.postDelayed({
-            val front = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
-            if (front != null && front !in WHATSAPP_PACKAGES) return@postDelayed   // já saiu
-            when {
-                step == 0 -> {
-                    val back = Intent(this, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    try { startActivity(back) } catch (e: Exception) { /* tenta os próximos passos */ }
-                    leaveWhatsApp(1)
+    private fun findTarget(root: AccessibilityNodeInfo, pkg: String, t: Task): AccessibilityNodeInfo? {
+        if (t.whatsapp) {
+            return root.findAccessibilityNodeInfosByViewId("$pkg:id/send")?.firstOrNull { it.isEnabled }
+                ?: findNode(root) { n ->
+                    val d = n.contentDescription?.toString()?.trim()?.lowercase()
+                    n.isClickable && n.isEnabled && (d == "enviar" || d == "send")
                 }
-                step <= 2 -> { performGlobalAction(GLOBAL_ACTION_BACK); leaveWhatsApp(step + 1) }
-                step == 3 -> performGlobalAction(GLOBAL_ACTION_HOME)
-            }
-        }, 800)
+        }
+        val wanted = t.text.trim().lowercase()
+        if (wanted.isEmpty()) return null
+        return findNode(root) { n ->
+            val text = n.text?.toString()?.trim()?.lowercase().orEmpty()
+            val desc = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val id = n.viewIdResourceName?.substringAfterLast('/')?.lowercase().orEmpty()
+            n.isEnabled && (text == wanted || desc == wanted || id == wanted)
+        } ?: findNode(root) { n ->
+            val text = n.text?.toString()?.lowercase().orEmpty()
+            val desc = n.contentDescription?.toString()?.lowercase().orEmpty()
+            n.isEnabled && (text.contains(wanted) || desc.contains(wanted))
+        }
     }
 
-    private fun findByDescription(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
-        if (node == null || depth > 25) return null
-        val desc = node.contentDescription?.toString()?.trim()?.lowercase()
-        if (node.isClickable && node.isEnabled && (desc == "enviar" || desc == "send")) return node
+    /** Clica no item ou, se ele não for clicável, no "pai" clicável mais próximo. */
+    private fun clickNode(node: AccessibilityNodeInfo): Boolean {
+        var n: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (n != null && depth < 8) {
+            if (n.isClickable) return n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            n = n.parent
+            depth++
+        }
+        return false
+    }
+
+    private fun findNode(node: AccessibilityNodeInfo?, depth: Int = 0, test: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (node == null || depth > 30) return null
+        if (test(node)) return node
         for (i in 0 until node.childCount) {
-            findByDescription(node.getChild(i), depth + 1)?.let { return it }
+            val found = findNode(node.getChild(i), depth + 1, test)
+            if (found != null) return found
         }
         return null
     }
 
-    private var lastWakeDown = 0L
+    /**
+     * Sai do app que foi aberto para o clique. Voltando para a tela do Casa no Carro
+     * (uso pela tela cheia) ou só fechando o app aberto (uso pela janelinha, para
+     * continuar no Waze ou onde você estava).
+     */
+    private fun leaveApp(t: Task, step: Int, delay: Long) {
+        handler.postDelayed({
+            val front = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
+            if (front != null && front !in t.packages) return@postDelayed   // já saiu
+            when {
+                step == 0 && returnToApp -> {
+                    val back = Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    try { startActivity(back) } catch (e: Exception) { }
+                    leaveApp(t, 1, 800)
+                }
+                step <= 3 -> { performGlobalAction(GLOBAL_ACTION_BACK); leaveApp(t, step + 1, 700) }
+                else -> performGlobalAction(GLOBAL_ACTION_HOME)
+            }
+        }, delay)
+    }
+
+    /** Lista o que há de texto e de botões na tela do app que está na frente. */
+    private fun dumpFront(): String {
+        val root = rootInActiveWindow ?: return "Não consegui ler a tela."
+        val sb = StringBuilder("App na frente: ${root.packageName}\n")
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 30) return
+            val text = n.text?.toString()?.trim().orEmpty()
+            val desc = n.contentDescription?.toString()?.trim().orEmpty()
+            val id = n.viewIdResourceName?.substringAfterLast('/').orEmpty()
+            if (text.isNotEmpty() || desc.isNotEmpty() || (n.isClickable && id.isNotEmpty())) {
+                sb.append(if (n.isClickable) "[botão] " else "        ")
+                if (text.isNotEmpty()) sb.append("texto=\"").append(text.take(40)).append("\" ")
+                if (desc.isNotEmpty()) sb.append("descrição=\"").append(desc.take(40)).append("\" ")
+                if (id.isNotEmpty()) sb.append("id=").append(id)
+                sb.append('\n')
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return sb.toString().take(6000)
+    }
+
+    // ---------- teclas do volante ----------
 
     /**
-     * Teclas físicas (volante). Dois toques seguidos na tecla de mudo trazem o app para
-     * a frente já ouvindo. A tecla NÃO é bloqueada: o carro continua tratando o mudo normalmente.
+     * Dois toques seguidos na tecla de mudo chamam a janelinha de voz.
+     * A tecla NÃO é bloqueada: o carro continua tratando o mudo normalmente.
      */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -85,7 +156,7 @@ class WhatsAppSender : AccessibilityService() {
                 val now = SystemClock.uptimeMillis()
                 if (now - lastWakeDown in 1..800) {
                     lastWakeDown = 0
-                    wake()
+                    OverlayService.start(this)
                 } else {
                     lastWakeDown = now
                 }
@@ -94,34 +165,76 @@ class WhatsAppSender : AccessibilityService() {
         return false
     }
 
-    private fun wake() {
-        val intent = Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(MainActivity.EXTRA_LISTEN, true)
-        try { startActivity(intent) } catch (e: Exception) { }
-    }
-
     override fun onInterrupt() {}
+
+    private class Task(
+        val packages: List<String>,
+        val text: String,
+        val whatsapp: Boolean,
+        val deadline: Long,
+        val latch: CountDownLatch = CountDownLatch(1),
+    )
 
     companion object {
         val WHATSAPP_PACKAGES = listOf("com.whatsapp", "com.whatsapp.w4b")
 
-        @Volatile private var armed = false
-        @Volatile private var deadline = 0L
-        @Volatile private var latch: CountDownLatch? = null
+        @Volatile private var instance: WhatsAppSender? = null
+        @Volatile private var task: Task? = null
+
+        /** true = depois do clique, volta para a tela do Casa no Carro; false = só fecha o app aberto. */
+        @Volatile var returnToApp = true
 
         /** Prepara o serviço para apertar "Enviar" na próxima tela do WhatsApp. */
         fun arm(timeoutMs: Long = 15_000) {
-            latch = CountDownLatch(1)
-            deadline = System.currentTimeMillis() + timeoutMs
-            armed = true
+            task = Task(WHATSAPP_PACKAGES, "", true, System.currentTimeMillis() + timeoutMs)
         }
 
         /** Espera a confirmação de que o botão foi apertado. */
         fun awaitSent(timeoutMs: Long): Boolean {
-            val ok = latch?.await(timeoutMs, TimeUnit.MILLISECONDS) ?: false
-            if (!ok) armed = false
+            val t = task
+            val ok = t?.latch?.await(timeoutMs, TimeUnit.MILLISECONDS) ?: false
+            if (!ok && task === t) task = null
             return ok
+        }
+
+        /**
+         * Abre outro app instalado e aperta o botão com esse texto (ou descrição, ou id).
+         * Bloqueia até apertar ou até o tempo acabar. Devolve uma frase com o resultado.
+         */
+        fun clickInApp(ctx: Context, pkg: String, buttonText: String, timeoutMs: Long = 20_000): String {
+            if (!isEnabled(ctx)) return "O serviço de acessibilidade do app não está liberado."
+            val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)
+                ?: return "O app $pkg não está instalado ou não tem tela para abrir."
+            val t = Task(listOf(pkg), buttonText, false, System.currentTimeMillis() + timeoutMs)
+            task = t
+            try {
+                ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                task = null
+                return "Não consegui abrir o app: ${e.message}"
+            }
+            val ok = t.latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!ok && task === t) task = null
+            return if (ok) "ok" else "Abri o app, mas não achei o botão \"$buttonText\" na tela."
+        }
+
+        /** Abre o app e devolve a lista de textos e botões da tela dele (para descobrir o que apertar). */
+        fun dumpApp(ctx: Context, pkg: String): String {
+            if (!isEnabled(ctx)) return "O serviço de acessibilidade do app não está liberado."
+            val service = instance ?: return "O serviço de acessibilidade ainda não está rodando. Libere de novo pelo ADB."
+            val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)
+                ?: return "O app $pkg não está instalado ou não tem tela para abrir."
+            try {
+                ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                return "Não consegui abrir o app: ${e.message}"
+            }
+            Thread.sleep(6000)   // tempo para o app abrir e carregar
+            var out = ""
+            val done = CountDownLatch(1)
+            service.handler.post { out = service.dumpFront(); done.countDown() }
+            done.await(5, TimeUnit.SECONDS)
+            return out.ifBlank { "Não consegui ler a tela." }
         }
 
         fun isEnabled(ctx: Context): Boolean {

@@ -100,13 +100,25 @@ A central da BYD costuma vir **sem** voz em português no Android. Por isso o ap
 - Se a central tiver um motor de voz do Android com português, o app usa esse; senão, usa a embutida.
 - Por causa da voz, o APK ficou grande (por volta de 100 MB).
 
-## Chamar a voz pelo volante
+## Chamar a voz pelo volante (janelinha por cima dos apps)
 
-Dois toques rápidos no botão de **mudo** do volante trazem o app para a frente, já ouvindo, de qualquer tela.
+Dois toques rápidos no botão de **mudo** do volante abrem uma **janelinha de voz** por cima do app que estiver na tela (Waze, música...). Ela ouve o pedido, responde em voz alta e some. A tela cheia do app não abre.
 
-- Depende das mesmas liberações do Jarvis: toque em **Liberar as duas pelo ADB da central** depois de atualizar.
+- Depende das liberações pelo ADB: toque em **Liberar as duas pelo ADB da central** depois de atualizar (isso também libera a janelinha a aparecer por cima).
+- Tocar na janelinha, ou dar dois toques de novo, cancela.
 - O mudo continua funcionando normalmente (dois toques = muda e desmuda).
-- Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. Se aparecer um código diferente de 164 ou 91, escreva esse código no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla e será preciso outro caminho.
+- Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. Se aparecer um código diferente de 164 ou 91, escreva esse código no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla.
+
+## Portão pelo app que já está instalado (sem relé)
+
+Se o app do portão (ex.: G Smart 4.0) já funciona na central, o Casa no Carro pode usá-lo: abre o app, aperta o botão e sai.
+
+1. **Configurações → Portão → Escolher o app do portão na lista.**
+2. **Ler os botões do app do portão**: ele abre o app, lê a tela e mostra a lista de textos e botões, sem apertar nada.
+3. Escreva em **Texto do botão** o texto (ou a descrição, ou o id) do botão que abre o portão, igual ao da lista.
+4. **Testar o portão agora**: aperta o botão de verdade.
+
+Limites: o app do portão aparece na tela por alguns segundos; se ele pedir senha, confirmação ou demorar a conectar, o clique pode falhar; e uma atualização dele pode mudar o botão.
 
 ## Jarvis pelo WhatsApp
 

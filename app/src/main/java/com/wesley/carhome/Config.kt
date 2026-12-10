@@ -48,6 +48,16 @@ class Config(ctx: Context) {
         get() = s("gate_code", "switch_1")
         set(v) = put("gate_code", v.ifBlank { "switch_1" })
 
+    /** Pacote do app do portão instalado na central (ex.: o G Smart). Vazio = usa a Tuya. */
+    var gateApp: String
+        get() = s("gate_app")
+        set(v) = put("gate_app", v)
+
+    /** Texto (ou descrição, ou id) do botão que abre o portão nesse app. */
+    var gateButton: String
+        get() = s("gate_button")
+        set(v) = put("gate_button", v)
+
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
         get() = s("lights")
@@ -132,6 +142,8 @@ class Config(ctx: Context) {
                 "tuya_secret" -> { tuyaSecret = value; count++ }
                 "portao_id" -> { gateDeviceId = value; count++ }
                 "portao_codigo" -> { gateCode = value; count++ }
+                "portao_app" -> { gateApp = value; count++ }
+                "portao_botao" -> { gateButton = value; count++ }
                 "navegador" -> { navApp = value; count++ }
                 "jarvis_numero" -> { jarvisNumber = value; count++ }
                 "jarvis_nome" -> { jarvisName = value; count++ }

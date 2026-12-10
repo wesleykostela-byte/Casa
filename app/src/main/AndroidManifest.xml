@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- permite ao app vir para a frente quando a voz é chamada pelo volante -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- Funções internas da BYD (vidros, ar, bateria...). O sistema do carro decide se concede. -->
     <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_COMMON" />
@@ -73,6 +75,11 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- para listar os apps instalados e você escolher o app do portão -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
@@ -118,6 +125,12 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Janelinha de voz por cima de outros apps -->
+        <service
+            android:name=".OverlayService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- Lê em voz alta as mensagens do WhatsApp que vêm do contato do Jarvis -->
         <service

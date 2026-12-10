@@ -1,0 +1,288 @@
+package com.wesley.carhome
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+/**
+ * O "cérebro" do app, compartilhado pela tela principal e pela janelinha de voz:
+ * configurações, portão, luzes, rota, Jarvis e a conversa com o Claude.
+ * As funções "do..." e `answer` bloqueiam: chame fora da thread da tela.
+ */
+object Brain {
+    private lateinit var ctx: Context
+    lateinit var cfg: Config
+        private set
+    var tuya: TuyaClient? = null
+        private set
+    var claude: ClaudeClient? = null
+        private set
+    var lights: List<Light> = emptyList()
+        private set
+
+    /** true quando o pedido veio da janelinha por cima de outro app (não voltar para a tela do app). */
+    @Volatile var overlayMode = false
+
+    class Answer(val text: String, val leftApp: Boolean)
+
+    @Synchronized
+    fun reload(context: Context) {
+        ctx = context.applicationContext
+        cfg = Config(ctx)
+        lights = cfg.lights()
+        tuya = if (cfg.tuyaClientId.isNotBlank() && cfg.tuyaSecret.isNotBlank())
+            TuyaClient(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret) else null
+        val key = cfg.anthropicKey
+        claude = if (key.isBlank()) null
+        else claude?.takeIf { it.sameConfig(key, cfg.model) } ?: ClaudeClient(key, cfg.model)
+    }
+
+    fun statusLine(): String = when {
+        tuya == null && claude == null -> "Toque em Configurações para colocar as chaves."
+        claude == null -> "Chave da API do Claude não configurada."
+        tuya == null && cfg.gateApp.isBlank() -> "Pronto. (Portão e luzes ainda não configurados.)"
+        else -> "Pronto."
+    }
+
+    /** Entende uma fala e devolve a resposta a ser dita. */
+    fun answer(text: String): Answer {
+        // "Jarvis, ..." vai direto para o WhatsApp, sem passar pelo Claude
+        val jarvis = JARVIS_PREFIX.find(text)
+        if (jarvis != null) {
+            val message = text.substring(jarvis.range.last + 1).trim()
+            val result = try { doSendJarvis(message) } catch (e: Exception) { "Erro: ${e.message}" }
+            return Answer(result, true)
+        }
+        val c = claude ?: return Answer("Configure a chave da API do Claude em Configurações.", false)
+        var leftApp = false
+        val reply = try {
+            c.chat(text, buildTools(), systemPrompt(), cfg.webSearch) { name, args ->
+                if (name == "navegar" || name == "enviar_ao_jarvis") leftApp = true
+                execTool(name, args)
+            }
+        } catch (e: Exception) {
+            "Desculpe, deu um erro: ${e.message}"
+        }
+        return Answer(reply, leftApp)
+    }
+
+    // ---------- ações ----------
+
+    fun doOpenGate(): String {
+        // 1ª opção: apertar o botão no app do portão que já está instalado na central
+        val app = cfg.gateApp
+        if (app.isNotBlank()) {
+            if (cfg.gateButton.isBlank()) return "Falta configurar o texto do botão do app do portão."
+            WhatsAppSender.returnToApp = !overlayMode
+            val r = WhatsAppSender.clickInApp(ctx, app, cfg.gateButton)
+            return if (r == "ok") "Apertei o botão do portão no aplicativo." else r
+        }
+        // 2ª opção: relé Wi-Fi pela Tuya
+        val t = tuya ?: return "O portão não está configurado: escolha o app do portão ou a Tuya em Configurações."
+        if (cfg.gateDeviceId.isBlank()) return "O ID do portão não está configurado."
+        t.pulse(cfg.gateDeviceId, cfg.gateCode)
+        return "Comando para abrir o portão enviado."
+    }
+
+    fun doSetLight(light: Light, on: Boolean): String {
+        val t = tuya ?: return "Tuya não configurada."
+        t.sendCommand(light.deviceId, light.code, on)
+        return "${light.name} ${if (on) "ligada" else "desligada"}."
+    }
+
+    fun doToggleLight(light: Light): String {
+        val t = tuya ?: return "Tuya não configurada."
+        val current = t.getSwitch(light.deviceId, light.code)
+        return doSetLight(light, !current)
+    }
+
+    fun doAllLights(on: Boolean): String {
+        if (lights.isEmpty()) return "Nenhuma luz cadastrada."
+        return lights.joinToString(" ") {
+            try { doSetLight(it, on) } catch (e: Exception) { "${it.name}: erro (${e.message})." }
+        }
+    }
+
+    /**
+     * Abre o Waze ou o Maps já com o destino.
+     * No Waze, um lugar com nome ou endereço é convertido em coordenadas, para a navegação
+     * começar sem toque na tela. Pedidos genéricos ("posto mais próximo") vão pela busca do Waze.
+     */
+    fun doNavigate(destination: String, app: String?, nearby: Boolean): String {
+        if (destination.isBlank()) return "Faltou o destino."
+        val first = if ((app ?: cfg.navApp).lowercase().contains("maps")) "maps" else "waze"
+        val order = if (first == "waze") listOf("waze", "maps") else listOf("maps", "waze")
+        for (which in order) {
+            val message: String
+            val intent: Intent
+            if (which == "waze") {
+                val place = if (nearby) null else Geo.lookup(destination)
+                val uri = if (place != null) {
+                    message = "Navegação iniciada no Waze para ${place.name}."
+                    "waze://?ll=${place.lat},${place.lon}&navigate=yes"
+                } else {
+                    message = "Abri o Waze com a busca por $destination. Falta tocar no resultado para confirmar."
+                    "waze://?q=" + Uri.encode(destination) + "&navigate=yes"
+                }
+                intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage("com.waze")
+            } else {
+                message = "Rota para $destination aberta no Google Maps."
+                intent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(destination)))
+                    .setPackage("com.google.android.apps.maps")
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                ctx.startActivity(intent)
+                return message
+            } catch (e: ActivityNotFoundException) {
+                // tenta o outro app
+            }
+        }
+        return "Nem o Waze nem o Google Maps estão instalados na multimídia."
+    }
+
+    /** Manda a mensagem para o Jarvis pelo WhatsApp da multimídia. */
+    fun doSendJarvis(message: String): String {
+        WhatsAppSender.returnToApp = !overlayMode
+        if (message.isBlank()) return "Faltou a mensagem para o Jarvis."
+        val number = cfg.jarvisNumber
+        if (number.isBlank()) return "O número do WhatsApp do Jarvis não está configurado."
+
+        val auto = WhatsAppSender.isEnabled(ctx)
+        val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(message))
+        var opened = false
+        for (pkg in WhatsAppSender.WHATSAPP_PACKAGES) {
+            try {
+                if (auto) WhatsAppSender.arm()
+                ctx.startActivity(
+                    Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                opened = true
+                break
+            } catch (e: ActivityNotFoundException) {
+                // tenta o WhatsApp Business
+            }
+        }
+        if (!opened) return "O WhatsApp não está instalado na multimídia."
+        if (!auto) return "Deixei a mensagem escrita no WhatsApp, mas o envio automático não está ativado. Toque em enviar."
+        return if (WhatsAppSender.awaitSent(12_000))
+            "Mensagem enviada ao Jarvis. A resposta dele será lida em voz alta quando chegar."
+        else
+            "Abri o WhatsApp com a mensagem, mas não consegui apertar o enviar."
+    }
+
+
+    // ---------- ferramentas do Claude ----------
+
+    fun execTool(name: String, args: JSONObject): String {
+        return try {
+            when (name) {
+                "abrir_portao" -> doOpenGate()
+                "controlar_luz" -> {
+                    val nome = args.optString("nome")
+                    val ligar = args.optBoolean("ligar")
+                    if (nome.equals("todas", ignoreCase = true)) {
+                        doAllLights(ligar)
+                    } else {
+                        val light = lights.firstOrNull { it.name.equals(nome, ignoreCase = true) }
+                        if (light == null) "Luz '$nome' não encontrada. Luzes cadastradas: ${lights.joinToString { it.name }}."
+                        else doSetLight(light, ligar)
+                    }
+                }
+                "navegar" -> doNavigate(args.optString("destino"), args.optString("app").ifBlank { null }, args.optBoolean("perto_de_mim", false))
+                "enviar_ao_jarvis" -> doSendJarvis(args.optString("mensagem"))
+                else -> "Ferramenta desconhecida: $name"
+            }
+        } catch (e: Exception) {
+            "Erro: ${e.message}"
+        }
+    }
+
+    private fun tool(name: String, description: String, properties: JSONObject, required: List<String>): JSONObject =
+        JSONObject()
+            .put("name", name)
+            .put("description", description)
+            .put(
+                "input_schema", JSONObject()
+                    .put("type", "object")
+                    .put("properties", properties)
+                    .put("required", JSONArray(required))
+            )
+
+    fun buildTools(): JSONArray {
+        val names = JSONArray()
+        lights.forEach { names.put(it.name) }
+        names.put("todas")
+
+        return JSONArray()
+            .put(tool(
+                "abrir_portao",
+                "Aciona o portão da garagem de casa (abre; se já estiver aberto, pode fechar).",
+                JSONObject(), emptyList()
+            ))
+            .put(tool(
+                "controlar_luz",
+                "Liga ou desliga uma luz da casa, ou todas de uma vez.",
+                JSONObject()
+                    .put("nome", JSONObject().put("type", "string").put("enum", names)
+                        .put("description", "Nome da luz, ou 'todas'"))
+                    .put("ligar", JSONObject().put("type", "boolean")
+                        .put("description", "true para ligar, false para desligar")),
+                listOf("nome", "ligar")
+            ))
+            .put(tool(
+                "navegar",
+                "Abre o aplicativo de navegação da multimídia com a rota até um destino.",
+                JSONObject()
+                    .put("destino", JSONObject().put("type", "string")
+                        .put("description", "Endereço ou nome do lugar, o mais completo possível: inclua a cidade e o estado sempre que o usuário disser ou der para saber pela conversa"))
+                    .put("perto_de_mim", JSONObject().put("type", "boolean")
+                        .put("description", "true quando o pedido é genérico e depende de onde o carro está (ex.: posto de gasolina mais próximo, uma farmácia); false para um lugar com nome ou um endereço"))
+                    .put("app", JSONObject().put("type", "string").put("enum", JSONArray().put("maps").put("waze"))
+                        .put("description", "Só preencha se o usuário pedir um app específico")),
+                listOf("destino")
+            ))
+            .put(tool(
+                "enviar_ao_jarvis",
+                "Envia uma mensagem de WhatsApp para o Jarvis, o assistente de trabalho do usuário. " +
+                    "A resposta do Jarvis chega depois e o carro a lê sozinho; você não a recebe.",
+                JSONObject()
+                    .put("mensagem", JSONObject().put("type", "string")
+                        .put("description", "O pedido para o Jarvis, com as palavras do usuário")),
+                listOf("mensagem")
+            ))
+    }
+
+    fun systemPrompt(): String {
+        val names = if (lights.isEmpty()) "nenhuma" else lights.joinToString { it.name }
+        val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
+        val zone = java.util.TimeZone.getDefault().id
+        val search = if (cfg.webSearch && claude?.webSearchRefused != true)
+            "Você pode pesquisar na internet quando a pergunta depender de informação atual (notícias, clima, preços, horários, resultados); pesquise sem pedir permissão. " +
+                "Depois de pesquisar, responda com frases suas, completas e claras, em até quatro frases, citando o lugar e a data a que a informação se refere; não cole trechos soltos das páginas nem leia endereços de sites. " +
+                "No histórico, respostas suas que começam com ${ClaudeClient.SEARCH_MARK} vieram de uma pesquisa real que você fez: trate-as como pesquisadas e nunca diga que não foram. Nunca escreva essa marca nas suas respostas."
+        else
+            "Você não tem pesquisa na internet nesta sessão."
+        return """
+            Você é o assistente de voz na central multimídia do carro do usuário (um BYD King) e fala português do Brasil.
+            O usuário está dirigindo e não toca na tela: responda em no máximo duas frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
+            Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
+            Só acione o portão quando o usuário pedir isso claramente.
+            Quando o usuário pedir algo de trabalho ou disser para perguntar ou avisar o Jarvis, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis: diga apenas que a mensagem foi enviada.
+            Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
+            No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.
+            Você ainda não controla vidros nem ar-condicionado do carro; se pedirem, diga que isso ainda não está disponível.
+            Agora são $now (relógio da central, fuso $zone). Use isso para responder data e hora.
+            $search
+            Luzes cadastradas: $names.
+        """.trimIndent()
+    }
+
+
+    /** "Jarvis, ..." no começo da frase (com as variações que o reconhecimento costuma escrever). */
+    private val JARVIS_PREFIX = Regex("^\\s*(ei |ok |olá |oi )?(j[aá]rvis|j[aá]rvi|jarves|djarvis)\\b[\\s,.:;!?-]*", RegexOption.IGNORE_CASE)
+}

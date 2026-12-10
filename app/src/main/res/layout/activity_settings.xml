@@ -161,6 +161,41 @@
             android:textAllCaps="false" />
 
         <TextView style="@style/Section" android:text="Portão" />
+        <TextView
+            style="@style/Label"
+            android:text="Opção 1: usar o app do portão que já está instalado na central (o app abre, aperta o botão e sai)." />
+        <TextView style="@style/Label" android:text="App do portão (pacote)" />
+        <EditText
+            android:id="@+id/etGateApp"
+            style="@style/Field"
+            android:inputType="text" />
+        <Button
+            android:id="@+id/btnPickGateApp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Escolher o app do portão na lista"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnDumpGateApp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Ler os botões do app do portão (não aperta nada)"
+            android:textAllCaps="false" />
+        <TextView style="@style/Label" android:text="Texto do botão que abre o portão (como aparece na lista)" />
+        <EditText
+            android:id="@+id/etGateButton"
+            style="@style/Field"
+            android:inputType="text" />
+        <Button
+            android:id="@+id/btnTestGate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Testar o portão agora (ABRE de verdade)"
+            android:textAllCaps="false" />
+
+        <TextView
+            style="@style/Label"
+            android:text="Opção 2: relé Wi-Fi pela Tuya (só é usada se o app do portão acima estiver vazio)." />
         <TextView style="@style/Label" android:text="Device ID do relé do portão" />
         <EditText
             android:id="@+id/etGateId"

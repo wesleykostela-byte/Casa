@@ -27,6 +27,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etSecret: EditText
     private lateinit var etGateId: EditText
     private lateinit var etGateCode: EditText
+    private lateinit var etGateApp: EditText
+    private lateinit var etGateButton: EditText
     private lateinit var etLights: EditText
     private lateinit var spNav: Spinner
     private lateinit var etJarvisNumber: EditText
@@ -66,6 +68,8 @@ class SettingsActivity : AppCompatActivity() {
         etSecret = findViewById(R.id.etSecret)
         etGateId = findViewById(R.id.etGateId)
         etGateCode = findViewById(R.id.etGateCode)
+        etGateApp = findViewById(R.id.etGateApp)
+        etGateButton = findViewById(R.id.etGateButton)
         etLights = findViewById(R.id.etLights)
         spNav = findViewById(R.id.spNav)
         etJarvisNumber = findViewById(R.id.etJarvisNumber)
@@ -113,6 +117,9 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(Intent(this, DiagnosticActivity::class.java))
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
+        findViewById<Button>(R.id.btnPickGateApp).setOnClickListener { pickGateApp() }
+        findViewById<Button>(R.id.btnDumpGateApp).setOnClickListener { dumpGateApp() }
+        findViewById<Button>(R.id.btnTestGate).setOnClickListener { testGate() }
         val tvVoice = findViewById<TextView>(R.id.tvVoice)
         voice = Voice(this, onState = { _, info -> tvVoice.text = info })
         findViewById<Button>(R.id.btnVoiceTest).setOnClickListener {
@@ -125,6 +132,58 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateJarvisStatus()
+    }
+
+    /** Mostra os apps instalados para você escolher o do portão. */
+    private fun pickGateApp() {
+        val pm = packageManager
+        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(query, 0)
+            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+            .filter { it.second != packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+        if (apps.isEmpty()) { tvResult.text = "Não consegui listar os apps instalados."; return }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Qual é o app do portão?")
+            .setItems(apps.map { it.first }.toTypedArray()) { _, i -> etGateApp.setText(apps[i].second) }
+            .show()
+    }
+
+    /** Abre o app do portão, lê os botões da tela dele e mostra a lista. Não aperta nada. */
+    private fun dumpGateApp() {
+        save()
+        val pkg = cfg.gateApp
+        if (pkg.isBlank()) { tvResult.text = "Escolha primeiro o app do portão."; return }
+        tvResult.text = "Abrindo o app do portão para ler os botões (uns 8 segundos)..."
+        lifecycleScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                try { WhatsAppSender.dumpApp(applicationContext, pkg) } catch (e: Throwable) { "Erro: ${e.message}" }
+            }
+            try {
+                startActivity(Intent(this@SettingsActivity, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            } catch (e: Exception) { }
+            tvResult.text = out
+            try {
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Botões do app do portão")
+                    .setMessage(out)
+                    .setPositiveButton("OK", null)
+                    .show()
+            } catch (e: Exception) { }
+        }
+    }
+
+    /** Testa a abertura do portão de verdade (aperta o botão). */
+    private fun testGate() {
+        save()
+        tvResult.text = "Testando o portão..."
+        lifecycleScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                try { Brain.reload(applicationContext); Brain.overlayMode = false; Brain.doOpenGate() } catch (e: Throwable) { "Erro: ${e.message}" }
+            }
+            tvResult.text = out
+        }
     }
 
     /** A tela de ajustes da BYD bloqueia essas liberações; o ADB da própria central consegue dar. */
@@ -174,6 +233,8 @@ class SettingsActivity : AppCompatActivity() {
         etSecret.setText(cfg.tuyaSecret)
         etGateId.setText(cfg.gateDeviceId)
         etGateCode.setText(cfg.gateCode)
+        etGateApp.setText(cfg.gateApp)
+        etGateButton.setText(cfg.gateButton)
         etLights.setText(cfg.lightsText)
         val nav = Config.NAV_APPS.indexOfFirst { it.second == cfg.navApp }
         spNav.setSelection(if (nav >= 0) nav else 0)
@@ -195,6 +256,8 @@ class SettingsActivity : AppCompatActivity() {
         cfg.tuyaSecret = etSecret.text.toString()
         cfg.gateDeviceId = etGateId.text.toString()
         cfg.gateCode = etGateCode.text.toString()
+        cfg.gateApp = etGateApp.text.toString()
+        cfg.gateButton = etGateButton.text.toString()
         cfg.lightsText = etLights.text.toString()
         cfg.navApp = Config.NAV_APPS[spNav.selectedItemPosition.coerceAtLeast(0)].second
         cfg.jarvisNumber = etJarvisNumber.text.toString()
