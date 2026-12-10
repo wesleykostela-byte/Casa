@@ -58,9 +58,12 @@ object Brain {
             return Answer(result, true)
         }
         val c = claude ?: return Answer("Configure a chave da API do Claude em Configurações.", false)
+        val here = try { CarLocation.get(ctx) } catch (e: Throwable) { null }
+        c.city = here?.city
+        c.region = here?.region
         var leftApp = false
         val reply = try {
-            c.chat(text, buildTools(), systemPrompt(), cfg.webSearch) { name, args ->
+            c.chat(text, buildTools(), systemPrompt(here), cfg.webSearch) { name, args ->
                 if (name == "navegar" || name == "enviar_ao_jarvis") leftApp = true
                 execTool(name, args)
             }
@@ -270,7 +273,7 @@ object Brain {
             ))
     }
 
-    fun systemPrompt(): String {
+    fun systemPrompt(here: CarLocation.Here? = null): String {
         val names = if (lights.isEmpty()) "nenhuma" else lights.joinToString { it.name }
         val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
         val zone = java.util.TimeZone.getDefault().id
@@ -280,9 +283,14 @@ object Brain {
                 "No histórico, respostas suas que começam com ${ClaudeClient.SEARCH_MARK} vieram de uma pesquisa real que você fez: trate-as como pesquisadas e nunca diga que não foram. Nunca escreva essa marca nas suas respostas."
         else
             "Você não tem pesquisa na internet nesta sessão."
+        val place = if (here != null) {
+            val where = listOfNotNull(here.street, here.city, here.region).joinToString(", ")
+            "O carro está agora em " + (if (where.isNotBlank()) where else "local sem endereço conhecido") +
+                " (latitude %.5f, longitude %.5f).".format(Locale.US, here.lat, here.lon)
+        } else "A localização do carro não está disponível; se o pedido depender dela, pergunte a cidade ou o bairro."
         return """
             Você é o assistente de voz na central multimídia do carro do usuário (um BYD King) e fala português do Brasil.
-            O usuário está dirigindo e não toca na tela: responda em no máximo duas frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
+            O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
             Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar.
             Quando o usuário pedir algo de trabalho ou disser para perguntar ou avisar o Jarvis, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis: diga apenas que a mensagem foi enviada.
@@ -291,6 +299,9 @@ object Brain {
             Você ainda não controla vidros nem ar-condicionado do carro; se pedirem, diga que isso ainda não está disponível.
             Agora são $now (relógio da central, fuso $zone). Use isso para responder data e hora.
             $search
+            $place
+            Pedidos de lugar (restaurante, lanchonete, posto, farmácia, "estou com fome"): pesquise na internet perto de onde o carro está, escolha até três opções boas que estejam abertas agora quando der para saber, e diga o nome e por que vale a pena, em poucas palavras. Termine perguntando se quer que você leve até lá. Quando o usuário disser que quer ir (por exemplo "me leva", "pode ir", "a primeira"), use navegar com o nome e a cidade do lugar escolhido. Se ele pedir para ir direto a um tipo de lugar sem escolher ("me leva num posto"), use navegar com perto_de_mim igual a true.
+            Se a sua resposta terminar com uma pergunta, o carro volta a ouvir para a resposta do usuário.
             Luzes cadastradas: $names.
         """.trimIndent()
     }

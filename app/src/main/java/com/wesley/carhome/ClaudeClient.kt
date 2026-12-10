@@ -131,6 +131,25 @@ class ClaudeClient(val apiKey: String, val model: String) {
             history.add(JSONObject().put("role", "user").put("content", results))
         }
 
+        // Resposta veio sem texto (ex.: o modelo pesquisou e parou, ou acabou o limite de rodadas):
+        // pede uma última vez, sem ferramentas, o resumo do que encontrou.
+        if (spoken.isBlank()) {
+            try {
+                if (history.last().optString("role") == "assistant") {
+                    history.add(
+                        JSONObject().put("role", "user")
+                            .put("content", "Responda agora, em até três frases curtas, com o que você encontrou ou fez.")
+                    )
+                }
+                val resp = post(requestBody(system, tools, webSearch && !webSearchRefused, noTools = true))
+                val content = resp.getJSONArray("content")
+                spoken.append(textOf(content))
+                if (spoken.isNotBlank()) finished = true
+            } catch (e: Exception) {
+                // fica com o que tiver
+            }
+        }
+
         // o modelo às vezes imita as marcas internas do histórico: tira antes de falar
         val clean = spoken.toString()
             .replace(SEARCH_MARK, "")
@@ -152,7 +171,11 @@ class ClaudeClient(val apiKey: String, val model: String) {
         return text
     }
 
-    private fun requestBody(system: String, tools: JSONArray, webSearch: Boolean): JSONObject {
+    /** Cidade e estado aproximados do carro, para a pesquisa na internet achar coisas por perto. */
+    @Volatile var city: String? = null
+    @Volatile var region: String? = null
+
+    private fun requestBody(system: String, tools: JSONArray, webSearch: Boolean, noTools: Boolean = false): JSONObject {
         val all = JSONArray()
         for (i in 0 until tools.length()) all.put(tools.get(i))
         if (webSearch) {
@@ -166,15 +189,21 @@ class ClaudeClient(val apiKey: String, val model: String) {
                             .put("type", "approximate")
                             .put("country", "BR")
                             .put("timezone", java.util.TimeZone.getDefault().id)
+                            .apply {
+                                city?.let { put("city", it) }
+                                region?.let { put("region", it) }
+                            }
                     )
             )
         }
-        return JSONObject()
+        val body = JSONObject()
             .put("model", model)
-            .put("max_tokens", 1024)
+            .put("max_tokens", 2048)
             .put("system", system)
             .put("tools", all)
             .put("messages", JSONArray(history))
+        if (noTools) body.put("tool_choice", JSONObject().put("type", "none"))
+        return body
     }
 
     /** Mantém só as últimas trocas, sempre começando numa fala de texto do usuário. */

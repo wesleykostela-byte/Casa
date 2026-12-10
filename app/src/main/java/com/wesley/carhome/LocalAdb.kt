@@ -71,6 +71,10 @@ object LocalAdb {
             val r2 = adb.shell("settings put secure enabled_accessibility_services '$value' 2>&1; settings put secure accessibility_enabled 1 2>&1")
             log.append("Acessibilidade: ").append(r2.allOutput.trim().ifBlank { "ok (religada)" }).append('\n')
 
+            // microfone e localização (para "restaurante perto de mim")
+            val r4 = adb.shell("pm grant $pkg android.permission.RECORD_AUDIO 2>&1; pm grant $pkg android.permission.ACCESS_FINE_LOCATION 2>&1; pm grant $pkg android.permission.ACCESS_COARSE_LOCATION 2>&1")
+            log.append("Microfone e localização: ").append(r4.allOutput.trim().ifBlank { "ok" }).append('\n')
+
             // deixa o app vir para a frente quando é chamado pelo volante ou volta do WhatsApp
             val r3 = adb.shell("appops set $pkg SYSTEM_ALERT_WINDOW allow 2>&1")
             log.append("Abrir por cima: ").append(r3.allOutput.trim().ifBlank { "ok" }).append('\n')

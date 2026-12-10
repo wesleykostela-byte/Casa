@@ -38,6 +38,7 @@ class OverlayService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var voice: Voice? = null
     private var busy = false
+    private var followUps = 0
     private val hide = Runnable { finish() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -45,7 +46,12 @@ class OverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, notification())
-        voice = Voice(this, onDone = { id -> if (id == UTT) main.postDelayed(hide, 1200) })
+        voice = Voice(this, onDone = { id ->
+            when (id) {
+                UTT_ASK -> if (busy && followUps < 3) { followUps++; listen() } else main.postDelayed(hide, 1200)
+                UTT -> main.postDelayed(hide, 1200)
+            }
+        })
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -68,6 +74,7 @@ class OverlayService : Service() {
         }
         Config(this).lastWake = "às $time: janelinha mostrada, ouvindo"
         busy = true
+        followUps = 0
         Brain.reload(this)
         listen()
         return START_NOT_STICKY
@@ -147,7 +154,10 @@ class OverlayService : Service() {
             main.post {
                 if (!busy) return@post
                 show("Claude", answer.text)
-                val spoke = voice?.speak(answer.text, UTT, flush = true) == true
+                // resposta que termina em pergunta (ex.: "quer que eu leve?"): volta a ouvir
+                val asks = answer.text.trim().endsWith("?") && !answer.leftApp
+                main.removeCallbacks(hide)
+                val spoke = voice?.speak(answer.text, if (asks) UTT_ASK else UTT, flush = true) == true
                 // sem voz: deixa o texto na tela por um tempo proporcional ao tamanho
                 if (!spoke) main.postDelayed(hide, (3000 + answer.text.length * 60L).coerceAtMost(15000))
                 // rede de segurança: nunca fica preso na tela
@@ -241,6 +251,7 @@ class OverlayService : Service() {
         private const val CHANNEL = "voz"
         private const val NOTIFICATION_ID = 41
         private const val UTT = "janelinha"
+        private const val UTT_ASK = "janelinha_pergunta"
 
         /** Chama a janelinha de voz por cima do app que estiver na tela. */
         fun start(ctx: Context) {
