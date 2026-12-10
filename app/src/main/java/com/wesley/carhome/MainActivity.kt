@@ -108,9 +108,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         // quando o Jarvis responde: mostra na tela e para de ouvir enquanto o carro fala
-        JarvisListener.onReply = { text ->
+        JarvisListener.onReply = { text, line ->
             if (listening) stopListening()
             appendLog("Jarvis: $text")
+            statusView.text = "Resposta do Jarvis."
+            if (ttsReady) tts?.speak(line, TextToSpeech.QUEUE_ADD, null, UTT_PLAIN)
+            else appendLog("(A voz da central não está pronta; a resposta ficou só na tela.)")
         }
     }
 

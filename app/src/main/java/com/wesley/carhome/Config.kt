@@ -88,6 +88,11 @@ class Config(ctx: Context) {
         get() = flag("web_search", true)
         set(v) = putFlag("web_search", v)
 
+    /** Diagnóstico: o que aconteceu com a última notificação do WhatsApp (só o nome do contato, nunca o texto). */
+    var lastJarvisEvent: String
+        get() = s("last_jarvis_event", "nenhuma notificação do WhatsApp vista ainda")
+        set(v) = put("last_jarvis_event", v)
+
     fun lights(): List<Light> = parseLights(lightsText)
 
     /**

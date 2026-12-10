@@ -55,8 +55,17 @@ class JarvisListener : NotificationListenerService(), TextToSpeech.OnInitListene
         val n = sbn.notification ?: return
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val extras = n.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return
-        if (!title.contains(name, ignoreCase = true)) return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+
+        // Casa pelo nome do contato OU pelo número (o WhatsApp põe o número na etiqueta da notificação).
+        val digits = cfg.jarvisNumber.takeLast(8)
+        val ids = listOf(sbn.tag, sbn.key, n.shortcutId, title).joinToString(" ") { it.orEmpty() }.filter { it.isDigit() || it == ' ' }
+        val byName = title.contains(name, ignoreCase = true)
+        val byNumber = digits.length == 8 && ids.contains(digits)
+        if (!byName && !byNumber) {
+            cfg.lastJarvisEvent = stamp() + " notificação de \"" + title.take(30) + "\" ignorada (não é o contato do Jarvis)"
+            return
+        }
 
         var text: String? = null
         var time = sbn.postTime
@@ -74,14 +83,24 @@ class JarvisListener : NotificationListenerService(), TextToSpeech.OnInitListene
         if (key == lastKey) return
         lastKey = key
 
-        main.post { onReply?.invoke(message) }
-
         val spoken = if (message.length > MAX_SPOKEN)
             message.take(MAX_SPOKEN) + ". A mensagem é longa; o restante está no WhatsApp."
         else message
         val line = "Jarvis: $spoken"
-        if (ttsReady) speak(line) else waiting = line
+
+        // Com a tela principal aberta, quem fala é ela (a voz dela já está pronta); senão, fala o serviço.
+        val screen = onReply
+        if (screen != null) {
+            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" entregue à tela do app para falar"
+            main.post { screen.invoke(message, line) }
+        } else {
+            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" falada pelo serviço (voz pronta: $ttsReady)"
+            if (ttsReady) speak(line) else waiting = line
+        }
     }
+
+    private fun stamp(): String =
+        java.text.SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(java.util.Date())
 
     private fun speak(text: String) {
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "jarvis")
@@ -90,8 +109,8 @@ class JarvisListener : NotificationListenerService(), TextToSpeech.OnInitListene
     companion object {
         private const val MAX_SPOKEN = 900
 
-        /** A tela principal usa isto para mostrar a resposta e parar de ouvir enquanto o carro fala. */
-        @Volatile var onReply: ((String) -> Unit)? = null
+        /** A tela principal usa isto para mostrar e falar a resposta: (texto completo, frase a falar). */
+        @Volatile var onReply: ((String, String) -> Unit)? = null
 
         fun isEnabled(ctx: Context): Boolean =
             NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)

@@ -141,7 +141,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun updateJarvisStatus() {
         val read = if (JarvisListener.isEnabled(this)) "liberada" else "NÃO liberada"
         val send = if (WhatsAppSender.isEnabled(this)) "liberado" else "NÃO liberado"
-        tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send"
+        tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"
     }
 
     private fun openSystemScreen(action: String) {

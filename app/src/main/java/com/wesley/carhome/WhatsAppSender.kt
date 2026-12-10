@@ -36,12 +36,26 @@ class WhatsAppSender : AccessibilityService() {
         val clicked = button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         if (clicked) latch?.countDown()
 
-        // sai da conversa, senão o WhatsApp não gera a notificação da resposta
+        // Sai da conversa: enquanto ela estiver aberta na tela, o WhatsApp não gera
+        // a notificação da resposta e o carro não tem o que ler.
+        leaveWhatsApp(0)
+    }
+
+    private fun leaveWhatsApp(step: Int) {
         handler.postDelayed({
-            val back = Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            try { startActivity(back) } catch (e: Exception) { performGlobalAction(GLOBAL_ACTION_HOME) }
-        }, 900)
+            val front = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
+            if (front != null && front !in WHATSAPP_PACKAGES) return@postDelayed   // já saiu
+            when {
+                step == 0 -> {
+                    val back = Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    try { startActivity(back) } catch (e: Exception) { /* tenta os próximos passos */ }
+                    leaveWhatsApp(1)
+                }
+                step <= 2 -> { performGlobalAction(GLOBAL_ACTION_BACK); leaveWhatsApp(step + 1) }
+                step == 3 -> performGlobalAction(GLOBAL_ACTION_HOME)
+            }
+        }, 800)
     }
 
     private fun findByDescription(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
