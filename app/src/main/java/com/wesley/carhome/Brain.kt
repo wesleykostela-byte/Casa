@@ -78,8 +78,8 @@ object Brain {
         if (app.isNotBlank()) {
             if (cfg.gateButton.isBlank()) return "Falta configurar o texto do botão do app do portão."
             WhatsAppSender.returnToApp = !overlayMode
-            val r = WhatsAppSender.clickInApp(ctx, app, cfg.gateButton)
-            return if (r == "ok") "Apertei o botão do portão no aplicativo." else r
+            val r = WhatsAppSender.clickInApp(ctx, app, cfg.gateButton, cfg.gateConfirm)
+            return if (r == "ok") "Portão acionado." else r
         }
         // 2ª opção: relé Wi-Fi pela Tuya
         val t = tuya ?: return "O portão não está configurado: escolha o app do portão ou a Tuya em Configurações."

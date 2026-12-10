@@ -192,6 +192,11 @@
             android:id="@+id/etGateButton"
             style="@style/Field"
             android:inputType="text" />
+        <TextView style="@style/Label" android:text="Botão do aviso que aparece depois de abrir (ex.: OK). Deixe vazio se não aparecer aviso." />
+        <EditText
+            android:id="@+id/etGateConfirm"
+            style="@style/Field"
+            android:inputType="text" />
         <Button
             android:id="@+id/btnTestGate"
             android:layout_width="match_parent"

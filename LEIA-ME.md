@@ -107,7 +107,7 @@ Dois toques rápidos no botão de **mudo** do volante abrem uma **janelinha de v
 - Depende das liberações pelo ADB: toque em **Liberar as duas pelo ADB da central** depois de atualizar (isso também libera a janelinha a aparecer por cima).
 - Tocar na janelinha, ou dar dois toques de novo, cancela.
 - O mudo continua funcionando normalmente (dois toques = muda e desmuda).
-- Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. Se aparecer um código diferente de 164 ou 91, escreva esse código no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla.
+- Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. No BYD King o mudo chega como código 293, que o app já reconhece. Se aparecer outro código, escreva ele no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla.
 
 ## Portão pelo app que já está instalado (sem relé)
 
@@ -116,7 +116,8 @@ Se o app do portão (ex.: G Smart 4.0) já funciona na central, o Casa no Carro 
 1. **Configurações → Portão → Escolher o app do portão na lista.**
 2. **Ler os botões do app do portão**: ele abre o app, lê a tela e mostra a lista de textos e botões, sem apertar nada.
 3. Escreva em **Texto do botão** o texto (ou a descrição, ou o id) do botão que abre o portão, igual ao da lista.
-4. **Testar o portão agora**: aperta o botão de verdade.
+4. Se o app do portão mostrar um aviso depois de abrir, escreva em **Botão do aviso** o texto do botão que fecha esse aviso (o padrão é `OK`). O app aperta esse botão e só então sai.
+5. **Testar o portão agora**: aperta o botão de verdade.
 
 Limites: o app do portão aparece na tela por alguns segundos; se ele pedir senha, confirmação ou demorar a conectar, o clique pode falhar; e uma atualização dele pode mudar o botão.
 

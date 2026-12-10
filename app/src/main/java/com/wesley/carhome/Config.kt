@@ -58,6 +58,11 @@ class Config(ctx: Context) {
         get() = s("gate_button")
         set(v) = put("gate_button", v)
 
+    /** Botão do aviso que o app do portão mostra depois de abrir (ex.: "OK"). Vazio = não há aviso. */
+    var gateConfirm: String
+        get() = s("gate_confirm", "OK")
+        set(v) = put("gate_confirm", v)
+
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
         get() = s("lights")
@@ -108,12 +113,13 @@ class Config(ctx: Context) {
         get() = flag("wheel_wake", true)
         set(v) = putFlag("wheel_wake", v)
 
-    /** Códigos de tecla que contam como "mudo" (164 = mudo do volume, 91 = mudo do microfone). */
+    /** Códigos de tecla que contam como "mudo" (293 = mudo do volante da BYD, 164 = mudo do volume, 91 = mudo do microfone). */
     var wakeKeyCodes: String
-        get() = s("wake_key_codes", "164,91")
-        set(v) = put("wake_key_codes", v.ifBlank { "164,91" })
+        get() = s("wake_key_codes", "293,164,91")
+        set(v) = put("wake_key_codes", v.ifBlank { "293,164,91" })
 
-    fun wakeKeys(): Set<Int> = wakeKeyCodes.split(',', ' ', ';').mapNotNull { it.trim().toIntOrNull() }.toSet()
+    /** 293 é o mudo do volante da BYD (KEYCODE_AUTO_VOLUME_MUTE): vale sempre. */
+    fun wakeKeys(): Set<Int> = wakeKeyCodes.split(',', ' ', ';').mapNotNull { it.trim().toIntOrNull() }.toSet() + 293
 
     /** Diagnóstico: última tecla física que o app viu. */
     var lastKeySeen: String
@@ -149,6 +155,7 @@ class Config(ctx: Context) {
                 "portao_codigo" -> { gateCode = value; count++ }
                 "portao_app" -> { gateApp = value; count++ }
                 "portao_botao" -> { gateButton = value; count++ }
+                "portao_confirmar" -> { gateConfirm = value; count++ }
                 "navegador" -> { navApp = value; count++ }
                 "jarvis_numero" -> { jarvisNumber = value; count++ }
                 "jarvis_nome" -> { jarvisName = value; count++ }

@@ -41,16 +41,57 @@ class WhatsAppSender : AccessibilityService() {
         if (System.currentTimeMillis() > t.deadline) { task = null; return }
         val pkg = event?.packageName?.toString() ?: return
         if (pkg !in t.packages) return
-        val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() !in t.packages) return
+        step(t)
+    }
 
-        val button = findTarget(root, pkg, t) ?: return
-        task = null
-        val clicked = clickNode(button)
-        if (clicked) t.latch.countDown()
+    /** Procura o botão da vez na tela e aperta. Chamado a cada mudança de tela e também por um relógio. */
+    private fun step(t: Task) {
+        if (task !== t) return
+        val root = try { rootInActiveWindow } catch (e: Exception) { null } ?: return
+        val pkg = root.packageName?.toString() ?: return
+        if (pkg !in t.packages) return
 
-        // dá tempo de o comando sair e então deixa o app
-        leaveApp(t, 0, if (t.whatsapp) 800L else 2500L)
+        if (!t.clicked) {
+            val button = findTarget(root, pkg, t) ?: return
+            if (!clickNode(button)) return
+            t.clicked = true
+            t.latch.countDown()
+            if (t.confirm.isBlank()) {
+                task = null
+                // dá tempo de o comando sair e então deixa o app
+                leaveApp(t, 0, if (t.whatsapp) 800L else 2500L)
+            } else {
+                // espera o aviso do app (ex.: "portão aberto") para apertar o botão de confirmação
+                t.confirmDeadline = SystemClock.uptimeMillis() + 7000
+                pollConfirm(t)
+            }
+            return
+        }
+
+        val wanted = t.confirm.trim().lowercase()
+        val ok = findNode(root) { n ->
+            val text = n.text?.toString()?.trim()?.lowercase().orEmpty()
+            val desc = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            n.isEnabled && (text == wanted || desc == wanted)
+        } ?: return
+        if (clickNode(ok)) {
+            task = null
+            leaveApp(t, 0, 900L)
+        }
+    }
+
+    /** Enquanto espera o aviso, confere a tela a cada meio segundo; se ele não vier, sai do app assim mesmo. */
+    private fun pollConfirm(t: Task) {
+        handler.postDelayed({
+            if (task !== t) return@postDelayed
+            if (SystemClock.uptimeMillis() > t.confirmDeadline) {
+                task = null
+                leaveApp(t, 0, 300L)
+            } else {
+                step(t)
+                if (task === t) pollConfirm(t)
+            }
+        }, 500)
     }
 
     private fun findTarget(root: AccessibilityNodeInfo, pkg: String, t: Task): AccessibilityNodeInfo? {
@@ -172,8 +213,12 @@ class WhatsAppSender : AccessibilityService() {
         val text: String,
         val whatsapp: Boolean,
         val deadline: Long,
+        val confirm: String = "",
         val latch: CountDownLatch = CountDownLatch(1),
-    )
+    ) {
+        @Volatile var clicked = false
+        @Volatile var confirmDeadline = 0L
+    }
 
     companion object {
         val WHATSAPP_PACKAGES = listOf("com.whatsapp", "com.whatsapp.w4b")
@@ -201,11 +246,11 @@ class WhatsAppSender : AccessibilityService() {
          * Abre outro app instalado e aperta o botão com esse texto (ou descrição, ou id).
          * Bloqueia até apertar ou até o tempo acabar. Devolve uma frase com o resultado.
          */
-        fun clickInApp(ctx: Context, pkg: String, buttonText: String, timeoutMs: Long = 20_000): String {
+        fun clickInApp(ctx: Context, pkg: String, buttonText: String, confirmText: String = "", timeoutMs: Long = 20_000): String {
             if (!isEnabled(ctx)) return "O serviço de acessibilidade do app não está liberado."
             val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)
                 ?: return "O app $pkg não está instalado ou não tem tela para abrir."
-            val t = Task(listOf(pkg), buttonText, false, System.currentTimeMillis() + timeoutMs)
+            val t = Task(listOf(pkg), buttonText, false, System.currentTimeMillis() + timeoutMs + 10_000, confirmText)
             task = t
             try {
                 ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
