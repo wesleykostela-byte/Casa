@@ -106,7 +106,10 @@ A central da BYD costuma vir **sem** voz em português no Android. Por isso o ap
 Dois toques rápidos no botão de **mudo** do volante abrem uma **janelinha de voz** por cima do app que estiver na tela (Waze, música...). Ela ouve o pedido, responde em voz alta e some. A tela cheia do app não abre.
 
 - Depende das liberações pelo ADB: toque em **Liberar as duas pelo ADB da central** depois de atualizar (isso também libera a janelinha a aparecer por cima).
-- Tocar na janelinha, ou dar dois toques de novo, cancela.
+- **Enquanto a voz fala:** dois toques no mudo interrompem e ela já começa a ouvir (para escolher uma opção sem esperar).
+- **Responder por cima (experimental):** quando a resposta termina em pergunta, o microfone também ouve enquanto a voz fala; se você disser a escolha, ela para e segue. Pode confundir a própria voz do carro com a sua; dá para desligar em Configurações.
+- Opções aparecem na janelinha em lista numerada; a voz fala só o essencial.
+- Tocar na janelinha cancela.
 - O mudo continua funcionando normalmente (dois toques = muda e desmuda).
 - Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. No BYD King o mudo chega como código 293, que o app já reconhece. Se aparecer outro código, escreva ele no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla.
 

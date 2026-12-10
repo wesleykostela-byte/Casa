@@ -302,7 +302,7 @@ class MainActivity : AppCompatActivity() {
         Brain.overlayMode = false
         lifecycleScope.launch {
             val answer = withContext(Dispatchers.IO) { Brain.answer(text) }
-            appendLog("Claude: ${answer.text}")
+            appendLog("Claude: ${answer.screen.let { if (it != answer.text) answer.text + "\n" + it else it }}")
             statusView.text = "Pronto."
             btnMic.isEnabled = true
             speak(answer.text, reopenMic = !answer.leftApp)

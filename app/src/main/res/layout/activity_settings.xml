@@ -103,6 +103,10 @@
             android:id="@+id/cbWheel"
             style="@style/Check"
             android:text="Dois toques no botão de mudo do volante ativam a voz" />
+        <CheckBox
+            android:id="@+id/cbBargeIn"
+            style="@style/Check"
+            android:text="Responder por cima enquanto a voz lê as opções (experimental)" />
         <TextView
             android:id="@+id/tvLastKey"
             style="@style/Label" />

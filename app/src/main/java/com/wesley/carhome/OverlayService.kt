@@ -39,6 +39,9 @@ class OverlayService : Service() {
     private var voice: Voice? = null
     private var busy = false
     private var followUps = 0
+    @Volatile private var speakingNow = false
+    private var bargeIn: SpeechRecognizer? = null
+    private var lastSpoken = ""
     private val hide = Runnable { finish() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -47,6 +50,8 @@ class OverlayService : Service() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, notification())
         voice = Voice(this, onDone = { id ->
+            speakingNow = false
+            stopBargeIn()
             when (id) {
                 UTT_ASK -> if (busy && followUps < 3) { followUps++; listen() } else main.postDelayed(hide, 1200)
                 UTT -> main.postDelayed(hide, 1200)
@@ -56,8 +61,16 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (busy) {
-            // segundo acionamento enquanto está ativo = cancelar
-            finish()
+            // dois toques enquanto ele fala = interrompe e já ouve; enquanto ouve = cancela
+            if (voice?.speaking() == true || speakingNow) {
+                speakingNow = false
+                voice?.stop()
+                main.removeCallbacks(hide)
+                stopBargeIn()
+                listen()
+            } else {
+                finish()
+            }
             return START_NOT_STICKY
         }
         val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
@@ -83,6 +96,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         try { recognizer?.destroy() } catch (e: Exception) { }
+        stopBargeIn()
         voice?.shutdown()
         removeCard()
         io.shutdownNow()
@@ -91,6 +105,8 @@ class OverlayService : Service() {
 
     private fun finish() {
         busy = false
+        speakingNow = false
+        stopBargeIn()
         main.removeCallbacks(hide)
         try { recognizer?.cancel() } catch (e: Exception) { }
         voice?.stop()
@@ -153,17 +169,75 @@ class OverlayService : Service() {
             val answer = try { Brain.answer(text) } catch (e: Throwable) { Brain.Answer("Erro: ${e.message}", false) }
             main.post {
                 if (!busy) return@post
-                show("Claude", answer.text)
+                show("Claude", answer.screen)
+                lastSpoken = answer.text
                 // resposta que termina em pergunta (ex.: "quer que eu leve?"): volta a ouvir
                 val asks = answer.text.trim().endsWith("?") && !answer.leftApp
                 main.removeCallbacks(hide)
                 val spoke = voice?.speak(answer.text, if (asks) UTT_ASK else UTT, flush = true) == true
+                if (spoke) {
+                    speakingNow = true
+                    if (asks && Config(this).bargeIn) startBargeIn()
+                }
                 // sem voz: deixa o texto na tela por um tempo proporcional ao tamanho
                 if (!spoke) main.postDelayed(hide, (3000 + answer.text.length * 60L).coerceAtMost(15000))
                 // rede de segurança: nunca fica preso na tela
                 main.postDelayed(hide, 90_000)
             }
         }
+    }
+
+    // ---------- responder por cima da fala (experimental) ----------
+
+    /**
+     * Enquanto a voz lê as opções, o microfone também ouve. Se você falar a escolha, a voz para
+     * e o pedido segue. Pode confundir a própria voz do carro com a sua; por isso só é usado
+     * quando a resposta termina em pergunta, e frases iguais ao que o carro está falando são ignoradas.
+     */
+    private fun startBargeIn() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+        stopBargeIn()
+        val rec = try { SpeechRecognizer.createSpeechRecognizer(this) } catch (e: Exception) { return }
+        bargeIn = rec
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(results: Bundle?) {
+                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                if (heard.isNotEmpty() && !isEcho(heard) && speakingNow) {
+                    speakingNow = false
+                    voice?.stop()
+                    stopBargeIn()
+                    think(heard)
+                } else if (speakingNow) {
+                    main.postDelayed({ if (speakingNow) startBargeIn() }, 200)
+                }
+            }
+            override fun onError(error: Int) {
+                if (speakingNow) main.postDelayed({ if (speakingNow) startBargeIn() }, 300)
+            }
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        try { rec.startListening(MainActivity.speechIntent(this)) } catch (e: Exception) { }
+    }
+
+    private fun stopBargeIn() {
+        val r = bargeIn ?: return
+        bargeIn = null
+        try { r.cancel(); r.destroy() } catch (e: Exception) { }
+    }
+
+    /** O microfone ouviu a própria voz do carro? (palavras quase todas iguais ao que ela está dizendo) */
+    private fun isEcho(heard: String): Boolean {
+        fun words(x: String) = x.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 2 }.toSet()
+        val h = words(heard)
+        if (h.isEmpty()) return true
+        val said = words(lastSpoken)
+        return h.count { it in said }.toFloat() / h.size >= 0.7f
     }
 
     // ---------- a janelinha ----------
@@ -180,7 +254,8 @@ class OverlayService : Service() {
         val b = TextView(this).apply {
             setTextColor(0xFFE6E9EC.toInt())
             textSize = 20f
-            maxLines = 6
+            maxLines = 9
+            setLineSpacing(0f, 1.15f)
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

@@ -146,6 +146,11 @@ class Config(ctx: Context) {
         get() = s("last_wake", "a voz ainda não foi chamada pelo volante")
         set(v) = put("last_wake", v)
 
+    /** Experimental: ouvir enquanto a voz lê as opções, para você responder por cima. */
+    var bargeIn: Boolean
+        get() = flag("barge_in", true)
+        set(v) = putFlag("barge_in", v)
+
     fun lights(): List<Light> = parseLights(lightsText)
 
     /**

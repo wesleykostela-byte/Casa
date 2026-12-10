@@ -108,6 +108,8 @@ class Voice(
         return t.speak(text, mode, null, utteranceId) == TextToSpeech.SUCCESS
     }
 
+    fun speaking(): Boolean = if (embedded) LocalTts.speaking() else (try { tts?.isSpeaking } catch (e: Exception) { false } == true)
+
     /** Texto de estado para mostrar na tela. */
     fun status(): String = if (embedded) LocalTts.state else info
 

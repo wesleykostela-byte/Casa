@@ -39,35 +39,109 @@ object LocalTts {
         exec.execute { ensure(app) }
     }
 
+    private val genExec = Executors.newSingleThreadExecutor()
+    private val END = FloatArray(0)
+
+    /**
+     * Fala o texto sem pausas entre as frases: enquanto uma frase toca, a próxima já está
+     * sendo gerada, e tudo sai pela mesma faixa de áudio.
+     */
     fun speak(ctx: Context, text: String, flush: Boolean, onDone: () -> Unit) {
         val app = ctx.applicationContext
         if (flush) stop()
         val mine = epoch.get()
         exec.execute {
             if (!ensure(app)) { onDone(); return@execute }
-            val focus = requestFocus(app)
-            try {
-                var seconds = 0f
-                val started = System.currentTimeMillis()
-                for (part in split(text)) {
-                    if (epoch.get() != mine) return@execute
-                    val audio = engine!!.generate(text = part, sid = 0, speed = 1.0f)
-                    if (epoch.get() != mine) return@execute
-                    if (audio.sampleRate > 0) seconds += audio.samples.size.toFloat() / audio.sampleRate
-                    play(audio.samples, audio.sampleRate, mine)
+            val parts = split(text)
+            if (parts.isEmpty()) { onDone(); return@execute }
+            val queue = java.util.concurrent.LinkedBlockingQueue<FloatArray>()
+            var rate = 0
+            val firstReady = java.util.concurrent.CountDownLatch(1)
+            genExec.execute {
+                try {
+                    for (part in parts) {
+                        if (epoch.get() != mine) break
+                        val audio = engine!!.generate(text = part, sid = 0, speed = SPEED)
+                        if (rate == 0) { rate = audio.sampleRate; firstReady.countDown() }
+                        queue.put(audio.samples)
+                    }
+                } catch (e: Throwable) {
+                    state = "A voz embutida falhou ao gerar: ${e.javaClass.simpleName}: ${e.message}"
+                } finally {
+                    firstReady.countDown()
+                    queue.put(END)
                 }
-                val took = (System.currentTimeMillis() - started) / 1000f
-                state = if (seconds > 0f)
-                    "Voz embutida: falou %.1f s de áudio (levou %.1f s no total).".format(seconds, took)
-                else "Voz embutida: o motor não gerou áudio para esse texto. Registro: ${nativeLog()}"
+            }
+            val focus = requestFocus(app)
+            var t: AudioTrack? = null
+            try {
+                firstReady.await()
+                if (rate <= 0 || epoch.get() != mine) return@execute
+                t = newTrack(rate)
+                track = t
+                t.play()
+                var total = 0
+                val started = System.currentTimeMillis()
+                while (epoch.get() == mine) {
+                    val samples = queue.poll(30, java.util.concurrent.TimeUnit.SECONDS) ?: break
+                    if (samples === END) break
+                    val pcm = ShortArray(samples.size) { i -> (samples[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort() }
+                    var off = 0
+                    while (off < pcm.size && epoch.get() == mine) {
+                        val n = t.write(pcm, off, minOf(rate / 5, pcm.size - off))
+                        if (n <= 0) break
+                        off += n
+                    }
+                    total += off
+                }
+                if (epoch.get() == mine) {
+                    t.stop()
+                    var waited = 0
+                    while (t.playbackHeadPosition < total && waited < 4000 && epoch.get() == mine) {
+                        Thread.sleep(20); waited += 20
+                    }
+                    val took = (System.currentTimeMillis() - started) / 1000f
+                    state = "Voz embutida: falou %.1f s de áudio (levou %.1f s).".format(total.toFloat() / rate, took)
+                }
             } catch (e: Throwable) {
                 state = "A voz embutida falhou ao falar: ${e.javaClass.simpleName}: ${e.message}"
             } finally {
+                track = null
+                try { t?.release() } catch (e: Exception) { }
                 focus?.let { abandonFocus(app, it) }
             }
             if (epoch.get() == mine) onDone()
         }
     }
+
+    /** Velocidade da fala (1.0 = normal). Um pouco mais rápida soa mais natural no carro. */
+    private const val SPEED = 1.12f
+
+    private fun newTrack(sampleRate: Int): AudioTrack {
+        val min = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        var bytes = maxOf(if (min > 0) min else 0, sampleRate)
+        if (bytes % 2 != 0) bytes += 1
+        return AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(bytes)
+            .build()
+    }
+
+    /** true enquanto está falando. */
+    fun speaking(): Boolean = track != null
 
     /** Interrompe o que estiver falando e descarta o que estava na fila. */
     fun stop() {
@@ -156,7 +230,7 @@ object LocalTts {
     private fun config(model: String, tokens: String, dataDir: String) = OfflineTtsConfig(
         model = OfflineTtsModelConfig(
             vits = OfflineTtsVitsModelConfig(model = model, tokens = tokens, dataDir = dataDir),
-            numThreads = 2,
+            numThreads = 4,
             debug = true,
             provider = "cpu",
         ),
@@ -188,10 +262,16 @@ object LocalTts {
 
     /** Fala frase por frase, para o som começar logo em respostas longas. */
     private fun split(text: String): List<String> {
-        val clean = text.replace(Regex("[*_#`]"), "").replace(Regex("\\s+"), " ").trim()
+        val clean = text.replace(Regex("[*_#`]"), "").replace(Regex("\\s*\\n\\s*"), ". ").replace(Regex("\\s+"), " ").trim()
         if (clean.isEmpty()) return emptyList()
-        val parts = clean.split(Regex("(?<=[.!?;:])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
-        return parts.ifEmpty { listOf(clean) }
+        val raw = clean.split(Regex("(?<=[.!?;:])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        // junta frases curtas para gerar menos pedaços; a primeira fica sozinha para começar logo
+        val out = mutableListOf<String>()
+        for (p in raw) {
+            if (out.size >= 2 && out.last().length + p.length < 160) out[out.size - 1] = out.last() + " " + p
+            else out.add(p)
+        }
+        return out.ifEmpty { listOf(clean) }
     }
 
     /**

@@ -42,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbListenOnOpen: CheckBox
     private lateinit var cbWebSearch: CheckBox
     private lateinit var cbWheel: CheckBox
+    private lateinit var cbBargeIn: CheckBox
     private lateinit var etWakeKeys: EditText
     private lateinit var tvJarvisStatus: TextView
     private lateinit var tvResult: TextView
@@ -85,6 +86,7 @@ class SettingsActivity : AppCompatActivity() {
         cbListenOnOpen = findViewById(R.id.cbListenOnOpen)
         cbWebSearch = findViewById(R.id.cbWebSearch)
         cbWheel = findViewById(R.id.cbWheel)
+        cbBargeIn = findViewById(R.id.cbBargeIn)
         etWakeKeys = findViewById(R.id.etWakeKeys)
         tvJarvisStatus = findViewById(R.id.tvJarvisStatus)
         tvResult = findViewById(R.id.tvResult)
@@ -307,6 +309,7 @@ class SettingsActivity : AppCompatActivity() {
         cbListenOnOpen.isChecked = cfg.listenOnOpen
         cbWebSearch.isChecked = cfg.webSearch
         cbWheel.isChecked = cfg.wheelWake
+        cbBargeIn.isChecked = cfg.bargeIn
         etWakeKeys.setText(cfg.wakeKeyCodes)
     }
 
@@ -331,6 +334,7 @@ class SettingsActivity : AppCompatActivity() {
         cfg.listenOnOpen = cbListenOnOpen.isChecked
         cfg.webSearch = cbWebSearch.isChecked
         cfg.wheelWake = cbWheel.isChecked
+        cfg.bargeIn = cbBargeIn.isChecked
         cfg.wakeKeyCodes = etWakeKeys.text.toString()
     }
 

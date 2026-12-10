@@ -27,7 +27,20 @@ object Brain {
     /** true quando o pedido veio da janelinha por cima de outro app (não voltar para a tela do app). */
     @Volatile var overlayMode = false
 
-    class Answer(val text: String, val leftApp: Boolean)
+    /** `text` é o que é falado; `screen` é o que aparece na tela (pode ter lista, uma opção por linha). */
+    class Answer(val text: String, val leftApp: Boolean, val screen: String = text)
+
+    /** Separa a resposta do modelo em FALA (curta, para ouvir) e TELA (detalhes, para ler). */
+    fun splitAnswer(raw: String, leftApp: Boolean): Answer {
+        val m = Regex("(?is)FALA:\\s*(.*?)\\s*TELA:\\s*(.*)").find(raw)
+        if (m != null) {
+            val fala = m.groupValues[1].trim()
+            val tela = m.groupValues[2].trim()
+            if (fala.isNotEmpty()) return Answer(fala, leftApp, tela.ifEmpty { fala })
+        }
+        val clean = raw.replace(Regex("(?i)^\\s*FALA:\\s*"), "").trim()
+        return Answer(clean, leftApp, clean)
+    }
 
     @Synchronized
     fun reload(context: Context) {
@@ -70,7 +83,7 @@ object Brain {
         } catch (e: Exception) {
             "Desculpe, deu um erro: ${e.message}"
         }
-        return Answer(reply, leftApp)
+        return splitAnswer(reply, leftApp)
     }
 
     // ---------- ações ----------
@@ -302,6 +315,10 @@ object Brain {
             $place
             Pedidos de lugar (restaurante, lanchonete, posto, farmácia, "estou com fome"): pesquise na internet perto de onde o carro está, escolha até três opções boas que estejam abertas agora quando der para saber, e diga o nome e por que vale a pena, em poucas palavras. Termine perguntando se quer que você leve até lá. Quando o usuário disser que quer ir (por exemplo "me leva", "pode ir", "a primeira"), use navegar com o nome e a cidade do lugar escolhido. Se ele pedir para ir direto a um tipo de lugar sem escolher ("me leva num posto"), use navegar com perto_de_mim igual a true.
             Se a sua resposta terminar com uma pergunta, o carro volta a ouvir para a resposta do usuário.
+            Quando houver opções ou detalhes (lugares, resultados, passos), responda em duas partes, exatamente assim:
+            FALA: uma frase curta, só com o essencial e os nomes, terminando com a pergunta (ex.: "Achei três: Pizzaria Bella, Forno a Lenha e Don Mario. Qual você quer?").
+            TELA: uma opção por linha, numeradas (1., 2., 3.), cada uma com o nome e no máximo oito palavras de detalhe (bairro, avaliação, se está aberta).
+            A FALA é lida em voz alta; a TELA só aparece escrita. Quando o usuário escolher pelo número ou pelo nome, entenda qual é. Para respostas simples, sem opções, não use FALA nem TELA.
             Luzes cadastradas: $names.
         """.trimIndent()
     }
