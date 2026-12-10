@@ -23,6 +23,29 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      # Voz embutida: biblioteca sherpa-onnx + voz Piper em português do Brasil (código aberto).
+      # São grandes demais para ficar no repositório, então são baixadas a cada compilação.
+      - name: Baixar voz embutida
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p app/libs app/src/main/assets/voz tmpvoz
+          gh release download -R k2-fsa/sherpa-onnx --pattern 'sherpa-onnx-*.aar' --dir tmpvoz
+          ls -la tmpvoz
+          AAR=$(ls tmpvoz/*.aar | grep -v -i static | head -1)
+          [ -n "$AAR" ] || AAR=$(ls tmpvoz/*.aar | head -1)
+          cp "$AAR" app/libs/sherpa-onnx.aar
+          curl -fL --retry 3 -o tmpvoz/voz.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2
+          tar xjf tmpvoz/voz.tar.bz2 -C tmpvoz
+          D=$(ls -d tmpvoz/vits-piper-*/ | head -1)
+          ls -la "$D"
+          cp "$D"/*.onnx app/src/main/assets/voz/modelo.onnx
+          cp "$D"/tokens.txt app/src/main/assets/voz/
+          cp -r "$D"/espeak-ng-data app/src/main/assets/voz/
+          du -sh app/src/main/assets/voz app/libs
+          unzip -l app/libs/sherpa-onnx.aar | tail -15
+
       - name: Compilar
         run: gradle assembleDebug --no-daemon
 

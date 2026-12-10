@@ -5,3 +5,6 @@ local.properties
 .idea/
 *.iml
 config.txt
+app/libs/
+app/src/main/assets/voz/
+tmpvoz/

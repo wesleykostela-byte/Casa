@@ -8,8 +8,8 @@ import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 
 /**
- * Voz do app (motor de fala do Android). Procura, entre os motores instalados na
- * central, um que fale português; se o padrão não falar, tenta os outros.
+ * Voz do app. Procura, entre os motores de fala instalados na central, um que fale
+ * português; se não houver nenhum, usa a voz embutida no próprio app (LocalTts).
  * `info` diz em português o que encontrou, para mostrar na tela.
  */
 class Voice(
@@ -23,6 +23,7 @@ class Voice(
     private val tried = mutableListOf<String>()
     private var found: List<String> = emptyList()
     private var closed = false
+    private var embedded = false
 
     @Volatile var ready = false
         private set
@@ -34,10 +35,12 @@ class Voice(
     private fun tryNext() {
         if (closed) return
         if (queue.isEmpty()) {
-            ready = false
-            info = if (found.isEmpty()) "A central não tem nenhum motor de voz instalado."
-            else "Nenhum motor de voz da central fala português (encontrados: ${found.joinToString()})."
-            main.post { onState(false, info) }
+            // a central não tem motor de voz com português: usa a voz que vem dentro do app
+            embedded = true
+            ready = true
+            info = "Usando a voz embutida do app."
+            LocalTts.prepare(ctx)
+            main.post { onState(true, info) }
             return
         }
         val engine = queue.removeAt(0)
@@ -89,13 +92,22 @@ class Voice(
 
     /** Fala o texto. Devolve false se a central não tem voz (aí nada é falado). */
     fun speak(text: String, utteranceId: String, flush: Boolean): Boolean {
+        if (embedded) {
+            LocalTts.speak(ctx, text, flush) { main.post { if (!closed) onDone(utteranceId) } }
+            return true
+        }
         val t = tts
         if (!ready || t == null) return false
         val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         return t.speak(text, mode, null, utteranceId) == TextToSpeech.SUCCESS
     }
 
-    fun stop() { try { tts?.stop() } catch (e: Exception) { } }
+    /** Texto de estado para mostrar na tela. */
+    fun status(): String = if (embedded) LocalTts.state else info
+
+    fun stop() {
+        if (embedded) LocalTts.stop() else try { tts?.stop() } catch (e: Exception) { }
+    }
 
     fun shutdown() {
         closed = true

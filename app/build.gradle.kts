@@ -13,6 +13,8 @@ android {
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+        // a central da BYD é arm64; só essa arquitetura vai no APK, para ele não ficar enorme
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     // Chave fixa para que cada APK novo instale POR CIMA do anterior, sem perder as configurações.
@@ -34,6 +36,9 @@ android {
             signingConfig = signingConfigs.getByName("fixa")
         }
     }
+    // o modelo da voz não é recomprimido: build mais rápido e cópia mais leve no primeiro uso
+    androidResources { noCompress += listOf("onnx") }
+
     packaging {
         resources {
             excludes += setOf("META-INF/LICENSE.md", "META-INF/LICENSE-notice.md", "META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
@@ -54,6 +59,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // voz embutida (sherpa-onnx, Apache 2.0); o arquivo é baixado na hora da compilação
+    implementation(files("libs/sherpa-onnx.aar"))
     // cliente ADB (Apache 2.0), usado só na tela de diagnóstico
     implementation("dev.mobile:dadb:1.2.7") {
         // a biblioteca puxa bibliotecas de teste por engano; não vão no app

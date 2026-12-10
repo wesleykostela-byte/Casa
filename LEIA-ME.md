@@ -93,13 +93,12 @@ O app começa a ouvir ao abrir. Depois de cada resposta ele volta a ouvir sozinh
 
 ## Voz (o app fala as respostas)
 
-O app usa o motor de voz do Android. A central da BYD pode vir **sem** motor de voz em português; nesse caso as respostas aparecem só na tela e o app avisa.
+A central da BYD costuma vir **sem** voz em português no Android. Por isso o app traz uma **voz embutida**, que roda dentro da própria central, sem internet e sem instalar mais nada (sherpa-onnx com uma voz Piper em português do Brasil, ambos de código aberto).
 
-1. Em **Configurações → Voz**, veja a linha de estado e toque em **Testar voz**.
-2. Se não houver voz, toque em **Baixar motor de voz (RHVoice)**: é um motor gratuito e de código aberto. Instale o APK, abra o RHVoice e baixe uma voz de **português do Brasil**.
-3. Feche e abra o Casa no Carro e teste de novo. O app procura sozinho, entre os motores instalados, um que fale português.
-
-Outra opção, se a central tiver a loja do Google: instalar os **Serviços de Fala do Google** e baixar o português.
+- Na primeira vez que fala, o app leva alguns segundos preparando a voz.
+- Em **Configurações → Voz** há um botão **Testar voz** e uma linha de estado.
+- Se a central tiver um motor de voz do Android com português, o app usa esse; senão, usa a embutida.
+- Por causa da voz, o APK ficou grande (por volta de 100 MB).
 
 ## Jarvis pelo WhatsApp
 

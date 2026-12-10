@@ -585,7 +585,7 @@ class MainActivity : AppCompatActivity() {
     private fun warnNoVoice(info: String) {
         if (voiceWarned || voice.ready) return
         voiceWarned = true
-        appendLog("⚠ Sem voz: $info As respostas ficam só na tela. Para o app falar, instale um motor de voz com português na central (veja Configurações > Voz).")
+        appendLog("⚠ Sem voz: $info As respostas ficam só na tela. Veja Configurações > Voz.")
     }
 
     private fun reopenMicIfWanted() {

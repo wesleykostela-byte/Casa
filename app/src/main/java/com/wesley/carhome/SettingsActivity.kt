@@ -112,21 +112,9 @@ class SettingsActivity : AppCompatActivity() {
         val tvVoice = findViewById<TextView>(R.id.tvVoice)
         voice = Voice(this, onState = { _, info -> tvVoice.text = info })
         findViewById<Button>(R.id.btnVoiceTest).setOnClickListener {
-            val ok = voice?.speak("Olá! A voz do Casa no Carro está funcionando.", "teste", flush = true) == true
-            tvVoice.text = if (ok) (voice?.info ?: "") + " Se você não ouviu nada, aumente o volume de mídia." else (voice?.info ?: "Sem voz.")
-        }
-        findViewById<Button>(R.id.btnVoiceInstall).setOnClickListener {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://f-droid.org/pt_BR/packages/com.github.olga_yakovleva.rhvoice.android/")))
-            } catch (e: Exception) {
-                tvVoice.text = "Abra no navegador: f-droid.org e procure por RHVoice."
-            }
-        }
-        findViewById<Button>(R.id.btnNotifAccess).setOnClickListener {
-            openSystemScreen(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        }
-        findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
-            openSystemScreen(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            voice?.speak("Olá! A voz do Casa no Carro está funcionando.", "teste", flush = true)
+            tvVoice.text = "Falando o teste... (na primeira vez pode levar uns segundos)"
+            tvVoice.postDelayed({ tvVoice.text = (voice?.status() ?: "") + " Se não ouviu nada, aumente o volume de mídia." }, 6000)
         }
     }
 

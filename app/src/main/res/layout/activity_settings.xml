@@ -92,13 +92,6 @@
                 android:layout_weight="1"
                 android:text="Testar voz"
                 android:textAllCaps="false" />
-            <Button
-                android:id="@+id/btnVoiceInstall"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Baixar motor de voz (RHVoice)"
-                android:textAllCaps="false" />
         </LinearLayout>
         <CheckBox
             android:id="@+id/cbListenOnOpen"
