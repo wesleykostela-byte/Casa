@@ -1,0 +1,54 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.wesley.carhome"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.wesley.carhome"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+    }
+
+    // Chave fixa para que cada APK novo instale POR CIMA do anterior, sem perder as configurações.
+    signingConfigs {
+        create("fixa") {
+            storeFile = file("carhome.keystore")
+            storePassword = "casanocarro"
+            keyAlias = "carhome"
+            keyPassword = "casanocarro"
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixa")
+        }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixa")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // cliente ADB (Apache 2.0), usado só na tela de diagnóstico
+    implementation("dev.mobile:dadb:1.2.7")
+}

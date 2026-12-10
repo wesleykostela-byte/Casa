@@ -1,0 +1,28 @@
+# Preencha, copie o texto todo e cole em
+# Configurações > "Importar texto colado" no app.
+# Linhas começando com # são ignoradas.
+
+anthropic_key=sk-ant-COLE-SUA-CHAVE-AQUI
+modelo=claude-haiku-5-5
+
+tuya_regiao=https://openapi.tuyaus.com
+tuya_client_id=COLE-O-ACCESS-ID
+tuya_secret=COLE-O-ACCESS-SECRET
+
+portao_id=DEVICE-ID-DO-RELE
+portao_codigo=switch_1
+
+# Rota: maps ou waze
+navegador=maps
+
+# Jarvis pelo WhatsApp: número com 55 + DDD, e o nome do contato como aparece no WhatsApp
+jarvis_numero=5595900000000
+jarvis_nome=Jarvis
+
+# Uma linha "luz=" por lâmpada:  luz=Nome=DeviceID
+luz=Sala=DEVICE-ID-DA-LAMPADA-DA-SALA
+luz=Varanda=DEVICE-ID-DA-LAMPADA-DA-VARANDA
+luz=Garagem=DEVICE-ID-DA-LAMPADA-DA-GARAGEM
+
+# Depois de importar, apague a mensagem ou o arquivo: ele tem as suas chaves.
+# Nunca coloque este texto num link público.

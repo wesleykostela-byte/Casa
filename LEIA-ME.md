@@ -1,0 +1,140 @@
+# Casa no Carro — app para a multimídia do BYD King
+
+App de voz para a central do carro. Você fala e ele:
+
+- **abre o portão** e **liga/desliga as luzes** de casa (nuvem da Tuya, sem servidor em casa);
+- **abre a rota** no Google Maps ou no Waze;
+- **manda mensagem ao Jarvis pelo WhatsApp** e **lê a resposta em voz alta** quando ela chega;
+- conversa com o **Claude** sobre qualquer outra coisa.
+
+Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado ainda **não** estão nesta versão (dependem de um teste no carro).
+
+> **Estado:** o código ainda não foi compilado nem testado no carro. Pode aparecer erro na primeira compilação ou no primeiro uso; anote a mensagem para corrigirmos.
+
+---
+
+## 1. O que você precisa ter
+
+| Item | Para quê | Custo |
+|---|---|---|
+| Relé Wi‑Fi **compatível com Tuya / Smart Life** (1 canal, contato seco) | Acionar o portão, já que o G Smart 4.0 não tem integração | barato |
+| Lâmpadas Elsys Casa+ | Já tem | — |
+| Conta gratuita em **platform.tuya.com** | Gerar as chaves de acesso da nuvem Tuya | grátis |
+| Chave da API em **console.anthropic.com** | Conversar com o Claude pelo app | pago por uso (o plano Max **não** cobre a API) |
+| Conta no **GitHub** | Gerar o APK e o link de download | grátis |
+
+> **Portão:** peça a um eletricista para ligar o relé em paralelo com a botoeira da central do portão (entrada "BOT"/"PUSH"). Não mexe no G Smart: o app do G Smart continua funcionando.
+
+---
+
+## 2. Colocar os aparelhos no Smart Life
+
+1. Instale o app **Smart Life** no celular e crie uma conta.
+2. Adicione o **relé do portão** nele.
+3. **Lâmpadas Elsys:** a Elsys usa a plataforma Tuya, mas o app Elsys Casa+ pode não vincular direto na Tuya. Se no passo 3 as lâmpadas não aparecerem, remova‑as do Elsys Casa+ e pareie de novo no **Smart Life** (resete a lâmpada ligando/desligando 3 vezes até piscar).
+
+## 3. Pegar as chaves da Tuya
+
+1. Entre em **platform.tuya.com** → **Cloud → Development → Create Cloud Project**.
+   - Industry: *Smart Home* · Development Method: *Smart Home* · Data Center: **Western America** (padrão para contas do Brasil).
+2. Na tela do projeto, copie o **Access ID** e o **Access Secret**.
+3. Aba **Devices → Link App Account → Add App Account** → leia o QR code com o app **Smart Life** (Eu → ícone de leitura no canto).
+4. Os aparelhos aparecem na lista. Copie o **Device ID** de cada um (relé e lâmpadas).
+5. Em **Service API**, confirme que *IoT Core* está autorizado (vem por padrão).
+
+> A conta de desenvolvedor da Tuya é gratuita, mas o período de teste do IoT Core precisa ser renovado de tempos em tempos no próprio site (é grátis; eles pedem a renovação).
+
+## 4. Gerar o APK e o link de download
+
+A multimídia não lê pendrive, então o APK é baixado por um link, no navegador da própria central.
+
+1. Crie uma conta no **GitHub** e um repositório **público** (ex.: `casa`). Público porque a central precisa baixar sem login. O código não tem nenhuma chave sua: as chaves são digitadas no app.
+2. Envie esta pasta inteira para o repositório (no site: *Add file → Upload files*, arrastando tudo e mantendo as pastas, inclusive a `.github`).
+3. Aba **Actions** → "Gerar APK". Ele roda sozinho a cada envio; leva uns 5 minutos.
+4. Quando terminar, o link fica sempre o mesmo:
+   `https://github.com/SEU-USUARIO/casa/releases/latest/download/CasaNoCarro.apk`
+
+Se a compilação falhar, abra a execução em *Actions*, copie a mensagem de erro e mande ao Claude.
+
+> O projeto traz uma chave de assinatura fixa (`app/carhome.keystore`) para que cada versão nova instale por cima da anterior sem apagar as configurações. Num repositório público essa chave fica visível; por isso, instale o app **só pelo seu link**.
+
+## 5. Instalar e configurar no carro
+
+1. No navegador da multimídia, abra o link acima e instale o APK baixado. Para atualizar, é o mesmo link.
+2. **Chaves sem digitar tudo na tela:** preencha o `config-exemplo.txt` no celular ou no PC, mande o texto para você mesmo (por exemplo, pelo WhatsApp da central), copie e cole em **Configurações → Importar texto colado**. Nunca coloque esse texto num link público.
+3. Toque em **Testar Tuya** → deve aparecer "Conexão com a Tuya OK".
+4. **Salvar**. Pronto.
+
+## Diagnóstico do carro (vidros, ar, bateria)
+
+Antes de criar comandos de vidro, ar-condicionado e leitura de bateria, o app precisa descobrir o que o seu King oferece.
+
+1. Com o carro ligado e parado, abra **Configurações → Diagnóstico do carro → Rodar diagnóstico**.
+2. Se aparecer "Permitir depuração?", toque em **Sempre permitir**.
+3. No fim, toque em **Enviar** e mande o arquivo `diagnostico-byd.txt` para você mesmo; depois anexe na conversa com o Claude.
+
+O diagnóstico é **somente leitura**: lista funções e lê valores, sem enviar comando ao carro. Ele usa o ADB da própria central (porta 5555), o mesmo caminho dos apps Mestre BYD e Electro; se o ADB estiver desligado, ele avisa.
+
+## Como usar (por voz)
+
+O app começa a ouvir ao abrir. Depois de cada resposta ele volta a ouvir sozinho; se você ficar em silêncio, ele para, e aí é um toque no botão do microfone para recomeçar.
+
+| Você fala | O que acontece |
+|---|---|
+| "Abre o portão" | Aciona o relé do portão |
+| "Acende a luz da varanda" / "Desliga todas as luzes" | Liga/desliga pela Tuya |
+| "Me leva para o aeroporto de Boa Vista" | Abre o Maps (ou Waze) com a rota |
+| "**Jarvis,** como estão as obras de hoje?" | Envia a frase ao Jarvis pelo WhatsApp |
+| Qualquer outra pergunta | O Claude responde em voz alta |
+
+- **Palavra de ativação ("Ei, Claude") ainda não existe:** é preciso o app estar aberto. Dá para acrescentar depois, com um reconhecedor offline.
+- **Portão pelo botão da tela:** dois toques (o primeiro só "arma" por 3 s).
+- O reconhecimento de voz usa o do Android (app Google). Se a central não tiver, use o campo de texto.
+
+## Jarvis pelo WhatsApp
+
+Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta como aparelho complementar.
+
+1. Em **Configurações**, preencha o **número do Jarvis** (55 + DDD + número) e o **nome do contato** exatamente como aparece no WhatsApp da central.
+2. Toque em **Liberar leitura das respostas** e ative "Casa no Carro: ler respostas do Jarvis".
+3. Toque em **Liberar envio automático** e ative "Casa no Carro: enviar ao Jarvis".
+4. Se a central não abrir essas telas, libere pelo ADB (pela conexão com o celular):
+   ```
+   adb shell cmd notification allow_listener com.wesley.carhome/com.wesley.carhome.JarvisListener
+   adb shell settings put secure enabled_accessibility_services com.wesley.carhome/com.wesley.carhome.WhatsAppSender
+   adb shell settings put secure accessibility_enabled 1
+   ```
+
+**Como funciona e o que fica onde**
+
+- **Envio:** o app abre a conversa do Jarvis com o texto pronto, aperta "Enviar" e volta para a tela dele. Você vê o WhatsApp piscar por um segundo.
+- **Resposta:** o app lê a notificação do WhatsApp vinda do contato do Jarvis e fala o texto. **A resposta não passa pelo Claude nem por nenhum servidor**: vai da notificação direto para a voz do carro.
+- **Pergunta:** se a frase começa com "Jarvis", ela vai direto ao WhatsApp, também sem passar pelo Claude. Se você pedir de outro jeito ("pergunta pro Jarvis se..."), quem monta a mensagem é o Claude, então a sua pergunta passa pela API da Anthropic.
+- Os avisos que o Jarvis manda por conta própria também são lidos em voz alta (dá para desligar nas Configurações). **Quem estiver no carro ouve.**
+- Mensagens de outros contatos são ignoradas.
+
+**Pontos frágeis**
+
+- Se o WhatsApp mudar a tela numa atualização, o envio automático pode parar; a mensagem fica escrita e basta tocar em enviar.
+- A resposta só é lida se o WhatsApp mostrar a notificação. Se a conversa do Jarvis ficar aberta na tela, ou as notificações dele estiverem silenciadas, nada é lido.
+- Respostas muito longas são lidas até uns 900 caracteres.
+
+## Rota
+
+- Padrão: **Google Maps**, que começa a navegar direto. Troque para Waze nas Configurações, ou diga "pelo Waze".
+- O **Waze** pode mostrar a lista de resultados e pedir um toque para confirmar o destino.
+- Se o app preferido não estiver instalado, ele tenta o outro.
+
+## Ajustes
+
+- **Modelo:** vem `claude-haiku-5-5` (rápido e barato). Pode trocar por `claude-sonnet-5-5` nas Configurações.
+- **Comando do portão:** relés Tuya normalmente usam `switch_1`. O app manda "liga", espera 1 s e manda "desliga", como apertar o controle.
+- **Lâmpada que não responde:** algumas usam `switch_1` em vez de `switch_led`. Escreva `Sala=DEVICEID:switch_1`.
+- **Erro de região/token:** confira o data center escolhido nas Configurações (o mesmo do projeto na Tuya).
+
+## Segurança
+
+- As chaves ficam guardadas só na multimídia. Quem estiver com o carro destravado consegue abrir o portão, igual a um controle remoto, e também falar com o Jarvis pelo seu WhatsApp.
+- O app não abre nenhuma porta de entrada: só faz chamadas para fora (Tuya e Anthropic) e usa o WhatsApp que já está na central.
+- O serviço de acessibilidade só age no WhatsApp, e só nos segundos seguintes a um envio pedido por você.
+- Apague a mensagem com o texto de configuração depois de importar: ela tem as suas chaves.

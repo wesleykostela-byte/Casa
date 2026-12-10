@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView style="@style/Title" android:text="Configurações" />
+
+        <Button
+            android:id="@+id/btnImport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Importar de arquivo"
+            android:textAllCaps="false" />
+
+        <TextView
+            style="@style/Label"
+            android:text="Ou cole aqui o texto de configuração (o mesmo do config-exemplo.txt) e toque em Importar texto:" />
+        <EditText
+            android:id="@+id/etPaste"
+            style="@style/Field"
+            android:gravity="top"
+            android:inputType="textMultiLine|textNoSuggestions"
+            android:minLines="3" />
+        <Button
+            android:id="@+id/btnPaste"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Importar texto colado"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btnDiagnostic"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Diagnóstico do carro (vidros, ar, bateria)"
+            android:textAllCaps="false" />
+
+        <TextView style="@style/Section" android:text="Claude (API da Anthropic)" />
+        <TextView style="@style/Label" android:text="Chave da API (sk-ant-...)" />
+        <EditText
+            android:id="@+id/etKey"
+            style="@style/Field"
+            android:inputType="textPassword" />
+        <TextView style="@style/Label" android:text="Modelo" />
+        <EditText
+            android:id="@+id/etModel"
+            style="@style/Field"
+            android:inputType="text" />
+
+        <TextView style="@style/Section" android:text="Tuya Cloud (portão e luzes)" />
+        <TextView style="@style/Label" android:text="Data center" />
+        <Spinner
+            android:id="@+id/spRegion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+        <TextView style="@style/Label" android:text="Access ID / Client ID" />
+        <EditText
+            android:id="@+id/etClientId"
+            style="@style/Field"
+            android:inputType="text" />
+        <TextView style="@style/Label" android:text="Access Secret / Client Secret" />
+        <EditText
+            android:id="@+id/etSecret"
+            style="@style/Field"
+            android:inputType="textPassword" />
+
+        <TextView style="@style/Section" android:text="Voz" />
+        <CheckBox
+            android:id="@+id/cbListenOnOpen"
+            style="@style/Check"
+            android:text="Começar a ouvir quando o app abre" />
+        <CheckBox
+            android:id="@+id/cbConversation"
+            style="@style/Check"
+            android:text="Continuar ouvindo depois de cada resposta" />
+
+        <TextView style="@style/Section" android:text="Rota" />
+        <TextView style="@style/Label" android:text="Aplicativo de navegação preferido" />
+        <Spinner
+            android:id="@+id/spNav"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView style="@style/Section" android:text="Jarvis (pelo WhatsApp)" />
+        <TextView style="@style/Label" android:text="Número do WhatsApp do Jarvis, com 55 e DDD (só números)" />
+        <EditText
+            android:id="@+id/etJarvisNumber"
+            style="@style/Field"
+            android:inputType="phone" />
+        <TextView style="@style/Label" android:text="Nome do contato como aparece no WhatsApp" />
+        <EditText
+            android:id="@+id/etJarvisName"
+            style="@style/Field"
+            android:inputType="text" />
+        <CheckBox
+            android:id="@+id/cbReadJarvis"
+            style="@style/Check"
+            android:text="Ler em voz alta as mensagens do Jarvis" />
+        <TextView
+            android:id="@+id/tvJarvisStatus"
+            style="@style/Label" />
+        <Button
+            android:id="@+id/btnNotifAccess"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Liberar leitura das respostas (acesso a notificações)"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnAccessibility"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Liberar envio automático (acessibilidade)"
+            android:textAllCaps="false" />
+
+        <TextView style="@style/Section" android:text="Portão" />
+        <TextView style="@style/Label" android:text="Device ID do relé do portão" />
+        <EditText
+            android:id="@+id/etGateId"
+            style="@style/Field"
+            android:inputType="text" />
+        <TextView style="@style/Label" android:text="Código do comando (normalmente switch_1)" />
+        <EditText
+            android:id="@+id/etGateCode"
+            style="@style/Field"
+            android:inputType="text" />
+
+        <TextView style="@style/Section" android:text="Luzes" />
+        <TextView
+            style="@style/Label"
+            android:text="Uma por linha:  Nome=DeviceID   (ex.: Sala=eb12ab34cd56ef7890xyz)" />
+        <EditText
+            android:id="@+id/etLights"
+            style="@style/Field"
+            android:gravity="top"
+            android:inputType="textMultiLine"
+            android:minLines="4" />
+
+        <TextView
+            android:id="@+id/tvResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:textColor="@color/text"
+            android:textSize="18sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnTest"
+                android:layout_width="0dp"
+                android:layout_height="70dp"
+                android:layout_weight="1"
+                android:text="Testar Tuya"
+                android:textAllCaps="false"
+                android:textSize="20sp" />
+
+            <Button
+                android:id="@+id/btnSave"
+                android:layout_width="0dp"
+                android:layout_height="70dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/gate"
+                android:text="Salvar"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

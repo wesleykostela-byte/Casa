@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sender_description">Usado só para apertar o botão Enviar do WhatsApp quando você manda, por voz, uma mensagem ao Jarvis. Não lê outras telas nem outros aplicativos.</string>
+</resources>

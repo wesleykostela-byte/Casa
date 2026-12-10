@@ -1,0 +1,135 @@
+package com.wesley.carhome
+
+import android.content.Context
+
+data class Light(val name: String, val deviceId: String, val code: String)
+
+/** Guarda as configurações no próprio aparelho (SharedPreferences). */
+class Config(ctx: Context) {
+    private val p = ctx.getSharedPreferences("carhome", Context.MODE_PRIVATE)
+
+    private fun s(k: String, d: String = ""): String = p.getString(k, d) ?: d
+    private fun put(k: String, v: String) = p.edit().putString(k, v.trim()).apply()
+    private fun flag(k: String, d: Boolean): Boolean = s(k, if (d) "1" else "0") == "1"
+    private fun putFlag(k: String, v: Boolean) = put(k, if (v) "1" else "0")
+
+    var anthropicKey: String
+        get() = s("anthropic_key")
+        set(v) = put("anthropic_key", v)
+
+    var model: String
+        get() = s("model", DEFAULT_MODEL)
+        set(v) = put("model", v.ifBlank { DEFAULT_MODEL })
+
+    var tuyaBaseUrl: String
+        get() = s("tuya_base_url", REGIONS[0].second)
+        set(v) = put("tuya_base_url", v)
+
+    var tuyaClientId: String
+        get() = s("tuya_client_id")
+        set(v) = put("tuya_client_id", v)
+
+    var tuyaSecret: String
+        get() = s("tuya_secret")
+        set(v) = put("tuya_secret", v)
+
+    var gateDeviceId: String
+        get() = s("gate_device_id")
+        set(v) = put("gate_device_id", v)
+
+    var gateCode: String
+        get() = s("gate_code", "switch_1")
+        set(v) = put("gate_code", v.ifBlank { "switch_1" })
+
+    /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
+    var lightsText: String
+        get() = s("lights")
+        set(v) = put("lights", v)
+
+    /** "maps" ou "waze" */
+    var navApp: String
+        get() = s("nav_app", "maps")
+        set(v) = put("nav_app", if (v.lowercase().contains("waze")) "waze" else "maps")
+
+    /** Número do WhatsApp do Jarvis, com país e DDD (ex.: 5595999998888). */
+    var jarvisNumber: String
+        get() = s("jarvis_number")
+        set(v) = put("jarvis_number", v.filter { it.isDigit() })
+
+    /** Nome do contato do Jarvis como aparece no WhatsApp da multimídia. */
+    var jarvisName: String
+        get() = s("jarvis_name", "Jarvis")
+        set(v) = put("jarvis_name", v.ifBlank { "Jarvis" })
+
+    /** Ler em voz alta as mensagens que chegam do Jarvis. */
+    var readJarvis: Boolean
+        get() = flag("read_jarvis", true)
+        set(v) = putFlag("read_jarvis", v)
+
+    /** Depois de cada resposta, voltar a ouvir sem precisar tocar na tela. */
+    var conversationMode: Boolean
+        get() = flag("conversation_mode", true)
+        set(v) = putFlag("conversation_mode", v)
+
+    /** Começar a ouvir assim que o app abre. */
+    var listenOnOpen: Boolean
+        get() = flag("listen_on_open", true)
+        set(v) = putFlag("listen_on_open", v)
+
+    fun lights(): List<Light> = parseLights(lightsText)
+
+    /**
+     * Importa um arquivo de texto (ex.: de um pendrive) no formato chave=valor.
+     * Retorna quantos campos foram lidos.
+     */
+    fun importText(text: String): Int {
+        var count = 0
+        val lightLines = mutableListOf<String>()
+        for (raw in text.lines()) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#") || !line.contains('=')) continue
+            val key = line.substringBefore('=').trim().lowercase()
+            val value = line.substringAfter('=').trim()
+            when (key) {
+                "anthropic_key" -> { anthropicKey = value; count++ }
+                "modelo" -> { model = value; count++ }
+                "tuya_regiao" -> { tuyaBaseUrl = value; count++ }
+                "tuya_client_id" -> { tuyaClientId = value; count++ }
+                "tuya_secret" -> { tuyaSecret = value; count++ }
+                "portao_id" -> { gateDeviceId = value; count++ }
+                "portao_codigo" -> { gateCode = value; count++ }
+                "navegador" -> { navApp = value; count++ }
+                "jarvis_numero" -> { jarvisNumber = value; count++ }
+                "jarvis_nome" -> { jarvisName = value; count++ }
+                "luz" -> { lightLines.add(value); count++ }
+            }
+        }
+        if (lightLines.isNotEmpty()) lightsText = lightLines.joinToString("\n")
+        return count
+    }
+
+    companion object {
+        const val DEFAULT_MODEL = "claude-haiku-5-5"
+
+        val REGIONS = listOf(
+            "Américas Oeste (padrão p/ Brasil)" to "https://openapi.tuyaus.com",
+            "Américas Leste" to "https://openapi-ueaz.tuyaus.com",
+            "Europa Central" to "https://openapi.tuyaeu.com",
+            "Europa Oeste" to "https://openapi-weaz.tuyaeu.com",
+            "China" to "https://openapi.tuyacn.com",
+            "Índia" to "https://openapi.tuyain.com",
+        )
+
+        val NAV_APPS = listOf("Google Maps" to "maps", "Waze" to "waze")
+
+        fun parseLights(text: String): List<Light> = text.lines().mapNotNull { raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || !line.contains('=')) return@mapNotNull null
+            val name = line.substringBefore('=').trim()
+            val rest = line.substringAfter('=').trim()
+            val id = rest.substringBefore(':').trim()
+            val code = if (rest.contains(':')) rest.substringAfter(':').trim() else "switch_led"
+            if (name.isEmpty() || id.isEmpty()) null else Light(name, id, code.ifBlank { "switch_led" })
+        }
+    }
+}
