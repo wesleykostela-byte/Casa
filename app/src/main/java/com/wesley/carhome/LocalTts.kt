@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object LocalTts {
     private const val ASSET_DIR = "voz"
-    private const val VERSION = "1"
+    private const val VERSION = "2"
 
     private val exec = Executors.newSingleThreadExecutor()
     private val epoch = AtomicInteger(0)
@@ -59,7 +59,7 @@ object LocalTts {
                 val took = (System.currentTimeMillis() - started) / 1000f
                 state = if (seconds > 0f)
                     "Voz embutida: falou %.1f s de áudio (levou %.1f s no total).".format(seconds, took)
-                else "Voz embutida: o motor não gerou áudio para esse texto."
+                else "Voz embutida: o motor não gerou áudio para esse texto. Registro: ${nativeLog()}"
             } catch (e: Throwable) {
                 state = "A voz embutida falhou ao falar: ${e.javaClass.simpleName}: ${e.message}"
             } finally {
@@ -107,27 +107,72 @@ object LocalTts {
                 copyAssets(ctx, ASSET_DIR, dir)
                 marker.writeText(VERSION)
             }
-            val config = OfflineTtsConfig(
-                model = OfflineTtsModelConfig(
-                    vits = OfflineTtsVitsModelConfig(
-                        model = File(dir, "modelo.onnx").absolutePath,
-                        tokens = File(dir, "tokens.txt").absolutePath,
-                        dataDir = File(dir, "espeak-ng-data").absolutePath,
-                    ),
-                    numThreads = 2,
-                    debug = false,
-                    provider = "cpu",
-                ),
+            val model = File(dir, "modelo.onnx")
+            val tokens = File(dir, "tokens.txt")
+            val data = File(dir, "espeak-ng-data")
+            val dataFiles = data.walkTopDown().count { it.isFile }
+            val files = "modelo ${model.length() / 1_000_000} MB, tokens ${tokens.length()} bytes, " +
+                "dados $dataFiles arquivos" + (if (File(data, "phontab").exists()) "" else " (FALTA phontab)") +
+                (if (File(data, "pt_dict").exists()) "" else " (FALTA pt_dict)")
+
+            // 1ª tentativa: tudo por caminho de arquivo. 2ª: modelo lido direto do APK.
+            val attempts = listOf<Pair<String, () -> OfflineTts>>(
+                "arquivos" to {
+                    OfflineTts(config = config(model.absolutePath, tokens.absolutePath, data.absolutePath))
+                },
+                "apk" to {
+                    OfflineTts(
+                        assetManager = ctx.assets,
+                        config = config("$ASSET_DIR/modelo.onnx", "$ASSET_DIR/tokens.txt", data.absolutePath),
+                    )
+                },
             )
-            engine = OfflineTts(config = config)
-            ready = true
-            state = "Voz embutida pronta."
-            true
+            val notes = StringBuilder()
+            for ((name, build) in attempts) {
+                try {
+                    val candidate = build()
+                    val probe = candidate.generate(text = "Olá.", sid = 0, speed = 1.0f)
+                    if (probe.samples.isNotEmpty()) {
+                        engine = candidate
+                        ready = true
+                        state = "Voz embutida pronta (modo $name, ${probe.sampleRate} Hz)."
+                        return true
+                    }
+                    notes.append("modo $name: carregou mas não gerou áudio; ")
+                } catch (e: Throwable) {
+                    notes.append("modo $name: ${e.javaClass.simpleName}: ${e.message}; ")
+                }
+            }
+            ready = false
+            state = "A voz embutida não funcionou nesta central. $notes| $files | registro: ${nativeLog()}"
+            false
         } catch (e: Throwable) {
             ready = false
             state = "A voz embutida não carregou: ${e.javaClass.simpleName}: ${e.message}"
             false
         }
+    }
+
+    private fun config(model: String, tokens: String, dataDir: String) = OfflineTtsConfig(
+        model = OfflineTtsModelConfig(
+            vits = OfflineTtsVitsModelConfig(model = model, tokens = tokens, dataDir = dataDir),
+            numThreads = 2,
+            debug = true,
+            provider = "cpu",
+        ),
+    )
+
+    /** Últimas mensagens do motor de voz no registro do próprio app (ajuda a achar o erro). */
+    private fun nativeLog(): String = try {
+        val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", "600"))
+        val lines = p.inputStream.bufferedReader().readLines()
+            .filter { l -> listOf("sherpa", "onnx", "espeak", "piper", "vits").any { l.contains(it, ignoreCase = true) } }
+            .map { it.substringAfter("): ").substringAfter(": ").take(160) }
+            .distinct()
+            .takeLast(8)
+        if (lines.isEmpty()) "(nada no registro)" else lines.joinToString(" || ")
+    } catch (e: Throwable) {
+        "(não consegui ler o registro: ${e.message})"
     }
 
     private fun copyAssets(ctx: Context, path: String, out: File) {
