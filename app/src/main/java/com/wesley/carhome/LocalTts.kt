@@ -194,11 +194,21 @@ object LocalTts {
         return parts.ifEmpty { listOf(clean) }
     }
 
+    /**
+     * Toca o áudio gerado. Converte para PCM de 16 bits, o formato que toda central aceita,
+     * com um buffer de tamanho válido (múltiplo do tamanho de cada amostra).
+     */
     private fun play(samples: FloatArray, sampleRate: Int, mine: Int) {
-        if (samples.isEmpty()) return
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT
-        ).coerceAtLeast(sampleRate)   // ~0,25 s
+        if (samples.isEmpty() || sampleRate <= 0) return
+        val pcm = ShortArray(samples.size) { i ->
+            (samples[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        val min = AudioTrack.getMinBufferSize(
+            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        // meio segundo de áudio, ou o mínimo do sistema se for maior; sempre par (2 bytes por amostra)
+        var bufferBytes = maxOf(if (min > 0) min else 0, sampleRate)
+        if (bufferBytes % 2 != 0) bufferBytes += 1
         val t = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -208,22 +218,22 @@ object LocalTts {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(sampleRate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(minBuf)
+            .setBufferSizeInBytes(bufferBytes)
             .build()
         track = t
         try {
             t.play()
             var offset = 0
             val chunk = sampleRate / 5
-            while (offset < samples.size && epoch.get() == mine) {
-                val n = minOf(chunk, samples.size - offset)
-                val written = t.write(samples, offset, n, AudioTrack.WRITE_BLOCKING)
+            while (offset < pcm.size && epoch.get() == mine) {
+                val n = minOf(chunk, pcm.size - offset)
+                val written = t.write(pcm, offset, n)
                 if (written <= 0) break
                 offset += written
             }
