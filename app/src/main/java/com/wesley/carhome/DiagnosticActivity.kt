@@ -35,6 +35,7 @@ class DiagnosticActivity : AppCompatActivity() {
     private lateinit var scroll: ScrollView
     private lateinit var btnRun: Button
     private val report = StringBuilder()
+    private val resumo = StringBuilder()
 
     private val saveLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
@@ -55,6 +56,18 @@ class DiagnosticActivity : AppCompatActivity() {
         btnRun = findViewById(R.id.btnDiagRun)
 
         btnRun.setOnClickListener { runDiagnostic() }
+        findViewById<Button>(R.id.btnDiagResumo).setOnClickListener {
+            if (resumo.isEmpty()) {
+                Toast.makeText(this, "Rode o diagnóstico primeiro.", Toast.LENGTH_SHORT).show()
+            } else {
+                try {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, resumo.toString())
+                    startActivity(Intent.createChooser(send, "Enviar resumo"))
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Não consegui enviar: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         findViewById<Button>(R.id.btnDiagShare).setOnClickListener {
             if (report.isEmpty()) Toast.makeText(this, "Rode o diagnóstico primeiro.", Toast.LENGTH_SHORT).show()
             else shareReport()
@@ -93,6 +106,7 @@ class DiagnosticActivity : AppCompatActivity() {
     private fun runDiagnostic() {
         btnRun.isEnabled = false
         report.clear()
+        resumo.clear()
         out.text = ""
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
@@ -121,6 +135,9 @@ class DiagnosticActivity : AppCompatActivity() {
         emit("=== FUNÇÕES DA BYD VISTAS PELO APP ===")
         val text = CarProbe.report(applicationContext)
         block(text)
+        resumo.append("CASA NO CARRO - RESUMO DO DIAGNÓSTICO\n")
+        resumo.append("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n\n")
+        resumo.append("[PELO APP]\n").append(CarProbe.summary(applicationContext)).append('\n')
     }
 
     private fun adbSection() {
@@ -133,6 +150,7 @@ class DiagnosticActivity : AppCompatActivity() {
             false
         }
         emit("Porta 5555: " + if (open) "ABERTA" else "fechada")
+        resumo.append("[ADB] porta 5555 ").append(if (open) "aberta" else "FECHADA").append('\n')
         if (!open) {
             emit("Sem o ADB ligado não dá para comandar vidros e ar por este caminho.")
             emit("Na central desbloqueada, ative a depuração (Wireless adb debug) e rode de novo.")
@@ -163,6 +181,26 @@ class DiagnosticActivity : AppCompatActivity() {
                         emit("$ $cmd")
                         block(adb.shell(cmd).allOutput)
                     }
+                    // tenta conceder ao app as permissões da BYD (só funciona se o sistema permitir)
+                    emit("")
+                    emit("=== PERMISSÕES DA BYD PARA O APP ===")
+                    val grants = StringBuilder()
+                    for (perm in CarProbe.allPermissions()) grants.append("pm grant $packageName $perm 2>&1 | head -1; ")
+                    val grantOut = adb.shell(grants.toString()).allOutput
+                    block(grantOut)
+                    val granted = adb.shell("dumpsys package $packageName | grep -i 'BYDAUTO' | grep -i 'granted=true' | wc -l").output.trim()
+                    val level = adb.shell("pm list permissions -f 2>/dev/null | grep -A5 'BYDAUTO_BODYWORK_COMMON' | head -8").allOutput.trim()
+                    val shellHas = adb.shell("dumpsys package com.android.shell | grep -i 'BYDAUTO' | grep -c 'granted=true'").output.trim()
+                    emit("Permissões BYD concedidas ao app: $granted · ao shell: $shellHas")
+                    resumo.append("permissões BYD concedidas ao app: ").append(granted).append(" · ao shell: ").append(shellHas).append('\n')
+                    resumo.append("pm grant (1ª resposta): ").append(grantOut.lines().firstOrNull { it.isNotBlank() }?.take(160) ?: "sem mensagem (ok)").append('\n')
+                    resumo.append("nível da permissão: ").append(level.replace("\n", " | ").take(300)).append("\n\n")
+
+                    val shellSummary = adb.shell("CLASSPATH=$apk app_process /system/bin com.wesley.carhome.CarProbe resumo 2>&1").allOutput
+                    resumo.append("[PELO ADB, COMO SHELL]\n").append(shellSummary.trim().take(3500)).append("\n\n")
+                    // depois da concessão, o app precisa reabrir para valer; mostra como está agora
+                    resumo.append("[PELO APP, DEPOIS DA CONCESSÃO]\n").append(CarProbe.summary(applicationContext).take(3500)).append('\n')
+
                     emit("")
                     emit("=== FUNÇÕES DA BYD VISTAS PELO ADB (usuário shell) ===")
                     block(adb.shell("CLASSPATH=$apk app_process /system/bin com.wesley.carhome.CarProbe 2>&1").allOutput)
@@ -171,8 +209,10 @@ class DiagnosticActivity : AppCompatActivity() {
             work.get(150, TimeUnit.SECONDS)
         } catch (e: java.util.concurrent.TimeoutException) {
             emit("O ADB não respondeu em 150 s. A autorização na tela foi aceita?")
+            resumo.append("ADB não respondeu em 150 s\n")
         } catch (e: Throwable) {
             emit("Falha no ADB: ${e.cause ?: e}")
+            resumo.append("falha no ADB: ${e.cause ?: e}\n")
         } finally {
             executor.shutdownNow()
         }
@@ -185,7 +225,7 @@ class DiagnosticActivity : AppCompatActivity() {
             emit("")
             emit("=== FIM ===")
             emit("Relatório completo salvo em: ${file.absolutePath}")
-            emit("Toque em \"Enviar\" para mandar o arquivo a você mesmo pelo WhatsApp e depois anexe na conversa com o Claude.")
+            emit("Toque em \"Enviar resumo\" para mandar o resumo como mensagem de texto a você mesmo e cole na conversa com o Claude.")
         } catch (e: Exception) {
             emit("Não consegui salvar a cópia automática: ${e.message}")
         }

@@ -52,7 +52,7 @@ object CarProbe {
         } catch (e: Throwable) {
             println("Não consegui o contexto do sistema: ${describe(e)}")
         }
-        println(report(ctx))
+        println(if (args.firstOrNull() == "resumo") summary(ctx) else report(ctx))
         System.out.flush()
         System.exit(0)
     }
@@ -133,6 +133,78 @@ object CarProbe {
             }
         }
         return "Classes BYD encontradas: $found de ${DEVICES.size}\n$sb"
+    }
+
+    /** Permissões da BYD que o app pede (o sistema decide se concede). */
+    val PERMISSION_AREAS = listOf(
+        "BODYWORK", "AC", "SETTING", "CHARGING", "ENERGY", "STATISTIC", "INSTRUMENT", "SPEED",
+        "DOOR_LOCK", "LIGHT", "GEARBOX", "POWER", "SENSOR", "TYRE", "ENGINE", "PANORAMA",
+        "MULTIMEDIA", "ADAS", "SAFETY_BELT",
+    )
+
+    fun allPermissions(): List<String> = PERMISSION_AREAS.flatMap { a ->
+        listOf("COMMON", "GET", "SET").map { "android.permission.BYDAUTO_${a}_$it" }
+    }
+
+    /**
+     * Resumo curto (cabe numa mensagem): para cada parte do carro, se dá para acessar e
+     * alguns valores lidos. Só leitura.
+     */
+    fun summary(ctx: Context?): String {
+        val sb = StringBuilder()
+        if (ctx == null) return "sem contexto: não deu para testar o acesso\n"
+        for (name in DEVICES) {
+            val short = name.substringBefore('.')
+            val cls = try { Class.forName(BASE + name) } catch (e: Throwable) { sb.append("$short: ausente\n"); continue }
+            val inst = try {
+                cls.getMethod("getInstance", Context::class.java).invoke(null, ctx)
+            } catch (e: Throwable) {
+                sb.append("$short: SEM ACESSO (${describe(e).take(90)})\n"); continue
+            }
+            if (inst == null) { sb.append("$short: sem instância\n"); continue }
+            val values = mutableListOf<String>()
+            when (short) {
+                "bodywork" -> {
+                    for (w in 1..4) values.add("janela$w=" + callInt(inst, "getWindowState", w) + "/" + callInt(inst, "getWindowOpenPercent", w) + "%")
+                    values.add("permiteJanela=" + callInt(inst, "getWindowPermitState"))
+                    values.add("tipoCarro=" + callInt(inst, "getAutoType"))
+                }
+                "ac" -> {
+                    values.add("ligado=" + callInt(inst, "getAcStartState"))
+                    values.add("tempMotorista=" + callInt(inst, "getTemprature", 1))
+                    values.add("tempPassageiro=" + callInt(inst, "getTemprature", 2))
+                    values.add("tempExterna=" + callInt(inst, "getTemprature", 4))
+                    values.add("vento=" + callInt(inst, "getAcWindLevel"))
+                    values.add("unidade=" + callInt(inst, "getTemperatureUnit"))
+                    values.add("tipoAr=" + callInt(inst, "getAcType"))
+                }
+                else -> {
+                    val wanted = Regex("(?i)elec|percent|mileage|fuel|speed|soc|battery|range|power|temp")
+                    val getters = try {
+                        cls.declaredMethods.filter {
+                            Modifier.isPublic(it.modifiers) && !Modifier.isStatic(it.modifiers) &&
+                                it.name.startsWith("get") && it.parameterTypes.isEmpty() && wanted.containsMatchIn(it.name)
+                        }.sortedBy { it.name }.take(14)
+                    } catch (e: Throwable) { emptyList() }
+                    for (m in getters) {
+                        val v = try { m.invoke(inst)?.let { if (it is IntArray) it.joinToString("/") else it.toString() } ?: "null" }
+                        catch (e: Throwable) { if (describe(e).contains("permission")) "semPermissão" else "erro" }
+                        values.add(m.name.removePrefix("get") + "=" + v.take(24))
+                    }
+                }
+            }
+            sb.append("$short: OK ").append(values.joinToString(", ")).append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun callInt(inst: Any, method: String, vararg args: Int): String = try {
+        val types = Array<Class<*>>(args.size) { Int::class.javaPrimitiveType!! }
+        val boxed = Array<Any>(args.size) { args[it] }
+        inst.javaClass.getMethod(method, *types).invoke(inst, *boxed)?.toString() ?: "null"
+    } catch (e: Throwable) {
+        val d = describe(e)
+        if (d.contains("permission")) "semPermissão" else "erro(" + d.take(40) + ")"
     }
 
     private fun describe(e: Throwable): String {

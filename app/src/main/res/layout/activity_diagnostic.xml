@@ -30,11 +30,20 @@
             android:textSize="20sp" />
 
         <Button
+            android:id="@+id/btnDiagResumo"
+            android:layout_width="0dp"
+            android:layout_height="70dp"
+            android:layout_weight="1"
+            android:text="Enviar resumo (texto)"
+            android:textAllCaps="false"
+            android:textSize="20sp" />
+
+        <Button
             android:id="@+id/btnDiagSave"
             android:layout_width="0dp"
             android:layout_height="70dp"
             android:layout_weight="1"
-            android:text="Salvar em arquivo"
+            android:text="Salvar"
             android:textAllCaps="false"
             android:textSize="20sp" />
 
@@ -43,7 +52,7 @@
             android:layout_width="0dp"
             android:layout_height="70dp"
             android:layout_weight="1"
-            android:text="Enviar (WhatsApp...)"
+            android:text="Enviar arquivo completo"
             android:textAllCaps="false"
             android:textSize="20sp" />
     </LinearLayout>
