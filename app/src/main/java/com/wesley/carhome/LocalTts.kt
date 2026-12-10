@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object LocalTts {
     private const val ASSET_DIR = "voz"
-    private const val VERSION = "2"
+    private const val VERSION = "3"
 
     private val exec = Executors.newSingleThreadExecutor()
     private val epoch = AtomicInteger(0)

@@ -31,9 +31,13 @@ jobs:
         run: |
           set -e
           mkdir -p app/libs app/src/main/assets/voz tmpvoz
-          gh release download -R k2-fsa/sherpa-onnx --pattern 'sherpa-onnx-*.aar' --dir tmpvoz
+          # A partir da 2.0 o sherpa-onnx parou de usar o espeak-ng (que dá a pronúncia em
+          # português às vozes Piper). Por isso fica fixo na última versão 1.x.
+          TAG=$(gh release list -R k2-fsa/sherpa-onnx --limit 200 --json tagName -q '.[].tagName' | grep -E '^v1\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "Versão do sherpa-onnx: $TAG"
+          [ -n "$TAG" ] || { echo "nenhuma versão 1.x encontrada"; exit 1; }
+          gh release download "$TAG" -R k2-fsa/sherpa-onnx --pattern '*.aar' --dir tmpvoz
           ls -la tmpvoz
-          # a versão comum (sem "rknn" nem "static" no nome)
           AAR=$(ls tmpvoz/*.aar | grep -E '/sherpa-onnx-[0-9.]+\.aar$' | head -1)
           [ -n "$AAR" ] || { echo "AAR do sherpa-onnx não encontrado"; exit 1; }
           echo "Usando $AAR"
