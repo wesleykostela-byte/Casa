@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
  */
 class WhatsAppSender : AccessibilityService() {
 
-    private val handler = Handler(Looper.getMainLooper())
+    val handler = Handler(Looper.getMainLooper())
     private var lastWakeDown = 0L
 
     override fun onServiceConnected() {
@@ -117,7 +117,7 @@ class WhatsAppSender : AccessibilityService() {
     }
 
     /** Clica no item ou, se ele não for clicável, no "pai" clicável mais próximo. */
-    private fun clickNode(node: AccessibilityNodeInfo): Boolean {
+    fun clickNode(node: AccessibilityNodeInfo): Boolean {
         var n: AccessibilityNodeInfo? = node
         var depth = 0
         while (n != null && depth < 8) {
@@ -128,7 +128,7 @@ class WhatsAppSender : AccessibilityService() {
         return false
     }
 
-    private fun findNode(node: AccessibilityNodeInfo?, depth: Int = 0, test: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+    fun findNode(node: AccessibilityNodeInfo?, depth: Int = 0, test: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (node == null || depth > 30) return null
         if (test(node)) return node
         for (i in 0 until node.childCount) {
@@ -281,6 +281,68 @@ class WhatsAppSender : AccessibilityService() {
             service.handler.post { out = service.dumpFront(); done.countDown() }
             done.await(5, TimeUnit.SECONDS)
             return out.ifBlank { "Não consegui ler a tela." }
+        }
+
+        /** Textos visíveis do app que está na frente, se for o pacote pedido (sem abrir nada). */
+        fun frontTexts(pkg: String): List<String> {
+            val service = instance ?: return emptyList()
+            val out = mutableListOf<String>()
+            val done = CountDownLatch(1)
+            service.handler.post {
+                try {
+                    val root = service.rootInActiveWindow
+                    if (root != null && root.packageName?.toString() == pkg) {
+                        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+                            if (n == null || depth > 40) return
+                            val t = n.text?.toString()?.trim().orEmpty()
+                            if (t.isNotEmpty()) out.add(t)
+                            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+                        }
+                        walk(root, 0)
+                    }
+                } catch (e: Exception) { }
+                done.countDown()
+            }
+            done.await(4, TimeUnit.SECONDS)
+            return out
+        }
+
+        /**
+         * Toca, no app que está na frente, no primeiro item cujo texto bate com um dos candidatos
+         * (primeiro igual, depois "contém"). Tenta por até `timeoutMs`. Não sai do app.
+         */
+        fun clickFront(pkg: String, candidates: List<String>, timeoutMs: Long): String? {
+            val service = instance ?: return null
+            val wanted = candidates.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            if (wanted.isEmpty()) return null
+            val end = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < end) {
+                var clicked: String? = null
+                val done = CountDownLatch(1)
+                service.handler.post {
+                    try {
+                        val root = service.rootInActiveWindow
+                        if (root != null && root.packageName?.toString() == pkg) {
+                            for (exact in listOf(true, false)) {
+                                for (w in wanted) {
+                                    val node = service.findNode(root) { n ->
+                                        val t = n.text?.toString()?.trim()?.lowercase().orEmpty()
+                                        val d = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+                                        n.isVisibleToUser && (if (exact) (t == w || d == w) else (t.contains(w) || (w.length > 4 && d.contains(w))))
+                                    }
+                                    if (node != null && service.clickNode(node)) { clicked = node.text?.toString() ?: w; break }
+                                }
+                                if (clicked != null) break
+                            }
+                        }
+                    } catch (e: Exception) { }
+                    done.countDown()
+                }
+                done.await(4, TimeUnit.SECONDS)
+                if (clicked != null) return clicked
+                Thread.sleep(500)
+            }
+            return null
         }
 
         fun isEnabled(ctx: Context): Boolean {

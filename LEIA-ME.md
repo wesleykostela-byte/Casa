@@ -85,7 +85,7 @@ O microfone só abre quando você chama: dois toques no mudo do volante ou o bot
 | "Acende a luz da varanda" / "Desliga todas as luzes" | Liga/desliga pela Tuya |
 | "Me leva para o aeroporto de Boa Vista" | Abre o Waze (ou Maps) com a rota |
 | "**Jarvis,** como estão as obras de hoje?" | Envia a frase ao Jarvis pelo WhatsApp |
-| "Procura um restaurante aqui perto" | Pesquisa perto de onde o carro está, sugere até três e pergunta se quer ir; responda "me leva no primeiro" |
+| "Me mostra as pizzarias aqui perto" | Abre o Waze com as pizzarias no mapa, fala as opções e pergunta qual; responda "a segunda" e ele toca nela e inicia a rota (experimental: depende de ler a tela do Waze) |
 | Qualquer outra pergunta | O Claude responde em voz alta |
 
 - **Palavra de ativação ("Ei, Claude") ainda não existe:** é preciso o app estar aberto. Dá para acrescentar depois, com um reconhecedor offline.

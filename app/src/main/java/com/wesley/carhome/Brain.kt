@@ -77,7 +77,7 @@ object Brain {
         var leftApp = false
         val reply = try {
             c.chat(text, buildTools(), systemPrompt(here), cfg.webSearch) { name, args ->
-                if (name == "navegar" || name == "enviar_ao_jarvis") leftApp = true
+                if (name == "navegar" || name == "escolher_no_mapa" || name == "enviar_ao_jarvis") leftApp = true
                 execTool(name, args)
             }
         } catch (e: Exception) {
@@ -199,6 +199,56 @@ object Brain {
     }
 
 
+    // ---------- buscar no mapa (estilo Grok) ----------
+
+    private const val WAZE = "com.waze"
+
+    /** Abre a busca no Waze e devolve os nomes que apareceram na lista de resultados. */
+    fun doShowOnMap(query: String): String {
+        if (query.isBlank()) return "Faltou o que procurar."
+        if (!WhatsAppSender.isEnabled(ctx)) return "O serviço de acessibilidade não está liberado; não consigo ler o mapa."
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("waze://?q=" + Uri.encode(query)))
+            .setPackage(WAZE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { ctx.startActivity(intent) } catch (e: ActivityNotFoundException) { return "O Waze não está instalado." }
+        // espera os resultados carregarem
+        var names = emptyList<String>()
+        for (i in 0 until 8) {
+            Thread.sleep(1000)
+            names = mapResults(WhatsAppSender.frontTexts(WAZE), query)
+            if (names.size >= 2) break
+        }
+        if (names.isEmpty()) return "O Waze abriu a busca por $query, mas não consegui ler os resultados na tela."
+        lastMapResults = names
+        return "Resultados que apareceram no Waze, na ordem da tela: " +
+            names.mapIndexed { i, n -> "${i + 1}. $n" }.joinToString("; ")
+    }
+
+    /** Toca no resultado escolhido no Waze e inicia a rota. */
+    fun doPickOnMap(choice: String): String {
+        if (choice.isBlank()) return "Faltou dizer qual opção."
+        val n = choice.trim().toIntOrNull()
+        val target = if (n != null && n in 1..lastMapResults.size) lastMapResults[n - 1] else choice
+        val picked = WhatsAppSender.clickFront(WAZE, listOf(target), 6000)
+            ?: return "Não achei \"$target\" na tela do Waze. A lista ainda está aberta?"
+        Thread.sleep(2000)
+        val go = WhatsAppSender.clickFront(WAZE, listOf("Ir agora", "Vamos", "Ir", "Iniciar", "Go now", "Go", "Let's go"), 7000)
+        return if (go != null) "Rota iniciada para $picked."
+        else "Abri $picked no Waze, mas não achei o botão de iniciar a rota; toque em Ir."
+    }
+
+    @Volatile private var lastMapResults: List<String> = emptyList()
+
+    /** Filtra os textos da tela do Waze para ficar só com nomes de lugares. */
+    private fun mapResults(texts: List<String>, query: String): List<String> {
+        val noise = Regex("(?i)^(\\d+([.,]\\d+)?\\s*(km|m|min|h)\\b.*|aberto.*|fechado.*|abre.*|fecha.*|.*\\bkm\\b.*|cancelar|voltar|pesquisar.*|buscar.*|resultados.*|ver mais.*|patrocinado|anúncio|\\$+|\\d+[.,]\\d|\\d+)$")
+        val q = query.trim().lowercase()
+        return texts.map { it.trim() }
+            .filter { it.length in 3..60 && !noise.matches(it) && it.lowercase() != q && !it.contains("\n") }
+            .filter { t -> !t.matches(Regex("(?i).*(rua|av\\.?|avenida|rodovia|br-|ro-)\\s.*")) || t.length < 25 }
+            .distinct()
+            .take(6)
+    }
+
     // ---------- ferramentas do Claude ----------
 
     fun execTool(name: String, args: JSONObject): String {
@@ -217,6 +267,8 @@ object Brain {
                         else doSetLight(light, ligar)
                     }
                 }
+                "mostrar_no_mapa" -> doShowOnMap(args.optString("busca"))
+                "escolher_no_mapa" -> doPickOnMap(args.optString("opcao"))
                 "navegar" -> doNavigate(args.optString("destino"), args.optString("app").ifBlank { null }, args.optBoolean("perto_de_mim", false))
                 "enviar_ao_jarvis" -> doSendJarvis(args.optString("mensagem"))
                 else -> "Ferramenta desconhecida: $name"
@@ -262,6 +314,18 @@ object Brain {
                     .put("ligar", JSONObject().put("type", "boolean")
                         .put("description", "true para ligar, false para desligar")),
                 listOf("nome", "ligar")
+            ))
+            .put(tool(
+                "mostrar_no_mapa",
+                "Abre o Waze com a busca (ex.: pizzaria, restaurante, posto) e devolve os lugares que apareceram no mapa, perto do carro.",
+                JSONObject().put("busca", JSONObject().put("type", "string").put("description", "O que procurar, em poucas palavras")),
+                listOf("busca")
+            ))
+            .put(tool(
+                "escolher_no_mapa",
+                "Escolhe um dos lugares mostrados por mostrar_no_mapa e inicia a rota no Waze.",
+                JSONObject().put("opcao", JSONObject().put("type", "string").put("description", "O número da opção (1, 2, 3...) ou o nome do lugar, como apareceu na lista")),
+                listOf("opcao")
             ))
             .put(tool(
                 "navegar",
@@ -313,7 +377,7 @@ object Brain {
             Agora são $now (relógio da central, fuso $zone). Use isso para responder data e hora.
             $search
             $place
-            Pedidos de lugar (restaurante, lanchonete, posto, farmácia, "estou com fome"): pesquise na internet perto de onde o carro está, escolha até três opções boas que estejam abertas agora quando der para saber, e diga o nome e por que vale a pena, em poucas palavras. Termine perguntando se quer que você leve até lá. Quando o usuário disser que quer ir (por exemplo "me leva", "pode ir", "a primeira"), use navegar com o nome e a cidade do lugar escolhido. Se ele pedir para ir direto a um tipo de lugar sem escolher ("me leva num posto"), use navegar com perto_de_mim igual a true.
+            Pedidos de lugar perto (restaurante, pizzaria, lanchonete, posto, farmácia, "estou com fome"): use mostrar_no_mapa, que abre o Waze com os lugares no mapa. Fale até três nomes da lista que voltou e pergunte qual ele quer. Quando ele escolher ("o primeiro", "a segunda", o nome), use escolher_no_mapa com o número ou o nome. Se mostrar_no_mapa não funcionar, pesquise na internet perto de onde o carro está e, quando ele escolher, use navegar com o nome e a cidade. Se ele pedir para ir direto a um tipo de lugar sem escolher ("me leva num posto"), use navegar com perto_de_mim igual a true.
             Se a sua resposta terminar com uma pergunta, o carro volta a ouvir para a resposta do usuário.
             Quando houver opções ou detalhes (lugares, resultados, passos), responda em duas partes, exatamente assim:
             FALA: uma frase curta, só com o essencial e os nomes, terminando com a pergunta (ex.: "Achei três: Pizzaria Bella, Forno a Lenha e Don Mario. Qual você quer?").
