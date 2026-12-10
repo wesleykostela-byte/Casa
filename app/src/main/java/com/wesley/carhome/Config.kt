@@ -131,6 +131,11 @@ class Config(ctx: Context) {
         get() = flag("embedded_voice", true)
         set(v) = putFlag("embedded_voice", v)
 
+    /** Diagnóstico: o que aconteceu na última vez que a voz foi chamada pelo volante. */
+    var lastWake: String
+        get() = s("last_wake", "a voz ainda não foi chamada pelo volante")
+        set(v) = put("last_wake", v)
+
     fun lights(): List<Light> = parseLights(lightsText)
 
     /**

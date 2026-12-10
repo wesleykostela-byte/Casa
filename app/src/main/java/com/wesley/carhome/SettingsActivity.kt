@@ -262,7 +262,9 @@ class SettingsActivity : AppCompatActivity() {
     private fun updateJarvisStatus() {
         val read = if (JarvisListener.isEnabled(this)) "liberada" else "NÃO liberada"
         val send = if (WhatsAppSender.isEnabled(this)) "liberado" else "NÃO liberado"
-        findViewById<TextView>(R.id.tvLastKey).text = "Última tecla vista pelo app: ${cfg.lastKeySeen}"
+        val overlay = if (Settings.canDrawOverlays(this)) "liberada" else "NÃO liberada (toque em Liberar pelo ADB)"
+        findViewById<TextView>(R.id.tvLastKey).text =
+            "Última tecla vista pelo app: ${cfg.lastKeySeen}\nJanelinha por cima dos apps: $overlay\nÚltima chamada pelo volante: ${cfg.lastWake}"
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"
     }
 

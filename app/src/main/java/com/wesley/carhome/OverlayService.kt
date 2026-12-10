@@ -54,7 +54,9 @@ class OverlayService : Service() {
             finish()
             return START_NOT_STICKY
         }
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
         if (!showCard()) {
+            Config(this).lastWake = "às $time: a janelinha NÃO pôde aparecer por cima (permissão: ${Settings.canDrawOverlays(this)}); tentei abrir a tela cheia"
             // sem permissão para aparecer por cima: abre a tela cheia, como antes
             startActivity(
                 Intent(this, MainActivity::class.java)
@@ -64,6 +66,7 @@ class OverlayService : Service() {
             finish()
             return START_NOT_STICKY
         }
+        Config(this).lastWake = "às $time: janelinha mostrada, ouvindo"
         busy = true
         Brain.reload(this)
         listen()
@@ -245,6 +248,7 @@ class OverlayService : Service() {
             try {
                 if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
             } catch (e: Exception) {
+                Config(ctx).lastWake = "o serviço da janelinha não iniciou: ${e.javaClass.simpleName}: ${e.message}"
                 try {
                     ctx.startActivity(
                         Intent(ctx, MainActivity::class.java)

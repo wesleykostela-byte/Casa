@@ -195,8 +195,9 @@ class WhatsAppSender : AccessibilityService() {
             cfg.lastKeySeen = "código ${event.keyCode} (${KeyEvent.keyCodeToString(event.keyCode)}) às $time"
             if (cfg.wheelWake && event.keyCode in cfg.wakeKeys()) {
                 val now = SystemClock.uptimeMillis()
-                if (now - lastWakeDown in 1..800) {
+                if (now - lastWakeDown in 1..1200) {
                     lastWakeDown = 0
+                    cfg.lastWake = "dois toques vistos às $time; chamando a janelinha..."
                     OverlayService.start(this)
                 } else {
                     lastWakeDown = now
