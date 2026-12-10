@@ -58,11 +58,18 @@ object LocalAdb {
             log.append("Notificações: ").append(r1.allOutput.trim().ifBlank { "ok" }).append('\n')
 
             val current = adb.shell("settings get secure enabled_accessibility_services").output.trim()
-            val services = current.split(':').map { it.trim() }.filter { it.isNotEmpty() && it != "null" }.toMutableList()
-            if (services.none { it.equals(sender, ignoreCase = true) }) services.add(sender)
-            val value = services.joinToString(":")
+            val others = current.split(':').map { it.trim() }
+                .filter { it.isNotEmpty() && it != "null" && !it.equals(sender, ignoreCase = true) }
+            // Desliga e liga de novo o nosso serviço: é assim que o sistema passa a valer
+            // as capacidades novas dele (ler teclas do volante, ver outros apps).
+            if (current.contains(sender, ignoreCase = true)) {
+                val off = if (others.isEmpty()) "''" else "'" + others.joinToString(":") + "'"
+                adb.shell("settings put secure enabled_accessibility_services $off 2>&1")
+                Thread.sleep(1500)
+            }
+            val value = (others + sender).joinToString(":")
             val r2 = adb.shell("settings put secure enabled_accessibility_services '$value' 2>&1; settings put secure accessibility_enabled 1 2>&1")
-            log.append("Acessibilidade: ").append(r2.allOutput.trim().ifBlank { "ok" }).append('\n')
+            log.append("Acessibilidade: ").append(r2.allOutput.trim().ifBlank { "ok (religada)" }).append('\n')
 
             // deixa o app vir para a frente quando é chamado pelo volante ou volta do WhatsApp
             val r3 = adb.shell("appops set $pkg SYSTEM_ALERT_WINDOW allow 2>&1")

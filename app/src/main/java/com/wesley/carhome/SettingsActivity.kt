@@ -169,9 +169,23 @@ class SettingsActivity : AppCompatActivity() {
         } catch (e: Exception) { }
     }
 
+    private val refresher = object : Runnable {
+        override fun run() {
+            updateJarvisStatus()
+            tvJarvisStatus.postDelayed(this, 1000)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        updateJarvisStatus()
+        // atualiza a cada segundo: assim a "última tecla vista" muda na hora em que você aperta o volante
+        tvJarvisStatus.removeCallbacks(refresher)
+        refresher.run()
+    }
+
+    override fun onPause() {
+        tvJarvisStatus.removeCallbacks(refresher)
+        super.onPause()
     }
 
     /** Mostra os apps instalados para você escolher o do portão. */
