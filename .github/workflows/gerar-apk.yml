@@ -33,8 +33,10 @@ jobs:
           mkdir -p app/libs app/src/main/assets/voz tmpvoz
           gh release download -R k2-fsa/sherpa-onnx --pattern 'sherpa-onnx-*.aar' --dir tmpvoz
           ls -la tmpvoz
-          AAR=$(ls tmpvoz/*.aar | grep -v -i static | head -1)
-          [ -n "$AAR" ] || AAR=$(ls tmpvoz/*.aar | head -1)
+          # a versão comum (sem "rknn" nem "static" no nome)
+          AAR=$(ls tmpvoz/*.aar | grep -E '/sherpa-onnx-[0-9.]+\.aar$' | head -1)
+          [ -n "$AAR" ] || { echo "AAR do sherpa-onnx não encontrado"; exit 1; }
+          echo "Usando $AAR"
           cp "$AAR" app/libs/sherpa-onnx.aar
           curl -fL --retry 3 -o tmpvoz/voz.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2
           tar xjf tmpvoz/voz.tar.bz2 -C tmpvoz
