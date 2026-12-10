@@ -42,6 +42,32 @@ class OverlayService : Service() {
     @Volatile private var speakingNow = false
     private var bargeIn: SpeechRecognizer? = null
     private var lastSpoken = ""
+    private var focus: android.media.AudioFocusRequest? = null
+
+    /** Pausa a música (ou o rádio) enquanto a janelinha ouve e fala; ela volta quando a janelinha some. */
+    private fun holdAudio() {
+        if (focus != null) return
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener { }
+                .build()
+            am.requestAudioFocus(req)
+            focus = req
+        } catch (e: Throwable) { }
+    }
+
+    private fun releaseAudio() {
+        val f = focus ?: return
+        focus = null
+        try { (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).abandonAudioFocusRequest(f) } catch (e: Throwable) { }
+    }
     private val hide = Runnable { finish() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -88,6 +114,7 @@ class OverlayService : Service() {
         Config(this).lastWake = "às $time: janelinha mostrada, ouvindo"
         busy = true
         followUps = 0
+        holdAudio()
         Brain.reload(this)
         listen()
         return START_NOT_STICKY
@@ -97,6 +124,7 @@ class OverlayService : Service() {
         main.removeCallbacksAndMessages(null)
         try { recognizer?.destroy() } catch (e: Exception) { }
         stopBargeIn()
+        releaseAudio()
         voice?.shutdown()
         removeCard()
         io.shutdownNow()
@@ -107,6 +135,7 @@ class OverlayService : Service() {
         busy = false
         speakingNow = false
         stopBargeIn()
+        releaseAudio()
         main.removeCallbacks(hide)
         try { recognizer?.cancel() } catch (e: Exception) { }
         voice?.stop()

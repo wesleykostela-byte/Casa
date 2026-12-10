@@ -107,7 +107,8 @@ Dois toques rápidos no botão de **mudo** do volante abrem uma **janelinha de v
 
 - Depende das liberações pelo ADB: toque em **Liberar as duas pelo ADB da central** depois de atualizar (isso também libera a janelinha a aparecer por cima).
 - **Enquanto a voz fala:** dois toques no mudo interrompem e ela já começa a ouvir (para escolher uma opção sem esperar).
-- **Responder por cima (experimental):** quando a resposta termina em pergunta, o microfone também ouve enquanto a voz fala; se você disser a escolha, ela para e segue. Pode confundir a própria voz do carro com a sua; dá para desligar em Configurações.
+- **Responder por cima (experimental):** quando a resposta termina em pergunta, o microfone também ouve enquanto a voz fala; se você disser a escolha, ela para e segue. Pode confundir a própria voz do carro com a sua; vem desligado e dá para ligar em Configurações.
+- Enquanto a janelinha está aberta, a música e o rádio ficam pausados; voltam quando ela some.
 - Opções aparecem na janelinha em lista numerada; a voz fala só o essencial.
 - Tocar na janelinha cancela.
 - O mudo continua funcionando normalmente (dois toques = muda e desmuda).

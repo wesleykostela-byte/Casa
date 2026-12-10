@@ -148,7 +148,7 @@ class Config(ctx: Context) {
 
     /** Experimental: ouvir enquanto a voz lê as opções, para você responder por cima. */
     var bargeIn: Boolean
-        get() = flag("barge_in", true)
+        get() = flag("barge_in", false)
         set(v) = putFlag("barge_in", v)
 
     fun lights(): List<Light> = parseLights(lightsText)
