@@ -8,6 +8,13 @@ data class Light(val name: String, val deviceId: String, val code: String)
 class Config(ctx: Context) {
     private val p = ctx.getSharedPreferences("carhome", Context.MODE_PRIVATE)
 
+    init {
+        // v7: o navegador padrão passou a ser o Waze (troca uma vez; depois vale o que estiver nas Configurações)
+        if (!p.contains("nav_default_waze")) {
+            p.edit().putString("nav_app", "waze").putString("nav_default_waze", "1").apply()
+        }
+    }
+
     private fun s(k: String, d: String = ""): String = p.getString(k, d) ?: d
     private fun put(k: String, v: String) = p.edit().putString(k, v.trim()).apply()
     private fun flag(k: String, d: Boolean): Boolean = s(k, if (d) "1" else "0") == "1"
@@ -48,7 +55,7 @@ class Config(ctx: Context) {
 
     /** "maps" ou "waze" */
     var navApp: String
-        get() = s("nav_app", "maps")
+        get() = s("nav_app", "waze")
         set(v) = put("nav_app", if (v.lowercase().contains("waze")) "waze" else "maps")
 
     /** Número do WhatsApp do Jarvis, com país e DDD (ex.: 5595999998888). */
@@ -125,7 +132,7 @@ class Config(ctx: Context) {
             "Índia" to "https://openapi.tuyain.com",
         )
 
-        val NAV_APPS = listOf("Google Maps" to "maps", "Waze" to "waze")
+        val NAV_APPS = listOf("Waze" to "waze", "Google Maps" to "maps")
 
         fun parseLights(text: String): List<Light> = text.lines().mapNotNull { raw ->
             val line = raw.trim()

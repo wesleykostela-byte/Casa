@@ -83,7 +83,7 @@ O app começa a ouvir ao abrir. Depois de cada resposta ele volta a ouvir sozinh
 |---|---|
 | "Abre o portão" | Aciona o relé do portão |
 | "Acende a luz da varanda" / "Desliga todas as luzes" | Liga/desliga pela Tuya |
-| "Me leva para o aeroporto de Boa Vista" | Abre o Maps (ou Waze) com a rota |
+| "Me leva para o aeroporto de Boa Vista" | Abre o Waze (ou Maps) com a rota |
 | "**Jarvis,** como estão as obras de hoje?" | Envia a frase ao Jarvis pelo WhatsApp |
 | Qualquer outra pergunta | O Claude responde em voz alta |
 
@@ -122,8 +122,8 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 ## Rota
 
-- Padrão: **Google Maps**, que começa a navegar direto. Troque para Waze nas Configurações, ou diga "pelo Waze".
-- O **Waze** pode mostrar a lista de resultados e pedir um toque para confirmar o destino.
+- Padrão: **Waze**. Ele abre com o destino pesquisado e pode pedir um toque para confirmar o lugar.
+- Para o **Google Maps**, que começa a navegar direto, troque nas Configurações ou diga "pelo Maps".
 - Se o app preferido não estiver instalado, ele tenta o outro.
 
 ## Ajustes

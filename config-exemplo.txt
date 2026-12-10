@@ -12,8 +12,8 @@ tuya_secret=COLE-O-ACCESS-SECRET
 portao_id=DEVICE-ID-DO-RELE
 portao_codigo=switch_1
 
-# Rota: maps ou waze
-navegador=maps
+# Rota: waze ou maps
+navegador=waze
 
 # Jarvis pelo WhatsApp: número com 55 + DDD, e o nome do contato como aparece no WhatsApp
 jarvis_numero=5595900000000
