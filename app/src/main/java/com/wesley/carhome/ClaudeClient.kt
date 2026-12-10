@@ -39,6 +39,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
         exec: (String, JSONObject) -> String,
     ): String {
         val snapshot = history.toList()
+        var searchedThisTurn = false
         try {
             history.add(JSONObject().put("role", "user").put("content", userText))
             trim()
@@ -56,14 +57,18 @@ class ClaudeClient(val apiKey: String, val model: String) {
                 val content = resp.getJSONArray("content")
                 history.add(JSONObject().put("role", "assistant").put("content", content))
 
+                if (usedWebSearch(content)) searchedThisTurn = true
                 val stop = resp.optString("stop_reason")
                 // pesquisa longa: a API pausa e pede para continuar do mesmo ponto
                 if (stop == "pause_turn") return@repeat
 
                 if (stop != "tool_use") {
                     val text = textOf(content).ifBlank { "Feito." }
-                    // guarda só o texto: os resultados de pesquisa são grandes e custariam tokens a cada nova fala
-                    history[history.size - 1] = JSONObject().put("role", "assistant").put("content", text)
+                    // Guarda só o texto: os resultados de pesquisa são grandes e custariam tokens a cada nova fala.
+                    // A marca abaixo fica só no histórico (não é falada) para o modelo saber, nas próximas falas,
+                    // que aquela resposta veio de uma pesquisa de verdade.
+                    val stored = if (searchedThisTurn || usedWebSearch(content)) "$SEARCH_MARK $text" else text
+                    history[history.size - 1] = JSONObject().put("role", "assistant").put("content", stored)
                     return text
                 }
 
@@ -124,6 +129,13 @@ class ClaudeClient(val apiKey: String, val model: String) {
         }
     }
 
+    private fun usedWebSearch(content: JSONArray): Boolean {
+        for (i in 0 until content.length()) {
+            if (content.getJSONObject(i).optString("type") == "web_search_tool_result") return true
+        }
+        return false
+    }
+
     private fun textOf(content: JSONArray): String {
         val sb = StringBuilder()
         for (i in 0 until content.length()) {
@@ -131,6 +143,10 @@ class ClaudeClient(val apiKey: String, val model: String) {
             if (b.optString("type") == "text") sb.append(b.optString("text"))
         }
         return sb.toString().trim()
+    }
+
+    companion object {
+        const val SEARCH_MARK = "[pesquisa na web feita]"
     }
 
     private fun post(body: JSONObject): JSONObject {

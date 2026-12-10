@@ -530,7 +530,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
         val zone = java.util.TimeZone.getDefault().id
         val search = if (cfg.webSearch && claude?.webSearchRefused != true)
-            "Você pode pesquisar na internet quando a pergunta depender de informação atual (notícias, clima, preços, horários, resultados); pesquise sem pedir permissão e responda com o que achou, sem ler endereços de sites."
+            "Você pode pesquisar na internet quando a pergunta depender de informação atual (notícias, clima, preços, horários, resultados); pesquise sem pedir permissão. " +
+                "Depois de pesquisar, responda com frases suas, completas e claras, em até quatro frases, citando o lugar e a data a que a informação se refere; não cole trechos soltos das páginas nem leia endereços de sites. " +
+                "No histórico, respostas suas que começam com ${ClaudeClient.SEARCH_MARK} vieram de uma pesquisa real que você fez: trate-as como pesquisadas e nunca diga que não foram. Nunca escreva essa marca nas suas respostas."
         else
             "Você não tem pesquisa na internet nesta sessão."
         return """
