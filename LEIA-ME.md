@@ -77,7 +77,7 @@ O diagnóstico é **somente leitura**: lista funções e lê valores, sem enviar
 
 ## Como usar (por voz)
 
-O app começa a ouvir ao abrir. Depois de cada resposta ele volta a ouvir sozinho; se você ficar em silêncio, ele para, e aí é um toque no botão do microfone para recomeçar.
+O microfone só abre quando você chama: dois toques no mudo do volante ou o botão **Falar**. Ele ouve um pedido e desliga. (Nas Configurações dá para ligar "começar a ouvir quando o app abre" e "continuar ouvindo depois de cada resposta", que vêm desligados.)
 
 | Você fala | O que acontece |
 |---|---|

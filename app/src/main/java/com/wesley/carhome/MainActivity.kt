@@ -314,10 +314,7 @@ class MainActivity : AppCompatActivity() {
     /** Fala a resposta; no modo conversa, volta a ouvir quando terminar de falar. */
     private fun speak(text: String, reopenMic: Boolean) {
         val spoke = voice.speak(text, if (reopenMic) UTT_REOPEN else UTT_PLAIN, flush = true)
-        if (!spoke) {
-            warnNoVoice(voice.info)
-            if (reopenMic) reopenMicIfWanted()
-        }
+        if (!spoke) warnNoVoice(voice.info)
     }
 
     /** Avisa uma vez, na tela, que a central não tem voz e o que fazer. */
@@ -327,8 +324,9 @@ class MainActivity : AppCompatActivity() {
         appendLog("⚠ Sem voz: $info As respostas ficam só na tela. Veja Configurações > Voz.")
     }
 
+    /** Só reabre o microfone se o modo conversa estiver ligado E a resposta tiver sido falada. */
     private fun reopenMicIfWanted() {
-        if (Brain.cfg.conversationMode && resumed && !listening) listen()
+        if (Brain.cfg.conversationMode && resumed && !listening && voice.ready) listen()
     }
 
     private fun appendLog(line: String) {

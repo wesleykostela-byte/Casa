@@ -10,6 +10,11 @@ class Config(ctx: Context) {
 
     init {
         // v7: o navegador padrão passou a ser o Waze (troca uma vez; depois vale o que estiver nas Configurações)
+        // v24: o microfone só abre quando o usuário chama (volante ou botão), nunca sozinho
+        if (!p.contains("mic_only_on_demand")) {
+            p.edit().putString("conversation_mode", "0").putString("listen_on_open", "0")
+                .putString("mic_only_on_demand", "1").apply()
+        }
         if (!p.contains("nav_default_waze")) {
             p.edit().putString("nav_app", "waze").putString("nav_default_waze", "1").apply()
         }
@@ -95,12 +100,12 @@ class Config(ctx: Context) {
 
     /** Depois de cada resposta, voltar a ouvir sem precisar tocar na tela. */
     var conversationMode: Boolean
-        get() = flag("conversation_mode", true)
+        get() = flag("conversation_mode", false)
         set(v) = putFlag("conversation_mode", v)
 
     /** Começar a ouvir assim que o app abre. */
     var listenOnOpen: Boolean
-        get() = flag("listen_on_open", true)
+        get() = flag("listen_on_open", false)
         set(v) = putFlag("listen_on_open", v)
 
     /** Deixar o Claude pesquisar na internet (cobrado por pesquisa na API). */
