@@ -107,6 +107,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnDiagnostic).setOnClickListener {
             startActivity(Intent(this, DiagnosticActivity::class.java))
         }
+        findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
         findViewById<Button>(R.id.btnNotifAccess).setOnClickListener {
             openSystemScreen(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         }
@@ -117,6 +118,27 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        updateJarvisStatus()
+    }
+
+    /** A tela de ajustes da BYD bloqueia essas liberações; o ADB da própria central consegue dar. */
+    private fun grantByAdb() {
+        save()
+        tvResult.text = "Liberando pelo ADB... Se aparecer \"Permitir depuração?\", toque em Sempre permitir."
+        lifecycleScope.launch {
+            val msg = try {
+                withContext(Dispatchers.IO) { LocalAdb.grantJarvisAccess(applicationContext) }
+            } catch (e: Throwable) {
+                "Não consegui: ${e.message}"
+            }
+            // o sistema leva um instante para ligar os serviços
+            kotlinx.coroutines.delay(1500)
+            updateJarvisStatus()
+            tvResult.text = msg + "\n" + tvJarvisStatus.text
+        }
+    }
+
+    private fun updateJarvisStatus() {
         val read = if (JarvisListener.isEnabled(this)) "liberada" else "NÃO liberada"
         val send = if (WhatsAppSender.isEnabled(this)) "liberado" else "NÃO liberado"
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send"

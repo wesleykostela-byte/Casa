@@ -112,6 +112,14 @@
             android:id="@+id/tvJarvisStatus"
             style="@style/Label" />
         <Button
+            android:id="@+id/btnAdbGrant"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:backgroundTint="@color/gate"
+            android:text="Liberar as duas pelo ADB da central (recomendado na BYD)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF" />
+        <Button
             android:id="@+id/btnNotifAccess"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

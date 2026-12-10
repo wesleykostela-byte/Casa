@@ -96,9 +96,10 @@ O app começa a ouvir ao abrir. Depois de cada resposta ele volta a ouvir sozinh
 Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta como aparelho complementar.
 
 1. Em **Configurações**, preencha o **número do Jarvis** (55 + DDD + número) e o **nome do contato** exatamente como aparece no WhatsApp da central.
-2. Toque em **Liberar leitura das respostas** e ative "Casa no Carro: ler respostas do Jarvis".
-3. Toque em **Liberar envio automático** e ative "Casa no Carro: enviar ao Jarvis".
-4. Se a central não abrir essas telas, libere pelo ADB (pela conexão com o celular):
+2. Toque em **Liberar as duas pelo ADB da central**. Na BYD, a tela de ajustes responde "o sistema IVI não suporta esta operação", então o app usa o ADB da própria multimídia. Se aparecer "Permitir depuração?", toque em Sempre permitir. A linha de estado deve mostrar as duas como liberadas. Em outras centrais, os dois botões seguintes abrem as telas do Android:
+   - **Liberar leitura das respostas** → ative "Casa no Carro: ler respostas do Jarvis".
+   - **Liberar envio automático** → ative "Casa no Carro: enviar ao Jarvis".
+3. Se nada disso funcionar, os comandos pelo ADB, a partir de outro aparelho, são:
    ```
    adb shell cmd notification allow_listener com.wesley.carhome/com.wesley.carhome.JarvisListener
    adb shell settings put secure enabled_accessibility_services com.wesley.carhome/com.wesley.carhome.WhatsAppSender
