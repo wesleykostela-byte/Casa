@@ -72,20 +72,27 @@ object Brain {
 
     // ---------- ações ----------
 
-    fun doOpenGate(): String {
+    fun doOpenGate(): String = doGate(close = false)
+
+    /**
+     * Aciona o portão. `close = true` usa o botão de fechar do app do portão, se configurado;
+     * sem ele (ou pela Tuya), o mesmo comando abre e fecha.
+     */
+    fun doGate(close: Boolean): String {
         // 1ª opção: apertar o botão no app do portão que já está instalado na central
         val app = cfg.gateApp
         if (app.isNotBlank()) {
-            if (cfg.gateButton.isBlank()) return "Falta configurar o texto do botão do app do portão."
+            val button = if (close && cfg.gateCloseButton.isNotBlank()) cfg.gateCloseButton else cfg.gateButton
+            if (button.isBlank()) return "Falta configurar o texto do botão do app do portão."
             WhatsAppSender.returnToApp = !overlayMode
-            val r = WhatsAppSender.clickInApp(ctx, app, cfg.gateButton, cfg.gateConfirm)
-            return if (r == "ok") "Portão acionado." else r
+            val r = WhatsAppSender.clickInApp(ctx, app, button, cfg.gateConfirm)
+            return if (r == "ok") (if (close) "Fechando o portão." else "Abrindo o portão.") else r
         }
-        // 2ª opção: relé Wi-Fi pela Tuya
+        // 2ª opção: relé Wi-Fi pela Tuya (o mesmo pulso abre e fecha)
         val t = tuya ?: return "O portão não está configurado: escolha o app do portão ou a Tuya em Configurações."
         if (cfg.gateDeviceId.isBlank()) return "O ID do portão não está configurado."
         t.pulse(cfg.gateDeviceId, cfg.gateCode)
-        return "Comando para abrir o portão enviado."
+        return "Comando do portão enviado."
     }
 
     fun doSetLight(light: Light, on: Boolean): String {
@@ -181,7 +188,8 @@ object Brain {
     fun execTool(name: String, args: JSONObject): String {
         return try {
             when (name) {
-                "abrir_portao" -> doOpenGate()
+                "abrir_portao" -> doGate(close = false)
+                "fechar_portao" -> doGate(close = true)
                 "controlar_luz" -> {
                     val nome = args.optString("nome")
                     val ligar = args.optBoolean("ligar")
@@ -222,6 +230,11 @@ object Brain {
             .put(tool(
                 "abrir_portao",
                 "Aciona o portão da garagem de casa (abre; se já estiver aberto, pode fechar).",
+                JSONObject(), emptyList()
+            ))
+            .put(tool(
+                "fechar_portao",
+                "Fecha o portão da garagem de casa.",
                 JSONObject(), emptyList()
             ))
             .put(tool(
@@ -271,7 +284,7 @@ object Brain {
             Você é o assistente de voz na central multimídia do carro do usuário (um BYD King) e fala português do Brasil.
             O usuário está dirigindo e não toca na tela: responda em no máximo duas frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
-            Só acione o portão quando o usuário pedir isso claramente.
+            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar.
             Quando o usuário pedir algo de trabalho ou disser para perguntar ou avisar o Jarvis, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis: diga apenas que a mensagem foi enviada.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.

@@ -32,6 +32,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etGateApp: EditText
     private lateinit var etGateButton: EditText
     private lateinit var etGateConfirm: EditText
+    private lateinit var etGateClose: EditText
     private lateinit var etLights: EditText
     private lateinit var spNav: Spinner
     private lateinit var etJarvisNumber: EditText
@@ -74,6 +75,7 @@ class SettingsActivity : AppCompatActivity() {
         etGateApp = findViewById(R.id.etGateApp)
         etGateButton = findViewById(R.id.etGateButton)
         etGateConfirm = findViewById(R.id.etGateConfirm)
+        etGateClose = findViewById(R.id.etGateClose)
         etLights = findViewById(R.id.etLights)
         spNav = findViewById(R.id.spNav)
         etJarvisNumber = findViewById(R.id.etJarvisNumber)
@@ -294,6 +296,7 @@ class SettingsActivity : AppCompatActivity() {
         etGateApp.setText(cfg.gateApp)
         etGateButton.setText(cfg.gateButton)
         etGateConfirm.setText(cfg.gateConfirm)
+        etGateClose.setText(cfg.gateCloseButton)
         etLights.setText(cfg.lightsText)
         val nav = Config.NAV_APPS.indexOfFirst { it.second == cfg.navApp }
         spNav.setSelection(if (nav >= 0) nav else 0)
@@ -318,6 +321,7 @@ class SettingsActivity : AppCompatActivity() {
         cfg.gateApp = etGateApp.text.toString()
         cfg.gateButton = etGateButton.text.toString()
         cfg.gateConfirm = etGateConfirm.text.toString()
+        cfg.gateCloseButton = etGateClose.text.toString()
         cfg.lightsText = etLights.text.toString()
         cfg.navApp = Config.NAV_APPS[spNav.selectedItemPosition.coerceAtLeast(0)].second
         cfg.jarvisNumber = etJarvisNumber.text.toString()

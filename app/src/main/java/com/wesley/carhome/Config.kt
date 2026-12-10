@@ -58,6 +58,11 @@ class Config(ctx: Context) {
         get() = s("gate_button")
         set(v) = put("gate_button", v)
 
+    /** Texto do botão que FECHA o portão no app do portão. Vazio = o botão de abrir também fecha. */
+    var gateCloseButton: String
+        get() = s("gate_close_button")
+        set(v) = put("gate_close_button", v)
+
     /** Botão do aviso que o app do portão mostra depois de abrir (ex.: "OK"). Vazio = não há aviso. */
     var gateConfirm: String
         get() = s("gate_confirm", "OK")
@@ -160,6 +165,7 @@ class Config(ctx: Context) {
                 "portao_codigo" -> { gateCode = value; count++ }
                 "portao_app" -> { gateApp = value; count++ }
                 "portao_botao" -> { gateButton = value; count++ }
+                "portao_botao_fechar" -> { gateCloseButton = value; count++ }
                 "portao_confirmar" -> { gateConfirm = value; count++ }
                 "navegador" -> { navApp = value; count++ }
                 "jarvis_numero" -> { jarvisNumber = value; count++ }

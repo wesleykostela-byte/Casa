@@ -81,7 +81,7 @@ O app começa a ouvir ao abrir. Depois de cada resposta ele volta a ouvir sozinh
 
 | Você fala | O que acontece |
 |---|---|
-| "Abre o portão" | Aciona o relé do portão |
+| "Abre o portão" / "Fecha o portão" | Aciona o portão |
 | "Acende a luz da varanda" / "Desliga todas as luzes" | Liga/desliga pela Tuya |
 | "Me leva para o aeroporto de Boa Vista" | Abre o Waze (ou Maps) com a rota |
 | "**Jarvis,** como estão as obras de hoje?" | Envia a frase ao Jarvis pelo WhatsApp |
@@ -116,8 +116,9 @@ Se o app do portão (ex.: G Smart 4.0) já funciona na central, o Casa no Carro 
 1. **Configurações → Portão → Escolher o app do portão na lista.**
 2. **Ler os botões do app do portão**: ele abre o app, lê a tela e mostra a lista de textos e botões, sem apertar nada.
 3. Escreva em **Texto do botão** o texto (ou a descrição, ou o id) do botão que abre o portão, igual ao da lista.
-4. Se o app do portão mostrar um aviso depois de abrir, escreva em **Botão do aviso** o texto do botão que fecha esse aviso (o padrão é `OK`). O app aperta esse botão e só então sai.
-5. **Testar o portão agora**: aperta o botão de verdade.
+4. Se o app tiver um botão separado para fechar, escreva o texto dele em **Texto do botão que FECHA** (ex.: `fechar portão`). Aí "abre o portão" e "fecha o portão" usam botões diferentes.
+5. Se o app do portão mostrar um aviso depois de abrir, escreva em **Botão do aviso** o texto do botão que fecha esse aviso (o padrão é `OK`). O app aperta esse botão e só então sai.
+6. **Testar o portão agora**: aperta o botão de verdade.
 
 Limites: o app do portão aparece na tela por alguns segundos; se ele pedir senha, confirmação ou demorar a conectar, o clique pode falhar; e uma atualização dele pode mudar o botão.
 
