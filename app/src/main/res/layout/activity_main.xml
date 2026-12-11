@@ -332,6 +332,15 @@
                 style="@style/Tela.BotaoPortao"
                 android:layout_marginTop="14dp"
                 android:text="Fechar" />
+            <TextView
+                android:id="@+id/btnRemote"
+                style="@style/Tela.Link"
+                android:layout_width="match_parent"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:paddingEnd="0dp"
+                android:text="Liberar de longe por 5 minutos"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

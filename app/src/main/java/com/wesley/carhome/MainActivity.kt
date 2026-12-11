@@ -132,6 +132,7 @@ class MainActivity : AppCompatActivity() {
         ui.orb.setOnClickListener { onOrbTap() }
         ui.btnOpen.setOnClickListener { onGateTap(close = false) }
         ui.btnClose.setOnClickListener { onGateTap(close = true) }
+        ui.btnRemote.setOnClickListener { onRemoteTap() }
         ui.btnReply.setOnClickListener { onReplyTap() }
         ui.workBox.setOnClickListener { showWorkMessage() }
         ui.btnSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
@@ -386,7 +387,38 @@ class MainActivity : AppCompatActivity() {
     private fun renderGate() {
         val info = gate ?: GateInfo(GateInfo.State.UNKNOWN, note = "Lendo o portão…")
         val (line, far) = homeLine()
-        ui.showGate(info, line, far, armed)
+        val left = Brain.remoteLeft()
+        if (far && left > 0) {
+            // liberado de longe: os botões valem, e a linha diz até quando
+            val until = Fmt.clock(Brain.cfg.gateRemoteUntil)
+            val unlocked = (line?.substringBefore(" Abre e fecha") ?: "") + " Liberado de longe até $until (${if (left == 1) "1 comando" else "$left comandos"})."
+            ui.showGate(info, unlocked.trim(), far = false, armed = armed)
+        } else {
+            ui.showGate(info, line, far, armed, remoteOffer = far)
+        }
+    }
+
+    /** "Liberar de longe por 5 minutos": confirma e libera 2 comandos do portão (abrir e fechar). */
+    private fun onRemoteTap() {
+        try {
+            AlertDialog.Builder(this)
+                .setTitle("Liberar o portão de longe?")
+                .setMessage(
+                    "Por 5 minutos, o portão abre e fecha daqui mesmo, longe de casa (dois comandos: abrir e fechar). " +
+                        "Depois ele volta a funcionar só perto de casa."
+                )
+                .setPositiveButton("Liberar") { _, _ ->
+                    val r = Brain.unlockRemoteGate()
+                    showExchange(null, r, muted = false)
+                    renderGate()
+                    // volta a bloquear sozinho: redesenha quando acabar o prazo
+                    handler.postDelayed({ if (resumed) renderGate() }, Brain.REMOTE_MS + 1000)
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        } catch (e: Exception) {
+            Registro.e("tela", "liberar de longe não abriu", e)
+        }
     }
 
     /** "A 320 m de casa." e se está longe demais para acionar. Null quando a casa não está salva. */

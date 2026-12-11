@@ -74,6 +74,8 @@ object Brain {
     private fun answerInner(text: String, onText: ((String) -> Unit)?): Answer {
         // resposta a uma pergunta do próprio app ("quer que eu abra o portão?"): sim ou não resolvemos aqui
         confirmAnswer(text)?.let { return it }
+        // "próxima música", "volta a música", "pausa a música": direto, sem esperar o Claude
+        Musica.parse(text)?.let { action -> return Answer(Musica.run(ctx, action), false) }
         // "manda / pergunta / avisa pro Jarvis ..." vai direto para o WhatsApp, sem passar pelo Claude.
         // ("Jarvis, abre o portão" é com o próprio carro: o app também se chama Jarvis.)
         val fwd = FORWARD.find(text)
@@ -142,6 +144,7 @@ object Brain {
      * Com a casa salva em Configurações, só aciona com o carro perto dela.
      */
     fun doGate(close: Boolean): String {
+        farCommand = false
         homeCheck(close)?.let { return it }
         // 1ª opção: apertar o botão no app do portão que já está instalado na central
         val app = cfg.gateApp
@@ -302,6 +305,13 @@ object Brain {
         val radius = cfg.homeRadius
         val verb = if (close) "fechei" else "abri"
         val fix = try { CarLocation.fix(ctx, 6000) } catch (e: Throwable) { null }
+        // liberado de longe (de propósito, pela tela ou pela voz): vale sem olhar a distância
+        val left = remoteLeft()
+        if (left > 0 && (fix == null || CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon) > radius)) {
+            Registro.i("portão", "longe de casa, mas liberado de longe: ${if (close) "fechar" else "abrir"} ($left comando(s) até ${Fmt.clock(cfg.gateRemoteUntil)})")
+            farCommand = true
+            return null
+        }
         if (fix == null) {
             Registro.w("portão", "não acionei: sem a localização do carro (${cfg.lastLocation})")
             return "Não $verb o portão porque não consegui a localização do carro agora. Por segurança, ele só é acionado perto de casa."
@@ -314,7 +324,29 @@ object Brain {
         )
         if (d <= radius) return null
         return "Não $verb o portão: você está a ${Fmt.spokenDistance(d)} de casa, e por segurança ele só " +
-            "${if (close) "fecha" else "abre"} a até ${Fmt.spokenDistance(radius.toFloat())}."
+            "${if (close) "fecha" else "abre"} a até ${Fmt.spokenDistance(radius.toFloat())}. " +
+            "Se precisar mesmo, diga \"libera o portão de longe\" ou toque em Liberar de longe, na tela: aí ele abre e fecha daqui por 5 minutos."
+    }
+
+    // ---------- portão liberado de longe ----------
+
+    /** Quanto tempo e quantos comandos vale a liberação de longe (abrir para alguém e fechar depois). */
+    const val REMOTE_MS = 5 * 60_000L
+    const val REMOTE_COMMANDS = 2
+
+    /** O comando em andamento foi aceito por estar liberado de longe (gasta um quando for mandado). */
+    @Volatile private var farCommand = false
+
+    /** Comandos de longe que ainda restam (0 = não está liberado). */
+    fun remoteLeft(): Int = if (System.currentTimeMillis() < cfg.gateRemoteUntil) cfg.gateRemoteLeft.coerceAtLeast(0) else 0
+
+    /** Libera o portão de longe: 2 comandos em 5 minutos. Não aciona nada. */
+    fun unlockRemoteGate(): String {
+        val until = System.currentTimeMillis() + REMOTE_MS
+        cfg.gateRemoteUntil = until
+        cfg.gateRemoteLeft = REMOTE_COMMANDS
+        Registro.i("portão", "liberado de longe: $REMOTE_COMMANDS comandos até ${Fmt.clock(until)}")
+        return "Portão liberado de longe até ${Fmt.clock(until)}: dá para abrir e fechar daqui, dois comandos. Depois ele volta a funcionar só perto de casa."
     }
 
     /** O "botão" do portão no módulo Garen: o configurado (gate1, gate2...) ou o gate1. */
@@ -459,6 +491,13 @@ object Brain {
     private fun markCommand(close: Boolean) {
         lastCommandAt = System.currentTimeMillis()
         lastCommandClose = close
+        if (farCommand) {
+            farCommand = false
+            val left = (cfg.gateRemoteLeft - 1).coerceAtLeast(0)
+            cfg.gateRemoteLeft = left
+            if (left == 0) cfg.gateRemoteUntil = 0L
+            Registro.i("portão", "comando de longe usado; restam $left")
+        }
     }
 
     /**
@@ -892,6 +931,8 @@ object Brain {
                     args.optString("lado").ifBlank { null },
                 )
                 "porta_malas" -> CarVoice.trunk(ctx, args.optString("acao", "abrir") != "fechar")
+                "liberar_portao_de_longe" -> unlockRemoteGate()
+                "controlar_musica" -> Musica.run(ctx, args.optString("acao"))
                 else -> "Ferramenta desconhecida: $name"
             }
         } catch (e: Exception) {
@@ -933,6 +974,19 @@ object Brain {
                 "fechar_portao",
                 "Fecha o portão da garagem de casa. Se os sensores disserem que já está fechado, não aciona; chamada de novo logo depois, aciona.",
                 JSONObject(), emptyList()
+            ))
+            .put(tool(
+                "liberar_portao_de_longe",
+                "Libera o portão para ser aberto e fechado com o carro longe de casa: vale 2 comandos em 5 minutos " +
+                    "(abrir para alguém e fechar depois). Não aciona o portão. Use só quando o usuário pedir para liberar ou desbloquear o portão de longe.",
+                JSONObject(), emptyList()
+            ))
+            .put(tool(
+                "controlar_musica",
+                "Controla a música que está tocando no carro: próxima, anterior, pausar ou tocar. Não escolhe música por nome.",
+                JSONObject().put("acao", JSONObject().put("type", "string")
+                    .put("enum", JSONArray().put("proxima").put("anterior").put("pausar").put("tocar"))),
+                listOf("acao")
             ))
             .put(tool(
                 "estado_do_portao",
@@ -1066,7 +1120,7 @@ object Brain {
             Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: $abilities.
-            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
+            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Se o usuário pedir para liberar ou desbloquear o portão de longe, use liberar_portao_de_longe (vale 2 comandos em 5 minutos) e, se ele já tiver pedido para abrir ou fechar, acione em seguida. Para música (próxima, anterior, pausar, tocar), use controlar_musica. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
             Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.

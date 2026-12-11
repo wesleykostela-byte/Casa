@@ -212,6 +212,34 @@ class CarroTest {
         assertEquals("as janelas de trás", CarState.windowsName(listOf(3, 2)))
     }
 
+    @Test
+    fun frasesDeMusica() {
+        assertEquals("proxima", Musica.parse("Jarvis, próxima música"))
+        assertEquals("proxima", Musica.parse("pula a música"))
+        assertEquals("proxima", Musica.parse("troca de música"))
+        assertEquals("anterior", Musica.parse("volta a música"))
+        assertEquals("anterior", Musica.parse("Música anterior."))
+        assertEquals("pausar", Musica.parse("pausa a música"))
+        assertEquals("tocar", Musica.parse("continua a música"))
+        assertEquals("tocar", Musica.parse("volta a tocar"))
+        // pedidos maiores vão para o Claude
+        assertNull(Musica.parse("toca música do Legião Urbana"))
+        assertNull(Musica.parse("abre o portão"))
+        assertNull(Musica.parse("para"))
+    }
+
+    @Test
+    fun portaoLiberadoDeLongeVale2ComandosEm5Minutos() {
+        Brain.reload(app)
+        assertEquals(0, Brain.remoteLeft())
+        val said = Brain.unlockRemoteGate()
+        assertTrue(said, said.startsWith("Portão liberado de longe até"))
+        assertEquals(2, Brain.remoteLeft())
+        // passou do prazo: bloqueia de novo
+        Brain.cfg.gateRemoteUntil = System.currentTimeMillis() - 1
+        assertEquals(0, Brain.remoteLeft())
+    }
+
     /** De ponta a ponta: o app (CarLink) fala com o ajudante (CarHelper) pela porta local, com a senha. */
     @Test
     fun appFalaComOAjudantePelaPortaLocal() {
