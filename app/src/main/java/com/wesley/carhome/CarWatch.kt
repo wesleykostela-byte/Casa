@@ -107,7 +107,7 @@ object CarWatch {
         }
         if (others.isNotEmpty()) {
             val start = if (parts.isEmpty()) "Atenção: " else ""
-            parts += start + CarState.joinPt(others).replaceFirstChar { if (start.isEmpty()) it.uppercase() else it } +
+            parts += start + CarState.joinPt(others).replaceFirstChar { c -> if (start.isEmpty()) c.uppercaseChar() else c } +
                 (if (others.size > 1) " estão abertos." else " está aberto.")
         }
         if (open.isNotEmpty()) parts += if (open.size > 1) "Quer que eu feche as janelas?" else "Quer que eu feche a janela?"
