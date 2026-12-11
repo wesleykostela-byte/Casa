@@ -201,10 +201,50 @@ class SettingsActivity : AppCompatActivity() {
             voice = newVoice(tvVoice)
         }
         voice = newVoice(tvVoice)
+        // som da voz: vale na hora (o "Testar voz" já usa o que estiver marcado)
+        val tvGain = findViewById<TextView>(R.id.tvVoiceGain)
+        val sbGain = findViewById<android.widget.SeekBar>(R.id.sbVoiceGain)
+        fun showGain(pct: Int) { tvGain.text = "Volume da voz: $pct% (acima do volume do carro; 100% = sem aumento)" }
+        sbGain.progress = (cfg.voiceGainPct - 100) / 10
+        showGain(cfg.voiceGainPct)
+        sbGain.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                val pct = 100 + progress * 10
+                showGain(pct)
+                if (fromUser) cfg.voiceGainPct = pct
+            }
+            override fun onStartTrackingTouch(bar: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(bar: android.widget.SeekBar?) {
+                Registro.i("configurações", "volume da voz: ${cfg.voiceGainPct}%")
+            }
+        })
+        val rgChannel = findViewById<android.widget.RadioGroup>(R.id.rgVoiceChannel)
+        rgChannel.check(
+            when (cfg.voiceChannel) {
+                "midia" -> R.id.rbChannelMedia
+                "assistente" -> R.id.rbChannelAssistant
+                else -> R.id.rbChannelNav
+            },
+        )
+        rgChannel.setOnCheckedChangeListener { _, id ->
+            cfg.voiceChannel = when (id) {
+                R.id.rbChannelMedia -> "midia"
+                R.id.rbChannelAssistant -> "assistente"
+                else -> "navegacao"
+            }
+            Registro.i("configurações", "voz sai como: ${cfg.voiceChannel}")
+        }
+        val rgMusic = findViewById<android.widget.RadioGroup>(R.id.rgMusic)
+        rgMusic.check(if (cfg.musicWhileSpeaking == "pausar") R.id.rbMusicPause else R.id.rbMusicDuck)
+        rgMusic.setOnCheckedChangeListener { _, id ->
+            cfg.musicWhileSpeaking = if (id == R.id.rbMusicPause) "pausar" else "baixar"
+            Registro.i("configurações", "música enquanto o Jarvis fala: ${cfg.musicWhileSpeaking}")
+        }
+
         findViewById<Button>(R.id.btnVoiceTest).setOnClickListener {
             testRunning = true
             tvVoice.text = "Testando a voz... na primeira vez pode levar até 40 segundos. Aguarde a janela com o resultado."
-            voice?.speak("Olá! A voz do Jarvis está funcionando.", UTT_TEST, flush = true)
+            voice?.speak("Olá! A voz do Jarvis está funcionando. Assim está bom de ouvir?", UTT_TEST, flush = true)
             tvVoice.postDelayed({ if (testRunning) showVoiceResult("O teste não terminou em 60 segundos.") }, 60_000)
         }
     }
@@ -226,7 +266,9 @@ class SettingsActivity : AppCompatActivity() {
         val muted = am.isStreamMute(android.media.AudioManager.STREAM_MUSIC)
         val text = head + "\n\n" +
             "Voz: " + (voice?.status() ?: "sem voz") + "\n" +
-            "Volume de mídia: $vol de $max" + (if (muted) " (NO MUDO)" else "") + "\n\n" +
+            "Volume de mídia: $vol de $max" + (if (muted) " (NO MUDO)" else "") + "\n" +
+            "Som da voz: ${when (cfg.voiceChannel) { "midia" -> "mídia"; "assistente" -> "assistente"; else -> "navegação" }}, " +
+            "volume ${cfg.voiceGainPct}%, música ${if (cfg.musicWhileSpeaking == "pausar") "pausa" else "baixa"} enquanto fala\n\n" +
             "Se você não ouviu a frase: tire o som do mudo, aumente o volume de mídia e teste de novo. " +
             "Se mesmo assim não sair, mande uma foto desta janela."
         findViewById<TextView>(R.id.tvVoice).text = text

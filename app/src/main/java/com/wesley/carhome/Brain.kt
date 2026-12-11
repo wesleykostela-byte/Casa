@@ -729,10 +729,11 @@ object Brain {
         }
         if (!opened) return "O WhatsApp não está instalado na multimídia."
         if (!auto) return "Deixei a mensagem escrita no WhatsApp, mas o envio automático não está funcionando agora. Toque em enviar."
-        return if (WhatsAppSender.awaitSent(12_000))
+        // espera até 25 s pela resposta; o serviço continua tentando até 45 s se o WhatsApp demorar
+        return if (WhatsAppSender.awaitSent(25_000))
             "Mensagem enviada ao Jarvis. A resposta dele será lida em voz alta quando chegar."
         else
-            "Abri o WhatsApp com a mensagem, mas não consegui apertar o enviar."
+            "O WhatsApp está demorando para abrir. A mensagem já está escrita e eu aperto o enviar assim que o botão aparecer."
     }
 
 

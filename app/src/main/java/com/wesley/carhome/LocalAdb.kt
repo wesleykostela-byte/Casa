@@ -187,6 +187,16 @@ object LocalAdb {
                     12000,
                 )
                 section(
+                    "Som: volumes e quem está com a vez",
+                    "dumpsys audio | grep -iE 'focus|duck|STREAM_|volume|usage|mute|fade' | head -180",
+                    12000,
+                )
+                section(
+                    "Som: canais do carro",
+                    "dumpsys media.audio_policy | grep -iE 'strategy|usage|stream|volume group|attributes' | head -180",
+                    12000,
+                )
+                section(
                     "Arquivos do carro",
                     "ls /system/framework 2>/dev/null | grep -iE 'byd|auto|vehicle'; ls -la /storage/emulated/0/energydata 2>/dev/null | head -20",
                 )

@@ -13,6 +13,13 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 46
+
+- **Voz mais alta.** Em Configurações > Voz, a barra "Volume da voz" aumenta a voz do Jarvis acima do volume do carro (de 100% a 250%; começa em 160%), com um limitador para não estourar. O "Testar voz" já usa o que estiver marcado.
+- **A música abaixa quando o Jarvis fala, como na ré.** A voz agora sai pelo canal de navegação, o mesmo do Waze, e pede para a música abaixar enquanto fala (antes ela pedia como mídia, e a central não abaixava a música). Em Configurações > Voz dá para trocar o canal (navegação, mídia ou assistente) e escolher se a música baixa ou pausa. Enquanto a janelinha ouve você, a música continua pausando, para o Jarvis entender melhor.
+- O "Diagnóstico do carro" agora também lê como a central organiza o som (volumes, canais e quem está com a vez), para ajustarmos o abaixar da música se precisar.
+- **Mensagem ao Jarvis do trabalho com o WhatsApp lento.** Quando não dá para responder pela notificação, o app abre a conversa e aperta Enviar sozinho. Até a 45 ele esperava só 12 segundos pelo botão de enviar e desistia; com o WhatsApp Business demorando para abrir, a mensagem ficava escrita sem ir. Agora ele confere a tela a cada meio segundo por até 45 segundos e aperta assim que o botão aparecer. Se passar de 25 segundos, o Jarvis avisa que o WhatsApp está demorando, continua tentando, e quando conseguir mostra "Mensagem enviada ao Jarvis" na tela.
+
 ## Novidades da versão 45
 
 - **Tempo na tela e por voz.** A temperatura e o céu de agora aparecem na barra de cima (ex.: "27°, nublado"), para onde o carro está. Tocando nela, abre a previsão das próximas horas (de 2 em 2) e dos próximos dias, com a chance de chuva (40% ou mais aparece em azul). Por voz: "vai chover hoje?", "como está o tempo amanhã?", "e em Porto Velho no sábado?". Vem do Open-Meteo, grátis e sem chave; atualiza a cada 15 minutos com a tela aberta.

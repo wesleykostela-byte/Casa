@@ -99,6 +99,48 @@
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF" />
         </LinearLayout>
+        <TextView
+            android:id="@+id/tvVoiceGain"
+            style="@style/Label"
+            android:text="Volume da voz" />
+        <SeekBar
+            android:id="@+id/sbVoiceGain"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="15"
+            android:minHeight="40dp" />
+        <TextView style="@style/Label" android:text="A voz sai no som do carro como:" />
+        <RadioGroup
+            android:id="@+id/rgVoiceChannel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <RadioButton
+                android:id="@+id/rbChannelNav"
+                style="@style/Check"
+                android:text="Navegação, como o Waze (recomendado)" />
+            <RadioButton
+                android:id="@+id/rbChannelMedia"
+                style="@style/Check"
+                android:text="Mídia, como a música" />
+            <RadioButton
+                android:id="@+id/rbChannelAssistant"
+                style="@style/Check"
+                android:text="Assistente de voz" />
+        </RadioGroup>
+        <TextView style="@style/Label" android:text="Com música tocando, enquanto o Jarvis fala:" />
+        <RadioGroup
+            android:id="@+id/rgMusic"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <RadioButton
+                android:id="@+id/rbMusicDuck"
+                style="@style/Check"
+                android:text="Baixar a música (como na ré)" />
+            <RadioButton
+                android:id="@+id/rbMusicPause"
+                style="@style/Check"
+                android:text="Pausar a música" />
+        </RadioGroup>
         <CheckBox
             android:id="@+id/cbWheel"
             style="@style/Check"
