@@ -11,6 +11,7 @@ tuya_secret=COLE-O-ACCESS-SECRET
 
 portao_id=DEVICE-ID-DO-RELE
 portao_codigo=switch_1
+# Opcional: portao_modo pode ser auto (padrão), pulso, abre_fecha ou alternar
 
 # Rota: waze ou maps
 navegador=waze

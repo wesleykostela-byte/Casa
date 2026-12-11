@@ -13,6 +13,8 @@
     <!-- localização do carro, para "restaurante perto de mim" -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- a janelinha de voz por cima do Waze conta como "segundo plano": sem isto o GPS não responde a ela -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- permite ao app vir para a frente quando a voz é chamada pelo volante -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

@@ -42,8 +42,12 @@ class OverlayService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var voice: Voice? = null
     private var gate: VoiceGate? = null
-    private var busy = false
+    @Volatile private var busy = false
     @Volatile private var speakingNow = false
+    @Volatile private var listeningNow = false
+    @Volatile private var thinkingNow = false
+    /** Respostas do Jarvis do trabalho que chegaram com a janelinha aberta, para falar na vez certa. */
+    private val external = ArrayDeque<String>()
     @Volatile private var turn = 0
     private var lastActivity = 0L
     private var lastSpoken = ""
@@ -57,7 +61,10 @@ class OverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
-        startForeground(NOTIFICATION_ID, notification())
+        instance = this
+        try { startForeground(NOTIFICATION_ID, notification()) } catch (e: Exception) {
+            Config(this).lastWake = "a janelinha não conseguiu ficar em primeiro plano: ${e.message}"
+        }
         gate = VoiceGate(this)
         voice = Voice(this, onDone = { id -> if (id == UTT) onSpeechDone() })
     }
@@ -99,12 +106,16 @@ class OverlayService : Service() {
         removeCard()
         io.shutdownNow()
         running = false
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
     private fun finish() {
         busy = false
         speakingNow = false
+        listeningNow = false
+        thinkingNow = false
+        external.clear()
         turn++
         gate?.stop()
         releaseAudio()
@@ -113,7 +124,7 @@ class OverlayService : Service() {
         voice?.stop()
         Brain.claude?.cancel()
         removeCard()
-        stopForeground(true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -123,6 +134,8 @@ class OverlayService : Service() {
 
     private fun listen() {
         if (!busy) return
+        // chegou resposta do Jarvis do trabalho enquanto ela falava ou pensava: fala antes de ouvir
+        if (external.isNotEmpty()) { speakExternal(); return }
         show("🎤  Pode falar", if (live) "Toque aqui para encerrar." else "")
         voice?.stop()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -136,6 +149,7 @@ class OverlayService : Service() {
         }
         try {
             rec.startListening(MainActivity.speechIntent(this))
+            listeningNow = true
         } catch (e: Exception) {
             show("Microfone", "Não consegui ligar o microfone: ${e.message}")
             main.postDelayed(hide, 3000)
@@ -144,6 +158,8 @@ class OverlayService : Service() {
 
     private val listener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
+            listeningNow = false
+            if (!busy || speakingNow) return
             retries = 0
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
             if (text.isNullOrBlank()) { keepListeningOrClose(); return }
@@ -153,6 +169,10 @@ class OverlayService : Service() {
         }
 
         override fun onError(error: Int) {
+            listeningNow = false
+            // cancelado para a voz falar (resposta do Jarvis do trabalho): não é erro
+            if (!busy || speakingNow) return
+            if (external.isNotEmpty()) { speakExternal(); return }
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> keepListeningOrClose()
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
@@ -186,16 +206,21 @@ class OverlayService : Service() {
         }
     }
 
+    /** A frase inteira é uma despedida? ("fecha o portão" não é; "fecha" sozinho, "valeu Jarvis" e "tchau" são.) */
     private fun isGoodbye(text: String): Boolean {
-        val t = text.lowercase().trim().trimEnd('.', '!')
-        if (t.split(Regex("\\s+")).size > 4) return false
-        return Regex("^(tchau|até mais|ate mais|até logo|valeu|obrigad[oa]|brigad[oa]|pode fechar|fecha|fechar|encerra|encerrar|só isso|so isso|nada|deixa|cancela|cancelar)\\b.*").matches(t)
+        val t = text.lowercase()
+            .replace(Regex("[.,!?;:]"), " ")
+            .replace(Regex("\\bj[aá]rvis\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return GOODBYE.matches(t)
     }
 
     // ---------- pensar e falar (em fluxo) ----------
 
     private fun think(text: String) {
         val myTurn = ++turn
+        thinkingNow = true
         show("Pensando...", "Você: $text")
         lastSpoken = ""
         closeAfterSpeech = false
@@ -225,6 +250,7 @@ class OverlayService : Service() {
                 Brain.Answer("Erro: ${e.message}", false)
             }
             main.post {
+                if (turn == myTurn) thinkingNow = false
                 if (turn != myTurn || !busy) return@post
                 lastActivity = System.currentTimeMillis()
                 closeAfterSpeech = answer.leftApp || !live
@@ -260,6 +286,7 @@ class OverlayService : Service() {
         gate?.stop()
         if (!busy) return
         lastActivity = System.currentTimeMillis()
+        if (external.isNotEmpty()) { speakExternal(); return }
         if (closeAfterSpeech) main.postDelayed(hide, 1200)
         else main.postDelayed({ if (busy && !speakingNow) listen() }, 150)
     }
@@ -267,12 +294,37 @@ class OverlayService : Service() {
     /** Você falou por cima (ou deu dois toques): a voz para, a resposta em andamento é cancelada, e ela ouve. */
     private fun interruptAndListen() {
         speakingNow = false
+        thinkingNow = false
         turn++
         gate?.stop()
         voice?.stop()
         Brain.claude?.cancel()
         lastActivity = System.currentTimeMillis()
         listen()
+    }
+
+    /** Resposta do Jarvis do trabalho com a janelinha aberta: se ela está ouvindo, para de ouvir e fala. */
+    private fun sayExternal(line: String) {
+        if (!busy) return
+        external.addLast(line)
+        // pensando ou falando: fala quando a vez atual terminar
+        if (speakingNow || thinkingNow) return
+        if (listeningNow) {
+            listeningNow = false
+            try { recognizer?.cancel() } catch (e: Exception) { }
+        }
+        // se ela ia se fechar (ex.: acabou de mandar o recado), espera esta mensagem
+        main.removeCallbacks(hide)
+        main.postDelayed(hide, 10 * 60_000L)
+        speakExternal()
+    }
+
+    private fun speakExternal() {
+        val line = external.removeFirstOrNull() ?: return
+        show("Jarvis do trabalho", line.removePrefix(JarvisListener.SPOKEN_PREFIX))
+        lastActivity = System.currentTimeMillis()
+        if (voice?.speak(line, UTT, flush = true) == true) speakingNow = true
+        else main.postDelayed({ onSpeechDone() }, (2000 + line.length * 50L).coerceAtMost(12_000))
     }
 
     private fun sayAndClose(text: String) {
@@ -394,9 +446,28 @@ class OverlayService : Service() {
     companion object {
         /** true enquanto a janelinha de voz está aberta. */
         @Volatile var running = false
+        @Volatile private var instance: OverlayService? = null
         private const val CHANNEL = "voz"
         private const val NOTIFICATION_ID = 41
         private const val UTT = "janelinha"
+
+        private val GOODBYE = Regex(
+            "^(?:(?:ok|tá|ta|beleza|certo)\\s+)?(?:tchau(?:\\s+tchau)?|at[eé]\\s+(?:mais|logo)|valeu|" +
+                "(?:muito\\s+)?obrigad[oa]|brigad[oa]|pode\\s+fechar|fecha(?:r)?(?:\\s+a\\s+janela)?|" +
+                "encerra(?:r)?(?:\\s+a\\s+conversa)?|s[oó]\\s+isso|[eé]\\s+s[oó]\\s+isso|por\\s+enquanto\\s+[eé]\\s+s[oó]|" +
+                "nada(?:\\s+n[aã]o)?|deixa(?:\\s+pra\\s+l[aá])?|cancela(?:r)?|para|pare|chega)$"
+        )
+
+        /**
+         * Entrega uma resposta do Jarvis do trabalho para a janelinha falar, se ela estiver numa conversa.
+         * Devolve false se não houver conversa aberta (aí quem fala é quem chamou). Chame na thread da tela.
+         */
+        fun deliverExternal(line: String): Boolean {
+            val s = instance ?: return false
+            if (!s.busy) return false
+            s.main.post { s.sayExternal(line) }
+            return true
+        }
 
         /** Chama a janelinha de voz por cima do app que estiver na tela. */
         fun start(ctx: Context) {

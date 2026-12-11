@@ -11,113 +11,226 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Onde o carro está AGORA. Pede uma posição nova ao GPS da central (até ~6 s) e, se não vier,
- * usa a última conhecida, desde que recente. Guarda em Config.lastLocation o que aconteceu.
+ * Onde o carro está AGORA.
+ *
+ * O app acompanha o GPS em segundo plano (enquanto o serviço fixo roda), então a posição quase
+ * sempre já está pronta quando você pergunta algo. Se não estiver, pede uma posição nova a todos os
+ * provedores ao mesmo tempo e espera pouco (por padrão até 3 s); por fim usa a última conhecida,
+ * se for recente. O nome da cidade é guardado para não consultar de novo a cada pergunta.
+ * Guarda em Config.lastLocation o que aconteceu.
  */
 object CarLocation {
     data class Here(val lat: Double, val lon: Double, val city: String?, val region: String?, val street: String?)
 
-    @Volatile private var cached: Here? = null
-    @Volatile private var cachedAt = 0L
-    private val exec = Executors.newSingleThreadExecutor()
+    @Volatile private var latest: Location? = null
+    @Volatile private var tracking = false
+    @Volatile private var lastHere: Here? = null
+    @Volatile private var lastHereAt = 0L
+    @Volatile private var lastFailAt = 0L
+    @Volatile private var naming = false
+    @Volatile private var appCtx: Context? = null
+    private val exec = Executors.newCachedThreadPool()
+
+    private val tracker = object : LocationListener {
+        override fun onLocationChanged(location: Location) { offer(location) }
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+        override fun onProviderEnabled(p: String) {}
+        override fun onProviderDisabled(p: String) {}
+    }
+
+    private fun hasPermission(ctx: Context): Boolean =
+        ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** Idade da posição, pelo relógio desde que a central ligou (não depende do horário do carro). */
+    private fun ageMs(l: Location): Long =
+        (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
+
+    private fun offer(l: Location) {
+        val cur = latest
+        if (cur == null || ageMs(l) <= ageMs(cur) || (ageMs(l) - ageMs(cur) < 5_000 && l.accuracy < cur.accuracy)) latest = l
+        // andou mais de 1 km desde o último nome de cidade: atualiza o nome em segundo plano
+        val prev = lastHere
+        val ctx = appCtx
+        if (ctx != null && (prev == null || distanceM(prev.lat, prev.lon, l.latitude, l.longitude) > 1000)) refreshName(ctx, l)
+    }
+
+    /** Descobre o nome do lugar sem ninguém esperar (o próximo pedido já sai com a cidade certa). */
+    private fun refreshName(ctx: Context, l: Location) {
+        if (naming) return
+        naming = true
+        exec.execute {
+            try {
+                val h = geocode(ctx, l)
+                if (h.city != null) { lastHere = h; lastHereAt = System.currentTimeMillis() }
+            } finally {
+                naming = false
+            }
+        }
+    }
+
+    /** Começa a acompanhar a posição (GPS a cada ~20 s ou 30 m, e de graça o que outros apps, como o Waze, pedirem). */
+    @SuppressLint("MissingPermission")
+    fun startTracking(ctx: Context) {
+        appCtx = ctx.applicationContext
+        if (tracking || !hasPermission(ctx)) return
+        val lm = ctx.applicationContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        Handler(Looper.getMainLooper()).post {
+            if (tracking) return@post
+            var any = false
+            for ((provider, minMs, minM) in listOf(
+                Triple(LocationManager.PASSIVE_PROVIDER, 0L, 0f),
+                Triple(LocationManager.GPS_PROVIDER, 20_000L, 30f),
+                Triple(LocationManager.NETWORK_PROVIDER, 60_000L, 100f),
+            )) {
+                try {
+                    if (provider in lm.allProviders) {
+                        lm.requestLocationUpdates(provider, minMs, minM, tracker, Looper.getMainLooper())
+                        any = true
+                    }
+                } catch (e: Exception) { }
+            }
+            tracking = any
+        }
+    }
+
+    /** A última posição já conhecida (sem esperar nada), se tiver até 10 minutos. Para buscas de lugar. */
+    fun recent(): Here? = lastHere?.takeIf { System.currentTimeMillis() - lastHereAt < 10 * 60_000L }
 
     @SuppressLint("MissingPermission")
-    fun get(ctx: Context): Here? {
-        val cfg = Config(ctx)
-        if (System.currentTimeMillis() - cachedAt < 20_000) cached?.let { return it }
-        val fine = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val coarse = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) {
+    fun get(ctx: Context, maxWaitMs: Long = 3000): Here? {
+        val app = ctx.applicationContext
+        val cfg = Config(app)
+        if (!hasPermission(app)) {
             cfg.lastLocation = "sem permissão de localização (toque em Liberar pelo ADB)"
             return null
         }
-        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        startTracking(app)
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
-        if (providers.isEmpty()) {
-            cfg.lastLocation = "a central não tem nenhum provedor de localização ligado"
+
+        // 1) a mais nova entre a acompanhada e as últimas conhecidas de cada provedor
+        var best = latest
+        for (p in providers) {
+            val l = try { lm.getLastKnownLocation(p) } catch (e: Exception) { null } ?: continue
+            if (best == null || ageMs(l) < ageMs(best)) best = l
+        }
+        // 2) velha (mais de 2 min) ou nenhuma: pede uma nova a todos os provedores ao mesmo tempo
+        //    (se acabou de falhar, por exemplo na garagem sem sinal de GPS, não faz esperar de novo)
+        if ((best == null || ageMs(best) > 2 * 60_000L) && System.currentTimeMillis() - lastFailAt > 60_000L) {
+            val fresh = current(lm, providers, maxWaitMs)
+            if (fresh != null) { offer(fresh); best = fresh } else lastFailAt = System.currentTimeMillis()
+        }
+        if (best == null || ageMs(best) > 15 * 60_000L) {
+            val age = best?.let { ageMs(it) / 60_000 }
+            cfg.lastLocation = "GPS sem posição (provedores ligados: ${providers.joinToString().ifBlank { "nenhum" }}" +
+                (age?.let { "; última de $it min atrás" } ?: "") + ")"
             return null
         }
+        val l = best ?: return null
+        val here = name(app, l)
+        lastHere = here
+        lastHereAt = System.currentTimeMillis()
+        val time = java.text.SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(java.util.Date())
+        val age = ageMs(l) / 1000
+        cfg.lastLocation = "$time: " + "%.5f, %.5f".format(Locale.US, l.latitude, l.longitude) +
+            " (de ${if (age < 60) "$age s" else "${age / 60} min"} atrás, ${l.provider})" +
+            (here.city?.let { " em $it" } ?: " (sem nome da cidade)")
+        return here
+    }
 
-        // 1) posição nova
-        var fresh: Location? = null
-        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER)
-            .filter { it in providers }) {
-            fresh = current(lm, provider, 6000)
-            if (fresh != null) break
+    /**
+     * Cidade, estado e rua da posição. Reaproveita o nome se o carro andou menos de ~1 km; até ~5 km usa
+     * o nome anterior e atualiza em segundo plano; mais longe, espera o nome por no máximo 2,5 s.
+     */
+    private fun name(ctx: Context, l: Location): Here {
+        val prev = lastHere
+        val dist = prev?.let { distanceM(it.lat, it.lon, l.latitude, l.longitude) } ?: Float.MAX_VALUE
+        if (prev != null && dist < 1000) return prev.copy(lat = l.latitude, lon = l.longitude)
+        if (prev != null && dist < 5000) {
+            refreshName(ctx, l)
+            return prev.copy(lat = l.latitude, lon = l.longitude, street = null)
         }
-        // 2) última conhecida, se tiver até 10 minutos
-        var source = "agora"
-        var best = fresh
-        if (best == null) {
-            for (provider in providers) {
-                val l = try { lm.getLastKnownLocation(provider) } catch (e: Exception) { null } ?: continue
-                if (best == null || l.time > best.time) best = l
-            }
-            val age = best?.let { (System.currentTimeMillis() - it.time) / 60000 }
-            if (best == null || (age != null && age > 10)) {
-                cfg.lastLocation = "GPS sem posição (provedores: ${providers.joinToString()}; última de ${age ?: "-"} min atrás)"
-                return null
-            }
-            source = "de $age min atrás"
+        val future = exec.submit<Here> { geocode(ctx, l) }
+        return try {
+            future.get(2500, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            future.cancel(true)
+            // sem resposta do Geocoder: fica com a cidade anterior se ainda estiver perto
+            val near = prev != null && dist < 20_000
+            Here(l.latitude, l.longitude, if (near) prev?.city else null, if (near) prev?.region else null, null)
         }
-        val l = best!!
+    }
+
+    private fun geocode(ctx: Context, l: Location): Here {
         var city: String? = null
         var region: String? = null
         var street: String? = null
         try {
-            @Suppress("DEPRECATION")
-            val a = Geocoder(ctx, Locale("pt", "BR")).getFromLocation(l.latitude, l.longitude, 1)?.firstOrNull()
-            if (a != null) {
-                city = a.subAdminArea ?: a.locality
-                region = a.adminArea
-                street = listOfNotNull(a.thoroughfare, a.subLocality).joinToString(", ").ifBlank { null }
+            if (Geocoder.isPresent()) {
+                @Suppress("DEPRECATION")
+                val a = Geocoder(ctx, Locale("pt", "BR")).getFromLocation(l.latitude, l.longitude, 1)?.firstOrNull()
+                if (a != null) {
+                    city = a.subAdminArea ?: a.locality
+                    region = a.adminArea
+                    street = listOfNotNull(a.thoroughfare, a.subLocality).joinToString(", ").ifBlank { null }
+                }
             }
         } catch (e: Exception) { }
-        val here = Here(l.latitude, l.longitude, city, region, street)
-        cached = here
-        cachedAt = System.currentTimeMillis()
-        val time = java.text.SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(java.util.Date())
-        cfg.lastLocation = "$time: " + "%.5f, %.5f".format(Locale.US, l.latitude, l.longitude) +
-            " ($source, ${l.provider})" + (city?.let { " em $it" } ?: " (sem nome da cidade)")
-        return here
+        return Here(l.latitude, l.longitude, city, region, street)
     }
 
+    private fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
+        val r = FloatArray(1)
+        Location.distanceBetween(lat1, lon1, lat2, lon2, r)
+        return r[0]
+    }
+
+    /** Pede uma posição nova a todos os provedores ao mesmo tempo; devolve a primeira que chegar. */
     @SuppressLint("MissingPermission")
-    private fun current(lm: LocationManager, provider: String, timeoutMs: Long): Location? {
+    private fun current(lm: LocationManager, providers: List<String>, timeoutMs: Long): Location? {
+        val wanted = providers.filter { it != LocationManager.PASSIVE_PROVIDER }
+        if (wanted.isEmpty()) return null
         val latch = CountDownLatch(1)
         var result: Location? = null
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                lm.getCurrentLocation(provider, null, exec) { loc -> result = loc; latch.countDown() }
-            } else {
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) { result = location; latch.countDown() }
-                    @Deprecated("Deprecated in Java")
-                    override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
-                    override fun onProviderEnabled(p: String) {}
-                    override fun onProviderDisabled(p: String) { latch.countDown() }
+        val listeners = mutableListOf<LocationListener>()
+        val main = Handler(Looper.getMainLooper())
+        for (provider in wanted) {
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    lm.getCurrentLocation(provider, null, exec) { loc ->
+                        if (loc != null && result == null) { result = loc; latch.countDown() }
+                    }
+                } else {
+                    val listener = object : LocationListener {
+                        override fun onLocationChanged(location: Location) {
+                            if (result == null) { result = location; latch.countDown() }
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+                        override fun onProviderEnabled(p: String) {}
+                        override fun onProviderDisabled(p: String) {}
+                    }
+                    listeners.add(listener)
+                    main.post {
+                        try {
+                            @Suppress("DEPRECATION")
+                            lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                        } catch (e: Exception) { }
+                    }
                 }
-                Handler(Looper.getMainLooper()).post {
-                    try {
-                        @Suppress("DEPRECATION")
-                        lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-                    } catch (e: Exception) { latch.countDown() }
-                }
-                if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-                    Handler(Looper.getMainLooper()).post { try { lm.removeUpdates(listener) } catch (e: Exception) { } }
-                }
-                return result
-            }
-        } catch (e: Exception) {
-            return null
+            } catch (e: Exception) { }
         }
-        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        try { latch.await(timeoutMs, TimeUnit.MILLISECONDS) } catch (e: InterruptedException) { }
+        if (listeners.isNotEmpty()) main.post { for (x in listeners) try { lm.removeUpdates(x) } catch (e: Exception) { } }
         return result
     }
 }

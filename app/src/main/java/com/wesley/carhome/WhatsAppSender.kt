@@ -256,6 +256,7 @@ class WhatsAppSender : AccessibilityService() {
          */
         fun clickInApp(ctx: Context, pkg: String, buttonText: String, confirmText: String = "", timeoutMs: Long = 20_000): String {
             if (!isEnabled(ctx)) return "O serviço de acessibilidade do app não está liberado."
+            if (!ensureRunning(ctx)) return "O serviço de acessibilidade do Jarvis está parado. Abra o app e toque em Liberar pelo ADB."
             val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)
                 ?: return "O app $pkg não está instalado ou não tem tela para abrir."
             val t = Task(listOf(pkg), buttonText, false, System.currentTimeMillis() + timeoutMs + 10_000, confirmText)
@@ -274,6 +275,7 @@ class WhatsAppSender : AccessibilityService() {
         /** Abre o app e devolve a lista de textos e botões da tela dele (para descobrir o que apertar). */
         fun dumpApp(ctx: Context, pkg: String): String {
             if (!isEnabled(ctx)) return "O serviço de acessibilidade do app não está liberado."
+            ensureRunning(ctx)
             val service = instance ?: return "O serviço de acessibilidade ainda não está rodando. Libere de novo pelo ADB."
             val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)
                 ?: return "O app $pkg não está instalado ou não tem tela para abrir."
@@ -354,6 +356,21 @@ class WhatsAppSender : AccessibilityService() {
 
         /** true só se o serviço está ligado E rodando agora (depois de reiniciar o carro ele pode estar só "ligado"). */
         fun isRunning(): Boolean = instance != null
+
+        /**
+         * Se o serviço está parado, tenta religar e espera até ~10 s (sem fechar o app para destravar,
+         * porque há um pedido em andamento). Devolve true se ele estiver rodando. Não chame na thread da tela.
+         */
+        fun ensureRunning(ctx: Context): Boolean {
+            if (instance != null) return true
+            KeepAlive.ensureWheelService(ctx, "pedido do app", allowHardReset = false)
+            val end = SystemClock.elapsedRealtime() + 10_000
+            while (SystemClock.elapsedRealtime() < end) {
+                if (instance != null) return true
+                Thread.sleep(300)
+            }
+            return instance != null
+        }
 
         fun isEnabled(ctx: Context): Boolean {
             val enabled = Settings.Secure.getString(

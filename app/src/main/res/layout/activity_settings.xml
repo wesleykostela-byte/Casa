@@ -243,8 +243,8 @@
 
         <TextView
             style="@style/Label"
-            android:text="Opção 2: relé Wi-Fi pela Tuya (só é usada se o app do portão acima estiver vazio)." />
-        <TextView style="@style/Label" android:text="Device ID do relé do portão" />
+            android:text="Opção 2: módulo do portão pela Tuya (Smart Life). É usada quando o app do portão acima está vazio." />
+        <TextView style="@style/Label" android:text="Device ID do portão (na plataforma da Tuya)" />
         <EditText
             android:id="@+id/etGateId"
             style="@style/Field"

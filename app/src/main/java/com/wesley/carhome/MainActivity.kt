@@ -83,6 +83,13 @@ class MainActivity : AppCompatActivity() {
 
         if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) listenRequested = true
         btnGate.setOnClickListener { onGateClick() }
+        // toque longo no botão do portão = fechar
+        btnGate.setOnLongClickListener {
+            handler.removeCallbacks(disarmGate)
+            setGateArmed(false)
+            runAction("Fechando o portão") { Brain.doGate(close = true) }
+            true
+        }
         btnMic.setOnClickListener { if (listening) stopListening() else listen() }
         findViewById<Button>(R.id.btnAllOn).setOnClickListener {
             runAction("Ligando todas") { Brain.doAllLights(true) }
@@ -106,8 +113,8 @@ class MainActivity : AppCompatActivity() {
         // quando o Jarvis responde: mostra na tela e para de ouvir enquanto o carro fala
         JarvisListener.onReply = { text, line ->
             if (listening) stopListening()
-            appendLog("Jarvis: $text")
-            statusView.text = "Resposta do Jarvis."
+            appendLog("Jarvis do trabalho: $text")
+            statusView.text = "Resposta do Jarvis do trabalho."
             if (!voice.speak(line, UTT_PLAIN, flush = false)) warnNoVoice(voice.info)
         }
     }
@@ -304,8 +311,10 @@ class MainActivity : AppCompatActivity() {
         statusView.text = "Pensando..."
         Brain.overlayMode = false
         lifecycleScope.launch {
-            val answer = withContext(Dispatchers.IO) { Brain.answer(text) }
-            appendLog("Claude: ${answer.screen.let { if (it != answer.text) answer.text + "\n" + it else it }}")
+            val answer = withContext(Dispatchers.IO) {
+                try { Brain.answer(text) } catch (e: Throwable) { Brain.Answer(Brain.friendlyError(e), false) }
+            }
+            appendLog("Jarvis: ${answer.screen.let { if (it != answer.text) answer.text + "\n" + it else it }}")
             statusView.text = "Pronto."
             btnMic.isEnabled = true
             speak(answer.text, reopenMic = !answer.leftApp)

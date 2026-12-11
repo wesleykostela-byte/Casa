@@ -1,13 +1,11 @@
 package com.wesley.carhome
 
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
  * Conversa com o Claude pela API da Anthropic (Messages API), com ferramentas
@@ -15,16 +13,17 @@ import java.util.concurrent.TimeUnit
  */
 class ClaudeClient(val apiKey: String, val model: String) {
 
-    private val http = OkHttpClient.Builder()
-        .callTimeout(120, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private val http = Net.client(callTimeoutSeconds = 120, readTimeoutSeconds = 60)
 
     /** Pedido em andamento, para poder cancelar quando o usuário interrompe. */
     @Volatile private var currentCall: okhttp3.Call? = null
+    @Volatile private var cancelled = false
 
     /** Cancela a resposta que está chegando (o histórico desta fala é desfeito). */
-    fun cancel() { try { currentCall?.cancel() } catch (e: Exception) { } }
+    fun cancel() {
+        cancelled = true
+        try { currentCall?.cancel() } catch (e: Exception) { }
+    }
 
     private val history = mutableListOf<JSONObject>()
 
@@ -48,6 +47,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
         onText: ((String) -> Unit)? = null,
         exec: (String, JSONObject) -> String,
     ): String {
+        cancelled = false
         val snapshot = history.toList()
         try {
             return runTurn(userText, tools, system, webSearch, onText, exec)
@@ -150,7 +150,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
                             .put("content", "Responda agora, em até três frases curtas, com o que você encontrou ou fez.")
                     )
                 }
-                val resp = post(requestBody(system, tools, webSearch && !webSearchRefused, noTools = true))
+                val resp = send(requestBody(system, tools, webSearch && !webSearchRefused, noTools = true), null)
                 val content = resp.getJSONArray("content")
                 val extra = textOf(content)
                 spoken.append(extra)
@@ -246,8 +246,36 @@ class ClaudeClient(val apiKey: String, val model: String) {
         const val ACTIONS_MARK = "[ações executadas:"
     }
 
-    private fun send(body: JSONObject, onText: ((String) -> Unit)?): JSONObject =
-        if (onText == null) post(body) else postStream(body, onText)
+    /**
+     * Uma chamada à API. Se falhar por um motivo passageiro (internet oscilando, servidor sobrecarregado)
+     * antes de qualquer texto ter chegado, tenta de novo até duas vezes. Nunca repete se o usuário
+     * interrompeu.
+     */
+    private fun send(body: JSONObject, onText: ((String) -> Unit)?): JSONObject {
+        var attempt = 0
+        while (true) {
+            var emitted = false
+            try {
+                return if (onText == null) post(body)
+                else postStream(JSONObject(body.toString())) { t -> emitted = true; onText(t) }
+            } catch (e: IOException) {
+                if (cancelled || emitted || attempt >= 2 || !transient(e)) throw e
+                attempt++
+                Thread.sleep(if (attempt == 1) 1200L else 3000L)
+                if (cancelled) throw e
+            }
+        }
+    }
+
+    private fun transient(e: IOException): Boolean {
+        val m = e.message.orEmpty()
+        return e is java.net.SocketTimeoutException || e is java.net.UnknownHostException ||
+            e is java.net.ConnectException || e is javax.net.ssl.SSLException ||
+            m.startsWith("API 429") || m.startsWith("API 500") || m.startsWith("API 502") ||
+            m.startsWith("API 503") || m.startsWith("API 504") || m.startsWith("API 529") ||
+            m.contains("overloaded", true) || m.contains("unexpected end of stream", true) ||
+            m.contains("stream was reset", true)
+    }
 
     /**
      * Mesma chamada, mas a resposta chega aos poucos (streaming): cada pedaço de texto vai para

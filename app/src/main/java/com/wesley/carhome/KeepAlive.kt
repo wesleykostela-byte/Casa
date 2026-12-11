@@ -34,7 +34,8 @@ class KeepAliveService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
-            KeepAlive.ensureWheelService(this@KeepAliveService, "conferência periódica")
+            KeepAlive.ensureWheelService(this@KeepAliveService, KeepAlive.PERIODIC)
+            KeepAlive.grantMissing(this@KeepAliveService)
             handler.postDelayed(this, 60_000)
         }
     }
@@ -50,6 +51,8 @@ class KeepAliveService : Service() {
         } catch (e: Exception) { }
         KeepAlive.scheduleJob(this)
         handler.postDelayed(tick, 3000)
+        // posição do carro sempre pronta para "o que tem perto daqui"
+        CarLocation.startTracking(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -97,12 +100,14 @@ class LauncherActivity : Activity() {
         super.onCreate(savedInstanceState)
         KeepAlive.start(this, intent?.getStringExtra("motivo") ?: "tela de início")
         finish()
+        @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
     }
 }
 
 object KeepAlive {
     private const val JOB_ID = 4242
+    const val PERIODIC = "conferência periódica"
 
     fun start(ctx: Context, reason: String) {
         val i = Intent(ctx, KeepAliveService::class.java).putExtra("motivo", reason)
@@ -138,6 +143,49 @@ object KeepAlive {
     fun canWriteSecure(ctx: Context): Boolean =
         ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
 
+    /** Permissões que o app precisa e que só o ADB da central consegue dar (a tela da BYD bloqueia). */
+    private val NEEDED = listOf(
+        "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.WRITE_SECURE_SETTINGS",
+    )
+
+    @Volatile private var granting = false
+
+    /**
+     * Se faltar alguma permissão (por exemplo, uma nova desta versão), pede ao ADB da central, sem você
+     * precisar tocar em nada. Tenta no máximo uma vez por versão do app, para não ficar insistindo.
+     */
+    fun grantMissing(ctx: Context) {
+        val app = ctx.applicationContext
+        val missing = NEEDED.filter {
+            (it != "android.permission.ACCESS_BACKGROUND_LOCATION" || Build.VERSION.SDK_INT >= 29) &&
+                app.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty() || granting) return
+        val version = try { app.packageManager.getPackageInfo(app.packageName, 0).versionName } catch (e: Exception) { "?" }
+        val cfg = Config(app)
+        if (cfg.lastAutoGrant == version) return
+        granting = true
+        Thread {
+            try {
+                if (!LocalAdb.isOpen()) return@Thread
+                cfg.lastAutoGrant = version.orEmpty()
+                val out = LocalAdb.grant(app, missing)
+                log(app, "permissões dadas pelo ADB: ${missing.joinToString { it.substringAfterLast('.') }}" +
+                    if (out.isNotBlank()) " ($out)" else "")
+                // com a localização liberada, já começa a acompanhar o GPS
+                CarLocation.startTracking(app)
+            } catch (e: Throwable) {
+                log(app, "não consegui dar as permissões pelo ADB: ${e.message}")
+            } finally {
+                granting = false
+            }
+        }.start()
+    }
+
     /** true enquanto uma tela do Jarvis está aberta (se precisar destravar, ela é reaberta). */
     @Volatile var screenVisible = false
 
@@ -154,6 +202,8 @@ object KeepAlive {
     }
 
     @Volatile private var busy = false
+    /** Depois de esgotar as tentativas, a conferência de cada minuto espera mais (não fica religando à toa). */
+    @Volatile private var nextPeriodicTry = 0L
 
     private fun waitRunning(ms: Long): Boolean {
         val end = SystemClock.elapsedRealtime() + ms
@@ -171,8 +221,9 @@ object KeepAlive {
      *  3. se continuar parado, o Android "travou" o serviço (acontece ao reiniciar o carro) e só
      *     destrava fechando o app à força, como a atualização faz: o app se fecha e se reabre sozinho.
      */
-    fun ensureWheelService(ctx: Context, reason: String) {
+    fun ensureWheelService(ctx: Context, reason: String, allowHardReset: Boolean = true) {
         if (WhatsAppSender.isRunning() || busy) return
+        if (reason == PERIODIC && System.currentTimeMillis() < nextPeriodicTry) return
         busy = true
         val app = ctx.applicationContext
         Thread {
@@ -191,8 +242,8 @@ object KeepAlive {
                     log(app, "religado " + if (viaAdb) "pelo ADB" else "pelo próprio app")
                     return@Thread
                 }
-                if (OverlayService.running) {
-                    log(app, "continua parado; a janelinha está aberta, tento de novo em 1 minuto")
+                if (!allowHardReset || OverlayService.running) {
+                    log(app, "continua parado; tento destravar na próxima conferência (1 minuto)")
                     return@Thread
                 }
                 if (!LocalAdb.isOpen()) {
@@ -202,10 +253,17 @@ object KeepAlive {
                 val blocked = hardResetBlocked(app)
                 if (blocked != null) {
                     log(app, "continua parado ($blocked)")
+                    if (blocked.startsWith("já tentei")) nextPeriodicTry = System.currentTimeMillis() + 10 * 60_000L
                     return@Thread
                 }
                 log(app, "travado: fechando e reabrindo o Jarvis para destravar")
-                val out = try { LocalAdb.hardReset(app, reopenScreen = screenVisible) } catch (e: Throwable) { "falhou: ${e.message}" }
+                val reopen = screenVisible
+                if (reopen) Handler(Looper.getMainLooper()).post {
+                    try {
+                        android.widget.Toast.makeText(app, "Destravando o botão do volante: o Jarvis vai fechar e abrir de novo.", android.widget.Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) { }
+                }
+                val out = try { LocalAdb.hardReset(app, reopenScreen = reopen) } catch (e: Throwable) { "falhou: ${e.message}" }
                 log(app, "destravar: $out")
             } catch (e: Throwable) {
                 log(app, "$reason: erro ${e.message}")

@@ -75,8 +75,9 @@ object LocalAdb {
             val r5 = adb.shell("pm grant $pkg android.permission.WRITE_SECURE_SETTINGS 2>&1; pm grant $pkg android.permission.POST_NOTIFICATIONS 2>&1; dumpsys deviceidle whitelist +$pkg 2>&1 | head -1; cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>&1; cmd appops set $pkg RUN_IN_BACKGROUND allow 2>&1")
             log.append("Religar sozinho: ").append(r5.allOutput.trim().lines().filter { it.isNotBlank() }.joinToString(" | ").ifBlank { "ok" }.take(200)).append('\n')
 
-            // microfone e localização (para "restaurante perto de mim")
-            val r4 = adb.shell("pm grant $pkg android.permission.RECORD_AUDIO 2>&1; pm grant $pkg android.permission.ACCESS_FINE_LOCATION 2>&1; pm grant $pkg android.permission.ACCESS_COARSE_LOCATION 2>&1")
+            // microfone e localização (para "restaurante perto de mim"), inclusive com o app em segundo
+            // plano: a janelinha de voz por cima do Waze conta como segundo plano para o Android
+            val r4 = adb.shell("pm grant $pkg android.permission.RECORD_AUDIO 2>&1; pm grant $pkg android.permission.ACCESS_FINE_LOCATION 2>&1; pm grant $pkg android.permission.ACCESS_COARSE_LOCATION 2>&1; pm grant $pkg android.permission.ACCESS_BACKGROUND_LOCATION 2>&1")
             log.append("Microfone e localização: ").append(r4.allOutput.trim().ifBlank { "ok" }).append('\n')
 
             // deixa o app vir para a frente quando é chamado pelo volante ou volta do WhatsApp
@@ -84,6 +85,15 @@ object LocalAdb {
             log.append("Abrir por cima: ").append(r3.allOutput.trim().ifBlank { "ok" }).append('\n')
 
             log.toString().trim()
+        }
+    }
+
+    /** Dá ao app as permissões pedidas (as que o Android deixa o ADB dar). Devolve as mensagens de erro, se houver. */
+    fun grant(ctx: Context, permissions: List<String>): String {
+        val pkg = ctx.packageName
+        return run(ctx, 40) { adb ->
+            val cmd = permissions.joinToString("; ") { "pm grant $pkg $it 2>&1" }
+            adb.shell(cmd).allOutput.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" | ").take(200)
         }
     }
 

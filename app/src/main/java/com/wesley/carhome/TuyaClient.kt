@@ -1,14 +1,13 @@
 package com.wesley.carhome
 
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -16,18 +15,23 @@ import javax.crypto.spec.SecretKeySpec
  * Cliente mínimo da Tuya Cloud (OpenAPI), com a assinatura HMAC-SHA256 exigida.
  * Funciona com dispositivos do Smart Life / Tuya Smart vinculados ao seu projeto
  * na plataforma Tuya (platform.tuya.com).
+ *
+ * Fala com o aparelho de dois jeitos e escolhe sozinho:
+ *  - "modo padrão" (instruções padrão da Tuya: /v1.0/iot-03/...);
+ *  - "por DP" (API nova, /v2.0/cloud/thing/...), para aparelhos de fabricante, como o módulo
+ *    da Garen, em que o modo padrão não lista comando nenhum.
  */
 class TuyaClient(
     private val baseUrl: String,
     private val clientId: String,
     private val secret: String,
 ) {
-    private val http = OkHttpClient.Builder()
-        .callTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val http = Net.client(20)
 
-    private var token: String? = null
-    private var tokenExpiresAt = 0L
+    @Volatile private var token: String? = null
+    @Volatile private var tokenExpiresAt = 0L
+
+    fun sameConfig(url: String, id: String, sec: String) = url == baseUrl && id == clientId && sec == secret
 
     private fun sha256Hex(s: String): String =
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
@@ -64,13 +68,16 @@ class TuyaClient(
                 throw IOException("Resposta inválida da Tuya (HTTP ${resp.code})")
             }
             if (!json.optBoolean("success")) {
+                val code = json.optInt("code")
                 // token vencido: limpa para pedir outro na próxima chamada
-                if (json.optInt("code") == 1010) token = null
-                throw IOException("Tuya: ${json.optString("msg")} (código ${json.optInt("code")})")
+                if (code == 1010) token = null
+                throw TuyaException(code, "Tuya: ${json.optString("msg")} (código $code)")
             }
             return json
         }
     }
+
+    class TuyaException(val code: Int, message: String) : IOException(message)
 
     @Synchronized
     private fun ensureToken() {
@@ -80,41 +87,31 @@ class TuyaClient(
         tokenExpiresAt = System.currentTimeMillis() + (r.optLong("expire_time", 3600) - 60) * 1000
     }
 
+    /** Chamada autenticada; se o token tiver vencido no meio do caminho, pega outro e tenta uma vez mais. */
+    private fun call(method: String, path: String, body: String? = null): JSONObject {
+        ensureToken()
+        return try {
+            request(method, path, body, useToken = true)
+        } catch (e: TuyaException) {
+            if (e.code != 1010) throw e
+            ensureToken()
+            request(method, path, body, useToken = true)
+        }
+    }
+
+    private fun get(path: String): JSONObject = call("GET", path)
+
     /** Só testa se as credenciais estão certas. */
     fun testConnection() {
         token = null
         ensureToken()
     }
 
-    fun sendCommand(deviceId: String, code: String, value: Any) {
-        ensureToken()
-        val body = JSONObject().put(
-            "commands",
-            JSONArray().put(JSONObject().put("code", code).put("value", value))
-        ).toString()
-        request("POST", "/v1.0/iot-03/devices/$deviceId/commands", body, useToken = true)
-    }
-
-    /** Lê o estado liga/desliga atual de um dispositivo. */
-    fun getSwitch(deviceId: String, code: String): Boolean {
-        ensureToken()
-        val result = request("GET", "/v1.0/iot-03/devices/$deviceId/status", null, useToken = true)
-            .getJSONArray("result")
-        for (i in 0 until result.length()) {
-            val item = result.getJSONObject(i)
-            if (item.optString("code") == code) return item.optBoolean("value")
-        }
-        throw IOException("O dispositivo não tem o comando '$code'")
-    }
-
-    private fun get(path: String): JSONObject {
-        ensureToken()
-        return request("GET", path, null, useToken = true)
-    }
+    // ---------- modo padrão ----------
 
     data class Function(val code: String, val type: String, val values: String)
 
-    /** Comandos que o dispositivo aceita. */
+    /** Comandos que o dispositivo aceita (modo padrão). */
     fun functions(deviceId: String): List<Function> {
         val f = get("/v1.0/iot-03/devices/$deviceId/functions").getJSONObject("result").optJSONArray("functions") ?: JSONArray()
         return (0 until f.length()).map { i ->
@@ -123,7 +120,7 @@ class TuyaClient(
         }
     }
 
-    /** Estado atual do dispositivo: código -> valor. */
+    /** Estado atual do dispositivo (modo padrão): código -> valor. */
     fun status(deviceId: String): Map<String, Any?> {
         val arr = get("/v1.0/iot-03/devices/$deviceId/status").getJSONArray("result")
         val out = LinkedHashMap<String, Any?>()
@@ -133,6 +130,16 @@ class TuyaClient(
         }
         return out
     }
+
+    fun sendCommand(deviceId: String, code: String, value: Any) {
+        val body = JSONObject().put(
+            "commands",
+            JSONArray().put(JSONObject().put("code", code).put("value", value))
+        ).toString()
+        call("POST", "/v1.0/iot-03/devices/$deviceId/commands", body)
+    }
+
+    // ---------- dados do aparelho ----------
 
     data class Details(val name: String, val category: String, val product: String, val online: Boolean)
 
@@ -151,13 +158,12 @@ class TuyaClient(
         throw last ?: IOException("sem resposta")
     }
 
-    /** Um DP do módulo (API nova, "por DP"): código, número, tipo, acesso (rw/ro/wr) e valores. */
+    // ---------- por DP (API nova) ----------
+
+    /** Um DP do módulo: código, número, tipo, acesso (rw/ro/wr) e valores. */
     data class Prop(val code: String, val dpId: Int, val type: String, val access: String, val values: String)
 
-    /**
-     * Modelo do módulo pela API nova. Serve para aparelhos de fabricante (como o módulo da Garen),
-     * em que o modo "instrução padrão" da Tuya não lista comando nenhum.
-     */
+    /** Modelo do módulo pela API nova (lista de DPs). */
     fun model(deviceId: String): List<Prop> {
         val res = get("/v2.0/cloud/thing/$deviceId/model").getJSONObject("result")
         val model = JSONObject(res.optString("model").ifBlank { "{}" })
@@ -194,18 +200,92 @@ class TuyaClient(
 
     /** Envia um valor para um DP (API nova). */
     fun issue(deviceId: String, code: String, value: Any) {
-        ensureToken()
         val props = JSONObject().put(code, value)
         val path = "/v2.0/cloud/thing/$deviceId/shadow/properties/issue"
         try {
-            request("POST", path, JSONObject().put("properties", props.toString()).toString(), useToken = true)
-        } catch (e: IOException) {
+            call("POST", path, JSONObject().put("properties", props.toString()).toString())
+        } catch (e: TuyaException) {
             // por garantia: se a Tuya recusar o formato em texto, manda como objeto
-            val m = e.message.orEmpty()
-            if (m.contains("1109") || m.contains("param", true)) {
-                request("POST", path, JSONObject().put("properties", props).toString(), useToken = true)
+            if (e.code == 1109 || e.message.orEmpty().contains("param", true)) {
+                call("POST", path, JSONObject().put("properties", props).toString())
             } else throw e
         }
+    }
+
+    // ---------- escolha automática do jeito de falar com o aparelho ----------
+
+    /**
+     * Como falar com este aparelho: a lista de comandos (do modo padrão, ou os DPs graváveis quando o
+     * modo padrão vem vazio) e a categoria. Fica guardado 10 minutos para o portão responder rápido.
+     */
+    data class Profile(
+        val byDp: Boolean,
+        val funcs: List<Function>,
+        val props: List<Prop>,
+        val category: String,
+        val at: Long,
+    )
+
+    private val profiles = ConcurrentHashMap<String, Profile>()
+
+    fun profile(deviceId: String): Profile {
+        profiles[deviceId]?.let { if (System.currentTimeMillis() - it.at < 10 * 60_000L) return it }
+        var failures = 0
+        val std = try { functions(deviceId) } catch (e: Exception) { failures++; emptyList() }
+        val props = if (std.isEmpty()) (try { model(deviceId) } catch (e: Exception) { failures++; emptyList() }) else emptyList()
+        val byDp = std.isEmpty() && props.isNotEmpty()
+        val funcs = if (!byDp) std
+            else props.filter { it.access.contains("w") }.map { Function(it.code, it.type, it.values) }
+        val category = try { details(deviceId).category } catch (e: Exception) { "" }
+        val p = Profile(byDp, funcs, props, category, System.currentTimeMillis())
+        // só guarda se a Tuya respondeu (um erro de rede não pode "decidir" o modo por 10 minutos)
+        if (failures < 2) profiles[deviceId] = p
+        return p
+    }
+
+    /** Esquece o jeito guardado de falar com o aparelho (ex.: depois de mudar o modo na plataforma da Tuya). */
+    fun forget(deviceId: String) { profiles.remove(deviceId) }
+
+    /** Estado atual pelo jeito certo para este aparelho. */
+    fun readState(deviceId: String): Map<String, Any?> =
+        if (profile(deviceId).byDp) shadow(deviceId) else status(deviceId)
+
+    /** Manda um valor pelo jeito certo para este aparelho (se o modo padrão recusar, tenta por DP). */
+    fun send(deviceId: String, code: String, value: Any) {
+        val p = profile(deviceId)
+        if (p.byDp) { issue(deviceId, code, value); return }
+        try {
+            sendCommand(deviceId, code, value)
+        } catch (e: TuyaException) {
+            // 2008 = "comando ou valor não suportado" no modo padrão
+            if (e.code != 2008) throw e
+            issue(deviceId, code, value)
+            profiles[deviceId] = p.copy(byDp = true)
+        }
+    }
+
+    /** Pulso de ~1 s no relé, como apertar o botão do controle do portão. */
+    fun pulse(deviceId: String, code: String) {
+        send(deviceId, code, true)
+        Thread.sleep(1000)
+        send(deviceId, code, false)
+    }
+
+    /** Código do liga/desliga de uma lâmpada ou tomada: o configurado, se existir; senão o mais provável. */
+    fun switchCode(deviceId: String, preferred: String): String {
+        val bools = profile(deviceId).funcs.filter { isBool(it.type) }.map { it.code }
+        if (bools.isEmpty() || preferred in bools) return preferred
+        for (c in listOf("switch_led", "switch_1", "led_switch", "switch")) if (c in bools) return c
+        return bools.firstOrNull { it.startsWith("switch") } ?: bools.first()
+    }
+
+    fun setSwitch(deviceId: String, preferred: String, on: Boolean) = send(deviceId, switchCode(deviceId, preferred), on)
+
+    /** Lê o estado liga/desliga atual de um dispositivo. */
+    fun getSwitch(deviceId: String, preferred: String): Boolean {
+        val code = switchCode(deviceId, preferred)
+        val v = readState(deviceId)[code] ?: throw IOException("O dispositivo não informou o estado de '$code'")
+        return v == true || v.toString().equals("true", ignoreCase = true)
     }
 
     /** Texto com o nome, a categoria, os comandos que o dispositivo aceita e o estado atual. */
@@ -261,13 +341,12 @@ class TuyaClient(
         } catch (e: Exception) {
             sb.append("Valores agora: ").append(e.message).append('\n')
         }
+        profiles.remove(deviceId)
         return sb.toString().trim()
     }
 
-    /** Pulso de ~1 s no relé, como apertar o botão do controle do portão. */
-    fun pulse(deviceId: String, code: String) {
-        sendCommand(deviceId, code, true)
-        Thread.sleep(1000)
-        sendCommand(deviceId, code, false)
+    companion object {
+        fun isBool(type: String) = type.equals("Boolean", true) || type.equals("bool", true)
+        fun isEnum(type: String) = type.equals("Enum", true)
     }
 }

@@ -131,6 +131,12 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(Intent(this, DiagnosticActivity::class.java))
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
+        findViewById<Button>(R.id.btnNotifAccess).setOnClickListener {
+            openSystemScreen("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+        }
+        findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
+            openSystemScreen(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        }
         findViewById<Button>(R.id.btnWheelReport).setOnClickListener { wheelReport() }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { calibrate() }
         findViewById<Button>(R.id.btnReadGateTuya).setOnClickListener {
@@ -144,7 +150,10 @@ class SettingsActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 val out = withContext(Dispatchers.IO) {
                     try { client.describe(cfg.gateDeviceId) } catch (e: Throwable) { "Falhou: ${e.message}" }
-                }
+                } + "\n\nNo app: comando ${cfg.gateCode}, modo ${cfg.gateMode}" +
+                    (if (cfg.gateOpenValue.isNotBlank() || cfg.gateCloseValue.isNotBlank())
+                        ", abrir = ${cfg.gateOpenValue.ifBlank { "-" }}, fechar = ${cfg.gateCloseValue.ifBlank { "-" }}" else "")
+                Brain.tuya?.forget(cfg.gateDeviceId)
                 tvResult.text = out
                 try {
                     androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
@@ -230,6 +239,8 @@ class SettingsActivity : AppCompatActivity() {
     override fun onPause() {
         tvJarvisStatus.removeCallbacks(refresher)
         KeepAlive.screenVisible = false
+        // salva sozinho ao sair da tela (antes, sem tocar em Salvar, o que foi digitado se perdia)
+        try { save() } catch (e: Exception) { }
         super.onPause()
     }
 
@@ -391,7 +402,7 @@ class SettingsActivity : AppCompatActivity() {
         try {
             startActivity(Intent(action))
         } catch (e: Exception) {
-            tvResult.text = "A central não abriu essa tela. Veja no LEIA-ME como liberar pelo ADB."
+            tvResult.text = "A central não abriu essa tela. Use o botão Liberar pelo ADB, logo acima."
         }
     }
 
