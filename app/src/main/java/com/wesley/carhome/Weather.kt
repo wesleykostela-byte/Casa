@@ -182,7 +182,7 @@ object Weather {
             sb.append("Próximas horas: ")
                 .append(
                     f.hours.take(12).joinToString("; ") {
-                        "${hourName(it.time)} ${temp(it.temp)}C, ${shortDescribe(it.code)}, chuva ${it.rainChance}%"
+                        "${hourName(it.time)} ${temp(it.temp)}C, ${shortDescribe(it.code)} (chance de chuva ${it.rainChance}%)"
                     },
                 )
                 .append(".\n")

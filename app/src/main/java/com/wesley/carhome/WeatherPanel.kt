@@ -62,9 +62,15 @@ class WeatherPanel(val root: View) {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(7), 0, dp(7))
             }
-            row.addView(text(Weather.dayName(d.time, now), 19f, texto, regular), LinearLayout.LayoutParams(dp(130), LinearLayout.LayoutParams.WRAP_CONTENT))
             row.addView(
-                text(Weather.describe(d.code).replaceFirstChar { it.uppercase() }, 17f, suave, regular).apply { maxLines = 1 },
+                text(Weather.dayName(d.time, now), 19f, texto, regular).apply { gravity = Gravity.START },
+                LinearLayout.LayoutParams(dp(130), LinearLayout.LayoutParams.WRAP_CONTENT),
+            )
+            row.addView(
+                text(Weather.describe(d.code).replaceFirstChar { it.uppercase() }, 17f, suave, regular).apply {
+                    maxLines = 1
+                    gravity = Gravity.START
+                },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
             row.addView(
