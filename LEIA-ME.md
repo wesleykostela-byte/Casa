@@ -141,6 +141,7 @@ O G.Smart 4.0 é feito sobre a plataforma Tuya, e o módulo Wi-Fi da Garen tamb�
 3. No **Smart Life**: "+" → Adicionar dispositivo. Use o Wi-Fi de 2,4 GHz de casa. Se ele não achar sozinho, escolha a categoria de interruptor e siga o modo de pareamento.
 4. Se o Smart Life recusar o módulo, pareie de novo no G.Smart do mesmo jeito: nada se perde.
 5. Na plataforma Tuya, ligue a conta do Smart Life ao projeto (QR code) e copie o **Device ID** do portão.
+   - **Permissão de controle:** o aparelho entra como "Read" (só leitura). Na aba **Devices**, na lista de todos os aparelhos, toque em **Change** na coluna "Device Permission" e escolha **Controllable**. Faça o mesmo com cada lâmpada.
 6. No Jarvis: apague o campo **App do portão**, preencha o Device ID e toque em **Ler o portão na Tuya**. Mande a lista que aparecer para o Claude acertar os comandos, se preciso.
 7. Teste "abre o portão" com o Jarvis fechado.
 
