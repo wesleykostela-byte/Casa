@@ -111,7 +111,7 @@ Dois toques rápidos no botão de **mudo** do volante abrem uma **janelinha de v
 - Enquanto a janelinha está aberta, a música e o rádio ficam pausados; voltam quando ela some.
 - Opções aparecem na janelinha em lista numerada; a voz fala só o essencial.
 - Tocar na janelinha cancela.
-- **Depois de desligar e ligar o carro:** a central da BYD costuma desligar o serviço do volante. O app confere sozinho uns 20 segundos depois de o carro ligar (e sempre que você abre o app) e, se estiver parado, religa pelo ADB. Para isso funcionar, deixe a **inicialização automática** do Casa no Carro ligada nos ajustes de apps da central. Em Configurações, a linha "Serviço do volante" diz se ele está rodando.
+- **Depois de desligar e ligar o carro, ou de atualizar o app:** o app tem um serviço fixo (aparece um aviso discreto "Casa no Carro") que confere o serviço do volante a cada minuto e o religa sozinho, sem ADB, com uma permissão dada uma vez pelo botão **Liberar pelo ADB**. Deixe a **inicialização automática** do app ligada nos ajustes da central. Em Configurações, "religar sozinho: liberado" confirma que está tudo certo.
 - O mudo continua funcionando normalmente (dois toques = muda e desmuda).
 - Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. No BYD King o mudo chega como código 293, que o app já reconhece. Se aparecer outro código, escreva ele no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla.
 

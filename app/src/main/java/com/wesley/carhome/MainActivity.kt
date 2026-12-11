@@ -132,7 +132,7 @@ class MainActivity : AppCompatActivity() {
         Brain.reload(this)
         buildLightButtons()
         statusView.text = Brain.statusLine()
-        if (!WhatsAppSender.isRunning()) Guardian.check(this, "app aberto")
+        KeepAlive.start(this, "app aberto")
         if (listenRequested) { firstOpen = false; startRequestedListen() }
         if (firstOpen) {
             firstOpen = false

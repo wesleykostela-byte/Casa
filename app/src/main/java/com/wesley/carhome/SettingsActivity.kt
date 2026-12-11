@@ -276,6 +276,7 @@ class SettingsActivity : AppCompatActivity() {
         val overlay = if (Settings.canDrawOverlays(this)) "liberada" else "NÃO liberada (toque em Liberar pelo ADB)"
         findViewById<TextView>(R.id.tvLastKey).text =
             "Serviço do volante: " + (if (WhatsAppSender.isRunning()) "rodando" else "PARADO") +
+            " · religar sozinho: " + (if (KeepAlive.canWriteSecure(this)) "liberado" else "NÃO liberado (toque em Liberar pelo ADB)") +
             "\nÚltima tecla vista pelo app: ${cfg.lastKeySeen}\nJanelinha por cima dos apps: $overlay\nÚltima chamada pelo volante: ${cfg.lastWake}" +
             "\nConferência ao ligar o carro: ${cfg.lastGuard}\nLocalização do carro: ${cfg.lastLocation}"
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"

@@ -71,6 +71,10 @@ object LocalAdb {
             val r2 = adb.shell("settings put secure enabled_accessibility_services '$value' 2>&1; settings put secure accessibility_enabled 1 2>&1")
             log.append("Acessibilidade: ").append(r2.allOutput.trim().ifBlank { "ok (religada)" }).append('\n')
 
+            // com isso o app religa sozinho o serviço do volante depois de reiniciar, sem precisar do ADB
+            val r5 = adb.shell("pm grant $pkg android.permission.WRITE_SECURE_SETTINGS 2>&1; pm grant $pkg android.permission.POST_NOTIFICATIONS 2>&1; dumpsys deviceidle whitelist +$pkg 2>&1 | head -1; cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>&1; cmd appops set $pkg RUN_IN_BACKGROUND allow 2>&1")
+            log.append("Religar sozinho: ").append(r5.allOutput.trim().lines().filter { it.isNotBlank() }.joinToString(" | ").ifBlank { "ok" }.take(200)).append('\n')
+
             // microfone e localização (para "restaurante perto de mim")
             val r4 = adb.shell("pm grant $pkg android.permission.RECORD_AUDIO 2>&1; pm grant $pkg android.permission.ACCESS_FINE_LOCATION 2>&1; pm grant $pkg android.permission.ACCESS_COARSE_LOCATION 2>&1")
             log.append("Microfone e localização: ").append(r4.allOutput.trim().ifBlank { "ok" }).append('\n')
