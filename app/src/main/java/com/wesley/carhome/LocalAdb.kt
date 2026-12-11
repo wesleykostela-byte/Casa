@@ -142,6 +142,7 @@ object LocalAdb {
             section("Acessibilidade ligada", "settings get secure enabled_accessibility_services; settings get secure accessibility_enabled")
             section("Estado da acessibilidade", "dumpsys accessibility | head -60", 4000)
             section("App", "dumpsys package $pkg | grep -iE 'versionName|stopped=|enabled=|WRITE_SECURE_SETTINGS|BOOT_COMPLETED' | head -20")
+            section("WhatsApp instalados", "pm list packages | grep -i whatsapp")
             section("Processo", "dumpsys activity processes $pkg | grep -iE 'ProcessRecord|adj|state' | head -12")
             section(
                 "Registro do sistema",

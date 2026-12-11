@@ -13,6 +13,11 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 40
+
+- **WhatsApp Business.** O Jarvis manda o recado pelo WhatsApp que está com a sua conta (o que mostrou notificação por último) e, se não souber ainda, tenta primeiro o Business e depois o normal. As respostas do Jarvis do trabalho são lidas dos dois. Para fixar um deles, cole `whatsapp=business` ou `whatsapp=normal` em Configurações → Importar texto colado.
+- O registro não anota mais o nome de quem mandou outras mensagens no WhatsApp; só as do Jarvis do trabalho.
+
 ## Novidades da versão 39
 
 - **Sensores do portão sem suposição.** Em alguns módulos o fim de curso fica "ligado" quando o portão NÃO está nele (polaridade invertida). O Jarvis agora aprende isso sozinho na primeira vez que vê o portão se mexer: enquanto não aprendeu, aciona como o controle e anota tudo no registro. Dá para fixar com `portao_sensor=normal` ou `portao_sensor=invertido`.
@@ -214,6 +219,7 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 2. Toque em **Liberar as duas pelo ADB da central**. Na BYD, a tela de ajustes responde "o sistema IVI não suporta esta operação", então o app usa o ADB da própria multimídia. Se aparecer "Permitir depuração?", toque em Sempre permitir. A linha de estado deve mostrar as duas como liberadas. Em outras centrais, os dois botões seguintes abrem as telas do Android:
    - **Liberar leitura das respostas** → ative "Jarvis: ler respostas do WhatsApp".
    - **Liberar envio automático** → ative "Jarvis: volante, portão e WhatsApp".
+   - Funciona com o **WhatsApp** e com o **WhatsApp Business** (o app usa o que estiver com a sua conta; para fixar, `whatsapp=business` ou `whatsapp=normal`).
 3. Se nada disso funcionar, os comandos pelo ADB, a partir de outro aparelho, são:
    ```
    adb shell cmd notification allow_listener com.wesley.carhome/com.wesley.carhome.JarvisListener

@@ -408,6 +408,17 @@ object Brain {
     }
 
     /** Manda a mensagem para o Jarvis pelo WhatsApp da multimídia. */
+    /**
+     * Em que ordem tentar os WhatsApps: o escolhido em Configurações; no automático, primeiro o que
+     * mostrou notificação por último (é o que está com a conta conectada), depois o Business e o normal.
+     */
+    private fun whatsappOrder(): List<String> = when (cfg.whatsappApp) {
+        "business" -> listOf(WhatsAppSender.BUSINESS)
+        "normal" -> listOf("com.whatsapp")
+        else -> (listOf(cfg.whatsappSeen).filter { it in WhatsAppSender.WHATSAPP_PACKAGES } +
+            listOf(WhatsAppSender.BUSINESS, "com.whatsapp")).distinct()
+    }
+
     fun doSendJarvis(message: String): String {
         Registro.i("whatsapp", "recado para o Jarvis do trabalho: \"${message.take(300)}\"")
         WhatsAppSender.returnToApp = !overlayMode
@@ -419,16 +430,17 @@ object Brain {
         val auto = WhatsAppSender.isEnabled(ctx) && WhatsAppSender.ensureRunning(ctx)
         val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(message))
         var opened = false
-        for (pkg in WhatsAppSender.WHATSAPP_PACKAGES) {
+        for (pkg in whatsappOrder()) {
             try {
                 if (auto) WhatsAppSender.arm()
                 ctx.startActivity(
                     Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
+                Registro.i("whatsapp", "abri o ${WhatsAppSender.label(pkg)} com a mensagem")
                 opened = true
                 break
             } catch (e: ActivityNotFoundException) {
-                // tenta o WhatsApp Business
+                // não está instalado: tenta o outro
             }
         }
         if (!opened) return "O WhatsApp não está instalado na multimídia."
