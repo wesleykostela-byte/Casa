@@ -15,7 +15,7 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ## Novidades da versão 52
 
-- **Painel do carro no meio da tela.** No espaço vazio embaixo da resposta agora ficam a velocidade, a bateria e o tanque (com a autonomia de cada um) e os quatro pneus em psi (motorista e passageiro em cima, traseiros embaixo; pneu com problema em âmbar). Em cima, a data e, no canto, a marcha (P, R, N, D). O "Bom dia / Boa tarde" ficou menor para caber tudo. Com a tela do Jarvis aberta, a velocidade e a marcha atualizam a cada 2 segundos; o resto, a cada minuto. Tocando no painel, abrem os dados completos do carro.
+- **Painel do carro no meio da tela.** No espaço vazio embaixo da resposta agora ficam a velocidade, a bateria e o tanque (com a autonomia de cada um) e os quatro pneus em psi (motorista e passageiro em cima, traseiros embaixo; pneu com problema em âmbar). Em cima, a data com a hora e, no canto, a marcha (P R N D, com a atual acesa). O "Bom dia / Boa tarde" ficou menor para caber tudo. Bateria e tanque saíram da barra de cima (agora ficam só no meio); lá em cima o carro só aparece com um alerta, como pneu baixo ou porta-malas aberto. Com a tela do Jarvis aberta, a velocidade e a marcha atualizam a cada 2 segundos; o resto, a cada minuto. Tocando no painel, abrem os dados completos do carro.
 
 ## Novidades da versão 51
 

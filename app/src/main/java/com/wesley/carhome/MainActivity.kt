@@ -267,7 +267,7 @@ class MainActivity : AppCompatActivity() {
         ui.setChip(ui.chipPlace, if (portrait) null else CarLocation.recent()?.city, null)
         // bateria e tanque (ou um alerta), da última leitura do carro de até 5 minutos atrás
         val car = CarLink.full?.takeIf { cfg.carEnabled && System.currentTimeMillis() - it.at < 5 * 60_000L }
-        val carChip = car?.chip(short = portrait)
+        val carChip = car?.chip()
         ui.setCarChip(carChip?.first, carChip?.second == true)
         renderDash()
         // em pé, com bateria e tanque na barra, o "Portão conectado" sai (o portão está logo embaixo, na tela)
@@ -322,7 +322,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- carro ----------
 
-    private val dateFormat = java.text.SimpleDateFormat("EEEE, d 'de' MMMM", java.util.Locale("pt", "BR"))
+    private val dateFormat = java.text.SimpleDateFormat("EEEE, d 'de' MMMM, HH:mm", java.util.Locale("pt", "BR"))
 
     /** A data, a marcha e o painel do carro (velocidade, bateria, tanque e pneus) no meio da tela. */
     private fun renderDash() {

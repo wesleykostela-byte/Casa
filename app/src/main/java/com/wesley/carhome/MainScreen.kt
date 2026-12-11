@@ -114,8 +114,7 @@ class MainScreen(val root: View) {
         val live = listOfNotNull(quick, full).maxByOrNull { it.at }
         val gear = live?.gear ?: full?.gear
         tvGear.visibility = if (gear != null) View.VISIBLE else View.GONE
-        tvGear.text = gear.orEmpty()
-        tvGear.setTextColor(if (gear == "R") ambar else texto)
+        tvGear.text = gear?.let { gearText(it) } ?: ""
         tvGear.contentDescription = gear?.let { "Marcha $it" }
 
         val speed = live?.speed
@@ -155,6 +154,21 @@ class MainScreen(val root: View) {
         tvTyreNote.setTextColor(if (warn != null) ambar else suave)
 
         carDash.visibility = if (speed != null || battery != null || fuel != null || hasTyres) View.VISIBLE else View.GONE
+    }
+
+    /** "P R N D" com a marcha atual acesa e maior (ré em âmbar); S ou M entram no fim quando forem a atual. */
+    private fun gearText(gear: String): CharSequence {
+        val letters = listOf("P", "R", "N", "D").let { if (gear in it) it else it + gear }
+        val sb = android.text.SpannableStringBuilder()
+        letters.forEachIndexed { i, l ->
+            if (i > 0) sb.append("  ")
+            val start = sb.length
+            sb.append(l)
+            val on = l == gear
+            sb.setSpan(android.text.style.ForegroundColorSpan(if (on) (if (l == "R") ambar else texto) else apagado), start, sb.length, 0)
+            if (on) sb.setSpan(android.text.style.RelativeSizeSpan(1.3f), start, sb.length, 0)
+        }
+        return sb
     }
 
     private fun answerSize(len: Int): Float = when {
