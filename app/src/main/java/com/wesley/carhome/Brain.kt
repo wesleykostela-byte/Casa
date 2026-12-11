@@ -104,11 +104,23 @@ object Brain {
             val r = WhatsAppSender.clickInApp(ctx, app, button, cfg.gateConfirm)
             return if (r == "ok") (if (close) "Fechando o portão." else "Abrindo o portão.") else r
         }
-        // 2ª opção: relé Wi-Fi pela Tuya (o mesmo pulso abre e fecha)
+        // 2ª opção: pela nuvem da Tuya (módulo do portão no Smart Life, ou um relé Wi-Fi)
         val t = tuya ?: return "O portão não está configurado: escolha o app do portão ou a Tuya em Configurações."
-        if (cfg.gateDeviceId.isBlank()) return "O ID do portão não está configurado."
-        t.pulse(cfg.gateDeviceId, cfg.gateCode)
-        return "Comando do portão enviado."
+        val id = cfg.gateDeviceId
+        if (id.isBlank()) return "O ID do portão não está configurado."
+        // Se o módulo tem sensor de portão aberto/fechado, não aciona à toa
+        // (o mesmo pulso abre e fecha: acionar "abrir" com o portão aberto fecharia).
+        val status = try { t.status(id) } catch (e: Exception) { null }
+        val sensor = status?.entries?.firstOrNull { (k, v) ->
+            v is Boolean && k.lowercase() in listOf("doorcontact_state", "door_state", "contact_state", "door_contact_state")
+        }
+        if (sensor != null) {
+            val isOpen = sensor.value as Boolean
+            if (close && !isOpen) return "O portão já está fechado."
+            if (!close && isOpen) return "O portão já está aberto."
+        }
+        t.pulse(id, cfg.gateCode)
+        return if (close) "Fechando o portão." else "Abrindo o portão."
     }
 
     fun doSetLight(light: Light, on: Boolean): String {

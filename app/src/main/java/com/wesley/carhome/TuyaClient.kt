@@ -105,6 +105,60 @@ class TuyaClient(
         throw IOException("O dispositivo não tem o comando '$code'")
     }
 
+    private fun get(path: String): JSONObject {
+        ensureToken()
+        return request("GET", path, null, useToken = true)
+    }
+
+    /** Estado atual do dispositivo: código -> valor. */
+    fun status(deviceId: String): Map<String, Any?> {
+        val arr = get("/v1.0/iot-03/devices/$deviceId/status").getJSONArray("result")
+        val out = LinkedHashMap<String, Any?>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out[o.optString("code")] = o.opt("value")
+        }
+        return out
+    }
+
+    /** Texto com o nome, a categoria, os comandos que o dispositivo aceita e o estado atual. */
+    fun describe(deviceId: String): String {
+        val sb = StringBuilder()
+        try {
+            val d = get("/v1.0/iot-03/devices/$deviceId").getJSONObject("result")
+            sb.append("Nome: ").append(d.optString("name")).append('\n')
+            sb.append("Produto: ").append(d.optString("product_name")).append('\n')
+            sb.append("Categoria: ").append(d.optString("category")).append('\n')
+            sb.append("Online: ").append(if (d.optBoolean("online")) "sim" else "NÃO").append("\n\n")
+        } catch (e: Exception) {
+            sb.append("Dados do dispositivo: ").append(e.message).append("\n\n")
+        }
+        try {
+            val f = get("/v1.0/iot-03/devices/$deviceId/functions").getJSONObject("result").optJSONArray("functions") ?: JSONArray()
+            sb.append("Comandos que ele aceita:\n")
+            if (f.length() == 0) sb.append("• nenhum informado\n")
+            for (i in 0 until f.length()) {
+                val o = f.getJSONObject(i)
+                sb.append("• ").append(o.optString("code")).append(" (").append(o.optString("type")).append(")")
+                val name = o.optString("name")
+                if (name.isNotBlank()) sb.append(" ").append(name)
+                val values = o.optString("values")
+                if (values.isNotBlank() && values != "{}") sb.append(" ").append(values.take(80))
+                sb.append('\n')
+            }
+        } catch (e: Exception) {
+            sb.append("Comandos: ").append(e.message).append('\n')
+        }
+        try {
+            val st = status(deviceId)
+            sb.append("\nEstado agora:\n")
+            for ((k, v) in st) sb.append("• ").append(k).append(" = ").append(v).append('\n')
+        } catch (e: Exception) {
+            sb.append("\nEstado: ").append(e.message).append('\n')
+        }
+        return sb.toString().trim()
+    }
+
     /** Pulso de ~1 s no relé, como apertar o botão do controle do portão. */
     fun pulse(deviceId: String, code: String) {
         sendCommand(deviceId, code, true)

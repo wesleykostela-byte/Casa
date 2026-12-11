@@ -131,6 +131,28 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { calibrate() }
+        findViewById<Button>(R.id.btnReadGateTuya).setOnClickListener {
+            save()
+            if (cfg.tuyaClientId.isBlank() || cfg.tuyaSecret.isBlank() || cfg.gateDeviceId.isBlank()) {
+                tvResult.text = "Preencha o Access ID, o Access Secret e o Device ID do portão."
+                return@setOnClickListener
+            }
+            tvResult.text = "Lendo o portão na Tuya..."
+            val client = TuyaClient(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret)
+            lifecycleScope.launch {
+                val out = withContext(Dispatchers.IO) {
+                    try { client.describe(cfg.gateDeviceId) } catch (e: Throwable) { "Falhou: ${e.message}" }
+                }
+                tvResult.text = out
+                try {
+                    androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle("Portão na Tuya")
+                        .setMessage(out)
+                        .setPositiveButton("OK", null)
+                        .show()
+                } catch (e: Exception) { }
+            }
+        }
         findViewById<Button>(R.id.btnTestLocation).setOnClickListener {
             tvResult.text = "Lendo a localização do carro (até uns 15 segundos)..."
             lifecycleScope.launch {

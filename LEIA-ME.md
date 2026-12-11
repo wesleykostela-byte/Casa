@@ -132,6 +132,22 @@ Dois toques rápidos no botão de **mudo** do volante abrem uma **janelinha de v
 - O mudo continua funcionando normalmente (dois toques = muda e desmuda).
 - Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. No BYD King o mudo chega como código 293, que o app já reconhece. Se aparecer outro código, escreva ele no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla.
 
+## Portão sem abrir tela nenhuma (módulo Garen no Smart Life)
+
+O G.Smart 4.0 é feito sobre a plataforma Tuya, e o módulo Wi-Fi da Garen também (no modo de configuração ele cria uma rede "SmartLife_..."). Passando o módulo para o app **Smart Life**, ele entra no seu projeto Tuya e o Jarvis abre e fecha o portão direto pela internet, sem abrir app nenhum.
+
+1. Antes de mexer, confira no manual ou no vídeo da Garen como colocar o módulo em modo de pareamento (normalmente o LED pisca rápido).
+2. No G.Smart, remova o portão (Editar → Remover dispositivo).
+3. No **Smart Life**: "+" → Adicionar dispositivo. Use o Wi-Fi de 2,4 GHz de casa. Se ele não achar sozinho, escolha a categoria de interruptor e siga o modo de pareamento.
+4. Se o Smart Life recusar o módulo, pareie de novo no G.Smart do mesmo jeito: nada se perde.
+5. Na plataforma Tuya, ligue a conta do Smart Life ao projeto (QR code) e copie o **Device ID** do portão.
+6. No Jarvis: apague o campo **App do portão**, preencha o Device ID e toque em **Ler o portão na Tuya**. Mande a lista que aparecer para o Claude acertar os comandos, se preciso.
+7. Teste "abre o portão" com o Jarvis fechado.
+
+Se o módulo tiver sensor de portão aberto/fechado, o Jarvis respeita: "abre" com o portão já aberto não faz nada (em vez de fechar).
+
+Observação: depois disso o portão sai do G.Smart e passa a ser controlado pelo Smart Life e pelo Jarvis.
+
 ## Portão pelo app que já está instalado (sem relé)
 
 Se o app do portão (ex.: G Smart 4.0) já funciona na central, o Casa no Carro pode usá-lo: abre o app, aperta o botão e sai.

@@ -248,6 +248,12 @@
             android:id="@+id/etGateCode"
             style="@style/Field"
             android:inputType="text" />
+        <Button
+            android:id="@+id/btnReadGateTuya"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Ler o portão na Tuya (comandos e estado, não aciona nada)"
+            android:textAllCaps="false" />
 
         <TextView style="@style/Section" android:text="Luzes" />
         <TextView
