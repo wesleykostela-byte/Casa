@@ -21,6 +21,9 @@ import java.util.Locale
  */
 class JarvisListener : NotificationListenerService() {
 
+    /** Última mensagem do Jarvis do trabalho, para a faixa da tela principal (fica só no aparelho). */
+    class WorkMessage(val text: String, val at: Long)
+
     private var voice: Voice? = null
     private var waiting: String? = null
     private var lastKey = ""
@@ -112,6 +115,7 @@ class JarvisListener : NotificationListenerService() {
         val key = "$time|$message"
         if (key == lastKey) return
         lastKey = key
+        saveLast(this, message, if (time > 0) time else System.currentTimeMillis())
 
         val spoken = if (message.length > MAX_SPOKEN)
             message.take(MAX_SPOKEN) + ". A mensagem é longa; o restante está no WhatsApp."
@@ -190,5 +194,18 @@ class JarvisListener : NotificationListenerService() {
 
         fun isEnabled(ctx: Context): Boolean =
             NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+
+        private const val PREFS = "jarvis_trabalho"
+
+        fun saveLast(ctx: Context, text: String, at: Long) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("texto", text).putLong("hora", at).apply()
+        }
+
+        fun last(ctx: Context): WorkMessage? {
+            val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val t = p.getString("texto", null)?.takeIf { it.isNotBlank() } ?: return null
+            return WorkMessage(t, p.getLong("hora", 0L))
+        }
     }
 }

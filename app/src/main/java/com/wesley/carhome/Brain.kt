@@ -7,6 +7,7 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * O "cérebro" do app, compartilhado pela tela principal e pela janelinha de voz:
@@ -136,8 +137,10 @@ object Brain {
     /**
      * Aciona o portão. `close = true` usa o botão de fechar do app do portão, se configurado;
      * sem ele (ou pela Tuya), o mesmo comando abre e fecha.
+     * Com a casa salva em Configurações, só aciona com o carro perto dela.
      */
     fun doGate(close: Boolean): String {
+        homeCheck(close)?.let { return it }
         // 1ª opção: apertar o botão no app do portão que já está instalado na central
         val app = cfg.gateApp
         if (app.isNotBlank()) {
@@ -145,6 +148,7 @@ object Brain {
             if (button.isBlank()) return "Falta configurar o texto do botão do app do portão."
             WhatsAppSender.returnToApp = !overlayMode
             val r = WhatsAppSender.clickInApp(ctx, app, button, cfg.gateConfirm)
+            if (r == "ok") markCommand(close)
             return if (r == "ok") (if (close) "Fechando o portão." else "Abrindo o portão.") else r
         }
         // 2ª opção: pela nuvem da Tuya (módulo do portão no Smart Life, ou um relé Wi-Fi)
@@ -158,6 +162,7 @@ object Brain {
             if (exact.isNotBlank()) {
                 Registro.i("portão", "${if (close) "fechar" else "abrir"}: valor configurado ${cfg.gateCode}=$exact")
                 t.send(id, cfg.gateCode, parseValue(exact))
+                markCommand(close)
                 return done
             }
             // como falar com o módulo (modo padrão ou por DP), guardado por 10 minutos
@@ -170,17 +175,9 @@ object Brain {
             )
 
             // Módulo Garen: "gate1" é o botão do portão 1 (um pulso, igual ao controle: o mesmo toque
-            // abre e fecha) e gate1_fca / gate1_fcf são os fins de curso de abertura e de fechamento.
+            // abre e fecha) e gate1_fca / gate1_fcf são os fins de curso.
             val trigger = garenTrigger(p)
-            if (trigger != null) {
-                val pos = gatePosition(state, trigger)
-                if (pos == null) Registro.i("portão", "posição desconhecida (sensores sem leitura confiável ainda): aciono como o controle")
-                if (!close && pos?.open == true) { Registro.i("portão", "não acionei: os sensores dizem que já está aberto"); return "O portão já está aberto." }
-                if (close && pos?.closed == true) { Registro.i("portão", "não acionei: os sensores dizem que já está fechado"); return "O portão já está fechado." }
-                press(t, id, trigger, state)
-                watchGate(t, id, trigger)
-                return done
-            }
+            if (trigger != null) return garenGate(t, id, trigger, state, close, done)
 
             // Se o módulo tem sensor de portão aberto/fechado, não aciona à toa
             // (o mesmo pulso abre e fecha: acionar "abrir" com o portão aberto fecharia).
@@ -197,6 +194,7 @@ object Brain {
             if (control != null) {
                 Registro.i("portão", "comando ${control.code}=${if (close) "close" else "open"}")
                 t.send(id, control.code, if (close) "close" else "open")
+                markCommand(close)
                 return done
             }
             // Senão, o liga/desliga do módulo.
@@ -218,6 +216,7 @@ object Brain {
                 }
                 else -> t.pulse(id, code)
             }
+            markCommand(close)
             return done
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
@@ -232,6 +231,88 @@ object Brain {
             }
             throw e
         }
+    }
+
+    private class Refusal(val close: Boolean, val fca: Boolean?, val fcf: Boolean?, val at: Long)
+
+    /** A última vez que o app NÃO acionou porque os sensores diziam que já estava aberto/fechado. */
+    @Volatile private var lastRefusal: Refusal? = null
+
+    /** Tempo para o portão ir de um fim ao outro, com folga (no registro de 11/12 ele levou uns 15 s). */
+    private const val TRAVEL_MS = 30_000L
+
+    /**
+     * Módulo Garen: confere os fins de curso (se já souber lê-los) e aperta o "botão" do portão.
+     * Se o app disser "já está aberto" e você pedir de novo em até 3 minutos, ele acredita em você:
+     * corrige a leitura dos sensores (se ela estava ao contrário) e aciona.
+     */
+    private fun garenGate(t: TuyaClient, id: String, trigger: String, state: Map<String, Any?>, close: Boolean, done: String): String {
+        val fca = state["${trigger}_fca"] as? Boolean
+        val fcf = state["${trigger}_fcf"] as? Boolean
+        val pos = gatePos(fca, fcf)
+        val now = System.currentTimeMillis()
+        // o mesmo pedido há pouco e o portão ainda indo: acionar de novo faria ele parar no meio
+        val sameRecently = lastCommandClose == close && now - lastCommandAt < TRAVEL_MS
+        val goingThatWay = (sameRecently && now - lastCommandAt < 6_000L) || (sameRecently && pos != null && pos != Pos.CLOSED)
+        val already = goingThatWay || (if (close) pos == Pos.CLOSED else pos == Pos.OPEN)
+        if (already) {
+            val r = lastRefusal
+            if (r != null && r.close == close && r.fca == fca && r.fcf == fcf && now - r.at < 3 * 60_000L) {
+                lastRefusal = null
+                // pediu de novo: acredita em você. Se um fim de curso estava marcado, a leitura estava ao contrário.
+                val wrongReading = fca != null && fcf != null && fca != fcf
+                if (fca != null && fcf != null && wrongReading) {
+                    learnMapping(fca, fcf, isClosed = !close, why = "você pediu de novo depois de eu dizer que já estava ${if (close) "fechado" else "aberto"}")
+                } else {
+                    Registro.i("portão", "você pediu de novo: aciono mesmo assim")
+                }
+                press(t, id, trigger, state)
+                markCommand(close)
+                watchGate(t, id, trigger, null, close)
+                return if (wrongReading) "Entendi, eu estava lendo os sensores ao contrário. Já corrigi e estou ${if (close) "fechando" else "abrindo"} o portão."
+                else done
+            }
+            lastRefusal = Refusal(close, fca, fcf, now)
+            val answer = when {
+                close && pos == Pos.CLOSED -> "O portão já está fechado. Se não estiver, peça de novo que eu fecho."
+                close -> "O portão já está fechando. Se ele parou, peça de novo que eu aciono."
+                goingThatWay -> "O portão já está abrindo. Se ele parou, peça de novo que eu aciono."
+                else -> "O portão já está aberto. Se não estiver, peça de novo que eu abro."
+            }
+            Registro.i("portão", "não acionei (fca=$fca fcf=$fcf, ${sensorDescription()}): $answer")
+            return answer
+        }
+        lastRefusal = null
+        if (pos == null) Registro.i("portão", "ainda não sei ler os sensores (${sensorDescription()}): aciono como o controle")
+        val learnFrom = if (pos == null && cfg.gateSensor == "auto" && fca != null && fcf != null) fca to fcf else null
+        press(t, id, trigger, state)
+        markCommand(close)
+        watchGate(t, id, trigger, learnFrom, close)
+        return done
+    }
+
+    /**
+     * Trava de distância: com a casa salva, o portão só é acionado com o carro a até homeRadius metros dela.
+     * Devolve null quando pode acionar; senão, a frase dizendo por que não acionou.
+     */
+    private fun homeCheck(close: Boolean): String? {
+        val home = cfg.home() ?: return null
+        val radius = cfg.homeRadius
+        val verb = if (close) "fechei" else "abri"
+        val fix = try { CarLocation.fix(ctx, 6000) } catch (e: Throwable) { null }
+        if (fix == null) {
+            Registro.w("portão", "não acionei: sem a localização do carro (${cfg.lastLocation})")
+            return "Não $verb o portão porque não consegui a localização do carro agora. Por segurança, ele só é acionado perto de casa."
+        }
+        val d = CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
+        Registro.i(
+            "portão",
+            "distância de casa: ${d.roundToInt()} m (limite $radius m; posição de ${fix.ageMs / 1000} s atrás, " +
+                "precisão ${fix.accuracy.roundToInt()} m, ${fix.provider})" + (if (d > radius) ": não aciono" else ""),
+        )
+        if (d <= radius) return null
+        return "Não $verb o portão: você está a ${Fmt.spokenDistance(d)} de casa, e por segurança ele só " +
+            "${if (close) "fecha" else "abre"} a até ${Fmt.spokenDistance(radius.toFloat())}."
     }
 
     /** O "botão" do portão no módulo Garen: o configurado (gate1, gate2...) ou o gate1. */
@@ -253,65 +334,257 @@ object Brain {
         t.send(id, code, !on)
     }
 
-    private class GatePos(val open: Boolean, val closed: Boolean)
+    private enum class Pos { OPEN, CLOSED, MIDDLE }
 
     /**
-     * Onde o portão está pelos fins de curso (gate1_fca = abertura, gate1_fcf = fechamento), levando em
-     * conta a polaridade: em alguns módulos o sensor fica "ligado" quando NÃO está no fim de curso.
-     * null = não dá para saber (sem sensor, ou polaridade ainda não aprendida).
+     * Como ler os fins de curso: "normal" (gate1_fca ligado = aberto), "invertido" (gate1_fca ligado =
+     * fechado) ou "" (ainda não sabe, ou a leitura está desligada). Até a v43 o app tentava adivinhar
+     * isso pelos dois sensores iguais com o portão andando, e errou; agora só aprende com o que você
+     * pede ou ensina (e a v44 já veio com a leitura certa deste portão, tirada do registro).
      */
-    private fun gatePosition(st: Map<String, Any?>, trigger: String): GatePos? {
-        val fca = st["${trigger}_fca"] as? Boolean ?: return null
-        val fcf = st["${trigger}_fcf"] as? Boolean ?: return null
-        learnPolarity(fca, fcf)
-        val pol = when (cfg.gateSensor) {
-            "normal", "invertido" -> cfg.gateSensor
-            "desligado" -> ""
-            else -> cfg.gateSensorLearned
-        }
-        if (pol.isEmpty()) return null
-        val inv = pol == "invertido"
-        val atOpen = if (inv) !fca else fca
-        val atClosed = if (inv) !fcf else fcf
-        return GatePos(atOpen && !atClosed, atClosed && !atOpen)
+    private fun sensorMapping(): String = when (cfg.gateSensor) {
+        "normal", "invertido" -> cfg.gateSensor
+        "desligado" -> ""
+        else -> cfg.gateSensorLearned.takeIf { it == "normal" || it == "invertido" } ?: ""
+    }
+
+    /** O sensor do fim de curso de ABERTO já avisou alguma vez? (Neste módulo, até agora, nunca.) */
+    private fun openSensorWorks(map: String) = if (map == "invertido") cfg.gateFcfSeen else cfg.gateFcaSeen
+
+    /** Anota se cada sensor já foi visto ligado (um módulo pode ter só o de fechado funcionando). */
+    private fun noteSensors(fca: Boolean, fcf: Boolean) {
+        if (fca && !cfg.gateFcaSeen) cfg.gateFcaSeen = true
+        if (fcf && !cfg.gateFcfSeen) cfg.gateFcfSeen = true
     }
 
     /**
-     * Os dois fins de curso iguais = portão entre um e outro (andando ou parado no meio). Os dois
-     * desligados = polaridade normal; os dois ligados = invertida. Assim o app aprende sozinho.
+     * Onde o portão está pelos fins de curso. Sem o sensor de aberto (como neste módulo), os dois
+     * desligados = não está fechado (aberto, ou andando). null = ainda não sabe ler os sensores.
      */
-    private fun learnPolarity(fca: Boolean, fcf: Boolean) {
-        if (fca != fcf) return
-        val pol = if (fca) "invertido" else "normal"
-        if (cfg.gateSensorLearned != pol) {
-            cfg.gateSensorLearned = pol
-            Registro.i("portão", "polaridade dos sensores aprendida: $pol (fca=$fca e fcf=$fcf com o portão entre os fins de curso)")
+    private fun gatePos(fca: Boolean?, fcf: Boolean?): Pos? {
+        if (fca == null || fcf == null) return null
+        noteSensors(fca, fcf)
+        val map = sensorMapping()
+        if (map.isEmpty()) return null
+        val atClosed = if (map == "invertido") fca else fcf
+        val atOpen = if (map == "invertido") fcf else fca
+        return when {
+            atClosed && !atOpen -> Pos.CLOSED
+            atOpen && !atClosed -> Pos.OPEN
+            atOpen && atClosed -> Pos.MIDDLE
+            openSensorWorks(map) -> Pos.MIDDLE
+            else -> Pos.OPEN
         }
     }
 
-    /** Durante 45 s depois do comando, anota no registro como o portão se mexeu (fins de curso e estado). */
-    private fun watchGate(t: TuyaClient, id: String, trigger: String) {
+    /** Guarda como ler os sensores, a partir de uma leitura em que se sabe a posição do portão. */
+    private fun learnMapping(fca: Boolean, fcf: Boolean, isClosed: Boolean, why: String) {
+        if (fca == fcf) return
+        noteSensors(fca, fcf)
+        val map = if (fca != isClosed) "normal" else "invertido"
+        val before = sensorMapping()
+        cfg.gateSensorLearned = map
+        cfg.gateSensor = "auto"
+        val what = when {
+            before.isEmpty() -> "aprendida"
+            before == map -> "confirmada"
+            else -> "corrigida"
+        }
+        Registro.i(
+            "portão",
+            "leitura dos sensores $what ($why): fca=$fca e fcf=$fcf com o portão ${if (isClosed) "fechado" else "aberto"}; " +
+                "daqui para a frente, fca ligado = ${if (map == "normal") "aberto" else "fechado"}",
+        )
+    }
+
+    /** Configurações: você olha o portão parado e diz como ele está; o app guarda como ler os sensores. */
+    fun teachGate(isClosed: Boolean): String {
+        val t = tuya ?: return "O portão não está configurado na Tuya."
+        val id = cfg.gateDeviceId
+        if (id.isBlank()) return "O ID do portão não está configurado."
+        val p = t.profile(id)
+        val trigger = garenTrigger(p) ?: return "Este módulo não tem os sensores de fim de curso que eu sei ler."
+        val st = t.readState(id)
+        val fca = st["${trigger}_fca"] as? Boolean
+        val fcf = st["${trigger}_fcf"] as? Boolean
+        if (fca == null || fcf == null) return "O módulo não informou os sensores do portão."
+        if (fca == fcf) {
+            return if (!isClosed && !fca) {
+                "Com o portão aberto, os dois sensores ficam desligados: este módulo só avisa quando o portão está fechado. " +
+                    "Com ele fechado, toque em \"O portão está fechado agora\"."
+            } else {
+                "Os dois sensores estão iguais agora (${trigger}_fca ${onOff(fca)} e ${trigger}_fcf ${onOff(fcf)}): " +
+                    "o portão parece estar no meio do caminho. Espere ele parar no fim e toque de novo."
+            }
+        }
+        learnMapping(fca, fcf, isClosed, "você ensinou em Configurações")
+        lastRefusal = null
+        return "Pronto. Com o portão ${if (isClosed) "fechado" else "aberto"}, os sensores marcam ${trigger}_fca ${onOff(fca)} " +
+            "e ${trigger}_fcf ${onOff(fcf)}. É assim que eu vou ler daqui para a frente."
+    }
+
+    private fun onOff(b: Boolean) = if (b) "ligado" else "desligado"
+
+    /** Como o app está lendo os sensores agora (para Configurações e para o registro). */
+    fun sensorDescription(): String {
+        val map = sensorMapping()
+        val how = when (cfg.gateSensor) {
+            "desligado" -> return "leitura desligada (aciona sem conferir os sensores)"
+            "normal", "invertido" -> "fixado na configuração"
+            else -> if (map.isEmpty()) return "ainda não aprendida" else "aprendido"
+        }
+        val open = if (openSensorWorks(map)) "" else "; o sensor de aberto nunca avisou, então os dois desligados = aberto ou andando"
+        return "fca ligado = ${if (map == "normal") "aberto" else "fechado"} ($how)$open"
+    }
+
+    // ---------- portão na tela principal ----------
+
+    /** A tela principal, para saber na hora quando o portão se mexe depois de um comando. */
+    @Volatile var gateListener: ((GateInfo) -> Unit)? = null
+
+    /** true enquanto o app acompanha o portão depois de um comando (a tela não precisa ler também). */
+    @Volatile var watching = false
+        private set
+    @Volatile private var watchSeq = 0
+
+    @Volatile var lastCommandAt = 0L
+        private set
+    @Volatile private var lastCommandClose = false
+    @Volatile private var lastEnd: GateInfo.State? = null
+    @Volatile private var onlineAt = 0L
+    @Volatile private var online = true
+
+    private fun markCommand(close: Boolean) {
+        lastCommandAt = System.currentTimeMillis()
+        lastCommandClose = close
+    }
+
+    /**
+     * Durante 60 s depois do comando, acompanha os fins de curso a cada 2,5 s: anota no registro,
+     * avisa a tela e, se ainda não sabe ler os sensores, aprende com o pedido. `learnFrom` = (fca, fcf)
+     * antes do comando, quando a leitura ainda era desconhecida.
+     */
+    private fun watchGate(t: TuyaClient, id: String, trigger: String, learnFrom: Pair<Boolean, Boolean>?, close: Boolean) {
         val keys = listOf(trigger, "${trigger}_fca", "${trigger}_fcf", "${trigger}_status")
+        val mine = ++watchSeq
+        watching = true
         Thread {
             var last = ""
-            val end = System.currentTimeMillis() + 45_000
-            while (System.currentTimeMillis() < end) {
-                try {
-                    val st = t.shadow(id, log = false)
-                    val now = keys.joinToString(" ") { k -> "$k=${st[k]}" }
-                    if (now != last) { Registro.i("portão", "acompanhando: $now"); last = now }
-                    val fca = st["${trigger}_fca"] as? Boolean
-                    val fcf = st["${trigger}_fcf"] as? Boolean
-                    if (fca != null && fcf != null) learnPolarity(fca, fcf)
-                } catch (e: Exception) {
-                    Registro.w("portão", "acompanhando: ${e.message}")
+            var from = learnFrom
+            val end = System.currentTimeMillis() + 60_000
+            try {
+                while (System.currentTimeMillis() < end && watchSeq == mine) {
+                    try {
+                        val st = t.shadowTimed(id, log = false)
+                        val now = keys.joinToString(" ") { k -> "$k=${st[k]?.value}" }
+                        if (now != last) { Registro.i("portão", "acompanhando: $now"); last = now }
+                        val fca = st["${trigger}_fca"]?.value as? Boolean
+                        val fcf = st["${trigger}_fcf"]?.value as? Boolean
+                        val f = from
+                        if (f != null && fca != null && fcf != null && (fca != f.first || fcf != f.second) &&
+                            sensorMapping().isEmpty() && cfg.gateSensor == "auto"
+                        ) {
+                            if (close && fca != fcf) {
+                                // pediu para fechar e um sensor acabou de ligar: é o do fim de curso de fechado
+                                learnMapping(fca, fcf, isClosed = true, why = "pelo pedido de fechar: o portão chegou ao fim e um sensor ligou")
+                                from = null
+                            } else if (!close && f.first != f.second) {
+                                // pediu para abrir com um sensor ligado, e o portão saiu do lugar: aquele era o de fechado
+                                learnMapping(f.first, f.second, isClosed = true, why = "pelo pedido de abrir: o portão saiu do fim em que estava")
+                                from = null
+                            }
+                        }
+                        gateListener?.invoke(infoFrom(st, trigger))
+                    } catch (e: Exception) {
+                        Registro.w("portão", "acompanhando: ${e.message}")
+                    }
+                    try { Thread.sleep(2500) } catch (e: InterruptedException) { break }
                 }
-                try { Thread.sleep(2500) } catch (e: InterruptedException) { break }
+            } finally {
+                if (watchSeq == mine) watching = false
             }
         }.start()
     }
 
-    /** Aberto, fechado ou no meio do caminho, pelos sensores do módulo. */
+    /** Posição do portão para a tela, pelos fins de curso e pela hora em que o módulo os informou. */
+    private fun infoFrom(st: Map<String, TuyaClient.Reading>, trigger: String): GateInfo {
+        val fcaR = st["${trigger}_fca"]
+        val fcfR = st["${trigger}_fcf"]
+        val pos = gatePos(fcaR?.value as? Boolean, fcfR?.value as? Boolean)
+        if (pos == null) {
+            return GateInfo(
+                GateInfo.State.UNKNOWN,
+                note = when {
+                    fcaR == null || fcfR == null -> "O módulo não informou os sensores do portão."
+                    cfg.gateSensor == "desligado" -> "A leitura dos sensores está desligada em Configurações."
+                    else -> "Abra ou feche uma vez pelo Jarvis para eu aprender a ler os sensores."
+                },
+            )
+        }
+        val now = System.currentTimeMillis()
+        val since = listOfNotNull(fcaR?.time, fcfR?.time).filter { it > 0 }.maxOrNull()?.takeIf { it <= now + 60_000L }
+        if (pos == Pos.CLOSED) {
+            lastEnd = GateInfo.State.CLOSED
+            return GateInfo(GateInfo.State.CLOSED, since)
+        }
+        if (pos == Pos.OPEN && openSensorWorks(sensorMapping())) {
+            lastEnd = GateInfo.State.OPEN
+            return GateInfo(GateInfo.State.OPEN, since)
+        }
+        // não está fechado (e o sensor de aberto não confirma): andando, aberto, ou parado no meio
+        val recentCommand = now - lastCommandAt < TRAVEL_MS
+        val leftRecently = since != null && now - since < TRAVEL_MS
+        val state = when {
+            recentCommand -> if (lastCommandClose) GateInfo.State.CLOSING else GateInfo.State.OPENING
+            leftRecently && lastEnd == GateInfo.State.CLOSED -> GateInfo.State.OPENING
+            leftRecently && lastEnd == GateInfo.State.OPEN -> GateInfo.State.CLOSING
+            pos == Pos.OPEN -> GateInfo.State.OPEN
+            else -> GateInfo.State.PARTLY
+        }
+        if (state == GateInfo.State.OPEN) lastEnd = GateInfo.State.OPEN
+        return GateInfo(state, if (recentCommand) lastCommandAt else since)
+    }
+
+    /** Lê a posição do portão para a tela, sem encher o registro. Bloqueia: chame fora da thread da tela. */
+    fun gateInfo(): GateInfo {
+        val t = tuya
+        val id = cfg.gateDeviceId
+        if (t == null || id.isBlank()) {
+            return if (cfg.gateApp.isNotBlank()) GateInfo(GateInfo.State.UNKNOWN, note = "O portão é acionado pelo app dele, sem leitura dos sensores.")
+            else GateInfo(GateInfo.State.NOT_SET, note = "Configure o portão em Configurações.")
+        }
+        return try {
+            val now = System.currentTimeMillis()
+            if (now - onlineAt > 5 * 60_000L) {
+                online = try { t.details(id, log = false).online } catch (e: Exception) { online }
+                onlineAt = now
+            }
+            if (!online) return GateInfo(GateInfo.State.OFFLINE, note = "O módulo do portão está sem internet.")
+            val p = t.profile(id)
+            val st = t.readStateTimed(id, log = false)
+            val trigger = garenTrigger(p)
+            if (trigger != null) return infoFrom(st, trigger)
+            val sensor = st.entries.firstOrNull { (k, v) -> v.value is Boolean && k.lowercase() in SENSOR_CODES }
+            if (sensor != null) {
+                val open = sensor.value.value as Boolean
+                return GateInfo(if (open) GateInfo.State.OPEN else GateInfo.State.CLOSED, sensor.value.time.takeIf { it > 0 })
+            }
+            GateInfo(GateInfo.State.UNKNOWN, note = "Este módulo não informa se o portão está aberto.")
+        } catch (e: Exception) {
+            val m = e.message.orEmpty()
+            GateInfo(
+                GateInfo.State.OFFLINE,
+                note = when {
+                    e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException ->
+                        "Sem internet para ler o portão agora."
+                    m.contains("offline", true) || m.contains("2001") -> "O módulo do portão está sem internet."
+                    else -> "A Tuya não respondeu ($m)."
+                },
+            )
+        }
+    }
+
+    /** Aberto, fechado ou andando, pelos sensores do módulo (para a pergunta "o portão está aberto?"). */
     fun doGateStatus(): String {
         val t = tuya ?: return "O portão não está configurado na Tuya."
         val id = cfg.gateDeviceId
@@ -320,12 +593,16 @@ object Brain {
         val st = t.readState(id)
         val trigger = garenTrigger(p)
         val answer = if (trigger != null) {
-            val pos = gatePosition(st, trigger)
+            val fca = st["${trigger}_fca"] as? Boolean
+            val fcf = st["${trigger}_fcf"] as? Boolean
+            val pos = gatePos(fca, fcf)
+            val moving = System.currentTimeMillis() - lastCommandAt < TRAVEL_MS
             when {
-                pos == null && st["${trigger}_fca"] == null -> "O módulo não informou a posição do portão."
-                pos == null -> "Ainda não sei ler os sensores do portão. Depois de abrir ou fechar uma vez pelo Jarvis, eu aprendo."
-                pos.open -> "O portão está aberto."
-                pos.closed -> "O portão está fechado."
+                fca == null || fcf == null -> "O módulo não informou a posição do portão."
+                pos == null -> "Ainda não sei ler os sensores do portão. Depois que eu abrir ou fechar o portão uma vez, eu aprendo."
+                pos == Pos.CLOSED -> "O portão está fechado."
+                moving -> if (lastCommandClose) "O portão está fechando." else "O portão está abrindo."
+                pos == Pos.OPEN -> "O portão está aberto."
                 else -> "O portão está no meio do caminho, ou se mexendo."
             }
         } else {
@@ -560,12 +837,12 @@ object Brain {
         return JSONArray()
             .put(tool(
                 "abrir_portao",
-                "Abre o portão da garagem de casa (se os sensores disserem que já está aberto, não aciona).",
+                "Abre o portão da garagem de casa. Se os sensores disserem que já está aberto, não aciona; chamada de novo logo depois, aciona.",
                 JSONObject(), emptyList()
             ))
             .put(tool(
                 "fechar_portao",
-                "Fecha o portão da garagem de casa.",
+                "Fecha o portão da garagem de casa. Se os sensores disserem que já está fechado, não aciona; chamada de novo logo depois, aciona.",
                 JSONObject(), emptyList()
             ))
             .put(tool(
@@ -638,7 +915,7 @@ object Brain {
             Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
-            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso.
+            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso.
             Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.

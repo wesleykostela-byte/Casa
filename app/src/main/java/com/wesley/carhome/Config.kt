@@ -18,6 +18,14 @@ class Config(ctx: Context) {
         if (!p.contains("nav_default_waze")) {
             p.edit().putString("nav_app", "waze").putString("nav_default_waze", "1").apply()
         }
+        // v44: até a v43 o app adivinhava como ler os fins de curso e errou (dizia "já está aberto" com o
+        // portão fechado). Pelo registro de 11/12/2026, neste portão gate1_fca ligado = fechado, e o
+        // sensor de aberto (gate1_fcf) nunca liga. Começa com essa leitura (e desfaz um "desligado"
+        // colado como quebra-galho); dá para corrigir em Configurações ou pedindo de novo por voz.
+        if (!p.contains("gate_sensor_v44")) {
+            p.edit().putString("gate_sensor", "auto").putString("gate_sensor_learned", "invertido")
+                .putString("gate_fca_seen", "1").putString("gate_sensor_v44", "1").apply()
+        }
     }
 
     private fun s(k: String, d: String = ""): String = p.getString(k, d) ?: d
@@ -74,10 +82,21 @@ class Config(ctx: Context) {
         get() = s("gate_sensor", "auto")
         set(v) = put("gate_sensor", v.lowercase().ifBlank { "auto" })
 
-    /** Polaridade dos fins de curso que o app aprendeu observando o portão ("normal" ou "invertido"). */
+    /**
+     * Como ler os fins de curso, aprendido com você: "normal" = gate1_fca ligado quer dizer aberto;
+     * "invertido" = gate1_fca ligado quer dizer fechado. Vazio = ainda não sabe.
+     */
     var gateSensorLearned: String
         get() = s("gate_sensor_learned")
         set(v) = put("gate_sensor_learned", v)
+
+    /** Se cada fim de curso já foi visto ligado alguma vez (um módulo pode ter só o de fechado funcionando). */
+    var gateFcaSeen: Boolean
+        get() = flag("gate_fca_seen", false)
+        set(v) = putFlag("gate_fca_seen", v)
+    var gateFcfSeen: Boolean
+        get() = flag("gate_fcf_seen", false)
+        set(v) = putFlag("gate_fcf_seen", v)
 
     /** Valor exato que ABRE (e que FECHA) o portão no comando escolhido, se o módulo usar outros valores. Vazio = automático. */
     var gateOpenValue: String
@@ -106,6 +125,31 @@ class Config(ctx: Context) {
     var gateConfirm: String
         get() = s("gate_confirm", "OK")
         set(v) = put("gate_confirm", v)
+
+    /** Coordenadas de casa. O portão só é acionado com o carro a até [homeRadius] metros daqui. */
+    fun home(): Pair<Double, Double>? {
+        val lat = s("home_lat").toDoubleOrNull() ?: return null
+        val lon = s("home_lon").toDoubleOrNull() ?: return null
+        return lat to lon
+    }
+
+    fun setHome(lat: Double, lon: Double) {
+        p.edit().putString("home_lat", "%.6f".format(java.util.Locale.US, lat))
+            .putString("home_lon", "%.6f".format(java.util.Locale.US, lon)).apply()
+    }
+
+    fun clearHome() {
+        p.edit().remove("home_lat").remove("home_lon").apply()
+    }
+
+    /** "2.823500, -60.675800" (como o Google Maps mostra), ou vazio. */
+    val homeText: String
+        get() = home()?.let { "%.6f, %.6f".format(java.util.Locale.US, it.first, it.second) } ?: ""
+
+    /** Distância máxima de casa, em metros, para abrir ou fechar o portão. */
+    var homeRadius: Int
+        get() = s("home_radius", "500").toIntOrNull()?.coerceIn(MIN_RADIUS, MAX_RADIUS) ?: 500
+        set(v) = put("home_radius", v.coerceIn(MIN_RADIUS, MAX_RADIUS).toString())
 
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
@@ -301,6 +345,14 @@ class Config(ctx: Context) {
                 "portao_botao" -> gateButton = value
                 "portao_botao_fechar" -> gateCloseButton = value
                 "portao_confirmar" -> gateConfirm = value
+                "portao_raio" -> homeRadius = value.filter { it.isDigit() }.toIntOrNull() ?: continue
+                "casa_coordenadas" -> {
+                    if (value.isBlank()) clearHome()
+                    else {
+                        val c = parseCoordinates(value) ?: continue
+                        setHome(c.first, c.second)
+                    }
+                }
                 "navegador" -> navApp = value
                 "jarvis_numero" -> jarvisNumber = value
                 "jarvis_nome" -> jarvisName = value
@@ -316,13 +368,28 @@ class Config(ctx: Context) {
 
     companion object {
         const val DEFAULT_MODEL = "claude-haiku-5-5"
+        const val MIN_RADIUS = 50
+        const val MAX_RADIUS = 50_000
 
         private val IMPORT_KEYS = listOf(
             "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret",
             "portao_id", "portao_codigo", "portao_modo", "portao_sensor", "portao_valor_abrir", "portao_valor_fechar",
-            "portao_app", "portao_botao_fechar", "portao_botao",
-            "portao_confirmar", "navegador", "jarvis_numero", "jarvis_nome", "whatsapp", "luz",
+            "portao_app", "portao_botao_fechar", "portao_botao", "portao_raio",
+            "portao_confirmar", "casa_coordenadas", "navegador", "jarvis_numero", "jarvis_nome", "whatsapp", "luz",
         )
+
+        /**
+         * Lê "latitude, longitude" como o Google Maps mostra ("2.823500, -60.675800"). Aceita vírgula
+         * decimal ("2,8235 -60,6758"). Null se não forem duas coordenadas válidas.
+         */
+        fun parseCoordinates(text: String): Pair<Double, Double>? {
+            val nums = Regex("-?\\d+(?:[.,]\\d+)?").findAll(text).map { it.value.replace(',', '.').toDoubleOrNull() }.toList()
+            if (nums.size != 2) return null
+            val lat = nums[0] ?: return null
+            val lon = nums[1] ?: return null
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0 || (lat == 0.0 && lon == 0.0)) return null
+            return lat to lon
+        }
         /** Uma chave conhecida seguida de "=", no começo do texto ou depois de espaço/quebra de linha. */
         private val KEY_RX = Regex("(?i)(?<![^\\s])(" + IMPORT_KEYS.joinToString("|") + ")\\s*=")
 

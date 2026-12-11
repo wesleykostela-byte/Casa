@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Marca do app na barra de cima: anel e onda de voz -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="30"
+    android:viewportHeight="30">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@color/ciano"
+        android:strokeWidth="2.4"
+        android:pathData="M15,2.5 a12.5,12.5 0 1 1 0,25 a12.5,12.5 0 1 1 0,-25" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@color/ciano"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M9,13 L9,17 M12,10.5 L12,19.5 M15,8.5 L15,21.5 M18,10.5 L18,19.5 M21,13 L21,17" />
+</vector>

@@ -4,52 +4,82 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.util.TypedValue
-import android.view.View
-import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 
-/** Tela cheia do app: botões grandes, conversa e configurações. A lógica fica em [Brain]. */
+/**
+ * Tela principal (modelo B, "voz no centro"): toque no círculo para falar; a última fala e a resposta
+ * aparecem grandes; embaixo, a última mensagem do Jarvis do trabalho com o Responder; na lateral, o
+ * portão de casa como os sensores dizem que está. A lógica fica em [Brain]; o desenho, em [MainScreen].
+ */
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var ui: MainScreen
     private lateinit var voice: Voice
     private var voiceWarned = false
 
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    /** O que for ouvido vai para o Jarvis do trabalho (Responder), e não para o Jarvis do carro. */
+    private var listenForWork = false
     private var resumed = false
     private var firstOpen = true
     private var listenRequested = false
 
-    private var gateArmed = false
-    private val handler = Handler(Looper.getMainLooper())
-    private val disarmGate = Runnable { setGateArmed(false) }
+    /** Pedido em andamento: respostas de pedidos anteriores (cancelados) são ignoradas. */
+    private var turn = 0
+    private var thinking = false
+    private var speaking = false
+    private var reopenAfter = false
 
-    private lateinit var logView: TextView
-    private lateinit var logScroll: ScrollView
-    private lateinit var statusView: TextView
-    private lateinit var input: EditText
-    private lateinit var lightsContainer: LinearLayout
-    private lateinit var btnGate: Button
-    private lateinit var btnMic: Button
+    // o que está na tela, para redesenhar quando a central gira
+    private var said: String? = null
+    private var answer = ""
+    private var answerMuted = false
+    private var greetingShown = true
+    private var orbMode = OrbView.Mode.IDLE
+    private var gate: GateInfo? = null
+    /** Botão do portão esperando o segundo toque: false = Abrir, true = Fechar. */
+    private var armed: Boolean? = null
+    private var gateLoading = false
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val disarm = Runnable { armed = null; renderGate() }
+
+    /** Lê o portão a cada 30 s com a tela aberta (a cada 3 s enquanto ele anda). */
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            refreshGate()
+            refreshChips()
+            val fast = gate?.moving == true || System.currentTimeMillis() - Brain.lastCommandAt < 60_000L
+            handler.postDelayed(this, if (fast) 3_000L else 30_000L)
+        }
+    }
+
+    private val gateListener: (GateInfo) -> Unit = { info ->
+        handler.post {
+            if (resumed) {
+                gate = info
+                renderGate()
+                refreshChips()
+            }
+        }
+    }
 
     /** Reserva: janela de voz do Google, para centrais sem o reconhecedor embutido. */
     private val speechDialog =
@@ -58,65 +88,48 @@ class MainActivity : AppCompatActivity() {
                 val text = result.data
                     ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                     ?.firstOrNull()
-                if (!text.isNullOrBlank()) ask(text)
+                if (!text.isNullOrBlank()) heard(text)
             }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
         Brain.reload(this)
-
-        logView = findViewById(R.id.log)
-        logScroll = findViewById(R.id.logScroll)
-        statusView = findViewById(R.id.status)
-        input = findViewById(R.id.input)
-        lightsContainer = findViewById(R.id.lightsContainer)
-        btnGate = findViewById(R.id.btnGate)
-        btnMic = findViewById(R.id.btnMic)
-
         voice = Voice(
             this,
-            onDone = { id -> if (id == UTT_REOPEN) reopenMicIfWanted() },
+            onDone = { id -> onSpeechDone(id) },
             onState = { ready, info -> if (!ready) warnNoVoice(info) },
         )
-
+        answer = greeting()
+        buildUi()
         if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) listenRequested = true
-        btnGate.setOnClickListener { onGateClick() }
-        // toque longo no botão do portão = fechar
-        btnGate.setOnLongClickListener {
-            handler.removeCallbacks(disarmGate)
-            setGateArmed(false)
-            runAction("Fechando o portão") { Brain.doGate(close = true) }
-            true
-        }
-        btnMic.setOnClickListener { if (listening) stopListening() else listen() }
-        findViewById<Button>(R.id.btnAllOn).setOnClickListener {
-            runAction("Ligando todas") { Brain.doAllLights(true) }
-        }
-        findViewById<Button>(R.id.btnAllOff).setOnClickListener {
-            runAction("Desligando todas") { Brain.doAllLights(false) }
-        }
-        findViewById<Button>(R.id.btnSettings).setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        }
-        findViewById<Button>(R.id.btnClear).setOnClickListener {
-            Brain.claude?.reset()
-            logView.text = ""
-            statusView.text = "Conversa apagada."
-        }
-        findViewById<Button>(R.id.btnSend).setOnClickListener { sendTyped() }
-        input.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) { sendTyped(); true } else false
-        }
 
-        // quando o Jarvis responde: mostra na tela e para de ouvir enquanto o carro fala
-        JarvisListener.onReply = { text, line ->
-            if (listening) stopListening()
-            appendLog("Jarvis do trabalho: $text")
-            statusView.text = "Resposta do Jarvis do trabalho."
-            if (!voice.speak(line, UTT_PLAIN, flush = false)) warnNoVoice(voice.info)
-        }
+        // quando o Jarvis do trabalho responde: mostra na faixa e fala
+        JarvisListener.onReply = { _, line -> onWorkReply(line) }
+    }
+
+    /** Monta a tela. Roda de novo quando a central gira: deitada e em pé têm desenhos diferentes. */
+    private fun buildUi() {
+        setContentView(R.layout.activity_main)
+        ui = MainScreen(findViewById(R.id.root))
+        ui.orb.setOnClickListener { onOrbTap() }
+        ui.btnOpen.setOnClickListener { onGateTap(close = false) }
+        ui.btnClose.setOnClickListener { onGateTap(close = true) }
+        ui.btnReply.setOnClickListener { onReplyTap() }
+        ui.workBox.setOnClickListener { showWorkMessage() }
+        ui.btnSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        ui.btnClear.setOnClickListener { clearConversation() }
+        ui.chipWheel.setOnClickListener { onWheelChipTap() }
+        ui.showExchange(said, answer, answerMuted)
+        ui.setOrb(orbMode, orbHint())
+        renderWork()
+        renderGate()
+        refreshChips()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        buildUi()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -130,7 +143,7 @@ class MainActivity : AppCompatActivity() {
     private fun startRequestedListen() {
         listenRequested = false
         voice.stop()
-        handler.postDelayed({ if (resumed && !listening) listen() }, 350)
+        handler.postDelayed({ if (resumed && !listening) listen(forWork = false) }, 350)
     }
 
     override fun onResume() {
@@ -138,19 +151,24 @@ class MainActivity : AppCompatActivity() {
         resumed = true
         KeepAlive.screenVisible = true
         Brain.reload(this)
-        buildLightButtons()
-        statusView.text = Brain.statusLine()
         KeepAlive.start(this, "app aberto")
+        Brain.gateListener = gateListener
+        if (greetingShown) showExchange(null, greeting(), muted = false, greeting = true)
+        renderWork()
+        handler.removeCallbacks(tick)
+        tick.run()
         if (listenRequested) { firstOpen = false; startRequestedListen() }
         if (firstOpen) {
             firstOpen = false
-            if (Brain.cfg.listenOnOpen && Brain.claude != null) handler.postDelayed({ if (resumed) listen() }, 900)
+            if (Brain.cfg.listenOnOpen && Brain.claude != null) handler.postDelayed({ if (resumed) listen(forWork = false) }, 900)
         }
     }
 
     override fun onPause() {
         resumed = false
         KeepAlive.screenVisible = false
+        handler.removeCallbacks(tick)
+        if (Brain.gateListener === gateListener) Brain.gateListener = null
         if (listening) stopListening()
         super.onPause()
     }
@@ -163,67 +181,210 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun buildLightButtons() {
-        lightsContainer.removeAllViews()
-        val lights = Brain.lights
-        if (lights.isEmpty()) {
-            lightsContainer.addView(TextView(this).apply {
-                text = "Nenhuma luz cadastrada."
-                textSize = 18f
-            })
+    // ---------- o que aparece no meio da tela ----------
+
+    private fun showExchange(s: String?, a: String, muted: Boolean, greeting: Boolean = false) {
+        said = s
+        answer = a
+        answerMuted = muted
+        greetingShown = greeting
+        ui.showExchange(s, a, muted)
+    }
+
+    /** Bom dia / boa tarde / boa noite, ou o que falta configurar. */
+    private fun greeting(): String {
+        val status = Brain.statusLine()
+        if (!status.startsWith("Pronto")) return status
+        return when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Bom dia."
+            in 12..17 -> "Boa tarde."
+            else -> "Boa noite."
+        }
+    }
+
+    private fun clearConversation() {
+        Brain.claude?.reset()
+        showExchange(null, "Conversa apagada.", muted = true)
+    }
+
+    private fun setOrb(mode: OrbView.Mode) {
+        orbMode = mode
+        ui.setOrb(mode, orbHint())
+    }
+
+    private fun orbHint(): String = when (orbMode) {
+        OrbView.Mode.LISTENING -> if (listenForWork) "Fale o recado para o\nJarvis do trabalho" else "Ouvindo…\ntoque para parar"
+        OrbView.Mode.THINKING -> "Pensando…\ntoque para cancelar"
+        OrbView.Mode.SPEAKING -> "Falando…\ntoque para parar"
+        OrbView.Mode.IDLE -> "Toque para falar\nou dois toques no mudo"
+    }
+
+    // ---------- barra de cima ----------
+
+    private fun refreshChips() {
+        val cfg = Brain.cfg
+        when {
+            !cfg.wheelWake -> ui.setChip(ui.chipWheel, "Volante desligado", MainScreen.Tone.OFF)
+            WhatsAppSender.isRunning() -> ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
+            else -> ui.setChip(ui.chipWheel, "Volante parado", MainScreen.Tone.OFF)
+        }
+        val g = gate
+        when {
+            Brain.tuya == null || cfg.gateDeviceId.isBlank() ->
+                ui.setChip(ui.chipGate, if (cfg.gateApp.isNotBlank()) "Portão pelo app" else null, MainScreen.Tone.HOME)
+            g == null -> ui.setChip(ui.chipGate, "Portão", MainScreen.Tone.OFF)
+            g.state == GateInfo.State.OFFLINE -> ui.setChip(ui.chipGate, "Portão sem conexão", MainScreen.Tone.OFF)
+            else -> ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
+        }
+        ui.setChip(ui.chipPlace, CarLocation.recent()?.city, null)
+    }
+
+    /** "Volante parado": um toque tenta religar o serviço do volante. */
+    private fun onWheelChipTap() {
+        if (WhatsAppSender.isRunning() || !Brain.cfg.wheelWake) return
+        showExchange(null, "Tentando religar o volante…", muted = true)
+        KeepAlive.ensureWheelService(applicationContext, "toque na tela principal")
+        handler.postDelayed({ if (resumed) refreshChips() }, 5_000)
+        handler.postDelayed({ if (resumed) refreshChips() }, 15_000)
+    }
+
+    // ---------- portão ----------
+
+    private fun renderGate() {
+        val info = gate ?: GateInfo(GateInfo.State.UNKNOWN, note = "Lendo o portão…")
+        val (line, far) = homeLine()
+        ui.showGate(info, line, far, armed)
+    }
+
+    /** "A 320 m de casa." e se está longe demais para acionar. Null quando a casa não está salva. */
+    private fun homeLine(): Pair<String?, Boolean> {
+        val cfg = Brain.cfg
+        val home = cfg.home() ?: return null to false
+        val fix = CarLocation.lastFix(this) ?: return "Ainda sem a localização do carro." to false
+        val d = CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
+        if (d <= cfg.homeRadius) return "A ${Fmt.shortDistance(d)} de casa." to false
+        return "A ${Fmt.shortDistance(d)} de casa. Abre e fecha só a até ${Fmt.shortDistance(cfg.homeRadius.toFloat())}." to true
+    }
+
+    private fun refreshGate() {
+        if (gateLoading || Brain.watching) {
+            renderGate()
             return
         }
-        for (light in lights) {
-            val b = Button(this).apply {
-                text = light.name
-                textSize = 22f
-                isAllCaps = false
-                minHeight = dp(80)
-                minimumHeight = dp(80)
-                setOnClickListener { runAction(light.name) { Brain.doToggleLight(light) } }
-            }
-            lightsContainer.addView(
-                b,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { topMargin = dp(6) }
-            )
-        }
-    }
-
-    // ---------- portão pelo botão (toque duplo de segurança) ----------
-
-    private fun onGateClick() {
-        if (!gateArmed) {
-            setGateArmed(true)
-            handler.postDelayed(disarmGate, 3000)
-            return
-        }
-        handler.removeCallbacks(disarmGate)
-        setGateArmed(false)
-        runAction("Abrindo o portão") { Brain.doOpenGate() }
-    }
-
-    private fun setGateArmed(armed: Boolean) {
-        gateArmed = armed
-        btnGate.text = if (armed) "Toque de novo para abrir" else "Abrir portão"
-    }
-
-    private fun runAction(label: String, block: () -> String) {
-        statusView.text = "$label..."
+        gateLoading = true
         lifecycleScope.launch {
-            val msg = try {
-                withContext(Dispatchers.IO) { block() }
-            } catch (e: Exception) {
-                "Erro: ${e.message}"
+            val info = withContext(Dispatchers.IO) {
+                try { Brain.gateInfo() } catch (e: Throwable) { GateInfo(GateInfo.State.OFFLINE, note = "Não consegui ler o portão.") }
             }
-            statusView.text = msg
+            gateLoading = false
+            gate = info
+            renderGate()
+            refreshChips()
+        }
+    }
+
+    /** Toque de segurança: o primeiro toque arma o botão ("Toque de novo"), o segundo aciona. */
+    private fun onGateTap(close: Boolean) {
+        if (armed != close) {
+            armed = close
+            handler.removeCallbacks(disarm)
+            handler.postDelayed(disarm, 3000)
+            renderGate()
+            return
+        }
+        handler.removeCallbacks(disarm)
+        armed = null
+        renderGate()
+        showExchange(null, if (close) "Fechando o portão…" else "Abrindo o portão…", muted = true)
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                try {
+                    Brain.overlayMode = false
+                    Brain.doGate(close)
+                } catch (e: Exception) {
+                    Registro.e("tela", "portão pelo botão falhou", e)
+                    "Erro no portão: ${e.message}"
+                }
+            }
+            showExchange(null, r, muted = false)
+            speak(r, reopen = false)
+            handler.removeCallbacks(tick)
+            handler.postDelayed(tick, 1500)
+        }
+    }
+
+    // ---------- Jarvis do trabalho ----------
+
+    private fun renderWork() {
+        ui.showWork(JarvisListener.last(this))
+    }
+
+    private fun onWorkReply(line: String) {
+        if (listening) stopListening()
+        renderWork()
+        speakPlain(line, flush = false)
+    }
+
+    private fun onReplyTap() {
+        if (listening) stopListening()
+        voice.stop()
+        speaking = false
+        listen(forWork = true)
+    }
+
+    /** A mensagem inteira do Jarvis do trabalho, com a opção de ouvir de novo. */
+    private fun showWorkMessage() {
+        val m = JarvisListener.last(this) ?: return
+        try {
+            AlertDialog.Builder(this)
+                .setTitle("Jarvis do trabalho, " + Fmt.day(m.at))
+                .setMessage(m.text)
+                .setPositiveButton("Fechar", null)
+                .setNeutralButton("Ouvir") { _, _ -> speakPlain(JarvisListener.SPOKEN_PREFIX + m.text, flush = true) }
+                .show()
+        } catch (e: Exception) { }
+    }
+
+    private fun sendToWork(text: String) {
+        val s = "Para o Jarvis do trabalho: $text"
+        showExchange(s, "Enviando…", muted = true)
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                try {
+                    Brain.overlayMode = false
+                    Brain.doSendJarvis(text)
+                } catch (e: Exception) {
+                    "Erro: ${e.message}"
+                }
+            }
+            showExchange(s, r, muted = false)
+            speak(r, reopen = false)
         }
     }
 
     // ---------- ouvir ----------
 
-    private fun listen() {
+    private fun onOrbTap() {
+        when {
+            listening -> stopListening()
+            thinking -> {
+                Brain.claude?.cancel()
+                voice.stop()
+            }
+            speaking || voice.speaking() -> {
+                voice.stop()
+                speaking = false
+                reopenAfter = false
+                setOrb(OrbView.Mode.IDLE)
+            }
+            else -> listen(forWork = false)
+        }
+    }
+
+    private fun listen(forWork: Boolean) {
         voice.stop()
+        speaking = false
+        listenForWork = forWork
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             listenWithDialog()
             return
@@ -238,22 +399,19 @@ class MainActivity : AppCompatActivity() {
         }
         try {
             rec.startListening(speechIntent(this))
-            setListening(true)
+            listening = true
+            setOrb(OrbView.Mode.LISTENING)
         } catch (e: Exception) {
-            setListening(false)
-            statusView.text = "Não consegui ligar o microfone: ${e.message}"
+            listening = false
+            setOrb(OrbView.Mode.IDLE)
+            showExchange(null, "Não consegui ligar o microfone: ${e.message}", muted = true)
         }
     }
 
     private fun stopListening() {
+        listening = false
         recognizer?.cancel()
-        setListening(false)
-    }
-
-    private fun setListening(on: Boolean) {
-        listening = on
-        btnMic.text = if (on) "Ouvindo... (toque para parar)" else "🎤  Falar"
-        if (on) statusView.text = "Pode falar."
+        if (orbMode == OrbView.Mode.LISTENING) setOrb(OrbView.Mode.IDLE)
     }
 
     private fun listenWithDialog() {
@@ -261,99 +419,153 @@ class MainActivity : AppCompatActivity() {
         try {
             speechDialog.launch(intent)
         } catch (e: ActivityNotFoundException) {
-            Toast.makeText(
-                this,
-                "Esta central não tem reconhecimento de voz. Instale o app Google ou use o teclado.",
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, "Esta central não tem reconhecimento de voz. Instale o app Google.", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_MIC && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) listen()
+        if (requestCode == REQ_MIC && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) listen(listenForWork)
     }
 
     private val recognitionListener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
-            setListening(false)
+            listening = false
+            setOrb(OrbView.Mode.IDLE)
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (text.isNullOrBlank()) statusView.text = "Não entendi. Toque no microfone para tentar de novo."
-            else ask(text)
+            if (text.isNullOrBlank()) showExchange(null, "Não entendi. Toque no círculo para tentar de novo.", muted = true)
+            else heard(text)
         }
 
         override fun onError(error: Int) {
-            setListening(false)
-            statusView.text = speechError(error)
+            if (!listening) return   // fui eu que parei
+            listening = false
+            setOrb(OrbView.Mode.IDLE)
+            val msg = when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Não ouvi nada. Toque no círculo quando quiser falar."
+                else -> speechError(error)
+            }
+            showExchange(null, msg, muted = true)
         }
 
+        override fun onRmsChanged(rmsdB: Float) { ui.orb.setLevel(rmsdB) }
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onPartialResults(partialResults: Bundle?) {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    // ---------- entender e responder ----------
-
-    private fun sendTyped() {
-        val text = input.text.toString().trim()
-        if (text.isEmpty()) return
-        input.setText("")
-        ask(text)
+    private fun heard(text: String) {
+        if (listenForWork) {
+            listenForWork = false
+            sendToWork(text)
+        } else {
+            ask(text)
+        }
     }
 
+    // ---------- entender e responder ----------
+
+    /** Manda ao Jarvis do carro; mostra e fala a resposta enquanto ela chega, frase a frase. */
     private fun ask(text: String) {
-        appendLog("Você: $text")
-        btnMic.isEnabled = false
-        statusView.text = "Pensando..."
+        val myTurn = ++turn
+        thinking = true
+        reopenAfter = false
+        val s = "Você disse: $text"
+        showExchange(s, "…", muted = true)
+        setOrb(OrbView.Mode.THINKING)
         Brain.overlayMode = false
-        lifecycleScope.launch {
-            val answer = withContext(Dispatchers.IO) {
-                try { Brain.answer(text) } catch (e: Throwable) { Brain.Answer(Brain.friendlyError(e), false) }
+        var stream: Voice.SpeechStream? = null
+        val shown = StringBuilder()
+        val feeder = SentenceFeeder { sentence ->
+            if (turn != myTurn) return@SentenceFeeder
+            if (stream == null) {
+                stream = voice.stream(UTT_ANSWER, flush = true)
+                if (stream != null) {
+                    speaking = true
+                    setOrb(OrbView.Mode.SPEAKING)
+                }
             }
-            appendLog("Jarvis: ${answer.screen.let { if (it != answer.text) answer.text + "\n" + it else it }}")
-            statusView.text = "Pronto."
-            btnMic.isEnabled = true
-            speak(answer.text, reopenMic = !answer.leftApp)
+            stream?.add(sentence)
+        }
+        lifecycleScope.launch {
+            val a = withContext(Dispatchers.IO) {
+                try {
+                    Brain.answer(text) { delta ->
+                        handler.post {
+                            if (turn != myTurn) return@post
+                            feeder.add(delta)
+                            shown.append(delta)
+                            showExchange(s, SentenceFeeder.forScreen(shown.toString()), muted = false)
+                        }
+                    }
+                } catch (e: Throwable) {
+                    Brain.Answer(Brain.friendlyError(e), false)
+                }
+            }
+            if (turn != myTurn) return@launch
+            thinking = false
+            reopenAfter = !a.leftApp && Brain.cfg.conversationMode
+            showExchange(s, a.screen, muted = false)
+            feeder.finish()
+            val st = stream
+            if (st != null) {
+                st.end()
+            } else {
+                speak(a.text, reopen = reopenAfter)
+            }
+            if (orbMode == OrbView.Mode.THINKING) setOrb(if (speaking) OrbView.Mode.SPEAKING else OrbView.Mode.IDLE)
         }
     }
 
     // ---------- falar ----------
 
-    /** Fala a resposta; no modo conversa, volta a ouvir quando terminar de falar. */
-    private fun speak(text: String, reopenMic: Boolean) {
-        val spoke = voice.speak(text, if (reopenMic) UTT_REOPEN else UTT_PLAIN, flush = true)
-        if (!spoke) warnNoVoice(voice.info)
+    /** Fala uma resposta; no modo conversa, volta a ouvir quando terminar. */
+    private fun speak(text: String, reopen: Boolean) {
+        reopenAfter = reopen
+        val ok = voice.speak(text, UTT_ANSWER, flush = true)
+        if (ok) {
+            speaking = true
+            setOrb(OrbView.Mode.SPEAKING)
+        } else {
+            warnNoVoice(voice.info)
+        }
+    }
+
+    private fun speakPlain(text: String, flush: Boolean) {
+        val ok = voice.speak(text, UTT_PLAIN, flush = flush)
+        if (ok) {
+            speaking = true
+            setOrb(OrbView.Mode.SPEAKING)
+        } else {
+            warnNoVoice(voice.info)
+        }
+    }
+
+    private fun onSpeechDone(id: String) {
+        if (id != UTT_ANSWER && id != UTT_PLAIN) return   // pedaços intermediários da fala em fluxo
+        speaking = false
+        if (orbMode == OrbView.Mode.SPEAKING) setOrb(OrbView.Mode.IDLE)
+        if (id == UTT_ANSWER && reopenAfter && resumed && !listening && voice.ready) {
+            reopenAfter = false
+            listen(forWork = false)
+        }
     }
 
     /** Avisa uma vez, na tela, que a central não tem voz e o que fazer. */
     private fun warnNoVoice(info: String) {
         if (voiceWarned || voice.ready) return
         voiceWarned = true
-        appendLog("⚠ Sem voz: $info As respostas ficam só na tela. Veja Configurações > Voz.")
+        Toast.makeText(this, "Sem voz: $info As respostas ficam só na tela. Veja Configurações > Voz.", Toast.LENGTH_LONG).show()
     }
-
-    /** Só reabre o microfone se o modo conversa estiver ligado E a resposta tiver sido falada. */
-    private fun reopenMicIfWanted() {
-        if (Brain.cfg.conversationMode && resumed && !listening && voice.ready) listen()
-    }
-
-    private fun appendLog(line: String) {
-        logView.append(line + "\n\n")
-        logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
-    }
-
-    private fun dp(v: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     companion object {
         const val EXTRA_LISTEN = "ouvir"
         private const val REQ_MIC = 7
-        private const val UTT_REOPEN = "resposta_reabrir"
-        private const val UTT_PLAIN = "resposta"
+        private const val UTT_ANSWER = "resposta"
+        private const val UTT_PLAIN = "aviso"
 
         fun speechIntent(ctx: android.content.Context): Intent =
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {

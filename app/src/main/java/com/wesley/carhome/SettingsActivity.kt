@@ -33,6 +33,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etGateButton: EditText
     private lateinit var etGateConfirm: EditText
     private lateinit var etGateClose: EditText
+    private lateinit var etHome: EditText
+    private lateinit var etHomeRadius: EditText
     private lateinit var etLights: EditText
     private lateinit var spNav: Spinner
     private lateinit var etJarvisNumber: EditText
@@ -79,6 +81,8 @@ class SettingsActivity : AppCompatActivity() {
         etGateButton = findViewById(R.id.etGateButton)
         etGateConfirm = findViewById(R.id.etGateConfirm)
         etGateClose = findViewById(R.id.etGateClose)
+        etHome = findViewById(R.id.etHome)
+        etHomeRadius = findViewById(R.id.etHomeRadius)
         etLights = findViewById(R.id.etLights)
         spNav = findViewById(R.id.spNav)
         etJarvisNumber = findViewById(R.id.etJarvisNumber)
@@ -149,12 +153,15 @@ class SettingsActivity : AppCompatActivity() {
             }
             tvResult.text = "Lendo o portão na Tuya..."
             val client = TuyaClient(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret)
+            Brain.reload(applicationContext)
             lifecycleScope.launch {
                 val out = withContext(Dispatchers.IO) {
                     try { client.describe(cfg.gateDeviceId) } catch (e: Throwable) { "Falhou: ${e.message}" }
                 } + "\n\nNo app: comando ${cfg.gateCode}, modo ${cfg.gateMode}" +
                     (if (cfg.gateOpenValue.isNotBlank() || cfg.gateCloseValue.isNotBlank())
-                        ", abrir = ${cfg.gateOpenValue.ifBlank { "-" }}, fechar = ${cfg.gateCloseValue.ifBlank { "-" }}" else "")
+                        ", abrir = ${cfg.gateOpenValue.ifBlank { "-" }}, fechar = ${cfg.gateCloseValue.ifBlank { "-" }}" else "") +
+                    "\nLeitura dos sensores: ${Brain.sensorDescription()}" +
+                    "\nCasa: " + (if (cfg.home() != null) "salva (abre e fecha a até ${cfg.homeRadius} m)" else "não salva (sem limite de distância)")
                 Brain.tuya?.forget(cfg.gateDeviceId)
                 Registro.i("configurações", "Ler o portão na Tuya:\n$out")
                 tvResult.text = out
@@ -174,6 +181,9 @@ class SettingsActivity : AppCompatActivity() {
                 tvResult.text = if (here != null) "Localização OK: ${cfg.lastLocation}" else "Sem localização: ${cfg.lastLocation}"
             }
         }
+        findViewById<Button>(R.id.btnGateIsClosed).setOnClickListener { teachGate(true) }
+        findViewById<Button>(R.id.btnGateIsOpen).setOnClickListener { teachGate(false) }
+        findViewById<Button>(R.id.btnHomeHere).setOnClickListener { saveHomeHere() }
         findViewById<Button>(R.id.btnPickGateApp).setOnClickListener { pickGateApp() }
         findViewById<Button>(R.id.btnDumpGateApp).setOnClickListener { dumpGateApp() }
         findViewById<Button>(R.id.btnTestGate).setOnClickListener { testGate() }
@@ -314,6 +324,54 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /** Você olha o portão parado e diz como ele está: o app guarda como ler os sensores. */
+    private fun teachGate(closed: Boolean) {
+        save()
+        tvResult.text = "Lendo os sensores do portão..."
+        lifecycleScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                try { Brain.reload(applicationContext); Brain.teachGate(closed) } catch (e: Throwable) {
+                    Registro.e("configurações", "ensinar o portão falhou", e)
+                    "Falhou: ${e.message}"
+                }
+            }
+            Registro.i("configurações", "O portão está ${if (closed) "fechado" else "aberto"} agora: $out")
+            tvResult.text = out
+            try {
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Sensores do portão")
+                    .setMessage(out)
+                    .setPositiveButton("OK", null)
+                    .show()
+            } catch (e: Exception) { }
+        }
+    }
+
+    /** Salva a posição atual do carro como a casa (para a trava de distância do portão). */
+    private fun saveHomeHere() {
+        save()
+        tvResult.text = "Pegando a posição do carro (até 10 segundos)..."
+        lifecycleScope.launch {
+            val fix = withContext(Dispatchers.IO) {
+                try { CarLocation.fix(applicationContext, 10_000, freshMs = 20_000) } catch (e: Throwable) { null }
+            }
+            if (fix == null) {
+                tvResult.text = "Não consegui a posição do carro (${cfg.lastLocation}). Confira em \"Testar a localização do carro\"."
+                return@launch
+            }
+            cfg.setHome(fix.lat, fix.lon)
+            etHome.setText(cfg.homeText)
+            val acc = Math.round(fix.accuracy)
+            Registro.i("configurações", "casa salva pela posição do carro (precisão $acc m, ${fix.provider}, de ${fix.ageMs / 1000} s atrás)")
+            val sb = StringBuilder("Casa salva: ${cfg.homeText}")
+            if (acc > 0) sb.append(" (precisão de uns $acc m)")
+            sb.append(".\nO portão só vai abrir e fechar com o carro a até ${cfg.homeRadius} m daqui.")
+            if (acc > 100) sb.append("\nA precisão está fraca. Se puder, espere o GPS firmar e toque de novo.")
+            if (fix.ageMs > 120_000) sb.append("\nEssa posição é de ${fix.ageMs / 60_000} minutos atrás. Se o carro andou desde então, toque de novo.")
+            tvResult.text = sb.toString()
+        }
+    }
+
     /** Testa a abertura do portão de verdade (aperta o botão). */
     private fun testGate() {
         save()
@@ -444,6 +502,8 @@ class SettingsActivity : AppCompatActivity() {
         etGateButton.setText(cfg.gateButton)
         etGateConfirm.setText(cfg.gateConfirm)
         etGateClose.setText(cfg.gateCloseButton)
+        etHome.setText(cfg.homeText)
+        etHomeRadius.setText(cfg.homeRadius.toString())
         etLights.setText(cfg.lightsText)
         val nav = Config.NAV_APPS.indexOfFirst { it.second == cfg.navApp }
         spNav.setSelection(if (nav >= 0) nav else 0)
@@ -483,6 +543,7 @@ class SettingsActivity : AppCompatActivity() {
         cfg.gateButton = etGateButton.text.toString()
         cfg.gateConfirm = etGateConfirm.text.toString()
         cfg.gateCloseButton = etGateClose.text.toString()
+        saveHome()
         cfg.lightsText = etLights.text.toString()
         cfg.navApp = Config.NAV_APPS[spNav.selectedItemPosition.coerceAtLeast(0)].second
         cfg.jarvisNumber = etJarvisNumber.text.toString()
@@ -496,6 +557,28 @@ class SettingsActivity : AppCompatActivity() {
         cfg.liveMode = cbLive.isChecked
         cfg.sensitivity = VoiceGate.LEVELS[spSensitivity.selectedItemPosition.coerceAtLeast(0)].first
         cfg.wakeKeyCodes = etWakeKeys.text.toString()
+    }
+
+    /** Coordenadas de casa e distância máxima (vazio = sem limite). */
+    private fun saveHome() {
+        val before = cfg.homeText to cfg.homeRadius
+        val text = etHome.text.toString().trim()
+        if (text.isEmpty()) {
+            cfg.clearHome()
+        } else {
+            val c = Config.parseCoordinates(text)
+            if (c != null) {
+                cfg.setHome(c.first, c.second)
+            } else {
+                Toast.makeText(this, "A coordenada de casa precisa ser latitude, longitude (ex.: copiada do Google Maps). Mantive a anterior.", Toast.LENGTH_LONG).show()
+                etHome.setText(cfg.homeText)
+            }
+        }
+        etHomeRadius.text.toString().filter { it.isDigit() }.toIntOrNull()?.let { cfg.homeRadius = it }
+        val after = cfg.homeText to cfg.homeRadius
+        if (after != before) {
+            Registro.i("configurações", "casa " + (if (after.first.isBlank()) "apagada (portão sem limite de distância)" else "salva, limite de ${after.second} m"))
+        }
     }
 
     private fun testTuya() {

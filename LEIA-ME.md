@@ -13,6 +13,13 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 44
+
+- **Tela principal nova** (o modelo B que você escolheu): toque no círculo para falar; a última fala e a resposta aparecem grandes; embaixo fica a última mensagem do Jarvis do trabalho, com o botão **Responder** (o que você falar vai direto para ele) ou **Mandar recado**; tocando na mensagem, ela aparece inteira e dá para ouvir de novo. Na lateral, o **portão de casa** como os sensores dizem que está (Aberto, Fechado, Abrindo, Fechando), desde que horas, com o desenho do portão e os botões **Abrir** e **Fechar** (o primeiro toque arma, o segundo aciona). As luzes saíram da tela por enquanto. Com a central em pé, as mesmas peças ficam empilhadas.
+- **O portão só abre e fecha perto de casa.** Em Configurações, na parte do portão, toque em **Usar a posição atual do carro como casa** com o carro na garagem (ou cole a coordenada do Google Maps). Daí em diante, por voz ou pelos botões, o portão só é acionado com o carro a até 500 m de casa (dá para mudar a distância). Longe, o Jarvis diz a distância e não aciona; sem conseguir a localização do carro, também não aciona. Perguntar se o portão está aberto funciona de qualquer lugar. Sem a casa salva, funciona como antes.
+- **Corrigida a leitura dos sensores do portão.** A versão 43 dizia "o portão já está aberto" com ele fechado. Pelo registro que você mandou: neste módulo, `gate1_fca` ligado = portão **fechado**, e o sensor de aberto (`gate1_fcf`) nunca liga (com o portão aberto ou andando, os dois ficam desligados). A 44 já vem lendo assim. Se um dia ele disser que o portão já está aberto e não estiver, **peça de novo** em até 3 minutos: ele acredita em você, corrige a leitura e aciona. Também dá para ensinar em Configurações > **O portão está fechado agora**. Pedir "abre" duas vezes seguidas com o portão ainda andando não faz mais ele parar no meio.
+- Se você colou `portao_sensor=desligado` como quebra-galho, não precisa desfazer: a 44 volta a usar os sensores sozinha.
+
 ## Novidades da versão 43
 
 - **Corrigido o "erro 400 ... each thinking block must contain thinking".** Às vezes o Claude "pensa" antes de usar uma ferramenta (por exemplo, mandar o recado ao Jarvis do trabalho). Na janelinha, que recebe a resposta ao vivo, o app perdia esse pensamento e a chamada seguinte era recusada: o recado saía, mas a resposta final dava erro. Agora o pensamento é remontado e devolvido como a API exige.
@@ -188,7 +195,7 @@ O G.Smart 4.0 é feito sobre a plataforma Tuya, e o módulo Wi-Fi da Garen tamb�
 
 Se o módulo tiver sensor de portão aberto/fechado, o Jarvis respeita: "abre" com o portão já aberto não faz nada (em vez de fechar).
 
-**Módulo Wi-Fi da Garen (G.Smart):** o comando que mexe o portão é o `gate1` (portão 1; `gate2` é o portão 2). Cada mudança nele (de desligado para ligado ou o contrário) é um pulso, igual a apertar o botão do controle uma vez; por isso o Jarvis manda um comando só, com o contrário do valor atual. Os sensores são `gate1_fca` (fim de curso de abertura: portão aberto) e `gate1_fcf` (fim de curso de fechamento: portão fechado). O Jarvis usa isso sozinho. Para comandar o portão 2, cole `portao_codigo=gate2`. O módulo também tem `social_gate` (fechadura do portão social, pulso) e `luz` (saída que fica ligada); para controlar a saída de luz por voz, cadastre-a como uma lâmpada: `luz=Refletor=DEVICE-ID-DO-PORTAO:luz`.
+**Módulo Wi-Fi da Garen (G.Smart):** o comando que mexe o portão é o `gate1` (portão 1; `gate2` é o portão 2). Cada mudança nele (de desligado para ligado ou o contrário) é um pulso, igual a apertar o botão do controle uma vez; por isso o Jarvis manda um comando só, com o contrário do valor atual. Os sensores são `gate1_fca` e `gate1_fcf` (fins de curso). Neste portão, pelo registro de 11/12/2026, `gate1_fca` ligado = portão fechado, e `gate1_fcf` nunca liga: com o portão aberto ou andando, os dois ficam desligados. O `gate1_status` acompanha (2 = fechado, 1 = não fechado). Para comandar o portão 2, cole `portao_codigo=gate2`. O módulo também tem `social_gate` (fechadura do portão social, pulso) e `luz` (saída que fica ligada); para controlar a saída de luz por voz, cadastre-a como uma lâmpada: `luz=Refletor=DEVICE-ID-DO-PORTAO:luz`.
 
 **Módulo de fabricante (como o da Garen):** no "modo padrão" da Tuya ele não lista comando nenhum. O Jarvis percebe e passa a falar com o módulo "por DP" (a API nova da Tuya), sozinho. Em **Ler o portão na Tuya** aparecem os dois jeitos: "Comandos (modo padrão)" e "DPs do módulo".
 
@@ -205,7 +212,9 @@ portao_modo=auto
   - `pulso`: liga e desliga em 1 segundo, como apertar o botão do controle.
   - `abre_fecha`: ligado abre, desligado fecha.
   - `alternar`: manda o contrário do estado atual.
-- `portao_sensor` (módulo Garen): como ler os fins de curso. `auto` (padrão) aprende sozinho na primeira vez que o portão se mexe pelo Jarvis; `normal` = sensor ligado quando o portão está no fim de curso; `invertido` = sensor ligado quando NÃO está; `desligado` = não olha os sensores (aciona sempre, como o controle).
+- `portao_sensor` (módulo Garen): como ler os fins de curso. `auto` (padrão) usa o que o app aprendeu (com o botão **O portão está fechado agora**, ou quando você pede de novo depois de um "já está aberto"); `normal` = `gate1_fca` ligado quer dizer aberto; `invertido` = `gate1_fca` ligado quer dizer fechado (é o caso deste portão); `desligado` = não olha os sensores (aciona sempre, como o controle).
+- `portao_raio`: distância máxima de casa, em metros, para abrir e fechar (padrão 500).
+- `casa_coordenadas`: a coordenada de casa, como o Google Maps mostra (latitude, longitude). O jeito mais fácil é o botão **Usar a posição atual do carro como casa**.
 - `portao_valor_abrir` e `portao_valor_fechar`: o valor exato que abre e o que fecha, se o módulo usar outros valores (ex.: `open` e `close`). Com eles preenchidos, o modo é ignorado.
 
 Observação: depois disso o portão sai do G.Smart e passa a ser controlado pelo Smart Life e pelo Jarvis.

@@ -105,6 +105,53 @@ object CarLocation {
     /** A última posição já conhecida (sem esperar nada), se tiver até 10 minutos. Para buscas de lugar. */
     fun recent(): Here? = lastHere?.takeIf { System.currentTimeMillis() - lastHereAt < 10 * 60_000L }
 
+    /** Posição com precisão (metros), idade e provedor: para decidir se o portão pode ser acionado. */
+    data class Fix(val lat: Double, val lon: Double, val accuracy: Float, val ageMs: Long, val provider: String)
+
+    private fun toFix(l: Location) =
+        Fix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else -1f, ageMs(l), l.provider ?: "?")
+
+    /** A mais nova entre a acompanhada e as últimas conhecidas de cada provedor (não espera nada). */
+    @SuppressLint("MissingPermission")
+    private fun newest(lm: LocationManager, providers: List<String>): Location? {
+        var best = latest
+        for (p in providers) {
+            val l = try { lm.getLastKnownLocation(p) } catch (e: Exception) { null } ?: continue
+            if (best == null || ageMs(l) < ageMs(best)) best = l
+        }
+        return best
+    }
+
+    /**
+     * Posição para o portão. Usa a que já se conhece se tiver até [freshMs]; senão pede uma nova
+     * (espera até [maxWaitMs]) e, se não vier, fica com a última conhecida (o carro não anda desligado).
+     * Null = sem permissão ou nenhuma posição.
+     */
+    @SuppressLint("MissingPermission")
+    fun fix(ctx: Context, maxWaitMs: Long, freshMs: Long = 60_000L): Fix? {
+        val app = ctx.applicationContext
+        if (!hasPermission(app)) return null
+        startTracking(app)
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
+        var best = newest(lm, providers)
+        if (best == null || ageMs(best) > freshMs) {
+            val fresh = current(lm, providers, maxWaitMs)
+            if (fresh != null) { offer(fresh); best = fresh }
+        }
+        return best?.let { toFix(it) }
+    }
+
+    /** A posição mais nova que já se conhece, sem esperar nada (para a tela). */
+    @SuppressLint("MissingPermission")
+    fun lastFix(ctx: Context): Fix? {
+        val app = ctx.applicationContext
+        if (!hasPermission(app)) return null
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
+        return newest(lm, providers)?.let { toFix(it) }
+    }
+
     @SuppressLint("MissingPermission")
     fun get(ctx: Context, maxWaitMs: Long = 3000): Here? {
         val app = ctx.applicationContext
@@ -118,11 +165,7 @@ object CarLocation {
         val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
 
         // 1) a mais nova entre a acompanhada e as últimas conhecidas de cada provedor
-        var best = latest
-        for (p in providers) {
-            val l = try { lm.getLastKnownLocation(p) } catch (e: Exception) { null } ?: continue
-            if (best == null || ageMs(l) < ageMs(best)) best = l
-        }
+        var best = newest(lm, providers)
         // 2) velha (mais de 2 min) ou nenhuma: pede uma nova a todos os provedores ao mesmo tempo
         //    (se acabou de falhar, por exemplo na garagem sem sinal de GPS, não faz esperar de novo)
         if ((best == null || ageMs(best) > 2 * 60_000L) && System.currentTimeMillis() - lastFailAt > 60_000L) {
@@ -188,7 +231,7 @@ object CarLocation {
         return Here(l.latitude, l.longitude, city, region, street)
     }
 
-    private fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
+    fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
         val r = FloatArray(1)
         Location.distanceBetween(lat1, lon1, lat2, lon2, r)
         return r[0]

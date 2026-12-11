@@ -51,6 +51,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // testes da tela (Robolectric): montam a tela principal sem a central e salvam imagens dela
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
     // o lint só roda na compilação de verificação (branch); não trava a compilação
     lint {
         abortOnError = false
@@ -65,6 +71,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     // voz embutida (sherpa-onnx, Apache 2.0); o arquivo é baixado na hora da compilação
     implementation(files("libs/sherpa-onnx.aar"))
     // cliente ADB (Apache 2.0), usado só na tela de diagnóstico

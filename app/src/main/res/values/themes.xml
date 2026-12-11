@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#101418</color>
-    <color name="panel">#182028</color>
-    <color name="text">#E6E9EC</color>
-    <color name="muted">#9AA4AE</color>
+    <!-- paleta da tela principal (azul-noite do painel da BYD; ciano = voz, âmbar = casa e portão) -->
+    <color name="bg">#0E1A2B</color>
+    <color name="panel">#15253B</color>
+    <color name="text">#EAF1F8</color>
+    <color name="muted">#8EA3BF</color>
+    <color name="contorno">#24395A</color>
+    <color name="ciano">#3ED6EA</color>
+    <color name="ciano_tinta">#03222A</color>
+    <color name="ambar">#F3B545</color>
+    <color name="ambar_tinta">#2A1A00</color>
+    <color name="pilar">#2B4468</color>
+    <color name="muro">#1A2C45</color>
     <color name="gate">#1E6F5C</color>
     <color name="mic">#3A5BA0</color>
 

@@ -34,6 +34,25 @@ jobs:
       - name: Compilar
         run: gradle assembleDebug --no-daemon --warning-mode all
 
+      # monta a tela principal sem a central (Robolectric) e põe as imagens no log, em base64
+      - name: Testes da tela
+        continue-on-error: true
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Imagens da tela
+        if: always()
+        run: |
+          for f in app/build/telas/*.png; do
+            [ -f "$f" ] || continue
+            echo "===== TELA $(basename "$f")"
+            base64 "$f"
+            echo "===== FIM"
+          done
+          for x in app/build/test-results/testDebugUnitTest/*.xml; do
+            [ -f "$x" ] || continue
+            grep -A25 "<failure" "$x" | head -60 || true
+          done
+
       - name: Lint
         continue-on-error: true
         run: |

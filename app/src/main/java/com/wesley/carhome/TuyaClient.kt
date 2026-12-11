@@ -136,8 +136,8 @@ class TuyaClient(
     }
 
     /** Estado atual do dispositivo (modo padrão): código -> valor. */
-    fun status(deviceId: String): Map<String, Any?> {
-        val arr = get("/v1.0/iot-03/devices/$deviceId/status").getJSONArray("result")
+    fun status(deviceId: String, log: Boolean = true): Map<String, Any?> {
+        val arr = get("/v1.0/iot-03/devices/$deviceId/status", log).getJSONArray("result")
         val out = LinkedHashMap<String, Any?>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -159,11 +159,11 @@ class TuyaClient(
     data class Details(val name: String, val category: String, val product: String, val online: Boolean)
 
     /** Nome, categoria, produto e se está online. Tenta as várias versões da API (uma pode negar acesso). */
-    fun details(deviceId: String): Details {
+    fun details(deviceId: String, log: Boolean = true): Details {
         var last: Exception? = null
         for (path in listOf("/v2.0/cloud/thing/$deviceId", "/v1.0/devices/$deviceId", "/v1.0/iot-03/devices/$deviceId")) {
             try {
-                val d = get(path).getJSONObject("result")
+                val d = get(path, log).getJSONObject("result")
                 return Details(
                     d.optString("name"), d.optString("category"), d.optString("product_name"),
                     if (d.has("is_online")) d.optBoolean("is_online") else d.optBoolean("online"),
@@ -202,16 +202,30 @@ class TuyaClient(
     }
 
     /** Valores atuais de cada DP (API nova). */
-    fun shadow(deviceId: String, log: Boolean = true): Map<String, Any?> {
+    fun shadow(deviceId: String, log: Boolean = true): Map<String, Any?> =
+        shadowTimed(deviceId, log).mapValues { it.value.value }
+
+    /** Valor de um DP e quando o módulo o informou pela última vez (ms; 0 = sem hora). */
+    data class Reading(val value: Any?, val time: Long)
+
+    /** Igual a [shadow], com a hora em que cada DP foi informado pelo módulo. */
+    fun shadowTimed(deviceId: String, log: Boolean = true): Map<String, Reading> {
         val arr = get("/v2.0/cloud/thing/$deviceId/shadow/properties", log).getJSONObject("result")
             .optJSONArray("properties") ?: JSONArray()
-        val out = LinkedHashMap<String, Any?>()
+        val out = LinkedHashMap<String, Reading>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out[o.optString("code")] = o.opt("value")
+            var t = o.optLong("time", 0L)
+            if (t in 1 until 100_000_000_000L) t *= 1000   // veio em segundos
+            out[o.optString("code")] = Reading(o.opt("value"), t)
         }
         return out
     }
+
+    /** Estado com hora, pelo jeito certo para este aparelho (no modo padrão não há hora: 0). */
+    fun readStateTimed(deviceId: String, log: Boolean = true): Map<String, Reading> =
+        if (profile(deviceId).byDp) shadowTimed(deviceId, log)
+        else status(deviceId, log).mapValues { Reading(it.value, 0L) }
 
     /** Envia um valor para um DP (API nova). */
     fun issue(deviceId: String, code: String, value: Any) {
