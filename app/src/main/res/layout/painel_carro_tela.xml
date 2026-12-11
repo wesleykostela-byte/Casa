@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Painel do carro na tela principal, embaixo da resposta: velocidade, bateria, tanque e os quatro
+    pneus (motorista e passageiro em cima, traseiros embaixo). Some quando o carro não manda dados.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/carDash"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?android:attr/selectableItemBackground"
+    android:baselineAligned="false"
+    android:contentDescription="Dados do carro"
+    android:orientation="horizontal"
+    android:paddingTop="10dp"
+    android:paddingBottom="10dp"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:id="@+id/dashSpeed"
+        style="@style/Tela.Painel.Bloco">
+
+        <TextView
+            android:id="@+id/tvDashSpeed"
+            style="@style/Tela.Painel.Numero" />
+
+        <TextView
+            style="@style/Tela.Painel.Legenda"
+            android:text="km/h" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/dashBattery"
+        style="@style/Tela.Painel.Bloco">
+
+        <TextView
+            android:id="@+id/tvDashBattery"
+            style="@style/Tela.Painel.Numero" />
+
+        <TextView
+            android:id="@+id/tvDashBatteryNote"
+            style="@style/Tela.Painel.Legenda"
+            android:text="bateria" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/dashFuel"
+        style="@style/Tela.Painel.Bloco">
+
+        <TextView
+            android:id="@+id/tvDashFuel"
+            style="@style/Tela.Painel.Numero" />
+
+        <TextView
+            android:id="@+id/tvDashFuelNote"
+            style="@style/Tela.Painel.Legenda"
+            android:text="tanque" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/dashTyres"
+        style="@style/Tela.Painel.Bloco">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvTyre0"
+                style="@style/Tela.Painel.Pneu" />
+
+            <TextView
+                android:id="@+id/tvTyre1"
+                style="@style/Tela.Painel.Pneu"
+                android:layout_marginStart="16dp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvTyre2"
+                style="@style/Tela.Painel.Pneu" />
+
+            <TextView
+                android:id="@+id/tvTyre3"
+                style="@style/Tela.Painel.Pneu"
+                android:layout_marginStart="16dp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvTyreNote"
+            style="@style/Tela.Painel.Legenda"
+            android:text="pneus, em psi" />
+    </LinearLayout>
+</LinearLayout>

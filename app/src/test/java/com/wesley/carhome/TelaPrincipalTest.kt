@@ -41,6 +41,7 @@ class TelaPrincipalTest {
         ui.setChip(ui.chipPlace, "Vilhena", null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
         ui.showExchange("Você disse: o portão fechou?", "Não. O portão está aberto há 3 minutos.", muted = false)
+        ui.showDash("Sexta-feira, 11 de dezembro", fakeCar(alert = false), null)
         ui.showWork(JarvisListener.WorkMessage("Reunião confirmada às 14h, na sala 2.", now - 4 * minute), now)
         ui.showGate(GateInfo(GateInfo.State.OPEN, since = now - 3 * minute), "A 40 m de casa.", far = false, armed = null, now = now)
     }
@@ -92,7 +93,8 @@ class TelaPrincipalTest {
         ui.setChip(ui.chipWeather, "31°, poucas nuvens", null)
         ui.setChip(ui.chipPlace, null, null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
-        ui.showExchange(null, "Bom dia.", muted = false)
+        ui.showExchange(null, "Bom dia.", muted = false, greeting = true)
+        ui.showDash("Sexta-feira, 11 de dezembro", fakeCar(alert = true), null)
         ui.showWork(JarvisListener.WorkMessage("Reunião confirmada às 14h, na sala 2.", now - 42 * minute), now)
         ui.showGate(GateInfo(GateInfo.State.CLOSED, since = now - 21 * minute), "A 15 m de casa.", far = false, armed = false, now = now)
     }
@@ -104,7 +106,10 @@ class TelaPrincipalTest {
         ui.setChip(ui.chipGate, "Portão sem conexão", MainScreen.Tone.OFF)
         ui.setChip(ui.chipPlace, null, null)
         ui.setOrb(OrbView.Mode.LISTENING, "Ouvindo…\ntoque para parar")
-        ui.showExchange(null, "Boa noite.", muted = false)
+        ui.showExchange(null, "Boa noite.", muted = false, greeting = true)
+        // andando: marcha D e velocidade da leitura rápida
+        val quick = CarState(org.json.JSONObject().put("lido_em", now).put("velocidade", 62.4).put("marcha", "D").put("energia", 3))
+        ui.showDash("Sexta-feira, 11 de dezembro", fakeCar(alert = false), quick)
         ui.showWork(null, now)
         ui.showGate(GateInfo(GateInfo.State.OFFLINE, note = "O módulo do portão está sem internet."), null, far = false, armed = null, now = now)
     }

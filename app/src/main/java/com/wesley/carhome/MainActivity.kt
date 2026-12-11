@@ -133,6 +133,7 @@ class MainActivity : AppCompatActivity() {
         ui.btnOpen.setOnClickListener { onGateTap(close = false) }
         ui.btnClose.setOnClickListener { onGateTap(close = true) }
         ui.btnRemote.setOnClickListener { onRemoteTap() }
+        ui.carDash.setOnClickListener { showCar() }
         ui.btnReply.setOnClickListener { onReplyTap() }
         ui.workBox.setOnClickListener { showWorkMessage() }
         ui.btnSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
@@ -140,7 +141,7 @@ class MainActivity : AppCompatActivity() {
         ui.chipWheel.setOnClickListener { onWheelChipTap() }
         ui.chipWeather.setOnClickListener { showWeather() }
         ui.chipCar.setOnClickListener { showCar() }
-        ui.showExchange(said, answer, answerMuted)
+        ui.showExchange(said, answer, answerMuted, greetingShown)
         ui.setOrb(orbMode, orbHint())
         renderWork()
         renderGate()
@@ -212,7 +213,7 @@ class MainActivity : AppCompatActivity() {
         answer = a
         answerMuted = muted
         greetingShown = greeting
-        ui.showExchange(s, a, muted)
+        ui.showExchange(s, a, muted, greeting)
     }
 
     /** Bom dia / boa tarde / boa noite, ou o que falta configurar. */
@@ -268,6 +269,7 @@ class MainActivity : AppCompatActivity() {
         val car = CarLink.full?.takeIf { cfg.carEnabled && System.currentTimeMillis() - it.at < 5 * 60_000L }
         val carChip = car?.chip(short = portrait)
         ui.setCarChip(carChip?.first, carChip?.second == true)
+        renderDash()
         // em pé, com bateria e tanque na barra, o "Portão conectado" sai (o portão está logo embaixo, na tela)
         if (portrait && carChip != null) ui.setChip(ui.chipGate, null, null)
     }
@@ -319,6 +321,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- carro ----------
+
+    private val dateFormat = java.text.SimpleDateFormat("EEEE, d 'de' MMMM", java.util.Locale("pt", "BR"))
+
+    /** A data, a marcha e o painel do carro (velocidade, bateria, tanque e pneus) no meio da tela. */
+    private fun renderDash() {
+        val now = System.currentTimeMillis()
+        val cfg = Brain.cfg
+        val full = CarLink.full?.takeIf { cfg.carEnabled && it.hasData && now - it.at < 5 * 60_000L }
+        val quick = CarLink.quick?.takeIf { cfg.carEnabled && it.hasData && now - it.at < 60_000L }
+        val date = dateFormat.format(java.util.Date(now)).replaceFirstChar { it.uppercase() }
+        ui.showDash(date, full, quick)
+    }
 
     /** Toque em bateria e tanque: abre os dados do carro e pede uma leitura nova. */
     private fun showCar() {

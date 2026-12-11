@@ -36,7 +36,8 @@ object CarWatch {
     }
 
     private fun tick(app: Context) {
-        var next = FAST_MS
+        // com a tela do Jarvis aberta, a velocidade e a marcha do painel são atualizadas a cada 2 s
+        var next = if (KeepAlive.screenVisible) 2_000L else FAST_MS
         try {
             val cfg = Config(app)
             if (!cfg.carEnabled) {

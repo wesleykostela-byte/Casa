@@ -13,6 +13,10 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 52
+
+- **Painel do carro no meio da tela.** No espaço vazio embaixo da resposta agora ficam a velocidade, a bateria e o tanque (com a autonomia de cada um) e os quatro pneus em psi (motorista e passageiro em cima, traseiros embaixo; pneu com problema em âmbar). Em cima, a data e, no canto, a marcha (P, R, N, D). O "Bom dia / Boa tarde" ficou menor para caber tudo. Com a tela do Jarvis aberta, a velocidade e a marcha atualizam a cada 2 segundos; o resto, a cada minuto. Tocando no painel, abrem os dados completos do carro.
+
 ## Novidades da versão 51
 
 - **Portão de longe, quando precisar.** Longe de casa, o portão continua bloqueado, mas agora aparece embaixo dos botões o link **Liberar de longe por 5 minutos** (ou diga "libera o portão de longe"). Depois de confirmar, valem 2 comandos em 5 minutos, para abrir para alguém e fechar depois; os botões continuam pedindo dois toques. Acabou o prazo ou os 2 comandos, ele volta a funcionar só perto de casa.
