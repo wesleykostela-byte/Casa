@@ -119,8 +119,32 @@ object Brain {
             if (close && !isOpen) return "O portão já está fechado."
             if (!close && isOpen) return "O portão já está aberto."
         }
-        t.pulse(id, cfg.gateCode)
-        return if (close) "Fechando o portão." else "Abrindo o portão."
+        try {
+            val funcs = try { t.functions(id) } catch (e: Exception) { emptyList() }
+            // Módulo com comando próprio de abrir/fechar (ex.: "control" = open/close): usa ele.
+            val control = funcs.firstOrNull {
+                it.type.equals("Enum", true) && it.values.contains("\"open\"") && it.values.contains("\"close\"")
+            }
+            if (control != null) {
+                t.sendCommand(id, control.code, if (close) "close" else "open")
+                return if (close) "Fechando o portão." else "Abrindo o portão."
+            }
+            // Senão, um pulso no liga/desliga (o mesmo pulso abre e fecha).
+            val code = when {
+                funcs.isEmpty() || funcs.any { it.code == cfg.gateCode } -> cfg.gateCode
+                else -> funcs.firstOrNull { it.type.equals("Boolean", true) && it.code.startsWith("switch") }?.code
+                    ?: funcs.firstOrNull { it.type.equals("Boolean", true) }?.code
+                    ?: cfg.gateCode
+            }
+            t.pulse(id, code)
+            return if (close) "Fechando o portão." else "Abrindo o portão."
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            if (msg.contains("permission", true) || msg.contains("1106")) {
+                return "A Tuya não deu permissão para comandar o portão. Na plataforma da Tuya, mude a permissão do portão para controle."
+            }
+            throw e
+        }
     }
 
     fun doSetLight(light: Light, on: Boolean): String {

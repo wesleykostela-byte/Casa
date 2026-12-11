@@ -110,6 +110,17 @@ class TuyaClient(
         return request("GET", path, null, useToken = true)
     }
 
+    data class Function(val code: String, val type: String, val values: String)
+
+    /** Comandos que o dispositivo aceita. */
+    fun functions(deviceId: String): List<Function> {
+        val f = get("/v1.0/iot-03/devices/$deviceId/functions").getJSONObject("result").optJSONArray("functions") ?: JSONArray()
+        return (0 until f.length()).map { i ->
+            val o = f.getJSONObject(i)
+            Function(o.optString("code"), o.optString("type"), o.optString("values"))
+        }
+    }
+
     /** Estado atual do dispositivo: código -> valor. */
     fun status(deviceId: String): Map<String, Any?> {
         val arr = get("/v1.0/iot-03/devices/$deviceId/status").getJSONArray("result")
