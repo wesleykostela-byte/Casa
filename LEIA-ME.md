@@ -13,6 +13,10 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 48
+
+- **Volante parado depois de algumas viagens: corrigido.** Toda vez que o carro liga, o Android deixa o serviço do volante "ligado mas parado", e o Jarvis destrava sozinho fechando e reabrindo o app (uns 20 segundos depois de ligar o carro). Para nunca virar um looping, ele fazia isso no máximo 3 vezes, mas contava por reinício da central, e a central da BYD não reinicia entre uma viagem e outra, só dorme. No registro de 11/12 dá para ver: ele destravou às 12:04, 13:47 e 14:03 e, na viagem das 15:02, não tentou mais, e você precisou tocar em "Liberar pelo ADB". Agora a conta recomeça a cada vez que o carro liga (e depois de 1 hora sem precisar), então ele destrava sozinho em todas as viagens.
+
 ## Novidades da versão 47
 
 - **Janelas, ar e porta-malas pela voz.** Exemplos: "fecha todas as janelas", "abre a janela do motorista", "deixa uma fresta nas janelas de trás", "abre a janela do passageiro 30%", "liga o ar em 22", "ventilação no 3", "põe o ar no automático", "recircula o ar", "desliga o ar", "abre o porta-malas". Depois de cada comando o Jarvis lê o carro de novo e diz o que aconteceu de verdade (ex.: "a janela não se mexeu"), em vez de dizer que deu certo sem conferir. O porta-malas só abre com o carro parado no P. Teto solar, travas e portas ficam de fora, por segurança.

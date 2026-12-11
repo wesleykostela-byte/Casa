@@ -277,20 +277,30 @@ object KeepAlive {
         }.start()
     }
 
-    /** No máximo 3 vezes por partida do carro e 1 a cada 3 minutos, para nunca virar um looping. */
+    /**
+     * No máximo 3 vezes por partida do carro e 1 a cada 3 minutos, para nunca virar um looping.
+     * A central da BYD não reinicia entre uma viagem e outra, só dorme: até a versão 47 a conta era
+     * por reinício da central e, depois de 3 viagens no mesmo dia, o volante ficava parado (registro
+     * de 11/12, 15:02). Agora a conta recomeça a cada "carro ligado" ([newTrip]) e, por garantia,
+     * depois de 1 hora sem precisar destravar.
+     */
     private fun hardResetBlocked(ctx: Context): String? {
         val cfg = Config(ctx)
-        val boot = try {
-            Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT).toLong()
-        } catch (e: Exception) {
-            (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 600_000L
-        }
-        if (cfg.hardResetBoot != boot) { cfg.hardResetBoot = boot; cfg.hardResetCount = 0 }
+        val now = System.currentTimeMillis()
+        if (now - cfg.hardResetAt > 60 * 60_000L) cfg.hardResetCount = 0
         if (cfg.hardResetCount >= 3) return "já tentei destravar 3 vezes desde que o carro ligou"
-        if (System.currentTimeMillis() - cfg.hardResetAt < 3 * 60_000L) return "destravei há pouco, esperando o sistema"
+        if (now - cfg.hardResetAt < 3 * 60_000L) return "destravei há pouco, esperando o sistema"
         cfg.hardResetCount = cfg.hardResetCount + 1
-        cfg.hardResetAt = System.currentTimeMillis()
+        cfg.hardResetAt = now
         return null
+    }
+
+    /** O carro ligou de novo (a central só estava dormindo): zera as tentativas de destravar o volante. */
+    fun newTrip(ctx: Context) {
+        try {
+            Config(ctx).hardResetCount = 0
+            nextPeriodicTry = 0L
+        } catch (e: Throwable) { }
     }
 
     /** Desliga e liga o serviço de acessibilidade do app direto nas configurações seguras. */
