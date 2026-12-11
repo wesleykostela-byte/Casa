@@ -64,6 +64,13 @@ object Brain {
 
     /** Entende uma fala e devolve a resposta a ser dita. */
     fun answer(text: String, onText: ((String) -> Unit)? = null): Answer {
+        Registro.i("pedido", "\"$text\"")
+        val a = answerInner(text, onText)
+        Registro.i("resposta", "\"${a.text}\"" + (if (a.screen != a.text) " · tela: \"${a.screen}\"" else "") + (if (a.leftApp) " · saiu do app" else ""))
+        return a
+    }
+
+    private fun answerInner(text: String, onText: ((String) -> Unit)?): Answer {
         // "manda / pergunta / avisa pro Jarvis ..." vai direto para o WhatsApp, sem passar pelo Claude.
         // ("Jarvis, abre o portão" é com o próprio carro: o app também se chama Jarvis.)
         val fwd = FORWARD.find(text)
@@ -86,6 +93,7 @@ object Brain {
                 execTool(name, args)
             }
         } catch (e: Exception) {
+            Registro.e("claude", "a conversa falhou", e)
             friendlyError(e)
         }
         return splitAnswer(reply, leftApp)
@@ -148,12 +156,31 @@ object Brain {
             // valores exatos configurados (portao_valor_abrir / portao_valor_fechar): manda e pronto
             val exact = if (close) cfg.gateCloseValue else cfg.gateOpenValue
             if (exact.isNotBlank()) {
+                Registro.i("portão", "${if (close) "fechar" else "abrir"}: valor configurado ${cfg.gateCode}=$exact")
                 t.send(id, cfg.gateCode, parseValue(exact))
                 return done
             }
             // como falar com o módulo (modo padrão ou por DP), guardado por 10 minutos
             val p = t.profile(id)
             val state = try { t.readState(id) } catch (e: Exception) { emptyMap() }
+            Registro.i(
+                "portão",
+                "${if (close) "fechar" else "abrir"} · ${if (p.byDp) "por DP" else "modo padrão"} · categoria ${p.category} · " +
+                    "estado antes: " + state.entries.joinToString(" ") { "${it.key}=${it.value}" },
+            )
+
+            // Módulo Garen: "gate1" é o botão do portão 1 (um pulso, igual ao controle: o mesmo toque
+            // abre e fecha) e gate1_fca / gate1_fcf são os fins de curso de abertura e de fechamento.
+            val trigger = garenTrigger(p)
+            if (trigger != null) {
+                val fca = state["${trigger}_fca"] as? Boolean
+                val fcf = state["${trigger}_fcf"] as? Boolean
+                if (!close && fca == true) { Registro.i("portão", "não acionei: fim de curso de abertura ativo"); return "O portão já está aberto." }
+                if (close && fcf == true) { Registro.i("portão", "não acionei: fim de curso de fechamento ativo"); return "O portão já está fechado." }
+                press(t, id, trigger)
+                watchGate(t, id, trigger)
+                return done
+            }
 
             // Se o módulo tem sensor de portão aberto/fechado, não aciona à toa
             // (o mesmo pulso abre e fecha: acionar "abrir" com o portão aberto fecharia).
@@ -168,6 +195,7 @@ object Brain {
                 TuyaClient.isEnum(it.type) && it.values.contains("\"open\"") && it.values.contains("\"close\"")
             }
             if (control != null) {
+                Registro.i("portão", "comando ${control.code}=${if (close) "close" else "open"}")
                 t.send(id, control.code, if (close) "close" else "open")
                 return done
             }
@@ -180,6 +208,7 @@ object Brain {
             val garage = sensor != null || p.category == "ckmkzq" ||
                 (p.props.map { it.code } + p.funcs.map { it.code }).any { it.lowercase() in SENSOR_CODES }
             val mode = cfg.gateMode.let { if (it == "auto") (if (garage) "abre_fecha" else "pulso") else it }
+            Registro.i("portão", "comando $code no modo $mode")
             when (mode) {
                 "abre_fecha" -> t.send(id, code, !close)
                 "alternar" -> {
@@ -203,6 +232,73 @@ object Brain {
             }
             throw e
         }
+    }
+
+    /** O "botão" do portão no módulo Garen: o configurado (gate1, gate2...) ou o gate1. */
+    private fun garenTrigger(p: TuyaClient.Profile): String? {
+        val bools = p.funcs.filter { TuyaClient.isBool(it.type) }.map { it.code }
+        if (cfg.gateCode in bools && Regex("^gate\\d+$").matches(cfg.gateCode)) return cfg.gateCode
+        return if ("gate1" in bools) "gate1" else null
+    }
+
+    /** Aperta o "botão" do módulo: liga; se em ~1,5 s ele não voltar sozinho, desliga (solta o botão). */
+    private fun press(t: TuyaClient, id: String, code: String) {
+        Registro.i("portão", "apertando $code (pulso)")
+        t.send(id, code, true)
+        Thread.sleep(1500)
+        val now = try { t.readState(id)[code] } catch (e: Exception) { null }
+        if (now == true || now?.toString() == "true") {
+            Registro.i("portão", "$code continuou ligado; soltando o botão")
+            t.send(id, code, false)
+        }
+    }
+
+    /** Durante 45 s depois do comando, anota no registro como o portão se mexeu (fins de curso e estado). */
+    private fun watchGate(t: TuyaClient, id: String, trigger: String) {
+        val keys = listOf(trigger, "${trigger}_fca", "${trigger}_fcf", "${trigger}_status")
+        Thread {
+            var last = ""
+            val end = System.currentTimeMillis() + 45_000
+            while (System.currentTimeMillis() < end) {
+                try {
+                    val st = t.shadow(id, log = false)
+                    val now = keys.joinToString(" ") { k -> "$k=${st[k]}" }
+                    if (now != last) { Registro.i("portão", "acompanhando: $now"); last = now }
+                } catch (e: Exception) {
+                    Registro.w("portão", "acompanhando: ${e.message}")
+                }
+                try { Thread.sleep(2500) } catch (e: InterruptedException) { break }
+            }
+        }.start()
+    }
+
+    /** Aberto, fechado ou no meio do caminho, pelos sensores do módulo. */
+    fun doGateStatus(): String {
+        val t = tuya ?: return "O portão não está configurado na Tuya."
+        val id = cfg.gateDeviceId
+        if (id.isBlank()) return "O ID do portão não está configurado."
+        val p = t.profile(id)
+        val st = t.readState(id)
+        val trigger = garenTrigger(p)
+        val answer = if (trigger != null) {
+            val fca = st["${trigger}_fca"] as? Boolean
+            val fcf = st["${trigger}_fcf"] as? Boolean
+            when {
+                fca == true && fcf != true -> "O portão está aberto."
+                fcf == true && fca != true -> "O portão está fechado."
+                fca == null && fcf == null -> "O módulo não informou a posição do portão."
+                else -> "O portão está no meio do caminho, ou se mexendo."
+            }
+        } else {
+            val sensor = st.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
+            when (sensor?.value) {
+                true -> "O portão está aberto."
+                false -> "O portão está fechado."
+                else -> "O módulo do portão não tem sensor de aberto ou fechado."
+            }
+        }
+        Registro.i("portão", "estado perguntado: $answer (" + st.entries.joinToString(" ") { "${it.key}=${it.value}" } + ")")
+        return answer
     }
 
     /** "true"/"false" viram liga/desliga, números viram número, o resto vai como texto. */
@@ -274,6 +370,7 @@ object Brain {
 
     /** Manda a mensagem para o Jarvis pelo WhatsApp da multimídia. */
     fun doSendJarvis(message: String): String {
+        Registro.i("whatsapp", "recado para o Jarvis do trabalho: \"${message.take(300)}\"")
         WhatsAppSender.returnToApp = !overlayMode
         if (message.isBlank()) return "Faltou a mensagem para o Jarvis."
         val number = cfg.jarvisNumber
@@ -357,10 +454,12 @@ object Brain {
     // ---------- ferramentas do Claude ----------
 
     fun execTool(name: String, args: JSONObject): String {
-        return try {
+        val started = System.currentTimeMillis()
+        val result = try {
             when (name) {
                 "abrir_portao" -> doGate(close = false)
                 "fechar_portao" -> doGate(close = true)
+                "estado_do_portao" -> doGateStatus()
                 "controlar_luz" -> {
                     val nome = args.optString("nome")
                     val ligar = args.optBoolean("ligar")
@@ -379,8 +478,11 @@ object Brain {
                 else -> "Ferramenta desconhecida: $name"
             }
         } catch (e: Exception) {
+            Registro.e("ferramenta", "$name falhou", e)
             "Erro: ${e.message}"
         }
+        Registro.i("ferramenta", "$name $args -> $result (${System.currentTimeMillis() - started} ms)")
+        return result
     }
 
     private fun tool(name: String, description: String, properties: JSONObject, required: List<String>): JSONObject =
@@ -402,12 +504,17 @@ object Brain {
         return JSONArray()
             .put(tool(
                 "abrir_portao",
-                "Aciona o portão da garagem de casa (abre; se já estiver aberto, pode fechar).",
+                "Abre o portão da garagem de casa (se os sensores disserem que já está aberto, não aciona).",
                 JSONObject(), emptyList()
             ))
             .put(tool(
                 "fechar_portao",
                 "Fecha o portão da garagem de casa.",
+                JSONObject(), emptyList()
+            ))
+            .put(tool(
+                "estado_do_portao",
+                "Diz se o portão de casa está aberto, fechado ou no meio do caminho, pelos sensores do módulo.",
                 JSONObject(), emptyList()
             ))
             .put(tool(
@@ -475,7 +582,7 @@ object Brain {
             Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
-            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso.
+            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso.
             Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.

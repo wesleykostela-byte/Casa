@@ -237,6 +237,7 @@ object LocalTts {
                         engine = candidate
                         ready = true
                         state = "Voz embutida pronta (modo $name, ${probe.sampleRate} Hz)."
+                        Registro.i("voz", state)
                         return true
                     }
                     notes.append("modo $name: carregou mas não gerou áudio; ")
@@ -246,10 +247,12 @@ object LocalTts {
             }
             ready = false
             state = "A voz embutida não funcionou nesta central. $notes| $files | registro: ${nativeLog()}"
+            Registro.w("voz", state)
             false
         } catch (e: Throwable) {
             ready = false
             state = "A voz embutida não carregou: ${e.javaClass.simpleName}: ${e.message}"
+            Registro.e("voz", "a voz embutida não carregou", e)
             false
         }
     }

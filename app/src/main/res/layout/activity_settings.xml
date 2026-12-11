@@ -183,7 +183,13 @@
             android:id="@+id/btnWheelReport"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Enviar relatório do volante (para o Claude analisar)"
+            android:text="Enviar registro para o Claude (arquivo)"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnViewLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Ver o registro aqui"
             android:textAllCaps="false" />
         <Button
             android:id="@+id/btnNotifAccess"

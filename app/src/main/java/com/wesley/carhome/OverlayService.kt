@@ -111,6 +111,7 @@ class OverlayService : Service() {
     }
 
     private fun finish() {
+        if (busy) Registro.i("janelinha", "conversa encerrada")
         busy = false
         speakingNow = false
         listeningNow = false
@@ -164,12 +165,13 @@ class OverlayService : Service() {
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
             if (text.isNullOrBlank()) { keepListeningOrClose(); return }
             lastActivity = System.currentTimeMillis()
-            if (isGoodbye(text)) { sayAndClose("Até mais."); return }
+            if (isGoodbye(text)) { Registro.i("janelinha", "despedida: \"$text\""); sayAndClose("Até mais."); return }
             think(text)
         }
 
         override fun onError(error: Int) {
             listeningNow = false
+            Registro.i("janelinha", "reconhecimento de voz: ${recognizerError(error)}")
             // cancelado para a voz falar (resposta do Jarvis do trabalho): não é erro
             if (!busy || speakingNow) return
             if (external.isNotEmpty()) { speakExternal(); return }
@@ -204,6 +206,18 @@ class OverlayService : Service() {
             show("Até mais", "")
             main.postDelayed(hide, 700)
         }
+    }
+
+    private fun recognizerError(code: Int): String = when (code) {
+        SpeechRecognizer.ERROR_NO_MATCH -> "não entendeu nada (sem correspondência)"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "ninguém falou (tempo esgotado)"
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "sem internet para reconhecer a voz (código $code)"
+        SpeechRecognizer.ERROR_AUDIO -> "erro no microfone"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "reconhecedor ocupado"
+        SpeechRecognizer.ERROR_CLIENT -> "cancelado (cliente)"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "sem permissão de microfone"
+        SpeechRecognizer.ERROR_SERVER -> "erro no servidor de reconhecimento"
+        else -> "erro $code"
     }
 
     /** A frase inteira é uma despedida? ("fecha o portão" não é; "fecha" sozinho, "valeu Jarvis" e "tchau" são.) */
@@ -293,6 +307,7 @@ class OverlayService : Service() {
 
     /** Você falou por cima (ou deu dois toques): a voz para, a resposta em andamento é cancelada, e ela ouve. */
     private fun interruptAndListen() {
+        Registro.i("janelinha", "interrompida para ouvir de novo")
         speakingNow = false
         thinkingNow = false
         turn++
