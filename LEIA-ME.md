@@ -13,6 +13,11 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 51
+
+- **Portão de longe, quando precisar.** Longe de casa, o portão continua bloqueado, mas agora aparece embaixo dos botões o link **Liberar de longe por 5 minutos** (ou diga "libera o portão de longe"). Depois de confirmar, valem 2 comandos em 5 minutos, para abrir para alguém e fechar depois; os botões continuam pedindo dois toques. Acabou o prazo ou os 2 comandos, ele volta a funcionar só perto de casa.
+- **Música pela voz.** "Próxima música", "pula a música", "volta a música", "pausa a música", "continua a música". Funciona com o que estiver tocando no carro (rádio, pen drive, Spotify), como as teclas do volante. Ele não escolhe música pelo nome.
+
 ## Novidades da versão 50
 
 - **Barra de cima do lado do motorista.** Volante, portão, bateria e tanque, tempo e cidade agora ficam à esquerda, onde estava o nome Jarvis (que foi para a direita), para olhar sem virar para o outro lado da tela.

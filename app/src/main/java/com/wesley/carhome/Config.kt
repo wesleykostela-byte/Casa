@@ -151,6 +151,15 @@ class Config(ctx: Context) {
         get() = flag("gate_warn_leave", true)
         set(v) = putFlag("gate_warn_leave", v)
 
+    /** Portão liberado de longe (pedido de propósito): até quando vale e quantos comandos ainda restam. */
+    var gateRemoteUntil: Long
+        get() = s("gate_remote_until").toLongOrNull() ?: 0L
+        set(v) = put("gate_remote_until", v.toString())
+
+    var gateRemoteLeft: Int
+        get() = s("gate_remote_left").toIntOrNull() ?: 0
+        set(v) = put("gate_remote_left", v.toString())
+
     /** Funções do carro (dados, janelas, ar, porta-malas) pelo ajudante aberto no ADB da central. */
     var carEnabled: Boolean
         get() = flag("car_enabled", true)

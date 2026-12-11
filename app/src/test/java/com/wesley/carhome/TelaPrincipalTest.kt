@@ -62,7 +62,7 @@ class TelaPrincipalTest {
         ui.showWork(null, now)
         ui.showGate(
             GateInfo(GateInfo.State.CLOSED, since = now - 14 * 60 * minute),
-            "A 3,2 km de casa. Abre e fecha só a até 500 m.", far = true, armed = null, now = now,
+            "A 3,2 km de casa. Abre e fecha só a até 500 m.", far = true, armed = null, now = now, remoteOffer = true,
         )
     }
 

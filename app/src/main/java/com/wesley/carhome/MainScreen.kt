@@ -35,6 +35,7 @@ class MainScreen(val root: View) {
     private val gateView: GateView = root.findViewById(R.id.gateView)
     val btnOpen: TextView = root.findViewById(R.id.btnOpen)
     val btnClose: TextView = root.findViewById(R.id.btnClose)
+    val btnRemote: TextView = root.findViewById(R.id.btnRemote)
 
     private val ciano = ctx.getColor(R.color.ciano)
     private val ambar = ctx.getColor(R.color.ambar)
@@ -116,7 +117,16 @@ class MainScreen(val root: View) {
      * demais para acionar (os botões ficam apagados). `armed` = botão esperando o segundo toque
      * (false = Abrir, true = Fechar).
      */
-    fun showGate(info: GateInfo, homeLine: String?, far: Boolean, armed: Boolean?, now: Long = System.currentTimeMillis()) {
+    fun showGate(
+        info: GateInfo,
+        homeLine: String?,
+        far: Boolean,
+        armed: Boolean?,
+        now: Long = System.currentTimeMillis(),
+        remoteOffer: Boolean = false,
+    ) {
+        // longe de casa e ainda bloqueado: o link "Liberar de longe por 5 minutos"
+        btnRemote.visibility = if (remoteOffer) View.VISIBLE else View.GONE
         val (word, color) = when (info.state) {
             GateInfo.State.OPEN -> "Aberto" to ambar
             GateInfo.State.CLOSED -> "Fechado" to texto
