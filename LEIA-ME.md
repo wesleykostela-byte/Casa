@@ -13,6 +13,12 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 50
+
+- **Barra de cima do lado do motorista.** Volante, portão, bateria e tanque, tempo e cidade agora ficam à esquerda, onde estava o nome Jarvis (que foi para a direita), para olhar sem virar para o outro lado da tela.
+- **Janelas: manda e pronto.** Depois de o carro aceitar o comando, o Jarvis só diz o que mandou ("Abrindo a janela do motorista até 50%") e não fica mais lendo a janela no meio do caminho (antes ele dizia "agora 8%" enquanto ela ainda abria). O porta-malas também.
+- **A música abaixa também enquanto a janelinha ouve.** Até a 49, ao chamar a voz a música pausava, mesmo com "baixar" marcado em Configurações > Voz (só a fala do Jarvis abaixava a música). Agora, com "baixar", ela fica baixinha o tempo todo em que a janelinha está aberta, como na câmera de ré. Se o reconhecimento de voz piorar com a música tocando, dá para voltar para "pausar" ali mesmo.
+
 ## Novidades da versão 49
 
 - **"Chegando em casa" sem precisar abrir o Jarvis.** Com o Jarvis atrás de outro app (o Waze, por exemplo), o Android podia deixar de mandar a posição do carro para ele, e a pergunta do portão só aparecia ao abrir o Jarvis de novo. Agora o serviço fixo do Jarvis fica em primeiro plano como serviço de localização (o mesmo jeito que os apps de navegação usam), então a posição continua chegando com ele em segundo plano. Além disso, a cada minuto ele confere se chegou posição nova; se não chegou, pede uma na hora e, se continuar sem, religa o GPS sozinho.

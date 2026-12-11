@@ -147,11 +147,11 @@ object LocalTts {
     private const val SPEED = 1.12f
 
     /** Como a voz sai e o que acontece com a música, conforme Configurações > Voz. */
-    private class Sound(val usage: Int, val focusGain: Int, val gain: Float, val label: String)
+    internal class Sound(val usage: Int, val focusGain: Int, val gain: Float, val label: String)
 
     @Volatile private var lastSoundLog = ""
 
-    private fun sound(ctx: Context): Sound {
+    internal fun sound(ctx: Context): Sound {
         val cfg = Config(ctx)
         val (usage, channel) = when (cfg.voiceChannel) {
             "midia" -> AudioAttributes.USAGE_MEDIA to "mídia"
