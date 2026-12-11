@@ -108,35 +108,50 @@ object Brain {
         val t = tuya ?: return "O portão não está configurado: escolha o app do portão ou a Tuya em Configurações."
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
-        // Se o módulo tem sensor de portão aberto/fechado, não aciona à toa
-        // (o mesmo pulso abre e fecha: acionar "abrir" com o portão aberto fecharia).
-        val status = try { t.status(id) } catch (e: Exception) { null }
-        val sensor = status?.entries?.firstOrNull { (k, v) ->
-            v is Boolean && k.lowercase() in listOf("doorcontact_state", "door_state", "contact_state", "door_contact_state")
-        }
-        if (sensor != null) {
-            val isOpen = sensor.value as Boolean
-            if (close && !isOpen) return "O portão já está fechado."
-            if (!close && isOpen) return "O portão já está aberto."
-        }
         try {
-            val funcs = try { t.functions(id) } catch (e: Exception) { emptyList() }
+            // Comandos e estado: primeiro no modo padrão da Tuya; se vier vazio (módulo de fabricante,
+            // como o da Garen), lê os DPs direto pela API nova e manda por ela.
+            val std = try { t.functions(id) } catch (e: Exception) { emptyList() }
+            val byDp = std.isEmpty()
+            val props = if (byDp) (try { t.model(id) } catch (e: Exception) { emptyList() }) else emptyList()
+            val funcs = if (!byDp) std
+                else props.filter { it.access.contains("w") }.map { TuyaClient.Function(it.code, it.type, it.values) }
+            val status: Map<String, Any?> = try { if (byDp) t.shadow(id) else t.status(id) } catch (e: Exception) { emptyMap() }
+            val send: (String, Any) -> Unit = { c, v -> if (byDp) t.issue(id, c, v) else t.sendCommand(id, c, v) }
+
+            // Se o módulo tem sensor de portão aberto/fechado, não aciona à toa
+            // (o mesmo pulso abre e fecha: acionar "abrir" com o portão aberto fecharia).
+            val sensor = status.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
+            if (sensor != null) {
+                val isOpen = sensor.value as Boolean
+                if (close && !isOpen) return "O portão já está fechado."
+                if (!close && isOpen) return "O portão já está aberto."
+            }
             // Módulo com comando próprio de abrir/fechar (ex.: "control" = open/close): usa ele.
             val control = funcs.firstOrNull {
                 it.type.equals("Enum", true) && it.values.contains("\"open\"") && it.values.contains("\"close\"")
             }
             if (control != null) {
-                t.sendCommand(id, control.code, if (close) "close" else "open")
+                send(control.code, if (close) "close" else "open")
                 return if (close) "Fechando o portão." else "Abrindo o portão."
             }
-            // Senão, um pulso no liga/desliga (o mesmo pulso abre e fecha).
+            val isBool = { f: TuyaClient.Function -> f.type.equals("Boolean", true) || f.type.equals("bool", true) }
+            val bools = funcs.filter(isBool)
             val code = when {
-                funcs.isEmpty() || funcs.any { it.code == cfg.gateCode } -> cfg.gateCode
-                else -> funcs.firstOrNull { it.type.equals("Boolean", true) && it.code.startsWith("switch") }?.code
-                    ?: funcs.firstOrNull { it.type.equals("Boolean", true) }?.code
-                    ?: cfg.gateCode
+                bools.any { it.code == cfg.gateCode } || funcs.isEmpty() -> cfg.gateCode
+                else -> bools.firstOrNull { it.code.startsWith("switch") }?.code ?: bools.firstOrNull()?.code ?: cfg.gateCode
             }
-            t.pulse(id, code)
+            // Módulo de portão de garagem (tem sensor, ou é da categoria de portão): ligado abre, desligado fecha.
+            // Relé comum: um pulso (liga e desliga), como apertar o botão do controle.
+            val category = try { t.details(id).category } catch (e: Exception) { "" }
+            val garage = sensor != null || category == "ckmkzq" || props.any { it.code.lowercase() in SENSOR_CODES }
+            if (garage) {
+                send(code, !close)
+            } else {
+                send(code, true)
+                Thread.sleep(1000)
+                send(code, false)
+            }
             return if (close) "Fechando o portão." else "Abrindo o portão."
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
@@ -146,6 +161,8 @@ object Brain {
             throw e
         }
     }
+
+    private val SENSOR_CODES = listOf("doorcontact_state", "door_state", "contact_state", "door_contact_state")
 
     fun doSetLight(light: Light, on: Boolean): String {
         val t = tuya ?: return "Tuya não configurada."

@@ -134,40 +134,132 @@ class TuyaClient(
         return out
     }
 
+    data class Details(val name: String, val category: String, val product: String, val online: Boolean)
+
+    /** Nome, categoria, produto e se está online. Tenta as várias versões da API (uma pode negar acesso). */
+    fun details(deviceId: String): Details {
+        var last: Exception? = null
+        for (path in listOf("/v2.0/cloud/thing/$deviceId", "/v1.0/devices/$deviceId", "/v1.0/iot-03/devices/$deviceId")) {
+            try {
+                val d = get(path).getJSONObject("result")
+                return Details(
+                    d.optString("name"), d.optString("category"), d.optString("product_name"),
+                    if (d.has("is_online")) d.optBoolean("is_online") else d.optBoolean("online"),
+                )
+            } catch (e: Exception) { last = e }
+        }
+        throw last ?: IOException("sem resposta")
+    }
+
+    /** Um DP do módulo (API nova, "por DP"): código, número, tipo, acesso (rw/ro/wr) e valores. */
+    data class Prop(val code: String, val dpId: Int, val type: String, val access: String, val values: String)
+
+    /**
+     * Modelo do módulo pela API nova. Serve para aparelhos de fabricante (como o módulo da Garen),
+     * em que o modo "instrução padrão" da Tuya não lista comando nenhum.
+     */
+    fun model(deviceId: String): List<Prop> {
+        val res = get("/v2.0/cloud/thing/$deviceId/model").getJSONObject("result")
+        val model = JSONObject(res.optString("model").ifBlank { "{}" })
+        val out = mutableListOf<Prop>()
+        val services = model.optJSONArray("services") ?: JSONArray()
+        for (i in 0 until services.length()) {
+            val props = services.optJSONObject(i)?.optJSONArray("properties") ?: continue
+            for (j in 0 until props.length()) {
+                val p = props.optJSONObject(j) ?: continue
+                val spec = p.optJSONObject("typeSpec") ?: JSONObject()
+                val type = spec.optString("type")
+                val values = when (type) {
+                    "enum" -> spec.optJSONArray("range")?.toString().orEmpty()
+                    "value" -> "${spec.opt("min")}..${spec.opt("max")}"
+                    else -> ""
+                }
+                out.add(Prop(p.optString("code"), p.optInt("abilityId"), type, p.optString("accessMode"), values))
+            }
+        }
+        return out
+    }
+
+    /** Valores atuais de cada DP (API nova). */
+    fun shadow(deviceId: String): Map<String, Any?> {
+        val arr = get("/v2.0/cloud/thing/$deviceId/shadow/properties").getJSONObject("result")
+            .optJSONArray("properties") ?: JSONArray()
+        val out = LinkedHashMap<String, Any?>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out[o.optString("code")] = o.opt("value")
+        }
+        return out
+    }
+
+    /** Envia um valor para um DP (API nova). */
+    fun issue(deviceId: String, code: String, value: Any) {
+        ensureToken()
+        val props = JSONObject().put(code, value)
+        val path = "/v2.0/cloud/thing/$deviceId/shadow/properties/issue"
+        try {
+            request("POST", path, JSONObject().put("properties", props.toString()).toString(), useToken = true)
+        } catch (e: IOException) {
+            // por garantia: se a Tuya recusar o formato em texto, manda como objeto
+            val m = e.message.orEmpty()
+            if (m.contains("1109") || m.contains("param", true)) {
+                request("POST", path, JSONObject().put("properties", props).toString(), useToken = true)
+            } else throw e
+        }
+    }
+
     /** Texto com o nome, a categoria, os comandos que o dispositivo aceita e o estado atual. */
     fun describe(deviceId: String): String {
         val sb = StringBuilder()
         try {
-            val d = get("/v1.0/iot-03/devices/$deviceId").getJSONObject("result")
-            sb.append("Nome: ").append(d.optString("name")).append('\n')
-            sb.append("Produto: ").append(d.optString("product_name")).append('\n')
-            sb.append("Categoria: ").append(d.optString("category")).append('\n')
-            sb.append("Online: ").append(if (d.optBoolean("online")) "sim" else "NÃO").append("\n\n")
+            val d = details(deviceId)
+            sb.append("Nome: ").append(d.name).append('\n')
+            sb.append("Produto: ").append(d.product).append('\n')
+            sb.append("Categoria: ").append(d.category).append('\n')
+            sb.append("Online: ").append(if (d.online) "sim" else "NÃO").append("\n\n")
         } catch (e: Exception) {
             sb.append("Dados do dispositivo: ").append(e.message).append("\n\n")
         }
         try {
-            val f = get("/v1.0/iot-03/devices/$deviceId/functions").getJSONObject("result").optJSONArray("functions") ?: JSONArray()
-            sb.append("Comandos que ele aceita:\n")
-            if (f.length() == 0) sb.append("• nenhum informado\n")
-            for (i in 0 until f.length()) {
-                val o = f.getJSONObject(i)
-                sb.append("• ").append(o.optString("code")).append(" (").append(o.optString("type")).append(")")
-                val name = o.optString("name")
-                if (name.isNotBlank()) sb.append(" ").append(name)
-                val values = o.optString("values")
-                if (values.isNotBlank() && values != "{}") sb.append(" ").append(values.take(80))
+            val f = functions(deviceId)
+            sb.append("Comandos (modo padrão): ")
+            if (f.isEmpty()) sb.append("nenhum\n") else {
                 sb.append('\n')
+                for (o in f) sb.append("• ").append(o.code).append(" (").append(o.type).append(") ").append(o.values.take(60)).append('\n')
             }
         } catch (e: Exception) {
-            sb.append("Comandos: ").append(e.message).append('\n')
+            sb.append("Comandos (modo padrão): ").append(e.message).append('\n')
         }
         try {
             val st = status(deviceId)
-            sb.append("\nEstado agora:\n")
-            for ((k, v) in st) sb.append("• ").append(k).append(" = ").append(v).append('\n')
+            sb.append("Estado (modo padrão): ")
+            if (st.isEmpty()) sb.append("nenhum\n") else {
+                sb.append('\n')
+                for ((k, v) in st) sb.append("• ").append(k).append(" = ").append(v).append('\n')
+            }
         } catch (e: Exception) {
-            sb.append("\nEstado: ").append(e.message).append('\n')
+            sb.append("Estado (modo padrão): ").append(e.message).append('\n')
+        }
+        try {
+            val m = model(deviceId)
+            sb.append("\nDPs do módulo: ")
+            if (m.isEmpty()) sb.append("nenhum\n") else {
+                sb.append('\n')
+                for (p in m) sb.append("• ").append(p.dpId).append(' ').append(p.code).append(" (").append(p.type)
+                    .append(", ").append(p.access).append(") ").append(p.values.take(60)).append('\n')
+            }
+        } catch (e: Exception) {
+            sb.append("\nDPs do módulo: ").append(e.message).append('\n')
+        }
+        try {
+            val sh = shadow(deviceId)
+            sb.append("Valores agora: ")
+            if (sh.isEmpty()) sb.append("nenhum\n") else {
+                sb.append('\n')
+                for ((k, v) in sh) sb.append("• ").append(k).append(" = ").append(v).append('\n')
+            }
+        } catch (e: Exception) {
+            sb.append("Valores agora: ").append(e.message).append('\n')
         }
         return sb.toString().trim()
     }
