@@ -86,6 +86,8 @@ class TelaPrincipalTest {
     fun emPe() = render("4-em-pe") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
+        // em pé, com bateria e tanque na barra, o "Portão conectado" sai (como a MainActivity faz)
+        ui.setChip(ui.chipGate, null, null)
         ui.setCarChip("Bat. 80%, tanque 62%", alert = false)
         ui.setChip(ui.chipWeather, "31°, poucas nuvens", null)
         ui.setChip(ui.chipPlace, null, null)

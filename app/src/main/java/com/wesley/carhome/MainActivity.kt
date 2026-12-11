@@ -267,6 +267,8 @@ class MainActivity : AppCompatActivity() {
         val car = CarLink.full?.takeIf { cfg.carEnabled && System.currentTimeMillis() - it.at < 5 * 60_000L }
         val carChip = car?.chip(short = portrait)
         ui.setCarChip(carChip?.first, carChip?.second == true)
+        // em pé, com bateria e tanque na barra, o "Portão conectado" sai (o portão está logo embaixo, na tela)
+        if (portrait && carChip != null) ui.setChip(ui.chipGate, null, null)
     }
 
     // ---------- tempo ----------

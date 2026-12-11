@@ -72,7 +72,7 @@ class CarPanel(val root: View) {
         if (s.doors.any { it != null }) {
             val open = s.doors.indices.filter { s.doors[it] == 1 }
             val text = when {
-                open.isEmpty() -> "tudo fechado, com capô e porta-malas"
+                open.isEmpty() -> "fechadas, inclusive capô e porta-malas"
                 else -> CarState.joinPt(open.map { CarState.DOOR[it] }) + if (open.size > 1) " abertos" else " aberto"
             }
             row("Portas", text, open.isNotEmpty())
