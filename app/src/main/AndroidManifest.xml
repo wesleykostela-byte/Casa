@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- o serviço fixo acompanha a posição do carro com o Jarvis em segundo plano (vigia de casa e portão) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <!-- Funções internas da BYD (vidros, ar, bateria...). O sistema do carro decide se concede. -->
     <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_COMMON" />
@@ -161,7 +163,7 @@
         <service
             android:name=".KeepAliveService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="location|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Ouvir o botão do volante do carro para chamar o assistente de voz" />
