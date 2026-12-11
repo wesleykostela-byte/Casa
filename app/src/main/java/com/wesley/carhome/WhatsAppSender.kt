@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -63,6 +64,13 @@ class WhatsAppSender : AccessibilityService() {
             if (!clickNode(button)) return
             t.clicked = true
             t.latch.countDown()
+            if (t.whatsapp) {
+                val secs = (System.currentTimeMillis() - t.createdAt) / 1000
+                Registro.i("whatsapp", "apertei enviar $secs s depois de abrir" + if (t.gaveUp) " (depois do tempo de espera da resposta)" else "")
+                if (t.gaveUp) {
+                    try { Toast.makeText(this, "Mensagem enviada ao Jarvis.", Toast.LENGTH_LONG).show() } catch (e: Exception) { }
+                }
+            }
             if (t.confirm.isBlank()) {
                 task = null
                 // dá tempo de o comando sair e então deixa o app
@@ -85,6 +93,23 @@ class WhatsAppSender : AccessibilityService() {
             task = null
             leaveApp(t, 0, 900L)
         }
+    }
+
+    /**
+     * Mensagem ao Jarvis: além dos avisos de mudança de tela, confere a tela a cada 0,6 s até apertar
+     * "Enviar" ou o prazo acabar (o WhatsApp Business às vezes demora para abrir a conversa).
+     */
+    private fun pollSend(t: Task) {
+        handler.postDelayed({
+            if (task !== t || t.clicked) return@postDelayed
+            if (System.currentTimeMillis() > t.deadline) {
+                task = null
+                Registro.w("whatsapp", "o botão de enviar não apareceu em ${(t.deadline - t.createdAt) / 1000} s")
+                return@postDelayed
+            }
+            step(t)
+            if (task === t && !t.clicked) pollSend(t)
+        }, 600)
     }
 
     /** Enquanto espera o aviso, confere a tela a cada meio segundo; se ele não vier, sai do app assim mesmo. */
@@ -224,8 +249,11 @@ class WhatsAppSender : AccessibilityService() {
         val confirm: String = "",
         val latch: CountDownLatch = CountDownLatch(1),
     ) {
+        val createdAt = System.currentTimeMillis()
         @Volatile var clicked = false
         @Volatile var confirmDeadline = 0L
+        /** Quem pediu já parou de esperar (respondeu que estava demorando); se apertar depois, avisa na tela. */
+        @Volatile var gaveUp = false
     }
 
     companion object {
@@ -240,16 +268,28 @@ class WhatsAppSender : AccessibilityService() {
         /** true = depois do clique, volta para a tela do Casa no Carro; false = só fecha o app aberto. */
         @Volatile var returnToApp = true
 
-        /** Prepara o serviço para apertar "Enviar" na próxima tela do WhatsApp. */
-        fun arm(timeoutMs: Long = 15_000) {
-            task = Task(WHATSAPP_PACKAGES, "", true, System.currentTimeMillis() + timeoutMs)
+        /** A última mensagem armada (continua aqui mesmo depois do clique, para quem espera saber). */
+        @Volatile private var armed: Task? = null
+
+        /**
+         * Prepara o serviço para apertar "Enviar" na próxima tela do WhatsApp, por até [timeoutMs]
+         * (até a v45 eram 15 s, e com o WhatsApp Business lento o botão aparecia depois do prazo).
+         */
+        fun arm(timeoutMs: Long = 45_000) {
+            val t = Task(WHATSAPP_PACKAGES, "", true, System.currentTimeMillis() + timeoutMs)
+            task = t
+            armed = t
+            instance?.let { s -> s.handler.post { s.pollSend(t) } }
         }
 
-        /** Espera a confirmação de que o botão foi apertado. */
+        /**
+         * Espera o "Enviar" ser apertado por até [timeoutMs]. Se o tempo acabar, o serviço continua
+         * tentando até o prazo do [arm] e, se conseguir depois, avisa na tela.
+         */
         fun awaitSent(timeoutMs: Long): Boolean {
-            val t = task
-            val ok = t?.latch?.await(timeoutMs, TimeUnit.MILLISECONDS) ?: false
-            if (!ok && task === t) task = null
+            val t = armed ?: return false
+            val ok = t.clicked || t.latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!ok) t.gaveUp = true
             return ok
         }
 
