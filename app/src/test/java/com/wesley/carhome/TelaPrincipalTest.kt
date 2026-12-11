@@ -102,6 +102,18 @@ class TelaPrincipalTest {
         ui.showGate(GateInfo(GateInfo.State.OFFLINE, note = "O módulo do portão está sem internet."), null, far = false, armed = null, now = now)
     }
 
+    /** A tela de verdade (MainActivity): abre, gira para em pé e fecha sem travar. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun atividadeAbreGiraEFecha() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        save("6-atividade-deitada", controller.get().findViewById(R.id.root))
+        RuntimeEnvironment.setQualifiers("w720dp-h1280dp-port-mdpi")
+        controller.configurationChange()
+        save("7-atividade-em-pe", controller.get().findViewById(R.id.root))
+        controller.pause().stop().destroy()
+    }
+
     private fun render(name: String, fill: (MainScreen) -> Unit) {
         val app = RuntimeEnvironment.getApplication()
         val ctx = ContextThemeWrapper(app, R.style.Theme_CarHome)
@@ -109,11 +121,16 @@ class TelaPrincipalTest {
         val ui = MainScreen(root)
         fill(ui)
         val dm = ctx.resources.displayMetrics
-        val w = dm.widthPixels
-        val h = dm.heightPixels
         // presa numa janela, como na central: só assim os ícones "start" dos textos são resolvidos
         val host = Robolectric.buildActivity(Activity::class.java).setup().get()
-        host.setContentView(root, ViewGroup.LayoutParams(w, h))
+        host.setContentView(root, ViewGroup.LayoutParams(dm.widthPixels, dm.heightPixels))
+        save(name, root)
+    }
+
+    private fun save(name: String, root: View) {
+        val dm = root.resources.displayMetrics
+        val w = dm.widthPixels
+        val h = dm.heightPixels
         root.measure(
             View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
