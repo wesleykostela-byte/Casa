@@ -20,6 +20,8 @@ class BootReceiver : BroadcastReceiver() {
                 else -> "carro ligado"
             }
             if (reason != "relógio ajustado") KeepAlive.log(context, "aviso do sistema: $reason")
+            // viagem nova: o volante pode ser destravado de novo (a central não reinicia entre viagens)
+            if (reason == "carro ligado") KeepAlive.newTrip(context)
             KeepAlive.start(context, reason)
         } catch (e: Throwable) { }
     }
