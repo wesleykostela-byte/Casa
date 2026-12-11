@@ -13,6 +13,10 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 41
+
+- **Portão Garen com um comando só.** A v38 a v40 mandavam "liga" e, 1,5 s depois, "desliga" no `gate1`. No módulo da Garen cada mudança já é um pulso, então o portão começava a abrir e parava. Agora vai um comando só (o contrário do valor atual), igual a apertar o botão do controle uma vez.
+
 ## Novidades da versão 40
 
 - **WhatsApp Business.** O Jarvis manda o recado pelo WhatsApp que está com a sua conta (o que mostrou notificação por último) e, se não souber ainda, tenta primeiro o Business e depois o normal. As respostas do Jarvis do trabalho são lidas dos dois. Para fixar um deles, cole `whatsapp=business` ou `whatsapp=normal` em Configurações → Importar texto colado.
@@ -176,7 +180,7 @@ O G.Smart 4.0 é feito sobre a plataforma Tuya, e o módulo Wi-Fi da Garen tamb�
 
 Se o módulo tiver sensor de portão aberto/fechado, o Jarvis respeita: "abre" com o portão já aberto não faz nada (em vez de fechar).
 
-**Módulo Wi-Fi da Garen (G.Smart):** o comando que mexe o portão é o `gate1` (portão 1; `gate2` é o portão 2), que dá um pulso igual ao botão do controle. Os sensores são `gate1_fca` (fim de curso de abertura: portão aberto) e `gate1_fcf` (fim de curso de fechamento: portão fechado). O Jarvis usa isso sozinho. Para comandar o portão 2, cole `portao_codigo=gate2`. O módulo também tem `social_gate` (fechadura do portão social, pulso) e `luz` (saída que fica ligada); para controlar a saída de luz por voz, cadastre-a como uma lâmpada: `luz=Refletor=DEVICE-ID-DO-PORTAO:luz`.
+**Módulo Wi-Fi da Garen (G.Smart):** o comando que mexe o portão é o `gate1` (portão 1; `gate2` é o portão 2). Cada mudança nele (de desligado para ligado ou o contrário) é um pulso, igual a apertar o botão do controle uma vez; por isso o Jarvis manda um comando só, com o contrário do valor atual. Os sensores são `gate1_fca` (fim de curso de abertura: portão aberto) e `gate1_fcf` (fim de curso de fechamento: portão fechado). O Jarvis usa isso sozinho. Para comandar o portão 2, cole `portao_codigo=gate2`. O módulo também tem `social_gate` (fechadura do portão social, pulso) e `luz` (saída que fica ligada); para controlar a saída de luz por voz, cadastre-a como uma lâmpada: `luz=Refletor=DEVICE-ID-DO-PORTAO:luz`.
 
 **Módulo de fabricante (como o da Garen):** no "modo padrão" da Tuya ele não lista comando nenhum. O Jarvis percebe e passa a falar com o módulo "por DP" (a API nova da Tuya), sozinho. Em **Ler o portão na Tuya** aparecem os dois jeitos: "Comandos (modo padrão)" e "DPs do módulo".
 
