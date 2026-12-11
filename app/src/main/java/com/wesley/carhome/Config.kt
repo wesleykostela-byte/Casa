@@ -106,26 +106,6 @@ class Config(ctx: Context) {
         get() = s("gate_close_value")
         set(v) = put("gate_close_value", v)
 
-    /** Pacote do app do portão instalado na central (ex.: o G Smart). Vazio = usa a Tuya. */
-    var gateApp: String
-        get() = s("gate_app")
-        set(v) = put("gate_app", v)
-
-    /** Texto (ou descrição, ou id) do botão que abre o portão nesse app. */
-    var gateButton: String
-        get() = s("gate_button")
-        set(v) = put("gate_button", v)
-
-    /** Texto do botão que FECHA o portão no app do portão. Vazio = o botão de abrir também fecha. */
-    var gateCloseButton: String
-        get() = s("gate_close_button")
-        set(v) = put("gate_close_button", v)
-
-    /** Botão do aviso que o app do portão mostra depois de abrir (ex.: "OK"). Vazio = não há aviso. */
-    var gateConfirm: String
-        get() = s("gate_confirm", "OK")
-        set(v) = put("gate_confirm", v)
-
     /** Volume da voz do Jarvis em % (100 = como a voz sai; até 250, com limitador para não estourar). */
     var voiceGainPct: Int
         get() = s("voice_gain", "160").toIntOrNull()?.coerceIn(100, 250) ?: 160
@@ -443,10 +423,6 @@ class Config(ctx: Context) {
                 "portao_sensor" -> gateSensor = value
                 "portao_valor_abrir" -> gateOpenValue = value
                 "portao_valor_fechar" -> gateCloseValue = value
-                "portao_app" -> gateApp = value
-                "portao_botao" -> gateButton = value
-                "portao_botao_fechar" -> gateCloseButton = value
-                "portao_confirmar" -> gateConfirm = value
                 "portao_raio" -> homeRadius = value.filter { it.isDigit() }.toIntOrNull() ?: continue
                 "casa_coordenadas" -> {
                     if (value.isBlank()) clearHome()
@@ -475,6 +451,7 @@ class Config(ctx: Context) {
         const val MIN_RADIUS = 50
         const val MAX_RADIUS = 50_000
 
+        /** portao_app, portao_botao, portao_botao_fechar e portao_confirmar são da opção antiga (app do portão na central): são reconhecidas e ignoradas. */
         private val IMPORT_KEYS = listOf(
             "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret",
             "portao_id", "portao_codigo", "portao_modo", "portao_sensor", "portao_valor_abrir", "portao_valor_fechar",

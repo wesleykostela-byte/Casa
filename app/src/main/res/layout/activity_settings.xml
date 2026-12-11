@@ -35,14 +35,6 @@
             android:text="Importar texto colado"
             android:textAllCaps="false" />
 
-        <Button
-            android:id="@+id/btnDiagnostic"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="Diagnóstico do carro (vidros, ar, bateria)"
-            android:textAllCaps="false" />
-
         <TextView style="@style/Section" android:text="Claude (API da Anthropic)" />
         <TextView style="@style/Label" android:text="Chave da API (sk-ant-...)" />
         <EditText
@@ -145,12 +137,11 @@
             android:id="@+id/cbWheel"
             style="@style/Check"
             android:text="Dois toques no botão de mudo do volante ativam a voz" />
-        <Button
-            android:id="@+id/btnTestLocation"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Testar a localização do carro"
-            android:textAllCaps="false" />
+        <TextView style="@style/Label" android:text="Códigos da tecla que ativa a voz (separe por vírgula)" />
+        <EditText
+            android:id="@+id/etWakeKeys"
+            style="@style/Field"
+            android:inputType="text" />
         <TextView style="@style/Section" android:text="Modo live" />
         <CheckBox
             android:id="@+id/cbLive"
@@ -171,14 +162,6 @@
             android:layout_height="wrap_content"
             android:text="Calibrar com o barulho do carro (7 segundos)"
             android:textAllCaps="false" />
-        <TextView
-            android:id="@+id/tvLastKey"
-            style="@style/Label" />
-        <TextView style="@style/Label" android:text="Códigos da tecla que ativa a voz (separe por vírgula)" />
-        <EditText
-            android:id="@+id/etWakeKeys"
-            style="@style/Field"
-            android:inputType="text" />
         <CheckBox
             android:id="@+id/cbListenOnOpen"
             style="@style/Check"
@@ -213,107 +196,8 @@
         <TextView
             android:id="@+id/tvJarvisStatus"
             style="@style/Label" />
-        <Button
-            android:id="@+id/btnAdbGrant"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:backgroundTint="@color/gate"
-            android:text="Liberar as duas pelo ADB da central (recomendado na BYD)"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF" />
-        <TextView
-            style="@style/Label"
-            android:text="Registro e diagnóstico: WhatsApp que recebe o arquivo direto, sem escolher (número com 55 e DDD; vazio = escolher na hora)" />
-        <EditText
-            android:id="@+id/etLogNumber"
-            style="@style/Field"
-            android:hint="ex.: 5565999998888"
-            android:inputType="phone"
-            android:textColorHint="@color/muted" />
-        <TextView
-            style="@style/Label"
-            android:text="Nome de quem recebe" />
-        <EditText
-            android:id="@+id/etLogName"
-            style="@style/Field"
-            android:inputType="textPersonName" />
-        <Button
-            android:id="@+id/btnWheelReport"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Enviar registro para o Claude (arquivo)"
-            android:textAllCaps="false" />
-        <Button
-            android:id="@+id/btnViewLog"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Ver o registro aqui"
-            android:textAllCaps="false" />
-        <Button
-            android:id="@+id/btnCarReport"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Diagnóstico do carro (só lê, não aciona nada)"
-            android:textAllCaps="false" />
-        <Button
-            android:id="@+id/btnNotifAccess"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Liberar leitura das respostas (acesso a notificações)"
-            android:textAllCaps="false" />
-        <Button
-            android:id="@+id/btnAccessibility"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Liberar envio automático (acessibilidade)"
-            android:textAllCaps="false" />
 
         <TextView style="@style/Section" android:text="Portão" />
-        <TextView
-            style="@style/Label"
-            android:text="Opção 1: usar o app do portão que já está instalado na central (o app abre, aperta o botão e sai)." />
-        <TextView style="@style/Label" android:text="App do portão (pacote)" />
-        <EditText
-            android:id="@+id/etGateApp"
-            style="@style/Field"
-            android:inputType="text" />
-        <Button
-            android:id="@+id/btnPickGateApp"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Escolher o app do portão na lista"
-            android:textAllCaps="false" />
-        <Button
-            android:id="@+id/btnDumpGateApp"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Ler os botões do app do portão (não aperta nada)"
-            android:textAllCaps="false" />
-        <TextView style="@style/Label" android:text="Texto do botão que abre o portão (como aparece na lista)" />
-        <EditText
-            android:id="@+id/etGateButton"
-            style="@style/Field"
-            android:inputType="text" />
-        <TextView style="@style/Label" android:text="Texto do botão que FECHA o portão (ex.: fechar portão). Deixe vazio se o mesmo botão abre e fecha." />
-        <EditText
-            android:id="@+id/etGateClose"
-            style="@style/Field"
-            android:inputType="text" />
-        <TextView style="@style/Label" android:text="Botão do aviso que aparece depois de abrir (ex.: OK). Deixe vazio se não aparecer aviso." />
-        <EditText
-            android:id="@+id/etGateConfirm"
-            style="@style/Field"
-            android:inputType="text" />
-        <Button
-            android:id="@+id/btnTestGate"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Testar o portão agora (ABRE de verdade)"
-            android:textAllCaps="false" />
-
-        <TextView
-            style="@style/Label"
-            android:text="Opção 2: módulo do portão pela Tuya (Smart Life). É usada quando o app do portão acima está vazio." />
         <TextView style="@style/Label" android:text="Device ID do portão (na plataforma da Tuya)" />
         <EditText
             android:id="@+id/etGateId"
@@ -362,6 +246,12 @@
             android:layout_height="wrap_content"
             android:text="Usar a posição atual do carro como casa"
             android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnTestLocation"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Testar a localização do carro"
+            android:textAllCaps="false" />
         <TextView style="@style/Label" android:text="Distância máxima de casa para abrir e fechar, em metros (padrão 500)" />
         <EditText
             android:id="@+id/etHomeRadius"
@@ -408,6 +298,56 @@
             android:gravity="top"
             android:inputType="textMultiLine"
             android:minLines="4" />
+
+        <TextView style="@style/Section" android:text="Acessos e registro" />
+        <TextView
+            style="@style/Label"
+            android:text="Se o volante parar, toque aqui: o Jarvis libera de novo, pelo ADB da central, o volante, o WhatsApp, o microfone, a localização e a janelinha por cima dos apps." />
+        <Button
+            android:id="@+id/btnAdbGrant"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:backgroundTint="@color/gate"
+            android:text="Liberar pelo ADB da central"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF" />
+        <TextView
+            android:id="@+id/tvLastKey"
+            style="@style/Label" />
+        <TextView
+            style="@style/Label"
+            android:text="WhatsApp que recebe o registro e o diagnóstico direto, sem escolher (número com 55 e DDD; vazio = escolher na hora)" />
+        <EditText
+            android:id="@+id/etLogNumber"
+            style="@style/Field"
+            android:hint="ex.: 5565999998888"
+            android:inputType="phone"
+            android:textColorHint="@color/muted" />
+        <TextView
+            style="@style/Label"
+            android:text="Nome de quem recebe" />
+        <EditText
+            android:id="@+id/etLogName"
+            style="@style/Field"
+            android:inputType="textPersonName" />
+        <Button
+            android:id="@+id/btnWheelReport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Enviar registro para o Claude (arquivo)"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnViewLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Ver o registro aqui"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnCarReport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Diagnóstico do carro (só lê, não aciona nada)"
+            android:textAllCaps="false" />
 
         <TextView
             android:id="@+id/tvResult"

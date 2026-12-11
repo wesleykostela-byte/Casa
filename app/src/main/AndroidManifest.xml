@@ -89,11 +89,6 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
-        <!-- para listar os apps instalados e você escolher o app do portão -->
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
@@ -127,10 +122,6 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".DiagnosticActivity"
-            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -202,7 +193,7 @@
         <service
             android:name=".WhatsAppSender"
             android:exported="true"
-            android:label="Jarvis: volante, portão e WhatsApp"
+            android:label="Jarvis: volante e WhatsApp"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

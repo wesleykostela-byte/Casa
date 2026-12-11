@@ -29,10 +29,6 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etSecret: EditText
     private lateinit var etGateId: EditText
     private lateinit var etGateCode: EditText
-    private lateinit var etGateApp: EditText
-    private lateinit var etGateButton: EditText
-    private lateinit var etGateConfirm: EditText
-    private lateinit var etGateClose: EditText
     private lateinit var etHome: EditText
     private lateinit var cbGateArrival: CheckBox
     private lateinit var cbGateLeave: CheckBox
@@ -84,10 +80,6 @@ class SettingsActivity : AppCompatActivity() {
         etSecret = findViewById(R.id.etSecret)
         etGateId = findViewById(R.id.etGateId)
         etGateCode = findViewById(R.id.etGateCode)
-        etGateApp = findViewById(R.id.etGateApp)
-        etGateButton = findViewById(R.id.etGateButton)
-        etGateConfirm = findViewById(R.id.etGateConfirm)
-        etGateClose = findViewById(R.id.etGateClose)
         etHome = findViewById(R.id.etHome)
         cbGateArrival = findViewById(R.id.cbGateArrival)
         cbGateLeave = findViewById(R.id.cbGateLeave)
@@ -146,16 +138,7 @@ class SettingsActivity : AppCompatActivity() {
             tvResult.text = if (keys.isNotEmpty()) "Importados ${keys.size} campos: ${keys.joinToString(", ")}."
             else "Não achei nenhum campo no texto colado (o formato é chave=valor, por exemplo tuya_secret=...)."
         }
-        findViewById<Button>(R.id.btnDiagnostic).setOnClickListener {
-            startActivity(Intent(this, DiagnosticActivity::class.java))
-        }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
-        findViewById<Button>(R.id.btnNotifAccess).setOnClickListener {
-            openSystemScreen("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
-        }
-        findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
-            openSystemScreen(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        }
         findViewById<Button>(R.id.btnWheelReport).setOnClickListener { sendLog() }
         findViewById<Button>(R.id.btnViewLog).setOnClickListener { viewLog() }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { calibrate() }
@@ -199,9 +182,6 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnGateIsOpen).setOnClickListener { teachGate(false) }
         findViewById<Button>(R.id.btnHomeHere).setOnClickListener { saveHomeHere() }
         findViewById<Button>(R.id.btnCarReport).setOnClickListener { carReport() }
-        findViewById<Button>(R.id.btnPickGateApp).setOnClickListener { pickGateApp() }
-        findViewById<Button>(R.id.btnDumpGateApp).setOnClickListener { dumpGateApp() }
-        findViewById<Button>(R.id.btnTestGate).setOnClickListener { testGate() }
         val tvVoice = findViewById<TextView>(R.id.tvVoice)
         val cbEmbedded = findViewById<CheckBox>(R.id.cbEmbedded)
         cbEmbedded.isChecked = cfg.embeddedVoice
@@ -341,46 +321,6 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Mostra os apps instalados para você escolher o do portão. */
-    private fun pickGateApp() {
-        val pm = packageManager
-        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(query, 0)
-            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-            .filter { it.second != packageName }
-            .distinctBy { it.second }
-            .sortedBy { it.first.lowercase() }
-        if (apps.isEmpty()) { tvResult.text = "Não consegui listar os apps instalados."; return }
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Qual é o app do portão?")
-            .setItems(apps.map { it.first }.toTypedArray()) { _, i -> etGateApp.setText(apps[i].second) }
-            .show()
-    }
-
-    /** Abre o app do portão, lê os botões da tela dele e mostra a lista. Não aperta nada. */
-    private fun dumpGateApp() {
-        save()
-        val pkg = cfg.gateApp
-        if (pkg.isBlank()) { tvResult.text = "Escolha primeiro o app do portão."; return }
-        tvResult.text = "Abrindo o app do portão para ler os botões (uns 8 segundos)..."
-        lifecycleScope.launch {
-            val out = withContext(Dispatchers.IO) {
-                try { WhatsAppSender.dumpApp(applicationContext, pkg) } catch (e: Throwable) { "Erro: ${e.message}" }
-            }
-            try {
-                startActivity(Intent(this@SettingsActivity, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            } catch (e: Exception) { }
-            tvResult.text = out
-            try {
-                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
-                    .setTitle("Botões do app do portão")
-                    .setMessage(out)
-                    .setPositiveButton("OK", null)
-                    .show()
-            } catch (e: Exception) { }
-        }
-    }
-
     /** Você olha o portão parado e diz como ele está: o app guarda como ler os sensores. */
     private fun teachGate(closed: Boolean) {
         save()
@@ -462,22 +402,6 @@ class SettingsActivity : AppCompatActivity() {
             if (acc > 100) sb.append("\nA precisão está fraca. Se puder, espere o GPS firmar e toque de novo.")
             if (fix.ageMs > 120_000) sb.append("\nEssa posição é de ${fix.ageMs / 60_000} minutos atrás. Se o carro andou desde então, toque de novo.")
             tvResult.text = sb.toString()
-        }
-    }
-
-    /** Testa a abertura do portão de verdade (aperta o botão). */
-    private fun testGate() {
-        save()
-        tvResult.text = "Testando o portão..."
-        lifecycleScope.launch {
-            val out = withContext(Dispatchers.IO) {
-                try { Brain.reload(applicationContext); Brain.overlayMode = false; Brain.doOpenGate() } catch (e: Throwable) {
-                    Registro.e("configurações", "testar o portão falhou", e)
-                    "Erro: ${e.message}"
-                }
-            }
-            Registro.i("configurações", "Testar o portão: $out")
-            tvResult.text = out
         }
     }
 
@@ -591,24 +515,15 @@ class SettingsActivity : AppCompatActivity() {
     private fun updateJarvisStatus() {
         val read = if (JarvisListener.isEnabled(this)) "liberada" else "NÃO liberada"
         val send = if (WhatsAppSender.isEnabled(this)) "liberado" else "NÃO liberado"
-        val overlay = if (Settings.canDrawOverlays(this)) "liberada" else "NÃO liberada (toque em Liberar pelo ADB)"
+        val overlay = if (Settings.canDrawOverlays(this)) "liberada" else "NÃO liberada (toque em Liberar pelo ADB, logo acima)"
         findViewById<TextView>(R.id.tvLastKey).text =
             "Serviço do volante: " + (if (WhatsAppSender.isRunning()) "rodando" else "PARADO") +
-            " · religar sozinho: " + (if (KeepAlive.canWriteSecure(this)) "liberado" else "NÃO liberado (toque em Liberar pelo ADB)") +
+            " · religar sozinho: " + (if (KeepAlive.canWriteSecure(this)) "liberado" else "NÃO liberado (toque em Liberar pelo ADB, logo acima)") +
             "\nÚltima tecla vista pelo app: ${cfg.lastKeySeen}\nJanelinha por cima dos apps: $overlay\nÚltima chamada pelo volante: ${cfg.lastWake}" +
             "\nRegistro do volante:\n" + cfg.guardLog.lines().filter { it.isNotBlank() }.take(5).joinToString("\n").ifBlank { cfg.lastGuard } +
             "\nLocalização do carro: ${cfg.lastLocation}" +
             "\nFiltro de voz: ${cfg.lastGate}"
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"
-    }
-
-    private fun openSystemScreen(action: String) {
-        save()
-        try {
-            startActivity(Intent(action))
-        } catch (e: Exception) {
-            tvResult.text = "A central não abriu essa tela. Use o botão Liberar pelo ADB, logo acima."
-        }
     }
 
     override fun onDestroy() {
@@ -625,10 +540,6 @@ class SettingsActivity : AppCompatActivity() {
         etSecret.setText(cfg.tuyaSecret)
         etGateId.setText(cfg.gateDeviceId)
         etGateCode.setText(cfg.gateCode)
-        etGateApp.setText(cfg.gateApp)
-        etGateButton.setText(cfg.gateButton)
-        etGateConfirm.setText(cfg.gateConfirm)
-        etGateClose.setText(cfg.gateCloseButton)
         etHome.setText(cfg.homeText)
         etHomeRadius.setText(cfg.homeRadius.toString())
         cbGateArrival.isChecked = cfg.gateAskOnArrival
@@ -674,10 +585,6 @@ class SettingsActivity : AppCompatActivity() {
         cfg.tuyaSecret = etSecret.text.toString()
         cfg.gateDeviceId = etGateId.text.toString()
         cfg.gateCode = etGateCode.text.toString()
-        cfg.gateApp = etGateApp.text.toString()
-        cfg.gateButton = etGateButton.text.toString()
-        cfg.gateConfirm = etGateConfirm.text.toString()
-        cfg.gateCloseButton = etGateClose.text.toString()
         saveHome()
         cfg.gateAskOnArrival = cbGateArrival.isChecked
         cfg.gateWarnOnLeave = cbGateLeave.isChecked

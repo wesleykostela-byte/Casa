@@ -59,7 +59,7 @@ object Brain {
     fun statusLine(): String = when {
         tuya == null && claude == null -> "Toque em Configurações para colocar as chaves."
         claude == null -> "Chave da API do Claude não configurada."
-        tuya == null && cfg.gateApp.isBlank() -> "Pronto. (Portão e luzes ainda não configurados.)"
+        tuya == null -> "Pronto. (Portão e luzes ainda não configurados.)"
         else -> "Pronto."
     }
 
@@ -139,25 +139,13 @@ object Brain {
     fun doOpenGate(): String = doGate(close = false)
 
     /**
-     * Aciona o portão. `close = true` usa o botão de fechar do app do portão, se configurado;
-     * sem ele (ou pela Tuya), o mesmo comando abre e fecha.
+     * Aciona o portão pela Tuya (módulo do portão no Smart Life, ou um relé Wi-Fi).
      * Com a casa salva em Configurações, só aciona com o carro perto dela.
      */
     fun doGate(close: Boolean): String {
         farCommand = false
         homeCheck(close)?.let { return it }
-        // 1ª opção: apertar o botão no app do portão que já está instalado na central
-        val app = cfg.gateApp
-        if (app.isNotBlank()) {
-            val button = if (close && cfg.gateCloseButton.isNotBlank()) cfg.gateCloseButton else cfg.gateButton
-            if (button.isBlank()) return "Falta configurar o texto do botão do app do portão."
-            WhatsAppSender.returnToApp = !overlayMode
-            val r = WhatsAppSender.clickInApp(ctx, app, button, cfg.gateConfirm)
-            if (r == "ok") markCommand(close)
-            return if (r == "ok") (if (close) "Fechando o portão." else "Abrindo o portão.") else r
-        }
-        // 2ª opção: pela nuvem da Tuya (módulo do portão no Smart Life, ou um relé Wi-Fi)
-        val t = tuya ?: return "O portão não está configurado: escolha o app do portão ou a Tuya em Configurações."
+        val t = tuya ?: return "O portão não está configurado: preencha a Tuya em Configurações."
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
         val done = if (close) "Fechando o portão." else "Abrindo o portão."
@@ -611,8 +599,7 @@ object Brain {
         val t = tuya
         val id = cfg.gateDeviceId
         if (t == null || id.isBlank()) {
-            return if (cfg.gateApp.isNotBlank()) GateInfo(GateInfo.State.UNKNOWN, note = "O portão é acionado pelo app dele, sem leitura dos sensores.")
-            else GateInfo(GateInfo.State.NOT_SET, note = "Configure o portão em Configurações.")
+            return GateInfo(GateInfo.State.NOT_SET, note = "Configure o portão em Configurações.")
         }
         return try {
             val now = System.currentTimeMillis()
