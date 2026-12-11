@@ -98,12 +98,13 @@ object LocalTts {
                     queue.put(END)
                 }
             }
-            val focus = requestFocus(app)
+            val snd = sound(app)
+            val focus = requestFocus(app, snd)
             var t: AudioTrack? = null
             try {
                 firstReady.await()
                 if (rate <= 0 || epoch.get() != mine) return@execute
-                t = newTrack(rate)
+                t = newTrack(rate, snd.usage)
                 track = t
                 t.play()
                 var total = 0
@@ -111,7 +112,8 @@ object LocalTts {
                 while (epoch.get() == mine) {
                     val samples = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
                     if (samples === END) break
-                    val pcm = ShortArray(samples.size) { i -> (samples[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort() }
+                    val g = snd.gain
+                    val pcm = ShortArray(samples.size) { i -> (limit(samples[i] * g) * Short.MAX_VALUE).toInt().toShort() }
                     var off = 0
                     while (off < pcm.size && epoch.get() == mine) {
                         val n = t.write(pcm, off, minOf(rate / 5, pcm.size - off))
@@ -144,14 +146,39 @@ object LocalTts {
     /** Velocidade da fala (1.0 = normal). Um pouco mais rápida soa mais natural no carro. */
     private const val SPEED = 1.12f
 
-    private fun newTrack(sampleRate: Int): AudioTrack {
+    /** Como a voz sai e o que acontece com a música, conforme Configurações > Voz. */
+    private class Sound(val usage: Int, val focusGain: Int, val gain: Float, val label: String)
+
+    @Volatile private var lastSoundLog = ""
+
+    private fun sound(ctx: Context): Sound {
+        val cfg = Config(ctx)
+        val (usage, channel) = when (cfg.voiceChannel) {
+            "midia" -> AudioAttributes.USAGE_MEDIA to "mídia"
+            "assistente" -> AudioAttributes.USAGE_ASSISTANT to "assistente"
+            else -> AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE to "navegação"
+        }
+        val pause = cfg.musicWhileSpeaking == "pausar"
+        val focus = if (pause) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        return Sound(usage, focus, cfg.voiceGainPct / 100f, "canal $channel, música ${if (pause) "pausa" else "baixa"}, volume ${cfg.voiceGainPct}%")
+    }
+
+    /** Limitador suave: acima de 90% do máximo, comprime em vez de estourar (para o volume acima de 100%). */
+    private fun limit(x: Float): Float {
+        val a = kotlin.math.abs(x)
+        if (a <= 0.9f) return x
+        val y = 0.9f + 0.1f * kotlin.math.tanh((a - 0.9f) / 0.1f)
+        return if (x < 0f) -y else y
+    }
+
+    private fun newTrack(sampleRate: Int, usage: Int): AudioTrack {
         val min = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         var bytes = maxOf(if (min > 0) min else 0, sampleRate)
         if (bytes % 2 != 0) bytes += 1
         return AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setUsage(usage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -176,18 +203,26 @@ object LocalTts {
         try { track?.pause(); track?.flush() } catch (e: Exception) { }
     }
 
-    /** Pede a vez no som do carro (abaixa a música enquanto fala). */
-    private fun requestFocus(ctx: Context): AudioFocusRequest? = try {
+    /**
+     * Pede a vez no som do carro: com "baixar", a música abaixa enquanto a voz fala (como o Waze faz);
+     * com "pausar", a música para e volta depois.
+     */
+    private fun requestFocus(ctx: Context, snd: Sound): AudioFocusRequest? = try {
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        val req = AudioFocusRequest.Builder(snd.focusGain)
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setUsage(snd.usage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
             .build()
-        am.requestAudioFocus(req)
+        val r = am.requestAudioFocus(req)
+        val line = "${snd.label}; foco ${if (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "concedido" else "negado ($r)"}"
+        if (line != lastSoundLog) {
+            lastSoundLog = line
+            Registro.i("voz", line)
+        }
         req
     } catch (e: Throwable) {
         null

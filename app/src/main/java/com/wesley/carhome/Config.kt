@@ -126,6 +126,21 @@ class Config(ctx: Context) {
         get() = s("gate_confirm", "OK")
         set(v) = put("gate_confirm", v)
 
+    /** Volume da voz do Jarvis em % (100 = como a voz sai; até 250, com limitador para não estourar). */
+    var voiceGainPct: Int
+        get() = s("voice_gain", "160").toIntOrNull()?.coerceIn(100, 250) ?: 160
+        set(v) = put("voice_gain", v.coerceIn(100, 250).toString())
+
+    /** Por onde a voz sai no som do carro: "navegacao" (como o Waze), "midia" (como a música) ou "assistente". */
+    var voiceChannel: String
+        get() = s("voice_channel", "navegacao").ifBlank { "navegacao" }
+        set(v) = put("voice_channel", v)
+
+    /** Com música tocando, enquanto o Jarvis fala: "baixar" (como na ré) ou "pausar". */
+    var musicWhileSpeaking: String
+        get() = s("music_speaking", "baixar").ifBlank { "baixar" }
+        set(v) = put("music_speaking", v)
+
     /** Chegando em casa (de longe para menos de 300 m), perguntar se quer abrir o portão. */
     var gateAskOnArrival: Boolean
         get() = flag("gate_ask_arrival", true)
