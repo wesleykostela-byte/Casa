@@ -173,10 +173,10 @@ object Brain {
             // abre e fecha) e gate1_fca / gate1_fcf são os fins de curso de abertura e de fechamento.
             val trigger = garenTrigger(p)
             if (trigger != null) {
-                val fca = state["${trigger}_fca"] as? Boolean
-                val fcf = state["${trigger}_fcf"] as? Boolean
-                if (!close && fca == true) { Registro.i("portão", "não acionei: fim de curso de abertura ativo"); return "O portão já está aberto." }
-                if (close && fcf == true) { Registro.i("portão", "não acionei: fim de curso de fechamento ativo"); return "O portão já está fechado." }
+                val pos = gatePosition(state, trigger)
+                if (pos == null) Registro.i("portão", "posição desconhecida (sensores sem leitura confiável ainda): aciono como o controle")
+                if (!close && pos?.open == true) { Registro.i("portão", "não acionei: os sensores dizem que já está aberto"); return "O portão já está aberto." }
+                if (close && pos?.closed == true) { Registro.i("portão", "não acionei: os sensores dizem que já está fechado"); return "O portão já está fechado." }
                 press(t, id, trigger)
                 watchGate(t, id, trigger)
                 return done
@@ -253,6 +253,42 @@ object Brain {
         }
     }
 
+    private class GatePos(val open: Boolean, val closed: Boolean)
+
+    /**
+     * Onde o portão está pelos fins de curso (gate1_fca = abertura, gate1_fcf = fechamento), levando em
+     * conta a polaridade: em alguns módulos o sensor fica "ligado" quando NÃO está no fim de curso.
+     * null = não dá para saber (sem sensor, ou polaridade ainda não aprendida).
+     */
+    private fun gatePosition(st: Map<String, Any?>, trigger: String): GatePos? {
+        val fca = st["${trigger}_fca"] as? Boolean ?: return null
+        val fcf = st["${trigger}_fcf"] as? Boolean ?: return null
+        learnPolarity(fca, fcf)
+        val pol = when (cfg.gateSensor) {
+            "normal", "invertido" -> cfg.gateSensor
+            "desligado" -> ""
+            else -> cfg.gateSensorLearned
+        }
+        if (pol.isEmpty()) return null
+        val inv = pol == "invertido"
+        val atOpen = if (inv) !fca else fca
+        val atClosed = if (inv) !fcf else fcf
+        return GatePos(atOpen && !atClosed, atClosed && !atOpen)
+    }
+
+    /**
+     * Os dois fins de curso iguais = portão entre um e outro (andando ou parado no meio). Os dois
+     * desligados = polaridade normal; os dois ligados = invertida. Assim o app aprende sozinho.
+     */
+    private fun learnPolarity(fca: Boolean, fcf: Boolean) {
+        if (fca != fcf) return
+        val pol = if (fca) "invertido" else "normal"
+        if (cfg.gateSensorLearned != pol) {
+            cfg.gateSensorLearned = pol
+            Registro.i("portão", "polaridade dos sensores aprendida: $pol (fca=$fca e fcf=$fcf com o portão entre os fins de curso)")
+        }
+    }
+
     /** Durante 45 s depois do comando, anota no registro como o portão se mexeu (fins de curso e estado). */
     private fun watchGate(t: TuyaClient, id: String, trigger: String) {
         val keys = listOf(trigger, "${trigger}_fca", "${trigger}_fcf", "${trigger}_status")
@@ -264,6 +300,9 @@ object Brain {
                     val st = t.shadow(id, log = false)
                     val now = keys.joinToString(" ") { k -> "$k=${st[k]}" }
                     if (now != last) { Registro.i("portão", "acompanhando: $now"); last = now }
+                    val fca = st["${trigger}_fca"] as? Boolean
+                    val fcf = st["${trigger}_fcf"] as? Boolean
+                    if (fca != null && fcf != null) learnPolarity(fca, fcf)
                 } catch (e: Exception) {
                     Registro.w("portão", "acompanhando: ${e.message}")
                 }
@@ -281,12 +320,12 @@ object Brain {
         val st = t.readState(id)
         val trigger = garenTrigger(p)
         val answer = if (trigger != null) {
-            val fca = st["${trigger}_fca"] as? Boolean
-            val fcf = st["${trigger}_fcf"] as? Boolean
+            val pos = gatePosition(st, trigger)
             when {
-                fca == true && fcf != true -> "O portão está aberto."
-                fcf == true && fca != true -> "O portão está fechado."
-                fca == null && fcf == null -> "O módulo não informou a posição do portão."
+                pos == null && st["${trigger}_fca"] == null -> "O módulo não informou a posição do portão."
+                pos == null -> "Ainda não sei ler os sensores do portão. Depois de abrir ou fechar uma vez pelo Jarvis, eu aprendo."
+                pos.open -> "O portão está aberto."
+                pos.closed -> "O portão está fechado."
                 else -> "O portão está no meio do caminho, ou se mexendo."
             }
         } else {
