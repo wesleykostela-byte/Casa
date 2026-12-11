@@ -62,7 +62,7 @@ object Brain {
     }
 
     /** Entende uma fala e devolve a resposta a ser dita. */
-    fun answer(text: String): Answer {
+    fun answer(text: String, onText: ((String) -> Unit)? = null): Answer {
         // "Jarvis, ..." vai direto para o WhatsApp, sem passar pelo Claude
         val jarvis = JARVIS_PREFIX.find(text)
         if (jarvis != null) {
@@ -76,7 +76,7 @@ object Brain {
         c.region = here?.region
         var leftApp = false
         val reply = try {
-            c.chat(text, buildTools(), systemPrompt(here), cfg.webSearch) { name, args ->
+            c.chat(text, buildTools(), systemPrompt(here), cfg.webSearch, onText) { name, args ->
                 if (name == "navegar" || name == "escolher_no_mapa" || name == "enviar_ao_jarvis") leftApp = true
                 execTool(name, args)
             }
@@ -366,7 +366,7 @@ object Brain {
                 " (latitude %.5f, longitude %.5f).".format(Locale.US, here.lat, here.lon)
         } else "A localização do carro não está disponível; se o pedido depender dela, pergunte a cidade ou o bairro."
         return """
-            Você é o assistente de voz na central multimídia do carro do usuário (um BYD King) e fala português do Brasil.
+            Você é o Jarvis, o assistente de voz na central multimídia do carro do usuário (um BYD King), e fala português do Brasil.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
             Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar.

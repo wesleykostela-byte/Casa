@@ -10,7 +10,7 @@
         android:orientation="vertical"
         android:padding="24dp">
 
-        <TextView style="@style/Title" android:text="Configurações" />
+        <TextView style="@style/Title" android:text="Configurações do Jarvis" />
 
         <Button
             android:id="@+id/btnImport"
@@ -109,10 +109,26 @@
             android:layout_height="wrap_content"
             android:text="Testar a localização do carro"
             android:textAllCaps="false" />
+        <TextView style="@style/Section" android:text="Modo live" />
+        <CheckBox
+            android:id="@+id/cbLive"
+            style="@style/Check"
+            android:text="Modo live: depois dos dois toques, a conversa fica aberta até eu ficar em silêncio" />
         <CheckBox
             android:id="@+id/cbBargeIn"
             style="@style/Check"
-            android:text="Responder por cima enquanto a voz lê as opções (experimental)" />
+            android:text="Cortar a voz quando eu começar a falar" />
+        <TextView style="@style/Label" android:text="Sensibilidade do filtro de voz (aumente se ele não percebe você; diminua se dispara com barulho)" />
+        <Spinner
+            android:id="@+id/spSensitivity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+        <Button
+            android:id="@+id/btnCalibrate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Calibrar com o barulho do carro (7 segundos)"
+            android:textAllCaps="false" />
         <TextView
             android:id="@+id/tvLastKey"
             style="@style/Label" />

@@ -16,8 +16,15 @@ import java.util.concurrent.TimeUnit
 class ClaudeClient(val apiKey: String, val model: String) {
 
     private val http = OkHttpClient.Builder()
-        .callTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
+
+    /** Pedido em andamento, para poder cancelar quando o usuário interrompe. */
+    @Volatile private var currentCall: okhttp3.Call? = null
+
+    /** Cancela a resposta que está chegando (o histórico desta fala é desfeito). */
+    fun cancel() { try { currentCall?.cancel() } catch (e: Exception) { } }
 
     private val history = mutableListOf<JSONObject>()
 
@@ -38,11 +45,12 @@ class ClaudeClient(val apiKey: String, val model: String) {
         tools: JSONArray,
         system: String,
         webSearch: Boolean,
+        onText: ((String) -> Unit)? = null,
         exec: (String, JSONObject) -> String,
     ): String {
         val snapshot = history.toList()
         try {
-            return runTurn(userText, tools, system, webSearch, exec)
+            return runTurn(userText, tools, system, webSearch, onText, exec)
         } catch (e: IOException) {
             history.clear()
             // Um 400 com conversa anterior quase sempre é histórico que a API não aceita:
@@ -50,7 +58,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
             // (só se nenhuma ação já tiver sido executada, para nunca acionar o portão duas vezes)
             if (snapshot.isNotEmpty() && !toolRan && e.message.orEmpty().startsWith("API 400")) {
                 try {
-                    return runTurn(userText, tools, system, webSearch, exec)
+                    return runTurn(userText, tools, system, webSearch, onText, exec)
                 } catch (e2: Exception) {
                     history.clear()
                     throw e2
@@ -76,6 +84,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
         tools: JSONArray,
         system: String,
         webSearch: Boolean,
+        onText: ((String) -> Unit)?,
         exec: (String, JSONObject) -> String,
     ): String {
         toolRan = false
@@ -89,13 +98,13 @@ class ClaudeClient(val apiKey: String, val model: String) {
 
         for (round in 0 until 6) {
             val resp = try {
-                post(requestBody(system, tools, webSearch && !webSearchRefused))
+                send(requestBody(system, tools, webSearch && !webSearchRefused), onText)
             } catch (e: IOException) {
                 // a conta pode estar com a pesquisa na web desativada: tenta de novo sem ela
                 val msg = e.message.orEmpty().lowercase()
                 if (webSearch && !webSearchRefused && (msg.contains("web search") || msg.contains("web_search"))) {
                     webSearchRefused = true
-                    post(requestBody(system, tools, false))
+                    send(requestBody(system, tools, false), onText)
                 } else throw e
             }
             val content = resp.getJSONArray("content")
@@ -143,7 +152,9 @@ class ClaudeClient(val apiKey: String, val model: String) {
                 }
                 val resp = post(requestBody(system, tools, webSearch && !webSearchRefused, noTools = true))
                 val content = resp.getJSONArray("content")
-                spoken.append(textOf(content))
+                val extra = textOf(content)
+                spoken.append(extra)
+                if (extra.isNotBlank()) onText?.invoke(extra)
                 if (spoken.isNotBlank()) finished = true
             } catch (e: Exception) {
                 // fica com o que tiver
@@ -235,6 +246,85 @@ class ClaudeClient(val apiKey: String, val model: String) {
         const val ACTIONS_MARK = "[ações executadas:"
     }
 
+    private fun send(body: JSONObject, onText: ((String) -> Unit)?): JSONObject =
+        if (onText == null) post(body) else postStream(body, onText)
+
+    /**
+     * Mesma chamada, mas a resposta chega aos poucos (streaming): cada pedaço de texto vai para
+     * `onText` assim que chega. No fim, monta a resposta completa no mesmo formato de `post`.
+     */
+    private fun postStream(body: JSONObject, onText: (String) -> Unit): JSONObject {
+        body.put("stream", true)
+        val req = Request.Builder()
+            .url("https://api.anthropic.com/v1/messages")
+            .header("x-api-key", apiKey)
+            .header("anthropic-version", "2023-06-01")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        val call = http.newCall(req)
+        currentCall = call
+        call.execute().use { r ->
+            if (!r.isSuccessful) {
+                val text = r.body?.string().orEmpty()
+                val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }
+                    .getOrDefault(text.take(200))
+                throw IOException("API ${r.code}: $msg")
+            }
+            val src = r.body?.source() ?: throw IOException("Resposta vazia")
+            val blocks = java.util.TreeMap<Int, JSONObject>()
+            val partial = HashMap<Int, StringBuilder>()
+            var stopReason = ""
+            while (true) {
+                val line = src.readUtf8Line() ?: break
+                if (!line.startsWith("data:")) continue
+                val data = try { JSONObject(line.substring(5).trim()) } catch (e: Exception) { continue }
+                when (data.optString("type")) {
+                    "content_block_start" -> {
+                        val idx = data.getInt("index")
+                        val block = JSONObject(data.getJSONObject("content_block").toString())
+                        blocks[idx] = block
+                        if (block.optString("type") == "text") {
+                            val t = block.optString("text")
+                            if (t.isNotEmpty()) onText(t)
+                        }
+                    }
+                    "content_block_delta" -> {
+                        val idx = data.getInt("index")
+                        val delta = data.getJSONObject("delta")
+                        val block = blocks[idx] ?: continue
+                        when (delta.optString("type")) {
+                            "text_delta" -> {
+                                val t = delta.optString("text")
+                                block.put("text", block.optString("text") + t)
+                                if (t.isNotEmpty()) onText(t)
+                            }
+                            "input_json_delta" -> partial.getOrPut(idx) { StringBuilder() }.append(delta.optString("partial_json"))
+                            "citations_delta" -> {
+                                val arr = block.optJSONArray("citations") ?: JSONArray().also { block.put("citations", it) }
+                                delta.optJSONObject("citation")?.let { arr.put(it) }
+                            }
+                        }
+                    }
+                    "content_block_stop" -> {
+                        val idx = data.getInt("index")
+                        val pj = partial.remove(idx)
+                        if (pj != null) {
+                            blocks[idx]?.put("input", if (pj.isBlank()) JSONObject() else JSONObject(pj.toString()))
+                        }
+                    }
+                    "message_delta" -> {
+                        val d = data.optJSONObject("delta")
+                        if (d != null && d.has("stop_reason") && !d.isNull("stop_reason")) stopReason = d.getString("stop_reason")
+                    }
+                    "error" -> throw IOException("API: " + (data.optJSONObject("error")?.optString("message") ?: "erro no fluxo"))
+                }
+            }
+            val content = JSONArray()
+            for (b in blocks.values) content.put(b)
+            return JSONObject().put("content", content).put("stop_reason", stopReason)
+        }
+    }
+
     private fun post(body: JSONObject): JSONObject {
         val req = Request.Builder()
             .url("https://api.anthropic.com/v1/messages")
@@ -242,7 +332,9 @@ class ClaudeClient(val apiKey: String, val model: String) {
             .header("anthropic-version", "2023-06-01")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        http.newCall(req).execute().use { r ->
+        val call = http.newCall(req)
+        currentCall = call
+        call.execute().use { r ->
             val text = r.body?.string().orEmpty()
             if (!r.isSuccessful) {
                 val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }

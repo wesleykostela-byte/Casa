@@ -1,4 +1,4 @@
-# Casa no Carro — app para a multimídia do BYD King
+# Jarvis — app para a multimídia do BYD King
 
 App de voz para a central do carro. Você fala e ele:
 
@@ -100,6 +100,23 @@ A central da BYD costuma vir **sem** voz em português no Android. Por isso o ap
 - Em **Configurações → Voz** há um botão **Testar voz** e uma linha de estado.
 - Se a central tiver um motor de voz do Android com português, o app usa esse; senão, usa a embutida.
 - Por causa da voz, o APK ficou grande (por volta de 100 MB).
+
+## Modo live (conversa contínua)
+
+Dois toques no mudo do volante abrem a conversa. Daí em diante é como falar com uma pessoa:
+
+- **Você fala, ele responde e volta a ouvir sozinho.** Não precisa chamar de novo a cada frase.
+- **A resposta começa logo:** a voz fala a primeira frase enquanto o resto ainda está chegando.
+- **Pode interromper falando:** se você começar a falar enquanto ele fala, ele se cala e ouve. (Dois toques no mudo também interrompem.)
+- **Termina sozinho** depois de uns 15 segundos de silêncio, quando você diz "tchau", "valeu" ou "pode fechar", ou tocando na janelinha.
+- A música pausa enquanto a conversa está aberta.
+
+**Filtro de voz e sensibilidade** (Configurações → Modo live):
+
+- O microfone ouve em modo de chamada, com cancelamento de eco e filtro de ruído da central (quando ela oferece), para não confundir a voz do carro com a sua.
+- **Calibrar com o barulho do carro:** 3 segundos em silêncio e 4 falando. O app mede o ruído e a sua voz e escolhe a sensibilidade. Faça com o carro como você costuma andar (ar ligado, vidros fechados).
+- **Sensibilidade:** Baixa, Média, Alta (padrão) ou Máxima. Aumente se ele não percebe quando você fala por cima; diminua se ele se interrompe sozinho com o barulho ou com a própria voz.
+- Se ele se cortar sozinho mesmo na Baixa, desligue "Cortar a voz quando eu começar a falar" e use os dois toques para interromper.
 
 ## Chamar a voz pelo volante (janelinha por cima dos apps)
 

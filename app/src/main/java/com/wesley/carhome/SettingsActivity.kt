@@ -43,6 +43,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbWebSearch: CheckBox
     private lateinit var cbWheel: CheckBox
     private lateinit var cbBargeIn: CheckBox
+    private lateinit var cbLive: CheckBox
+    private lateinit var spSensitivity: Spinner
     private lateinit var etWakeKeys: EditText
     private lateinit var tvJarvisStatus: TextView
     private lateinit var tvResult: TextView
@@ -87,6 +89,9 @@ class SettingsActivity : AppCompatActivity() {
         cbWebSearch = findViewById(R.id.cbWebSearch)
         cbWheel = findViewById(R.id.cbWheel)
         cbBargeIn = findViewById(R.id.cbBargeIn)
+        cbLive = findViewById(R.id.cbLive)
+        spSensitivity = findViewById(R.id.spSensitivity)
+        spSensitivity.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, VoiceGate.LEVELS.map { it.second })
         etWakeKeys = findViewById(R.id.etWakeKeys)
         tvJarvisStatus = findViewById(R.id.tvJarvisStatus)
         tvResult = findViewById(R.id.tvResult)
@@ -125,6 +130,7 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(Intent(this, DiagnosticActivity::class.java))
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
+        findViewById<Button>(R.id.btnCalibrate).setOnClickListener { calibrate() }
         findViewById<Button>(R.id.btnTestLocation).setOnClickListener {
             tvResult.text = "Lendo a localização do carro (até uns 15 segundos)..."
             lifecycleScope.launch {
@@ -147,7 +153,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnVoiceTest).setOnClickListener {
             testRunning = true
             tvVoice.text = "Testando a voz... na primeira vez pode levar até 40 segundos. Aguarde a janela com o resultado."
-            voice?.speak("Olá! A voz do Casa no Carro está funcionando.", UTT_TEST, flush = true)
+            voice?.speak("Olá! A voz do Jarvis está funcionando.", UTT_TEST, flush = true)
             tvVoice.postDelayed({ if (testRunning) showVoiceResult("O teste não terminou em 60 segundos.") }, 60_000)
         }
     }
@@ -199,6 +205,33 @@ class SettingsActivity : AppCompatActivity() {
     override fun onPause() {
         tvJarvisStatus.removeCallbacks(refresher)
         super.onPause()
+    }
+
+    /** Mede o ruído do carro e a sua voz e ajusta a sensibilidade do filtro de voz. */
+    private fun calibrate() {
+        save()
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 9)
+            tvResult.text = "Libere o microfone e toque de novo em Calibrar."
+            return
+        }
+        tvResult.text = "Calibrando..."
+        lifecycleScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                try {
+                    VoiceGate(applicationContext).calibrate(3, 4) { msg -> runOnUiThread { tvResult.text = msg } }
+                } catch (e: Throwable) { "Falhou: ${e.message}" }
+            }
+            fillFields()
+            tvResult.text = out
+            try {
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Calibração do filtro de voz")
+                    .setMessage(out)
+                    .setPositiveButton("OK", null)
+                    .show()
+            } catch (e: Exception) { }
+        }
     }
 
     /** Mostra os apps instalados para você escolher o do portão. */
@@ -278,7 +311,8 @@ class SettingsActivity : AppCompatActivity() {
             "Serviço do volante: " + (if (WhatsAppSender.isRunning()) "rodando" else "PARADO") +
             " · religar sozinho: " + (if (KeepAlive.canWriteSecure(this)) "liberado" else "NÃO liberado (toque em Liberar pelo ADB)") +
             "\nÚltima tecla vista pelo app: ${cfg.lastKeySeen}\nJanelinha por cima dos apps: $overlay\nÚltima chamada pelo volante: ${cfg.lastWake}" +
-            "\nConferência ao ligar o carro: ${cfg.lastGuard}\nLocalização do carro: ${cfg.lastLocation}"
+            "\nConferência ao ligar o carro: ${cfg.lastGuard}\nLocalização do carro: ${cfg.lastLocation}" +
+            "\nFiltro de voz: ${cfg.lastGate}"
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"
     }
 
@@ -320,6 +354,8 @@ class SettingsActivity : AppCompatActivity() {
         cbWebSearch.isChecked = cfg.webSearch
         cbWheel.isChecked = cfg.wheelWake
         cbBargeIn.isChecked = cfg.bargeIn
+        cbLive.isChecked = cfg.liveMode
+        spSensitivity.setSelection(VoiceGate.LEVELS.indexOfFirst { it.first == cfg.sensitivity }.coerceAtLeast(0))
         etWakeKeys.setText(cfg.wakeKeyCodes)
     }
 
@@ -345,6 +381,8 @@ class SettingsActivity : AppCompatActivity() {
         cfg.webSearch = cbWebSearch.isChecked
         cfg.wheelWake = cbWheel.isChecked
         cfg.bargeIn = cbBargeIn.isChecked
+        cfg.liveMode = cbLive.isChecked
+        cfg.sensitivity = VoiceGate.LEVELS[spSensitivity.selectedItemPosition.coerceAtLeast(0)].first
         cfg.wakeKeyCodes = etWakeKeys.text.toString()
     }
 

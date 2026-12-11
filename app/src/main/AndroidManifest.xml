@@ -100,8 +100,9 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@drawable/ic_launcher"
-        android:label="Casa no Carro"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="Jarvis"
         android:supportsRtl="true"
         android:theme="@style/Theme.CarHome">
 
@@ -185,7 +186,7 @@
         <service
             android:name=".JarvisListener"
             android:exported="true"
-            android:label="Casa no Carro: ler respostas do Jarvis"
+            android:label="Jarvis: ler respostas do WhatsApp"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -196,7 +197,7 @@
         <service
             android:name=".WhatsAppSender"
             android:exported="true"
-            android:label="Casa no Carro: enviar ao Jarvis"
+            android:label="Jarvis: volante, portão e WhatsApp"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

@@ -146,10 +146,35 @@ class Config(ctx: Context) {
         get() = s("last_wake", "a voz ainda não foi chamada pelo volante")
         set(v) = put("last_wake", v)
 
-    /** Experimental: ouvir enquanto a voz lê as opções, para você responder por cima. */
+    /** Modo live: depois dos dois toques, a conversa fica aberta até um tempo de silêncio. */
+    var liveMode: Boolean
+        get() = flag("live_mode", true)
+        set(v) = putFlag("live_mode", v)
+
+    /** Modo live: cortar a voz do carro quando o usuário começa a falar. */
     var bargeIn: Boolean
-        get() = flag("barge_in", false)
-        set(v) = putFlag("barge_in", v)
+        get() = flag("barge_voice", true)
+        set(v) = putFlag("barge_voice", v)
+
+    /** Sensibilidade do filtro de voz: baixa, media, alta, maxima. */
+    var sensitivity: String
+        get() = s("sensitivity", "alta")
+        set(v) = put("sensitivity", v)
+
+    /** Ruído de fundo medido no carro (nível RMS de 0 a 1). */
+    var noiseFloor: Float
+        get() = s("noise_floor", "0.01").toFloatOrNull() ?: 0.01f
+        set(v) = put("noise_floor", v.toString())
+
+    /** Segundos de silêncio para encerrar a conversa no modo live. */
+    var liveSilenceSeconds: Int
+        get() = s("live_silence", "15").toIntOrNull()?.coerceIn(5, 60) ?: 15
+        set(v) = put("live_silence", v.coerceIn(5, 60).toString())
+
+    /** Diagnóstico: última medição do filtro de voz. */
+    var lastGate: String
+        get() = s("last_gate", "ainda não usado")
+        set(v) = put("last_gate", v)
 
     /** Diagnóstico: última conferência do serviço do volante. */
     var lastGuard: String

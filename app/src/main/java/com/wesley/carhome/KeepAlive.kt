@@ -64,11 +64,11 @@ class KeepAliveService : Service() {
     private fun notification(): Notification {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Casa no Carro ativo", NotificationManager.IMPORTANCE_MIN))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Jarvis ativo", NotificationManager.IMPORTANCE_MIN))
         }
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
         else @Suppress("DEPRECATION") Notification.Builder(this)
-        return b.setContentTitle("Casa no Carro")
+        return b.setContentTitle("Jarvis")
             .setContentText("Pronto: dois toques no mudo do volante")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)

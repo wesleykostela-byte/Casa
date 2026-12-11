@@ -42,28 +42,54 @@ object LocalTts {
     private val genExec = Executors.newSingleThreadExecutor()
     private val END = FloatArray(0)
 
-    /**
-     * Fala o texto sem pausas entre as frases: enquanto uma frase toca, a próxima já está
-     * sendo gerada, e tudo sai pela mesma faixa de áudio.
-     */
+    private const val END_TEXT = "\u0000fim"
+
+    /** Fala que recebe as frases aos poucos (enquanto o Claude ainda escreve). */
+    class Stream internal constructor() {
+        internal val texts = java.util.concurrent.LinkedBlockingQueue<String>()
+        fun add(text: String) { if (text.isNotBlank()) texts.put(text) }
+        fun end() { texts.put(END_TEXT) }
+    }
+
+    /** Fala o texto inteiro sem pausas entre as frases. */
     fun speak(ctx: Context, text: String, flush: Boolean, onDone: () -> Unit) {
+        val st = stream(ctx, flush, onDone)
+        for (part in split(text)) st.add(part)
+        st.end()
+    }
+
+    /**
+     * Abre uma fala em fluxo: cada frase recebida já é gerada e tocada, enquanto as próximas
+     * ainda estão chegando. Tudo sai pela mesma faixa de áudio, sem pausas.
+     */
+    fun stream(ctx: Context, flush: Boolean, onDone: () -> Unit): Stream {
         val app = ctx.applicationContext
         if (flush) stop()
         val mine = epoch.get()
+        val st = Stream()
         exec.execute {
             if (!ensure(app)) { onDone(); return@execute }
-            val parts = split(text)
-            if (parts.isEmpty()) { onDone(); return@execute }
             val queue = java.util.concurrent.LinkedBlockingQueue<FloatArray>()
             var rate = 0
             val firstReady = java.util.concurrent.CountDownLatch(1)
             genExec.execute {
                 try {
-                    for (part in parts) {
-                        if (epoch.get() != mine) break
-                        val audio = engine!!.generate(text = part, sid = 0, speed = SPEED)
-                        if (rate == 0) { rate = audio.sampleRate; firstReady.countDown() }
-                        queue.put(audio.samples)
+                    var waited = 0
+                    loop@ while (epoch.get() == mine) {
+                        val text = st.texts.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        if (text == null) {
+                            waited += 200
+                            if (waited > 120_000) break@loop
+                            continue@loop
+                        }
+                        waited = 0
+                        if (text == END_TEXT) break@loop
+                        for (part in split(text)) {
+                            if (epoch.get() != mine) break@loop
+                            val audio = engine!!.generate(text = part, sid = 0, speed = SPEED)
+                            if (rate == 0) { rate = audio.sampleRate; firstReady.countDown() }
+                            queue.put(audio.samples)
+                        }
                     }
                 } catch (e: Throwable) {
                     state = "A voz embutida falhou ao gerar: ${e.javaClass.simpleName}: ${e.message}"
@@ -83,7 +109,7 @@ object LocalTts {
                 var total = 0
                 val started = System.currentTimeMillis()
                 while (epoch.get() == mine) {
-                    val samples = queue.poll(30, java.util.concurrent.TimeUnit.SECONDS) ?: break
+                    val samples = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
                     if (samples === END) break
                     val pcm = ShortArray(samples.size) { i -> (samples[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort() }
                     var off = 0
@@ -112,6 +138,7 @@ object LocalTts {
             }
             if (epoch.get() == mine) onDone()
         }
+        return st
     }
 
     /** Velocidade da fala (1.0 = normal). Um pouco mais rápida soa mais natural no carro. */

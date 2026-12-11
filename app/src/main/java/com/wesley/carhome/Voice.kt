@@ -108,6 +108,36 @@ class Voice(
         return t.speak(text, mode, null, utteranceId) == TextToSpeech.SUCCESS
     }
 
+    /** Fala que recebe as frases aos poucos. */
+    interface SpeechStream {
+        fun add(text: String)
+        fun end()
+    }
+
+    /** Abre uma fala em fluxo; `onDone(utteranceId)` é chamado quando terminar. Null se não houver voz. */
+    fun stream(utteranceId: String, flush: Boolean): SpeechStream? {
+        if (embedded) {
+            val st = LocalTts.stream(ctx, flush) { main.post { if (!closed) onDone(utteranceId) } }
+            return object : SpeechStream {
+                override fun add(text: String) = st.add(text)
+                override fun end() = st.end()
+            }
+        }
+        val t = tts ?: return null
+        if (!ready) return null
+        if (flush) try { t.stop() } catch (e: Exception) { }
+        return object : SpeechStream {
+            private var pending: String? = null
+            override fun add(text: String) {
+                pending?.let { t.speak(it, TextToSpeech.QUEUE_ADD, null, "parcial") }
+                pending = text
+            }
+            override fun end() {
+                t.speak(pending ?: " ", TextToSpeech.QUEUE_ADD, null, utteranceId)
+            }
+        }
+    }
+
     fun speaking(): Boolean = if (embedded) LocalTts.speaking() else (try { tts?.isSpeaking } catch (e: Exception) { false } == true)
 
     /** Texto de estado para mostrar na tela. */

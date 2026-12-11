@@ -24,8 +24,12 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 
 /**
- * Janelinha de voz que aparece POR CIMA de qualquer app (Waze, música...).
- * Ouve um pedido, responde em voz alta e some. Não abre a tela cheia do app.
+ * Janelinha de voz por cima de qualquer app (Waze, música...), aberta pelos dois toques no mudo.
+ *
+ * Modo live (padrão): a conversa fica aberta. Você fala, a resposta começa a ser falada assim que
+ * a primeira frase chega, e depois ela volta a ouvir sozinha. Se você falar enquanto ela fala,
+ * ela se cala e ouve. A conversa termina depois de alguns segundos de silêncio, com "tchau",
+ * tocando na janelinha ou com dois toques no mudo enquanto ela ouve.
  */
 class OverlayService : Service() {
 
@@ -37,14 +41,248 @@ class OverlayService : Service() {
     private var body: TextView? = null
     private var recognizer: SpeechRecognizer? = null
     private var voice: Voice? = null
+    private var gate: VoiceGate? = null
     private var busy = false
-    private var followUps = 0
     @Volatile private var speakingNow = false
-    private var bargeIn: SpeechRecognizer? = null
+    @Volatile private var turn = 0
+    private var lastActivity = 0L
     private var lastSpoken = ""
+    private var closeAfterSpeech = false
+    private var retries = 0
     private var focus: android.media.AudioFocusRequest? = null
+    private val hide = Runnable { finish() }
 
-    /** Pausa a música (ou o rádio) enquanto a janelinha ouve e fala; ela volta quando a janelinha some. */
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        startForeground(NOTIFICATION_ID, notification())
+        gate = VoiceGate(this)
+        voice = Voice(this, onDone = { id -> if (id == UTT) onSpeechDone() })
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (busy) {
+            // dois toques enquanto ela fala = interrompe e já ouve; enquanto ouve = encerra
+            if (speakingNow || voice?.speaking() == true) interruptAndListen() else finish()
+            return START_NOT_STICKY
+        }
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
+        if (!showCard()) {
+            Config(this).lastWake = "às $time: a janelinha NÃO pôde aparecer por cima (permissão: ${Settings.canDrawOverlays(this)}); tentei abrir a tela cheia"
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(MainActivity.EXTRA_LISTEN, true)
+            )
+            finish()
+            return START_NOT_STICKY
+        }
+        Config(this).lastWake = "às $time: janelinha mostrada, ouvindo"
+        busy = true
+        lastActivity = System.currentTimeMillis()
+        holdAudio()
+        Brain.reload(this)
+        listen()
+        // rede de segurança: nenhuma conversa fica aberta mais de 10 minutos
+        main.postDelayed(hide, 10 * 60_000L)
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        try { recognizer?.destroy() } catch (e: Exception) { }
+        gate?.stop()
+        releaseAudio()
+        voice?.shutdown()
+        removeCard()
+        io.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun finish() {
+        busy = false
+        speakingNow = false
+        turn++
+        gate?.stop()
+        releaseAudio()
+        main.removeCallbacksAndMessages(null)
+        try { recognizer?.cancel() } catch (e: Exception) { }
+        voice?.stop()
+        Brain.claude?.cancel()
+        removeCard()
+        stopForeground(true)
+        stopSelf()
+    }
+
+    private val live: Boolean get() = Config(this).liveMode
+
+    // ---------- ouvir ----------
+
+    private fun listen() {
+        if (!busy) return
+        show("🎤  Pode falar", if (live) "Toque aqui para encerrar." else "")
+        voice?.stop()
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            show("Sem reconhecimento de voz", "Esta central não tem reconhecimento de voz.")
+            main.postDelayed(hide, 3000)
+            return
+        }
+        val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+            it.setRecognitionListener(listener)
+            recognizer = it
+        }
+        try {
+            rec.startListening(MainActivity.speechIntent(this))
+        } catch (e: Exception) {
+            show("Microfone", "Não consegui ligar o microfone: ${e.message}")
+            main.postDelayed(hide, 3000)
+        }
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onResults(results: Bundle?) {
+            retries = 0
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+            if (text.isNullOrBlank()) { keepListeningOrClose(); return }
+            lastActivity = System.currentTimeMillis()
+            if (isGoodbye(text)) { sayAndClose("Até mais."); return }
+            think(text)
+        }
+
+        override fun onError(error: Int) {
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> keepListeningOrClose()
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
+                    // o reconhecedor ainda estava fechando a vez anterior: tenta de novo daqui a pouco
+                    if (retries++ < 4) main.postDelayed({ listen() }, 500) else keepListeningOrClose()
+                }
+                else -> {
+                    show("Microfone", MainActivity.speechError(error).replace("Toque no microfone quando quiser falar.", "Chame de novo quando quiser."))
+                    main.postDelayed(hide, 2200)
+                }
+            }
+        }
+
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() { lastActivity = System.currentTimeMillis() }
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() { show("Entendendo...", "") }
+        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    /** Ninguém falou: no modo live continua ouvindo até dar o tempo de silêncio; senão fecha. */
+    private fun keepListeningOrClose() {
+        val limit = Config(this).liveSilenceSeconds * 1000L
+        if (live && System.currentTimeMillis() - lastActivity < limit) {
+            main.postDelayed({ listen() }, 250)
+        } else {
+            show("Até mais", "")
+            main.postDelayed(hide, 700)
+        }
+    }
+
+    private fun isGoodbye(text: String): Boolean {
+        val t = text.lowercase().trim().trimEnd('.', '!')
+        if (t.split(Regex("\\s+")).size > 4) return false
+        return Regex("^(tchau|até mais|ate mais|até logo|valeu|obrigad[oa]|brigad[oa]|pode fechar|fecha|fechar|encerra|encerrar|só isso|so isso|nada|deixa|cancela|cancelar)\\b.*").matches(t)
+    }
+
+    // ---------- pensar e falar (em fluxo) ----------
+
+    private fun think(text: String) {
+        val myTurn = ++turn
+        show("Pensando...", "Você: $text")
+        lastSpoken = ""
+        closeAfterSpeech = false
+        var stream: Voice.SpeechStream? = null
+        val shown = StringBuilder()
+        val feeder = SentenceFeeder { sentence ->
+            if (turn != myTurn || !busy) return@SentenceFeeder
+            if (stream == null) {
+                stream = voice?.stream(UTT, flush = true)
+                if (stream != null) startSpeaking()
+            }
+            lastSpoken += " $sentence"
+            stream?.add(sentence)
+        }
+        io.execute {
+            Brain.overlayMode = true
+            val answer = try {
+                Brain.answer(text) { delta ->
+                    main.post {
+                        if (turn != myTurn || !busy) return@post
+                        feeder.add(delta)
+                        shown.append(delta)
+                        show("Jarvis", SentenceFeeder.forScreen(shown.toString()))
+                    }
+                }
+            } catch (e: Throwable) {
+                Brain.Answer("Erro: ${e.message}", false)
+            }
+            main.post {
+                if (turn != myTurn || !busy) return@post
+                lastActivity = System.currentTimeMillis()
+                closeAfterSpeech = answer.leftApp || !live
+                show("Jarvis", answer.screen)
+                feeder.finish()
+                val st = stream
+                if (st != null) {
+                    st.end()
+                } else {
+                    // nada veio em fluxo (ex.: pedido ao Jarvis pelo WhatsApp): fala a resposta inteira
+                    lastSpoken = answer.text
+                    val spoke = voice?.speak(answer.text, UTT, flush = true) == true
+                    if (spoke) startSpeaking()
+                    else main.postDelayed({ onSpeechDone() }, (2500 + answer.text.length * 50L).coerceAtMost(12_000))
+                }
+            }
+        }
+    }
+
+    /** A voz começou: no modo live, liga o filtro de voz para você poder interromper falando. */
+    private fun startSpeaking() {
+        speakingNow = true
+        val cfg = Config(this)
+        if (live && cfg.bargeIn) {
+            gate?.start(echoGuard = true) {
+                main.post { if (speakingNow && busy) interruptAndListen() }
+            }
+        }
+    }
+
+    private fun onSpeechDone() {
+        speakingNow = false
+        gate?.stop()
+        if (!busy) return
+        lastActivity = System.currentTimeMillis()
+        if (closeAfterSpeech) main.postDelayed(hide, 1200)
+        else main.postDelayed({ if (busy && !speakingNow) listen() }, 150)
+    }
+
+    /** Você falou por cima (ou deu dois toques): a voz para, a resposta em andamento é cancelada, e ela ouve. */
+    private fun interruptAndListen() {
+        speakingNow = false
+        turn++
+        gate?.stop()
+        voice?.stop()
+        Brain.claude?.cancel()
+        lastActivity = System.currentTimeMillis()
+        listen()
+    }
+
+    private fun sayAndClose(text: String) {
+        show("Jarvis", text)
+        closeAfterSpeech = true
+        val spoke = voice?.speak(text, UTT, flush = true) == true
+        if (!spoke) main.postDelayed(hide, 900)
+    }
+
+    // ---------- música ----------
+
+    /** Pausa a música (ou o rádio) enquanto a janelinha está aberta; ela volta quando a janelinha some. */
     private fun holdAudio() {
         if (focus != null) return
         try {
@@ -68,206 +306,6 @@ class OverlayService : Service() {
         focus = null
         try { (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).abandonAudioFocusRequest(f) } catch (e: Throwable) { }
     }
-    private val hide = Runnable { finish() }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onCreate() {
-        super.onCreate()
-        startForeground(NOTIFICATION_ID, notification())
-        voice = Voice(this, onDone = { id ->
-            speakingNow = false
-            stopBargeIn()
-            when (id) {
-                UTT_ASK -> if (busy && followUps < 3) { followUps++; listen() } else main.postDelayed(hide, 1200)
-                UTT -> main.postDelayed(hide, 1200)
-            }
-        })
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (busy) {
-            // dois toques enquanto ele fala = interrompe e já ouve; enquanto ouve = cancela
-            if (voice?.speaking() == true || speakingNow) {
-                speakingNow = false
-                voice?.stop()
-                main.removeCallbacks(hide)
-                stopBargeIn()
-                listen()
-            } else {
-                finish()
-            }
-            return START_NOT_STICKY
-        }
-        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
-        if (!showCard()) {
-            Config(this).lastWake = "às $time: a janelinha NÃO pôde aparecer por cima (permissão: ${Settings.canDrawOverlays(this)}); tentei abrir a tela cheia"
-            // sem permissão para aparecer por cima: abre a tela cheia, como antes
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    .putExtra(MainActivity.EXTRA_LISTEN, true)
-            )
-            finish()
-            return START_NOT_STICKY
-        }
-        Config(this).lastWake = "às $time: janelinha mostrada, ouvindo"
-        busy = true
-        followUps = 0
-        holdAudio()
-        Brain.reload(this)
-        listen()
-        return START_NOT_STICKY
-    }
-
-    override fun onDestroy() {
-        main.removeCallbacksAndMessages(null)
-        try { recognizer?.destroy() } catch (e: Exception) { }
-        stopBargeIn()
-        releaseAudio()
-        voice?.shutdown()
-        removeCard()
-        io.shutdownNow()
-        super.onDestroy()
-    }
-
-    private fun finish() {
-        busy = false
-        speakingNow = false
-        stopBargeIn()
-        releaseAudio()
-        main.removeCallbacks(hide)
-        try { recognizer?.cancel() } catch (e: Exception) { }
-        voice?.stop()
-        removeCard()
-        stopForeground(true)
-        stopSelf()
-    }
-
-    // ---------- ouvir, pensar, falar ----------
-
-    private fun listen() {
-        show("🎤  Ouvindo...", "Pode falar.")
-        voice?.stop()
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            show("Sem reconhecimento de voz", "Esta central não tem reconhecimento de voz.")
-            main.postDelayed(hide, 3000)
-            return
-        }
-        val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
-            it.setRecognitionListener(listener)
-            recognizer = it
-        }
-        try {
-            rec.startListening(MainActivity.speechIntent(this))
-        } catch (e: Exception) {
-            show("Microfone", "Não consegui ligar o microfone: ${e.message}")
-            main.postDelayed(hide, 3000)
-        }
-    }
-
-    private val listener = object : RecognitionListener {
-        override fun onResults(results: Bundle?) {
-            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (text.isNullOrBlank()) {
-                show("Não entendi", "Chame de novo quando quiser.")
-                main.postDelayed(hide, 2000)
-            } else {
-                think(text)
-            }
-        }
-
-        override fun onError(error: Int) {
-            show("Microfone", MainActivity.speechError(error).replace("Toque no microfone quando quiser falar.", "Chame de novo quando quiser."))
-            main.postDelayed(hide, 2200)
-        }
-
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() { show("Entendendo...", "") }
-        override fun onPartialResults(partialResults: Bundle?) {}
-        override fun onEvent(eventType: Int, params: Bundle?) {}
-    }
-
-    private fun think(text: String) {
-        show("Pensando...", "Você: $text")
-        io.execute {
-            Brain.overlayMode = true
-            val answer = try { Brain.answer(text) } catch (e: Throwable) { Brain.Answer("Erro: ${e.message}", false) }
-            main.post {
-                if (!busy) return@post
-                show("Claude", answer.screen)
-                lastSpoken = answer.text
-                // resposta que termina em pergunta (ex.: "quer que eu leve?"): volta a ouvir
-                val asks = answer.text.trim().endsWith("?") && !answer.leftApp
-                main.removeCallbacks(hide)
-                val spoke = voice?.speak(answer.text, if (asks) UTT_ASK else UTT, flush = true) == true
-                if (spoke) {
-                    speakingNow = true
-                    if (asks && Config(this).bargeIn) startBargeIn()
-                }
-                // sem voz: deixa o texto na tela por um tempo proporcional ao tamanho
-                if (!spoke) main.postDelayed(hide, (3000 + answer.text.length * 60L).coerceAtMost(15000))
-                // rede de segurança: nunca fica preso na tela
-                main.postDelayed(hide, 90_000)
-            }
-        }
-    }
-
-    // ---------- responder por cima da fala (experimental) ----------
-
-    /**
-     * Enquanto a voz lê as opções, o microfone também ouve. Se você falar a escolha, a voz para
-     * e o pedido segue. Pode confundir a própria voz do carro com a sua; por isso só é usado
-     * quando a resposta termina em pergunta, e frases iguais ao que o carro está falando são ignoradas.
-     */
-    private fun startBargeIn() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
-        stopBargeIn()
-        val rec = try { SpeechRecognizer.createSpeechRecognizer(this) } catch (e: Exception) { return }
-        bargeIn = rec
-        rec.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(results: Bundle?) {
-                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
-                if (heard.isNotEmpty() && !isEcho(heard) && speakingNow) {
-                    speakingNow = false
-                    voice?.stop()
-                    stopBargeIn()
-                    think(heard)
-                } else if (speakingNow) {
-                    main.postDelayed({ if (speakingNow) startBargeIn() }, 200)
-                }
-            }
-            override fun onError(error: Int) {
-                if (speakingNow) main.postDelayed({ if (speakingNow) startBargeIn() }, 300)
-            }
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        try { rec.startListening(MainActivity.speechIntent(this)) } catch (e: Exception) { }
-    }
-
-    private fun stopBargeIn() {
-        val r = bargeIn ?: return
-        bargeIn = null
-        try { r.cancel(); r.destroy() } catch (e: Exception) { }
-    }
-
-    /** O microfone ouviu a própria voz do carro? (palavras quase todas iguais ao que ela está dizendo) */
-    private fun isEcho(heard: String): Boolean {
-        fun words(x: String) = x.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 2 }.toSet()
-        val h = words(heard)
-        if (h.isEmpty()) return true
-        val said = words(lastSpoken)
-        return h.count { it in said }.toFloat() / h.size >= 0.7f
-    }
 
     // ---------- a janelinha ----------
 
@@ -290,13 +328,13 @@ class OverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(16), dp(24), dp(18))
             background = GradientDrawable().apply {
-                setColor(0xF0182028.toInt())
+                setColor(0xF00D1620.toInt())
                 cornerRadius = dp(22).toFloat()
-                setStroke(dp(2), 0xFF3A5BA0.toInt())
+                setStroke(dp(2), 0xFF29B6F6.toInt())
             }
             addView(t)
             addView(b)
-            setOnClickListener { finish() }   // tocar na janelinha cancela
+            setOnClickListener { finish() }   // tocar na janelinha encerra
         }
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
@@ -336,14 +374,14 @@ class OverlayService : Service() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Voz do Casa no Carro", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, "Voz do Jarvis", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
         else @Suppress("DEPRECATION") Notification.Builder(this)
         return builder
-            .setContentTitle("Casa no Carro")
-            .setContentText("Ouvindo o seu pedido")
+            .setContentTitle("Jarvis")
+            .setContentText("Conversando")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
     }
@@ -355,7 +393,6 @@ class OverlayService : Service() {
         private const val CHANNEL = "voz"
         private const val NOTIFICATION_ID = 41
         private const val UTT = "janelinha"
-        private const val UTT_ASK = "janelinha_pergunta"
 
         /** Chama a janelinha de voz por cima do app que estiver na tela. */
         fun start(ctx: Context) {
@@ -373,5 +410,64 @@ class OverlayService : Service() {
                 } catch (e2: Exception) { }
             }
         }
+    }
+}
+
+/**
+ * Recebe o texto da resposta aos pedaços e entrega frases completas para a voz.
+ * Tira o rótulo "FALA:" e não fala nada a partir de "TELA:" (essa parte é só para ler na tela).
+ */
+class SentenceFeeder(private val emit: (String) -> Unit) {
+    private val all = StringBuilder()
+    private var done = 0          // até onde (no texto falável) já foi entregue
+    private var stopped = false
+
+    fun add(delta: String) {
+        if (stopped) return
+        all.append(delta)
+        val speech = speakable(all.toString())
+        // só entrega até o último fim de frase seguido de espaço ou quebra de linha
+        val m = Regex("[.!?…:;](?=\\s)|\\n").findAll(speech).lastOrNull() ?: return
+        val end = m.range.last + 1
+        if (end > done) {
+            val piece = clean(speech.substring(done, end))
+            done = end
+            if (piece.isNotBlank()) emit(piece)
+        }
+    }
+
+    fun finish() {
+        if (stopped) return
+        stopped = true
+        val speech = speakable(all.toString())
+        if (speech.length > done) {
+            val piece = clean(speech.substring(done))
+            if (piece.isNotBlank()) emit(piece)
+        }
+    }
+
+    private fun speakable(raw: String): String {
+        var t = raw
+        val lead = t.trimStart()
+        if (lead.length < 5 && "FALA:".startsWith(lead.uppercase())) return ""
+        if (lead.uppercase().startsWith("FALA:")) t = lead.substring(5)
+        val tela = Regex("(?i)\\bTELA:").find(t)
+        if (tela != null) t = t.substring(0, tela.range.first)
+        return t
+    }
+
+    private fun clean(s: String): String = s
+        .replace(ClaudeClient.SEARCH_MARK, "")
+        .replace(Regex("\\[ações executadas:[^\\]]*\\]"), "")
+        .replace(Regex("[*_#`]"), "")
+        .trim()
+
+    companion object {
+        /** Texto para mostrar na janelinha enquanto chega: sem os rótulos e com a lista em linhas. */
+        fun forScreen(raw: String): String = raw
+            .replace(Regex("(?i)^\\s*FALA:\\s*"), "")
+            .replace(Regex("(?i)\\s*TELA:\\s*"), "\n")
+            .replace(ClaudeClient.SEARCH_MARK, "")
+            .trim()
     }
 }
