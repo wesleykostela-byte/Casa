@@ -345,6 +345,9 @@ class WhatsAppSender : AccessibilityService() {
             return null
         }
 
+        /** true só se o serviço está ligado E rodando agora (depois de reiniciar o carro ele pode estar só "ligado"). */
+        fun isRunning(): Boolean = instance != null
+
         fun isEnabled(ctx: Context): Boolean {
             val enabled = Settings.Secure.getString(
                 ctx.contentResolver,

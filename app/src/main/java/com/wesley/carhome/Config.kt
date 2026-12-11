@@ -151,6 +151,16 @@ class Config(ctx: Context) {
         get() = flag("barge_in", false)
         set(v) = putFlag("barge_in", v)
 
+    /** Diagnóstico: última conferência do serviço do volante. */
+    var lastGuard: String
+        get() = s("last_guard", "ainda não conferido")
+        set(v) = put("last_guard", v)
+
+    /** Diagnóstico: última leitura da localização do carro. */
+    var lastLocation: String
+        get() = s("last_location", "ainda não lida")
+        set(v) = put("last_location", v)
+
     fun lights(): List<Light> = parseLights(lightsText)
 
     /**

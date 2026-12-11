@@ -103,6 +103,12 @@
             android:id="@+id/cbWheel"
             style="@style/Check"
             android:text="Dois toques no botão de mudo do volante ativam a voz" />
+        <Button
+            android:id="@+id/btnTestLocation"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Testar a localização do carro"
+            android:textAllCaps="false" />
         <CheckBox
             android:id="@+id/cbBargeIn"
             style="@style/Check"

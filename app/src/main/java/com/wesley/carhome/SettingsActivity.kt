@@ -125,6 +125,13 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(Intent(this, DiagnosticActivity::class.java))
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
+        findViewById<Button>(R.id.btnTestLocation).setOnClickListener {
+            tvResult.text = "Lendo a localização do carro (até uns 15 segundos)..."
+            lifecycleScope.launch {
+                val here = withContext(Dispatchers.IO) { try { CarLocation.get(applicationContext) } catch (e: Throwable) { null } }
+                tvResult.text = if (here != null) "Localização OK: ${cfg.lastLocation}" else "Sem localização: ${cfg.lastLocation}"
+            }
+        }
         findViewById<Button>(R.id.btnPickGateApp).setOnClickListener { pickGateApp() }
         findViewById<Button>(R.id.btnDumpGateApp).setOnClickListener { dumpGateApp() }
         findViewById<Button>(R.id.btnTestGate).setOnClickListener { testGate() }
@@ -268,7 +275,9 @@ class SettingsActivity : AppCompatActivity() {
         val send = if (WhatsAppSender.isEnabled(this)) "liberado" else "NÃO liberado"
         val overlay = if (Settings.canDrawOverlays(this)) "liberada" else "NÃO liberada (toque em Liberar pelo ADB)"
         findViewById<TextView>(R.id.tvLastKey).text =
-            "Última tecla vista pelo app: ${cfg.lastKeySeen}\nJanelinha por cima dos apps: $overlay\nÚltima chamada pelo volante: ${cfg.lastWake}"
+            "Serviço do volante: " + (if (WhatsAppSender.isRunning()) "rodando" else "PARADO") +
+            "\nÚltima tecla vista pelo app: ${cfg.lastKeySeen}\nJanelinha por cima dos apps: $overlay\nÚltima chamada pelo volante: ${cfg.lastWake}" +
+            "\nConferência ao ligar o carro: ${cfg.lastGuard}\nLocalização do carro: ${cfg.lastLocation}"
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"
     }
 
