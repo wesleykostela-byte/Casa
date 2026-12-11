@@ -293,4 +293,25 @@ class CarroTest {
             ht.quitSafely()
         }
     }
+
+    /**
+     * Música baixa enquanto a janelinha está aberta: o som de navegação mudo liga, não liga duas vezes e
+     * desliga. (Se o Robolectric não tiver como tocar som, só confere que nada quebra.)
+     */
+    @Test
+    fun somMudoParaAbaixarAMusica() {
+        val line = MusicDip.start()
+        println("som mudo: $line")
+        try {
+            if (MusicDip.active) {
+                assertTrue(line, line.contains("tocando"))
+                assertTrue(MusicDip.start().contains("já estava"))
+                assertTrue(MusicDip.stop())
+            }
+        } finally {
+            MusicDip.stop()
+        }
+        assertFalse(MusicDip.active)
+        assertFalse(MusicDip.stop())
+    }
 }
