@@ -46,8 +46,11 @@ class OverlayService : Service() {
     @Volatile private var speakingNow = false
     @Volatile private var listeningNow = false
     @Volatile private var thinkingNow = false
-    /** Respostas do Jarvis do trabalho que chegaram com a janelinha aberta, para falar na vez certa. */
-    private val external = ArrayDeque<String>()
+    /**
+     * Falas que chegaram com a janelinha aberta, para falar na vez certa: respostas do Jarvis do
+     * trabalho e perguntas do próprio app (título, fala).
+     */
+    private val external = ArrayDeque<Pair<String, String>>()
     @Volatile private var turn = 0
     private var lastActivity = 0L
     private var lastSpoken = ""
@@ -70,6 +73,11 @@ class OverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val question = intent?.getStringExtra(EXTRA_ASK)
+        if (busy && question != null) {
+            sayExternal("Jarvis", question)
+            return START_NOT_STICKY
+        }
         if (busy) {
             // dois toques enquanto ela fala = interrompe e já ouve; enquanto ouve = encerra
             if (speakingNow || voice?.speaking() == true) interruptAndListen() else finish()
@@ -77,6 +85,11 @@ class OverlayService : Service() {
         }
         val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
         if (!showCard()) {
+            if (question != null) {
+                Registro.w("janelinha", "não pude aparecer por cima para perguntar: $question")
+                finish()
+                return START_NOT_STICKY
+            }
             Config(this).lastWake = "às $time: a janelinha NÃO pôde aparecer por cima (permissão: ${Settings.canDrawOverlays(this)}); tentei abrir a tela cheia"
             startActivity(
                 Intent(this, MainActivity::class.java)
@@ -86,12 +99,18 @@ class OverlayService : Service() {
             finish()
             return START_NOT_STICKY
         }
-        Config(this).lastWake = "às $time: janelinha mostrada, ouvindo"
+        Config(this).lastWake = if (question != null) "às $time: janelinha mostrada para perguntar" else "às $time: janelinha mostrada, ouvindo"
         busy = true
         lastActivity = System.currentTimeMillis()
         holdAudio()
         Brain.reload(this)
-        listen()
+        if (question != null) {
+            // o app pergunta (ex.: chegando em casa): fala a pergunta e depois ouve a resposta
+            external.addLast("Jarvis" to question)
+            speakExternal()
+        } else {
+            listen()
+        }
         // rede de segurança: nenhuma conversa fica aberta mais de 10 minutos
         main.postDelayed(hide, 10 * 60_000L)
         return START_NOT_STICKY
@@ -318,10 +337,10 @@ class OverlayService : Service() {
         listen()
     }
 
-    /** Resposta do Jarvis do trabalho com a janelinha aberta: se ela está ouvindo, para de ouvir e fala. */
-    private fun sayExternal(line: String) {
+    /** Fala que chegou com a janelinha aberta: se ela está ouvindo, para de ouvir e fala. */
+    private fun sayExternal(head: String, line: String) {
         if (!busy) return
-        external.addLast(line)
+        external.addLast(head to line)
         // pensando ou falando: fala quando a vez atual terminar
         if (speakingNow || thinkingNow) return
         if (listeningNow) {
@@ -335,8 +354,8 @@ class OverlayService : Service() {
     }
 
     private fun speakExternal() {
-        val line = external.removeFirstOrNull() ?: return
-        show("Jarvis do trabalho", line.removePrefix(JarvisListener.SPOKEN_PREFIX))
+        val (head, line) = external.removeFirstOrNull() ?: return
+        show(head, line.removePrefix(JarvisListener.SPOKEN_PREFIX))
         lastActivity = System.currentTimeMillis()
         if (voice?.speak(line, UTT, flush = true) == true) speakingNow = true
         else main.postDelayed({ onSpeechDone() }, (2000 + line.length * 50L).coerceAtMost(12_000))
@@ -465,6 +484,7 @@ class OverlayService : Service() {
         private const val CHANNEL = "voz"
         private const val NOTIFICATION_ID = 41
         private const val UTT = "janelinha"
+        private const val EXTRA_ASK = "pergunta"
 
         private val GOODBYE = Regex(
             "^(?:(?:ok|tá|ta|beleza|certo)\\s+)?(?:tchau(?:\\s+tchau)?|at[eé]\\s+(?:mais|logo)|valeu|" +
@@ -480,8 +500,26 @@ class OverlayService : Service() {
         fun deliverExternal(line: String): Boolean {
             val s = instance ?: return false
             if (!s.busy) return false
-            s.main.post { s.sayExternal(line) }
+            s.main.post { s.sayExternal("Jarvis do trabalho", line) }
             return true
+        }
+
+        /**
+         * O app pergunta algo por conta própria (ex.: chegando em casa): a janelinha aparece, fala a
+         * pergunta e já ouve a resposta. Com uma conversa aberta, a pergunta entra na vez certa.
+         */
+        fun ask(ctx: Context, question: String) {
+            val s = instance
+            if (s != null && s.busy) {
+                s.main.post { s.sayExternal("Jarvis", question) }
+                return
+            }
+            val intent = Intent(ctx, OverlayService::class.java).putExtra(EXTRA_ASK, question)
+            try {
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
+            } catch (e: Exception) {
+                Registro.w("janelinha", "não abriu para perguntar: ${e.javaClass.simpleName}: ${e.message}")
+            }
         }
 
         /** Chama a janelinha de voz por cima do app que estiver na tela. */

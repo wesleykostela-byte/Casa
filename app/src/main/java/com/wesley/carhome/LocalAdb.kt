@@ -152,4 +152,106 @@ object LocalAdb {
             sb.toString()
         }
     }
+
+    /**
+     * Diagnóstico do carro, SÓ LEITURA: versão da central, pacotes da BYD (assistente de voz, D+),
+     * serviços do carro e as classes do carro que o sistema oferece. Não manda comando nenhum ao
+     * carro: nada de "service call", nada de intents para o assistente, nenhum método é chamado.
+     */
+    fun carReport(ctx: Context): String {
+        val sb = StringBuilder()
+        sb.append(classesReport())
+        sb.append(diPlusReport())
+        val shell = try {
+            run(ctx, 90) { adb ->
+                val out = StringBuilder()
+                fun section(title: String, cmd: String, max: Int = 6000) {
+                    val o = try { adb.shell(cmd).allOutput.trim() } catch (e: Throwable) { "erro: ${e.message}" }
+                    out.append("== ").append(title).append(" ==\n").append(o.take(max)).append("\n\n")
+                }
+                section(
+                    "Central",
+                    "getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.model; " +
+                        "getprop ro.product.device; getprop ro.board.platform; getprop ro.build.display.id",
+                )
+                section("Propriedades da BYD", "getprop | grep -iE 'byd|dilink|vehicle|carmodel|cartype|car_type' | head -80")
+                section(
+                    "Pacotes da BYD e de voz",
+                    "pm list packages -f | grep -iE 'byd|voice|speech|dilink|diplus|vandi|vehicle|carsetting|climate|hvac' | head -150",
+                )
+                section("Serviços do carro", "service list | grep -iE 'auto|byd|vehicle|car|hvac|body' | head -80")
+                section(
+                    "Assistente de voz da BYD (serviços e ações que ele aceita)",
+                    "for p in \$(pm list packages | grep -iE 'autovoice|byd.*voice|voice.*byd|bydvoice' | cut -d: -f2); do " +
+                        "echo \"--- \$p\"; dumpsys package \$p | grep -iE 'versionName|Service|Receiver|Action:|exported|permission' | head -150; done",
+                    12000,
+                )
+                section(
+                    "Arquivos do carro",
+                    "ls /system/framework 2>/dev/null | grep -iE 'byd|auto|vehicle'; ls -la /storage/emulated/0/energydata 2>/dev/null | head -20",
+                )
+                out.toString()
+            }
+        } catch (e: Throwable) {
+            "== ADB ==\n${e.message}\n\n"
+        }
+        sb.append(shell)
+        return sb.toString()
+    }
+
+    /** As classes android.hardware.bydauto que existem nesta central e os nomes dos métodos (sem chamar nenhum). */
+    private fun classesReport(): String {
+        val sb = StringBuilder("== Classes do carro no sistema ==\n")
+        val listed = try {
+            @Suppress("DEPRECATION")
+            val dex = dalvik.system.DexFile("/system/framework/framework.jar")
+            val all = dex.entries().toList().filter { it.startsWith("android.hardware.bydauto") }
+            dex.close()
+            all
+        } catch (e: Throwable) {
+            sb.append("(não consegui listar o framework: ${e.javaClass.simpleName})\n")
+            emptyList()
+        }
+        if (listed.isNotEmpty()) {
+            sb.append("${listed.size} classes; as de aparelhos do carro:\n")
+            listed.filter { it.endsWith("Device") || it.endsWith("FeatureIds") || it.contains("Manager") }
+                .take(120).forEach { sb.append("  ").append(it).append('\n') }
+        }
+        val probe = (
+            listOf(
+                "ac.BYDAutoAcDevice", "bodywork.BYDAutoBodyworkDevice", "instrument.BYDAutoInstrumentDevice",
+                "doorlock.BYDAutoDoorLockDevice", "panorama.BYDAutoPanoramaDevice", "setting.BYDAutoSettingDevice",
+                "statistic.BYDAutoStatisticDevice", "speed.BYDAutoSpeedDevice", "energy.BYDAutoEnergyDevice",
+                "engine.BYDAutoEngineDevice", "tyre.BYDAutoTyreDevice", "gearbox.BYDAutoGearboxDevice",
+                "light.BYDAutoLightDevice", "charging.BYDAutoChargingDevice", "BYDAutoFeatureIds",
+            ).map { "android.hardware.bydauto.$it" } + listed.filter { it.endsWith("Device") }
+            ).distinct().take(40)
+        for (name in probe) {
+            val c = try { Class.forName(name) } catch (e: Throwable) { null }
+            if (c == null) { sb.append("- ").append(name.removePrefix("android.hardware.bydauto.")).append(": não existe\n"); continue }
+            val methods = try { c.methods.map { it.name }.filter { it.startsWith("get") || it.startsWith("set") || it.startsWith("is") }.distinct().sorted() } catch (e: Throwable) { emptyList() }
+            sb.append("- ").append(name.removePrefix("android.hardware.bydauto.")).append(": ${methods.size} métodos get/set: ")
+                .append(methods.take(80).joinToString(" ")).append('\n')
+        }
+        // nomes e valores das funções do carro (constantes; ler não aciona nada)
+        try {
+            val ids = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds")
+            val fields = ids.fields.filter { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+            sb.append("BYDAutoFeatureIds: ${fields.size} constantes; algumas: ")
+                .append(fields.take(60).joinToString(" ") { "${it.name}=${try { it.get(null) } catch (e: Throwable) { "?" }}" }).append('\n')
+        } catch (e: Throwable) { }
+        return sb.append('\n').toString()
+    }
+
+    /** O D+ (app que outros projetos usam para ler o carro) responde aqui? Só pergunta se a porta está aberta. */
+    private fun diPlusReport(): String {
+        val sb = StringBuilder("== D+ (porta 8988) ==\n")
+        try {
+            val req = okhttp3.Request.Builder().url("http://127.0.0.1:8988/").build()
+            Net.client(3, 3).newCall(req).execute().use { sb.append("respondeu ${it.code}\n") }
+        } catch (e: Exception) {
+            sb.append("sem resposta (${e.javaClass.simpleName})\n")
+        }
+        return sb.append('\n').toString()
+    }
 }

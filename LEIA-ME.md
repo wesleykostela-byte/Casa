@@ -13,6 +13,12 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 45
+
+- **Tempo na tela e por voz.** A temperatura e o céu de agora aparecem na barra de cima (ex.: "27°, nublado"), para onde o carro está. Tocando nela, abre a previsão das próximas horas (de 2 em 2) e dos próximos dias, com a chance de chuva (40% ou mais aparece em azul). Por voz: "vai chover hoje?", "como está o tempo amanhã?", "e em Porto Velho no sábado?". Vem do Open-Meteo, grátis e sem chave; atualiza a cada 15 minutos com a tela aberta.
+- **Portão na chegada e na saída** (com a casa salva). Chegando de longe, a uns 300 m de casa, a janelinha pergunta "Quer que eu abra o portão?"; é só dizer sim ou não. Saindo de casa com o portão aberto, ela avisa e oferece fechar enquanto você ainda está perto (dentro dos 500 m). Nada é acionado sem você dizer sim. Dá para desligar cada um em Configurações, na parte do portão.
+- **Diagnóstico do carro** (Configurações > "Diagnóstico do carro"). Só lê informações da central (versão, o assistente de voz da BYD, os serviços e as funções do carro que o sistema oferece) e guarda no registro, para planejarmos os comandos do carro por voz (vidros, ar) e os dados do carro na tela. Não aciona nada no carro.
+
 ## Novidades da versão 44
 
 - **Tela principal nova** (o modelo B que você escolheu): toque no círculo para falar; a última fala e a resposta aparecem grandes; embaixo fica a última mensagem do Jarvis do trabalho, com o botão **Responder** (o que você falar vai direto para ele) ou **Mandar recado**; tocando na mensagem, ela aparece inteira e dá para ouvir de novo. Na lateral, o **portão de casa** como os sensores dizem que está (Aberto, Fechado, Abrindo, Fechando), desde que horas, com o desenho do portão e os botões **Abrir** e **Fechar** (o primeiro toque arma, o segundo aciona). As luzes saíram da tela por enquanto. Com a central em pé, as mesmas peças ficam empilhadas.

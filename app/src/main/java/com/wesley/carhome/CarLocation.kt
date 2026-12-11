@@ -57,6 +57,12 @@ object CarLocation {
     private fun offer(l: Location) {
         val cur = latest
         if (cur == null || ageMs(l) <= ageMs(cur) || (ageMs(l) - ageMs(cur) < 5_000 && l.accuracy < cur.accuracy)) latest = l
+        // chegando ou saindo de casa: o vigia decide se pergunta algo sobre o portão
+        appCtx?.let { c ->
+            try {
+                HomeWatch.onLocation(c, l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 100f)
+            } catch (e: Exception) { }
+        }
         // andou mais de 1 km desde o último nome de cidade: atualiza o nome em segundo plano
         val prev = lastHere
         val ctx = appCtx

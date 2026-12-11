@@ -34,6 +34,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etGateConfirm: EditText
     private lateinit var etGateClose: EditText
     private lateinit var etHome: EditText
+    private lateinit var cbGateArrival: CheckBox
+    private lateinit var cbGateLeave: CheckBox
     private lateinit var etHomeRadius: EditText
     private lateinit var etLights: EditText
     private lateinit var spNav: Spinner
@@ -82,6 +84,8 @@ class SettingsActivity : AppCompatActivity() {
         etGateConfirm = findViewById(R.id.etGateConfirm)
         etGateClose = findViewById(R.id.etGateClose)
         etHome = findViewById(R.id.etHome)
+        cbGateArrival = findViewById(R.id.cbGateArrival)
+        cbGateLeave = findViewById(R.id.cbGateLeave)
         etHomeRadius = findViewById(R.id.etHomeRadius)
         etLights = findViewById(R.id.etLights)
         spNav = findViewById(R.id.spNav)
@@ -184,6 +188,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnGateIsClosed).setOnClickListener { teachGate(true) }
         findViewById<Button>(R.id.btnGateIsOpen).setOnClickListener { teachGate(false) }
         findViewById<Button>(R.id.btnHomeHere).setOnClickListener { saveHomeHere() }
+        findViewById<Button>(R.id.btnCarReport).setOnClickListener { carReport() }
         findViewById<Button>(R.id.btnPickGateApp).setOnClickListener { pickGateApp() }
         findViewById<Button>(R.id.btnDumpGateApp).setOnClickListener { dumpGateApp() }
         findViewById<Button>(R.id.btnTestGate).setOnClickListener { testGate() }
@@ -347,6 +352,31 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /** Lê o que a central tem do carro (versão, assistente de voz da BYD, serviços), sem acionar nada. */
+    private fun carReport() {
+        tvResult.text = "Lendo a central (até 1 minuto)..."
+        lifecycleScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                try { LocalAdb.carReport(applicationContext) } catch (e: Throwable) { "Falhou: ${e.message}" }
+            }
+            Registro.i("diagnóstico do carro", "\n" + out)
+            tvResult.text = "Diagnóstico pronto e guardado no registro. Toque em \"Enviar registro para o Claude\" para me mandar."
+            try {
+                val tv = TextView(this@SettingsActivity).apply {
+                    text = out
+                    setTextIsSelectable(true)
+                    setPadding(40, 24, 40, 24)
+                    textSize = 13f
+                }
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Diagnóstico do carro")
+                    .setView(android.widget.ScrollView(this@SettingsActivity).apply { addView(tv) })
+                    .setPositiveButton("OK", null)
+                    .show()
+            } catch (e: Exception) { }
+        }
+    }
+
     /** Salva a posição atual do carro como a casa (para a trava de distância do portão). */
     private fun saveHomeHere() {
         save()
@@ -504,6 +534,8 @@ class SettingsActivity : AppCompatActivity() {
         etGateClose.setText(cfg.gateCloseButton)
         etHome.setText(cfg.homeText)
         etHomeRadius.setText(cfg.homeRadius.toString())
+        cbGateArrival.isChecked = cfg.gateAskOnArrival
+        cbGateLeave.isChecked = cfg.gateWarnOnLeave
         etLights.setText(cfg.lightsText)
         val nav = Config.NAV_APPS.indexOfFirst { it.second == cfg.navApp }
         spNav.setSelection(if (nav >= 0) nav else 0)
@@ -544,6 +576,8 @@ class SettingsActivity : AppCompatActivity() {
         cfg.gateConfirm = etGateConfirm.text.toString()
         cfg.gateCloseButton = etGateClose.text.toString()
         saveHome()
+        cfg.gateAskOnArrival = cbGateArrival.isChecked
+        cfg.gateWarnOnLeave = cbGateLeave.isChecked
         cfg.lightsText = etLights.text.toString()
         cfg.navApp = Config.NAV_APPS[spNav.selectedItemPosition.coerceAtLeast(0)].second
         cfg.jarvisNumber = etJarvisNumber.text.toString()

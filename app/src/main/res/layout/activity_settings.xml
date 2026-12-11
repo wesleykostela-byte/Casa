@@ -192,6 +192,12 @@
             android:text="Ver o registro aqui"
             android:textAllCaps="false" />
         <Button
+            android:id="@+id/btnCarReport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Diagnóstico do carro (só lê, não aciona nada)"
+            android:textAllCaps="false" />
+        <Button
             android:id="@+id/btnNotifAccess"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -303,6 +309,14 @@
             android:id="@+id/etHomeRadius"
             style="@style/Field"
             android:inputType="number" />
+        <CheckBox
+            android:id="@+id/cbGateArrival"
+            style="@style/Check"
+            android:text="Chegando em casa (a uns 300 m), perguntar se quer abrir o portão" />
+        <CheckBox
+            android:id="@+id/cbGateLeave"
+            style="@style/Check"
+            android:text="Saindo de casa com o portão aberto, avisar e oferecer fechar" />
 
         <TextView style="@style/Section" android:text="Luzes" />
         <TextView

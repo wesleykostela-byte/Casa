@@ -14,6 +14,7 @@ class MainScreen(val root: View) {
 
     val chipWheel: TextView = root.findViewById(R.id.chipWheel)
     val chipGate: TextView = root.findViewById(R.id.chipGate)
+    val chipWeather: TextView = root.findViewById(R.id.chipWeather)
     val chipPlace: TextView = root.findViewById(R.id.chipPlace)
     val orb: OrbView = root.findViewById(R.id.orb)
     private val tvOrbHint: TextView = root.findViewById(R.id.tvOrbHint)

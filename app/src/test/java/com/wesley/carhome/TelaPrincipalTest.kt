@@ -36,6 +36,7 @@ class TelaPrincipalTest {
     fun deitadaPortaoAberto() = render("1-deitada-aberto") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
+        ui.setChip(ui.chipWeather, Weather.chip(fakeForecast()), null)
         ui.setChip(ui.chipPlace, "Vilhena", null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
         ui.showExchange("Você disse: o portão fechou?", "Não. O portão está aberto há 3 minutos.", muted = false)
@@ -83,7 +84,8 @@ class TelaPrincipalTest {
     fun emPe() = render("4-em-pe") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
-        ui.setChip(ui.chipPlace, "Vilhena", null)
+        ui.setChip(ui.chipWeather, "31°, poucas nuvens", null)
+        ui.setChip(ui.chipPlace, null, null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
         ui.showExchange(null, "Bom dia.", muted = false)
         ui.showWork(JarvisListener.WorkMessage("Reunião confirmada às 14h, na sala 2.", now - 42 * minute), now)
@@ -100,6 +102,60 @@ class TelaPrincipalTest {
         ui.showExchange(null, "Boa noite.", muted = false)
         ui.showWork(null, now)
         ui.showGate(GateInfo(GateInfo.State.OFFLINE, note = "O módulo do portão está sem internet."), null, far = false, armed = null, now = now)
+    }
+
+    /** A janela da previsão do tempo, com uma resposta do Open-Meteo montada aqui. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun previsaoDoTempo() {
+        val app = RuntimeEnvironment.getApplication()
+        val ctx = ContextThemeWrapper(app, R.style.Theme_CarHome)
+        val root = LayoutInflater.from(ctx).inflate(R.layout.dialog_tempo, null)
+        val f = fakeForecast()
+        WeatherPanel(root).fill(f, now)
+        val host = Robolectric.buildActivity(Activity::class.java).setup().get()
+        host.setContentView(root, ViewGroup.LayoutParams(860, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(860, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        root.layout(0, 0, 860, root.measuredHeight)
+        val bmp = Bitmap.createBitmap(860, root.measuredHeight, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bmp))
+        val dir = File("build/telas").apply { mkdirs() }
+        File(dir, "8-previsao.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // o texto que o Claude recebe da ferramenta previsao_do_tempo
+        File(dir, "tempo-resumo.txt").writeText(Weather.summary(f, now))
+    }
+
+    /** Uma resposta do Open-Meteo como a de verdade (timeformat=unixtime), lida pelo app. */
+    private fun fakeForecast(): Weather.Forecast {
+        val hourMs = 3_600_000L
+        val firstHour = now - (now % hourMs) - 6 * hourMs
+        val hourly = org.json.JSONObject()
+        val hTime = org.json.JSONArray(); val hTemp = org.json.JSONArray(); val hRain = org.json.JSONArray(); val hCode = org.json.JSONArray()
+        for (i in 0 until 48) {
+            hTime.put((firstHour + i * hourMs) / 1000)
+            hTemp.put(22.0 + 9 * Math.sin((i - 4) / 24.0 * 2 * Math.PI))
+            hRain.put(if (i in 12..16) 60 else 10)
+            hCode.put(if (i in 12..16) 81 else if (i % 5 == 0) 2 else 3)
+        }
+        hourly.put("time", hTime).put("temperature_2m", hTemp).put("precipitation_probability", hRain).put("weather_code", hCode)
+        val day0 = java.util.Calendar.getInstance().apply { timeInMillis = now; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        val daily = org.json.JSONObject()
+        val dTime = org.json.JSONArray(); val dCode = org.json.JSONArray(); val dMax = org.json.JSONArray(); val dMin = org.json.JSONArray(); val dRain = org.json.JSONArray(); val dMm = org.json.JSONArray()
+        val codes = intArrayOf(81, 3, 2, 95, 61, 0, 1)
+        for (i in 0 until 7) {
+            dTime.put((day0 + i * 24 * hourMs) / 1000)
+            dCode.put(codes[i]); dMax.put(31.0 + i % 3); dMin.put(21.0 - i % 2)
+            dRain.put(intArrayOf(60, 20, 10, 80, 50, 0, 5)[i]); dMm.put(doubleArrayOf(4.2, 0.0, 0.0, 12.5, 2.0, 0.0, 0.0)[i])
+        }
+        daily.put("time", dTime).put("weather_code", dCode).put("temperature_2m_max", dMax).put("temperature_2m_min", dMin)
+            .put("precipitation_probability_max", dRain).put("precipitation_sum", dMm)
+        val current = org.json.JSONObject().put("time", now / 1000).put("temperature_2m", 27.3).put("apparent_temperature", 30.1)
+            .put("relative_humidity_2m", 72).put("is_day", 1).put("weather_code", 3).put("wind_speed_10m", 7.9)
+        val json = org.json.JSONObject().put("current", current).put("hourly", hourly).put("daily", daily)
+        return Weather.parse(json, -12.7, -60.1, "Vilhena", now)
     }
 
     /** A tela de verdade (MainActivity): abre, gira para em pé e fecha sem travar. */

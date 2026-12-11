@@ -72,6 +72,8 @@ object Brain {
     }
 
     private fun answerInner(text: String, onText: ((String) -> Unit)?): Answer {
+        // resposta a uma pergunta do próprio app ("quer que eu abra o portão?"): sim ou não resolvemos aqui
+        confirmAnswer(text)?.let { return it }
         // "manda / pergunta / avisa pro Jarvis ..." vai direto para o WhatsApp, sem passar pelo Claude.
         // ("Jarvis, abre o portão" é com o próprio carro: o app também se chama Jarvis.)
         val fwd = FORWARD.find(text)
@@ -784,6 +786,69 @@ object Brain {
             .take(6)
     }
 
+    // ---------- tempo ----------
+
+    /** Previsão do tempo para o Claude: onde o carro está, ou numa cidade. */
+    fun doWeather(city: String): String {
+        return try {
+            if (city.isBlank()) {
+                val here = CarLocation.get(ctx, 2500) ?: CarLocation.recent()
+                    ?: return "Não consegui a localização do carro para ver o tempo."
+                Weather.summary(Weather.forCar(here.lat, here.lon, here.city))
+            } else {
+                val place = Geo.lookup(city, CarLocation.recent()) ?: return "Não achei a cidade \"$city\"."
+                Weather.summary(Weather.fetch(place.lat, place.lon, place.name.substringBefore(',').trim()))
+            }
+        } catch (e: java.io.IOException) {
+            "Não consegui a previsão do tempo agora: ${e.message}"
+        }
+    }
+
+    // ---------- perguntas do próprio app (sim ou não) ----------
+
+    private class Pending(val question: String, val at: Long, val close: Boolean, val action: () -> String)
+
+    @Volatile private var pending: Pending? = null
+
+    /**
+     * O app perguntou algo por conta própria (chegando em casa: "quer que eu abra o portão?"; saindo:
+     * "quer que eu feche?"). Se a próxima fala for sim, faz [action]; se for não, deixa para lá;
+     * qualquer outra coisa segue o caminho normal.
+     */
+    fun askConfirm(question: String, close: Boolean, action: () -> String) {
+        pending = Pending(question, System.currentTimeMillis(), close, action)
+    }
+
+    private fun confirmAnswer(text: String): Answer? {
+        val p = pending ?: return null
+        pending = null
+        if (System.currentTimeMillis() - p.at > 90_000L) return null
+        val t = text.lowercase(Locale("pt", "BR"))
+            .replace(Regex("[.,!?;:]"), " ")
+            .replace(Regex("\\bj[aá]rvis\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val verb = if (p.close) Regex("^(fech[ea]|fechar)\\b") else Regex("^(abr[ea]|abrir)\\b")
+        val opposite = if (p.close) Regex("\\babr") else Regex("\\bfech")
+        return when {
+            opposite.containsMatchIn(t) -> null
+            NO.containsMatchIn(t) -> {
+                Registro.i("pergunta", "\"${p.question}\" -> não (\"$text\")")
+                Answer("Tudo bem.", false)
+            }
+            YES.containsMatchIn(t) || verb.containsMatchIn(t) -> {
+                Registro.i("pergunta", "\"${p.question}\" -> sim (\"$text\")")
+                Answer(p.action(), false)
+            }
+            else -> null
+        }
+    }
+
+    private val NO = Regex("^(n[aã]o|negativo|agora n[aã]o|deixa|nem|melhor n[aã]o|dispenso|precisa n[aã]o|pode deixar)\\b")
+    private val YES = Regex(
+        "^(sim|pode|quero|isso|claro|por favor|ok|okay|beleza|manda|positivo|uhum|aham|t[aá] bom|com certeza|vai|bora|faz isso)\\b"
+    )
+
     // ---------- ferramentas do Claude ----------
 
     fun execTool(name: String, args: JSONObject): String {
@@ -793,6 +858,7 @@ object Brain {
                 "abrir_portao" -> doGate(close = false)
                 "fechar_portao" -> doGate(close = true)
                 "estado_do_portao" -> doGateStatus()
+                "previsao_do_tempo" -> doWeather(args.optString("cidade"))
                 "controlar_luz" -> {
                     val nome = args.optString("nome")
                     val ligar = args.optBoolean("ligar")
@@ -851,6 +917,13 @@ object Brain {
                 JSONObject(), emptyList()
             ))
             .put(tool(
+                "previsao_do_tempo",
+                "Tempo agora, nas próximas horas e nos próximos 7 dias (temperatura, céu, chance de chuva), onde o carro está ou numa cidade.",
+                JSONObject().put("cidade", JSONObject().put("type", "string")
+                    .put("description", "Só se o usuário perguntar de outro lugar (ex.: Porto Velho). Vazio = onde o carro está.")),
+                emptyList()
+            ))
+            .put(tool(
                 "controlar_luz",
                 "Liga ou desliga uma luz da casa, ou todas de uma vez.",
                 JSONObject()
@@ -900,7 +973,7 @@ object Brain {
         val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
         val zone = java.util.TimeZone.getDefault().id
         val search = if (cfg.webSearch && claude?.webSearchRefused != true)
-            "Você pode pesquisar na internet quando a pergunta depender de informação atual (notícias, clima, preços, horários, resultados); pesquise sem pedir permissão. " +
+            "Você pode pesquisar na internet quando a pergunta depender de informação atual (notícias, preços, horários, resultados); pesquise sem pedir permissão. " +
                 "Depois de pesquisar, responda com frases suas, completas e claras, em até quatro frases, citando o lugar e a data a que a informação se refere; não cole trechos soltos das páginas nem leia endereços de sites. " +
                 "No histórico, respostas suas que começam com ${ClaudeClient.SEARCH_MARK} vieram de uma pesquisa real que você fez: trate-as como pesquisadas e nunca diga que não foram. Nunca escreva essa marca nas suas respostas."
         else
@@ -915,7 +988,7 @@ object Brain {
             Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
-            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso.
+            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
             Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.

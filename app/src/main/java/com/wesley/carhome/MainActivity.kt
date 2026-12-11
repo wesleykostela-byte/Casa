@@ -56,15 +56,19 @@ class MainActivity : AppCompatActivity() {
     /** Botão do portão esperando o segundo toque: false = Abrir, true = Fechar. */
     private var armed: Boolean? = null
     private var gateLoading = false
+    private var weatherLoading = false
+    private var weatherFailAt = 0L
+    private var weatherDialog: android.app.Dialog? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val disarm = Runnable { armed = null; renderGate() }
 
-    /** Lê o portão a cada 30 s com a tela aberta (a cada 3 s enquanto ele anda). */
+    /** Lê o portão a cada 30 s com a tela aberta (a cada 3 s enquanto ele anda) e o tempo a cada 15 min. */
     private val tick = object : Runnable {
         override fun run() {
             if (!resumed) return
             refreshGate()
+            refreshWeather()
             refreshChips()
             val fast = gate?.moving == true || System.currentTimeMillis() - Brain.lastCommandAt < 60_000L
             handler.postDelayed(this, if (fast) 3_000L else 30_000L)
@@ -120,6 +124,7 @@ class MainActivity : AppCompatActivity() {
         ui.btnSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         ui.btnClear.setOnClickListener { clearConversation() }
         ui.chipWheel.setOnClickListener { onWheelChipTap() }
+        ui.chipWeather.setOnClickListener { showWeather() }
         ui.showExchange(said, answer, answerMuted)
         ui.setOrb(orbMode, orbHint())
         renderWork()
@@ -174,6 +179,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        try { weatherDialog?.dismiss() } catch (e: Exception) { }
         JarvisListener.onReply = null
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
@@ -236,7 +242,56 @@ class MainActivity : AppCompatActivity() {
             g.state == GateInfo.State.OFFLINE -> ui.setChip(ui.chipGate, "Portão sem conexão", MainScreen.Tone.OFF)
             else -> ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
         }
-        ui.setChip(ui.chipPlace, CarLocation.recent()?.city, null)
+        ui.setChip(ui.chipWeather, Weather.cached()?.let { Weather.chip(it) }, null)
+        // em pé não cabe tudo na barra: a cidade sai (ela aparece na previsão do tempo)
+        val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        ui.setChip(ui.chipPlace, if (portrait) null else CarLocation.recent()?.city, null)
+    }
+
+    // ---------- tempo ----------
+
+    /** Busca o tempo de onde o carro está, no máximo a cada 15 minutos (e espera 5 se falhar). */
+    private fun refreshWeather(force: Boolean = false) {
+        if (weatherLoading) return
+        val now = System.currentTimeMillis()
+        val c = Weather.cached()
+        if (!force && c != null && now - c.at < 15 * 60_000L) return
+        if (!force && now - weatherFailAt < 5 * 60_000L) return
+        val here = CarLocation.recent()
+        val fix = if (here == null) CarLocation.lastFix(this) else null
+        val lat = here?.lat ?: fix?.lat ?: return
+        val lon = here?.lon ?: fix?.lon ?: return
+        weatherLoading = true
+        lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) {
+                try {
+                    Weather.forCar(lat, lon, here?.city)
+                } catch (e: Exception) {
+                    Registro.w("tempo", "não consegui a previsão: ${e.message}")
+                    null
+                }
+            }
+            weatherLoading = false
+            if (f == null) weatherFailAt = System.currentTimeMillis()
+            refreshChips()
+        }
+    }
+
+    /** Toque na temperatura: abre a previsão das próximas horas e dias. */
+    private fun showWeather() {
+        val f = Weather.cached()
+        if (f == null) {
+            showExchange(null, "Buscando a previsão do tempo…", muted = true)
+            refreshWeather(force = true)
+            return
+        }
+        try {
+            weatherDialog?.dismiss()
+            weatherDialog = WeatherPanel.show(this, f)
+        } catch (e: Exception) {
+            Registro.e("tela", "previsão do tempo não abriu", e)
+        }
+        if (System.currentTimeMillis() - f.at > 15 * 60_000L) refreshWeather(force = true)
     }
 
     /** "Volante parado": um toque tenta religar o serviço do volante. */
