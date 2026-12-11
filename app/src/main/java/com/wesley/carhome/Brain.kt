@@ -854,7 +854,7 @@ object Brain {
 
     // ---------- perguntas do próprio app (sim ou não) ----------
 
-    private class Pending(val question: String, val at: Long, val close: Boolean, val action: () -> String)
+    private class Pending(val question: String, val at: Long, val close: Boolean, val onNo: (() -> Unit)?, val action: () -> String)
 
     @Volatile private var pending: Pending? = null
 
@@ -863,8 +863,13 @@ object Brain {
      * "quer que eu feche?"). Se a próxima fala for sim, faz [action]; se for não, deixa para lá;
      * qualquer outra coisa segue o caminho normal.
      */
-    fun askConfirm(question: String, close: Boolean, action: () -> String) {
-        pending = Pending(question, System.currentTimeMillis(), close, action)
+    fun askConfirm(question: String, close: Boolean, onNo: (() -> Unit)? = null, action: () -> String) {
+        pending = Pending(question, System.currentTimeMillis(), close, onNo, action)
+    }
+
+    /** Desiste da pergunta (ex.: o portão já foi fechado sozinho): um "sim" atrasado não aciona de novo. */
+    fun cancelConfirm(question: String) {
+        if (pending?.question == question) pending = null
     }
 
     private fun confirmAnswer(text: String): Answer? {
@@ -882,6 +887,7 @@ object Brain {
             opposite.containsMatchIn(t) -> null
             NO.containsMatchIn(t) -> {
                 Registro.i("pergunta", "\"${p.question}\" -> não (\"$text\")")
+                try { p.onNo?.invoke() } catch (e: Exception) { }
                 Answer("Tudo bem.", false)
             }
             YES.containsMatchIn(t) || verb.containsMatchIn(t) -> {

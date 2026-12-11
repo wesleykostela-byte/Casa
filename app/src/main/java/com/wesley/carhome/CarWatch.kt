@@ -55,6 +55,11 @@ object CarWatch {
                 val s = CarState(r)
                 if (!s.hasData) next = SLOW_MS
                 check(app, cfg, s)
+                if (s.hasData) {
+                    try { GateAuto.onCar(app, cfg, s) } catch (e: Exception) { }
+                    // perto de casa: a cada segundo, para a ré abrir o portão na hora
+                    if (GateAuto.wantsFast()) next = 1_000L
+                }
             }
         } catch (e: Exception) {
             next = SLOW_MS
