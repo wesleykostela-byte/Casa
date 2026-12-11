@@ -372,8 +372,10 @@ class OverlayService : Service() {
 
     /**
      * Música enquanto a janelinha está aberta (ouvindo, pensando e falando), conforme Configurações >
-     * Voz: com "baixar" (o padrão) ela fica baixinha, como na câmera de ré; com "pausar", para e volta
-     * quando a janelinha some. Até a 49 a janelinha sempre pausava, mesmo com "baixar" marcado.
+     * Voz: com "baixar" (o padrão) ela fica baixinha, como quando o Waze fala; com "pausar", para e volta
+     * quando a janelinha some. Até a 49 a janelinha sempre pausava, mesmo com "baixar" marcado; da 50 à 53,
+     * com "baixar", a música continuava alta enquanto ouvia (a BYD só abaixa com som de navegação tocando:
+     * agora toca um som de navegação mudo, veja [MusicDip]).
      */
     private fun holdAudio() {
         if (focus != null) return
@@ -393,16 +395,24 @@ class OverlayService : Service() {
                 .setOnAudioFocusChangeListener { change -> Registro.i("janelinha", "som: a vez mudou ($change)") }
                 .build()
             val r = am.requestAudioFocus(req)
+            focus = req
+            // com "baixar", a central só abaixa a música enquanto um som de navegação toca de verdade
+            val dip = when {
+                !duck -> null
+                snd.usage == android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE -> MusicDip.start("janelinha")
+                else -> "a voz não sai como navegação (Configurações > Voz), então a central não abaixa a música enquanto ouve"
+            }
             Registro.i(
                 "janelinha",
-                "música ${if (duck) "abaixada" else "pausada"} enquanto a janelinha está aberta; " +
-                    if (r == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "concedido" else "negado ($r)",
+                "música ${if (duck) "abaixada" else "pausada"} enquanto a janelinha está aberta; foco " +
+                    (if (r == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "concedido" else "negado ($r)") +
+                    (dip?.let { "; $it" } ?: ""),
             )
-            focus = req
         } catch (e: Throwable) { }
     }
 
     private fun releaseAudio() {
+        if (MusicDip.stop("janelinha")) Registro.i("janelinha", "som de navegação mudo parado: a música volta")
         val f = focus ?: return
         focus = null
         try { (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).abandonAudioFocusRequest(f) } catch (e: Throwable) { }

@@ -119,7 +119,7 @@
                 style="@style/Check"
                 android:text="Assistente de voz" />
         </RadioGroup>
-        <TextView style="@style/Label" android:text="Com música tocando, enquanto o Jarvis fala:" />
+        <TextView style="@style/Label" android:text="Com música tocando, enquanto o Jarvis ouve e fala:" />
         <RadioGroup
             android:id="@+id/rgMusic"
             android:layout_width="match_parent"
@@ -127,7 +127,7 @@
             <RadioButton
                 android:id="@+id/rbMusicDuck"
                 style="@style/Check"
-                android:text="Baixar a música (como na ré)" />
+                android:text="Baixar a música (como quando o Waze fala)" />
             <RadioButton
                 android:id="@+id/rbMusicPause"
                 style="@style/Check"
