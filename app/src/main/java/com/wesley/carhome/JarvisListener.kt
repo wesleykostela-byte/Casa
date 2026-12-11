@@ -1,7 +1,10 @@
 package com.wesley.carhome
 
 import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -33,6 +36,36 @@ class JarvisListener : NotificationListenerService() {
         super.onDestroy()
     }
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        // depois de reiniciar o carro ou o app: pega o "Responder" da conversa do Jarvis que já está na tela
+        try {
+            val cfg = Config(this)
+            for (sbn in activeNotifications.orEmpty()) {
+                if (sbn.packageName in WhatsAppSender.WHATSAPP_PACKAGES && isJarvisChat(sbn, cfg)) captureReply(sbn)
+            }
+        } catch (e: Exception) { }
+    }
+
+    /** A notificação é da conversa com o Jarvis do trabalho (pelo nome do contato ou pelo número)? */
+    private fun isJarvisChat(sbn: StatusBarNotification, cfg: Config): Boolean {
+        val n = sbn.notification ?: return false
+        val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val name = cfg.jarvisName
+        val digits = cfg.jarvisNumber.takeLast(8)
+        val ids = listOf(sbn.tag, sbn.key, n.shortcutId, title).joinToString(" ") { it.orEmpty() }.filter { it.isDigit() || it == ' ' }
+        return (name.isNotBlank() && title.contains(name, ignoreCase = true)) || (digits.length == 8 && ids.contains(digits))
+    }
+
+    /** Guarda o botão "Responder" da conversa do Jarvis, para mandar recados sem abrir o WhatsApp. */
+    private fun captureReply(sbn: StatusBarNotification) {
+        val action = sbn.notification?.actions?.firstOrNull { a -> a.remoteInputs?.isNotEmpty() == true } ?: return
+        val first = replyAction == null
+        replyAction = action
+        replyPackage = sbn.packageName
+        if (first) Registro.i("whatsapp", "achei o Responder da conversa do Jarvis na notificação (${WhatsAppSender.label(sbn.packageName)})")
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
         if (sbn.packageName !in WhatsAppSender.WHATSAPP_PACKAGES) return
@@ -60,6 +93,7 @@ class JarvisListener : NotificationListenerService() {
             cfg.lastJarvisEvent = stamp() + " notificação de \"" + title.take(30) + "\" ignorada (não é o contato do Jarvis)"
             return
         }
+        captureReply(sbn)
 
         var text: String? = null
         var time = sbn.postTime
@@ -72,6 +106,8 @@ class JarvisListener : NotificationListenerService() {
         }
         if (text.isNullOrBlank()) text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val message: String = text?.takeIf { it.isNotBlank() } ?: return
+        // o recado que o próprio carro acabou de mandar pela notificação aparece na conversa: não é resposta
+        if (message.trim() == lastSentText.trim() && System.currentTimeMillis() - lastSentAt < 5 * 60_000L) return
 
         val key = "$time|$message"
         if (key == lastKey) return
@@ -116,6 +152,41 @@ class JarvisListener : NotificationListenerService() {
 
         /** A tela principal usa isto para mostrar e falar a resposta: (texto completo, frase a falar). */
         @Volatile var onReply: ((String, String) -> Unit)? = null
+
+        @Volatile private var replyAction: Notification.Action? = null
+        @Volatile private var replyPackage = ""
+        @Volatile private var lastSentText = ""
+        @Volatile private var lastSentAt = 0L
+
+        /**
+         * Manda o recado pelo "Responder" da notificação do Jarvis, sem abrir o WhatsApp.
+         * Devolve false se não houver uma notificação dessa conversa (aí quem chamou abre o WhatsApp).
+         */
+        fun replyViaNotification(ctx: Context, text: String, preferredPackages: List<String>): Boolean {
+            val action = replyAction ?: return false
+            if (replyPackage !in preferredPackages) return false
+            val inputs = action.remoteInputs ?: return false
+            if (inputs.isEmpty()) return false
+            return try {
+                val results = Bundle()
+                for (ri in inputs) results.putCharSequence(ri.resultKey, text)
+                val intent = Intent()
+                RemoteInput.addResultsToIntent(inputs, intent, results)
+                lastSentText = text
+                lastSentAt = System.currentTimeMillis()
+                action.actionIntent.send(ctx, 0, intent)
+                Registro.i("whatsapp", "recado mandado pelo Responder da notificação (${WhatsAppSender.label(replyPackage)}), sem abrir o WhatsApp")
+                true
+            } catch (e: PendingIntent.CanceledException) {
+                // o WhatsApp invalidou esse botão (conversa lida, app reiniciado): esquece e abre o WhatsApp
+                replyAction = null
+                Registro.w("whatsapp", "o Responder da notificação expirou; vou abrir o WhatsApp")
+                false
+            } catch (e: Exception) {
+                Registro.e("whatsapp", "falhou responder pela notificação", e)
+                false
+            }
+        }
 
         fun isEnabled(ctx: Context): Boolean =
             NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)

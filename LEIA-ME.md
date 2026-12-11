@@ -13,6 +13,10 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 42
+
+- **Recado ao Jarvis do trabalho sem abrir o WhatsApp.** Quando tem uma notificação da conversa com o Jarvis do trabalho na central, o recado sai pelo "Responder" dessa notificação, do mesmo jeito que a leitura: nada abre na tela, o Waze continua na frente. Sem notificação (por exemplo, o primeiro recado do dia, ou depois de abrir a conversa no WhatsApp), ele abre o WhatsApp e aperta Enviar, como antes.
+
 ## Novidades da versão 41
 
 - **Portão Garen com um comando só.** A v38 a v40 mandavam "liga" e, 1,5 s depois, "desliga" no `gate1`. No módulo da Garen cada mudança já é um pulso, então o portão começava a abrir e parava. Agora vai um comando só (o contrário do valor atual), igual a apertar o botão do controle uma vez.
@@ -235,6 +239,7 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 - **Envio:** o app abre a conversa do Jarvis com o texto pronto, aperta "Enviar" e volta para a tela dele. Você vê o WhatsApp piscar por um segundo.
 - **Resposta:** o app lê a notificação do WhatsApp vinda do contato do Jarvis e fala o texto. **A resposta não passa pelo Claude nem por nenhum servidor**: vai da notificação direto para a voz do carro.
+- **Sem abrir o WhatsApp:** se a conversa com o Jarvis do trabalho tiver uma notificação na central (a última resposta dele, por exemplo), o recado sai pelo "Responder" da notificação. Se não tiver, o app abre o WhatsApp na conversa e aperta Enviar.
 - **Pergunta:** frases como "manda pro Jarvis ...", "pergunta pro Jarvis ..." ou "avisa o Jarvis que ..." vão direto ao WhatsApp, sem passar pelo Claude. Se você pedir de outro jeito (por exemplo, um assunto de trabalho sem citar o Jarvis), quem monta a mensagem é o Claude, então o pedido passa pela API da Anthropic. Só "Jarvis, ..." no começo da frase é com o próprio carro.
 - Os avisos que o Jarvis manda por conta própria também são lidos em voz alta (dá para desligar nas Configurações). **Quem estiver no carro ouve.**
 - Mensagens de outros contatos são ignoradas.
