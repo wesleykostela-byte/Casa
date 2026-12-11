@@ -78,4 +78,69 @@
         <item name="android:layout_height">1dp</item>
         <item name="android:background">@color/contorno</item>
     </style>
+
+    <!-- painel do carro na tela principal -->
+    <style name="Tela.Painel" />
+
+    <style name="Tela.Painel.Bloco">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="Tela.Painel.Numero">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">@font/fira_sans_light</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">40sp</item>
+    </style>
+
+    <style name="Tela.Painel.Legenda">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:fontFamily">@font/fira_sans_regular</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="Tela.Painel.Pneu">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">@font/fira_sans_light</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:minWidth">38dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">25sp</item>
+    </style>
+
+    <!-- a marcha (P, R, N, D) no canto de cima da área da voz -->
+    <style name="Tela.Marcha">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/marcha</item>
+        <item name="android:fontFamily">@font/fira_sans_medium</item>
+        <item name="android:gravity">center</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:minHeight">50dp</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">22sp</item>
+    </style>
+
+    <style name="Tela.Data">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:fontFamily">@font/fira_sans_regular</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:textSize">19sp</item>
+    </style>
 </resources>

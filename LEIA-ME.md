@@ -13,6 +13,11 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 52
+
+- **PIN para liberar o portão de longe.** Em Configurações, na parte do portão, cadastre um PIN de 4 a 8 números. O "Liberar de longe por 5 minutos" agora pede o PIN; sem PIN cadastrado, ele não libera. Três PINs errados seguidos bloqueiam o liberar de longe por 5 minutos. Pela voz não libera mais (o PIN é só na tela). O PIN não fica guardado como número no aparelho, só um resumo dele.
+- **Painel do carro no meio da tela.** No espaço vazio embaixo da resposta agora ficam a velocidade, a bateria e o tanque (com a autonomia de cada um) e os quatro pneus em psi (motorista e passageiro em cima, traseiros embaixo; pneu com problema em âmbar). Em cima, a data com a hora e, no canto, a marcha (P R N D, com a atual acesa). O "Bom dia / Boa tarde" ficou menor para caber tudo. Bateria e tanque saíram da barra de cima (agora ficam só no meio); lá em cima o carro só aparece com um alerta, como pneu baixo ou porta-malas aberto. Com a tela do Jarvis aberta, a velocidade e a marcha atualizam a cada 2 segundos; o resto, a cada minuto. Tocando no painel, abrem os dados completos do carro.
+
 ## Novidades da versão 51
 
 - **Portão de longe, quando precisar.** Longe de casa, o portão continua bloqueado, mas agora aparece embaixo dos botões o link **Liberar de longe por 5 minutos** (ou diga "libera o portão de longe"). Depois de confirmar, valem 2 comandos em 5 minutos, para abrir para alguém e fechar depois; os botões continuam pedindo dois toques. Acabou o prazo ou os 2 comandos, ele volta a funcionar só perto de casa.

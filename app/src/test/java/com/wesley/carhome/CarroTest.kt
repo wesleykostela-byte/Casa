@@ -229,15 +229,31 @@ class CarroTest {
     }
 
     @Test
-    fun portaoLiberadoDeLongeVale2ComandosEm5Minutos() {
+    fun portaoLiberadoDeLongeSoComPin() {
         Brain.reload(app)
+        Brain.cfg.gateRemoteUntil = 0L
+        Brain.cfg.gatePinLockUntil = 0L
+        // sem PIN cadastrado não libera
+        assertFalse(Brain.cfg.hasGatePin())
+        assertTrue(Brain.unlockRemoteGate("1234").startsWith("Cadastre um PIN"))
         assertEquals(0, Brain.remoteLeft())
-        val said = Brain.unlockRemoteGate()
+        Brain.cfg.setGatePin("4321")
+        // PIN errado não libera; três erros bloqueiam
+        assertEquals("PIN errado.", Brain.unlockRemoteGate("1111"))
+        assertEquals(0, Brain.remoteLeft())
+        // certo: 2 comandos em 5 minutos
+        val said = Brain.unlockRemoteGate("4321")
         assertTrue(said, said.startsWith("Portão liberado de longe até"))
         assertEquals(2, Brain.remoteLeft())
         // passou do prazo: bloqueia de novo
         Brain.cfg.gateRemoteUntil = System.currentTimeMillis() - 1
         assertEquals(0, Brain.remoteLeft())
+        Brain.unlockRemoteGate("0000"); Brain.unlockRemoteGate("0000")
+        assertTrue(Brain.unlockRemoteGate("0000").contains("bloqueado por 5 minutos"))
+        assertTrue(Brain.unlockRemoteGate("4321").startsWith("O liberar de longe está bloqueado"))
+        // o PIN não fica guardado como número
+        val prefs = app.getSharedPreferences("carhome", android.content.Context.MODE_PRIVATE).all.values.joinToString()
+        assertFalse(prefs.contains("4321"))
     }
 
     /** De ponta a ponta: o app (CarLink) fala com o ajudante (CarHelper) pela porta local, com a senha. */

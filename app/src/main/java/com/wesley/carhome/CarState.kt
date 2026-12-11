@@ -72,15 +72,11 @@ class CarState(val json: JSONObject) {
         else -> null
     }
 
-    /** O texto da barra de cima (e se é alerta), ou null se não há o que mostrar. */
-    fun chip(short: Boolean = false): Pair<String, Boolean>? {
-        alert()?.let { return it to true }
-        val parts = mutableListOf<String>()
-        battery?.let { parts += (if (short) "Bat. " else "Bateria ") + "${it.roundToInt()}%" }
-        fuel?.let { parts += (if (parts.isEmpty()) "Tanque " else "tanque ") + "$it%" }
-        if (parts.isEmpty()) range?.let { parts += "Autonomia ${num(it)} km" }
-        return if (parts.isEmpty()) null else parts.joinToString(", ") to false
-    }
+    /**
+     * O que vai para a barra de cima: só um alerta (pneu baixo, porta-malas aberto...). Bateria e
+     * tanque ficam no painel do meio da tela (pedido do Wesley, 11/12).
+     */
+    fun chip(): Pair<String, Boolean>? = alert()?.let { it to true }
 
     // ---------- frases ----------
 

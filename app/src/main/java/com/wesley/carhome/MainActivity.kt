@@ -133,6 +133,7 @@ class MainActivity : AppCompatActivity() {
         ui.btnOpen.setOnClickListener { onGateTap(close = false) }
         ui.btnClose.setOnClickListener { onGateTap(close = true) }
         ui.btnRemote.setOnClickListener { onRemoteTap() }
+        ui.carDash.setOnClickListener { showCar() }
         ui.btnReply.setOnClickListener { onReplyTap() }
         ui.workBox.setOnClickListener { showWorkMessage() }
         ui.btnSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
@@ -140,7 +141,7 @@ class MainActivity : AppCompatActivity() {
         ui.chipWheel.setOnClickListener { onWheelChipTap() }
         ui.chipWeather.setOnClickListener { showWeather() }
         ui.chipCar.setOnClickListener { showCar() }
-        ui.showExchange(said, answer, answerMuted)
+        ui.showExchange(said, answer, answerMuted, greetingShown)
         ui.setOrb(orbMode, orbHint())
         renderWork()
         renderGate()
@@ -212,7 +213,7 @@ class MainActivity : AppCompatActivity() {
         answer = a
         answerMuted = muted
         greetingShown = greeting
-        ui.showExchange(s, a, muted)
+        ui.showExchange(s, a, muted, greeting)
     }
 
     /** Bom dia / boa tarde / boa noite, ou o que falta configurar. */
@@ -266,8 +267,9 @@ class MainActivity : AppCompatActivity() {
         ui.setChip(ui.chipPlace, if (portrait) null else CarLocation.recent()?.city, null)
         // bateria e tanque (ou um alerta), da última leitura do carro de até 5 minutos atrás
         val car = CarLink.full?.takeIf { cfg.carEnabled && System.currentTimeMillis() - it.at < 5 * 60_000L }
-        val carChip = car?.chip(short = portrait)
+        val carChip = car?.chip()
         ui.setCarChip(carChip?.first, carChip?.second == true)
+        renderDash()
         // em pé, com bateria e tanque na barra, o "Portão conectado" sai (o portão está logo embaixo, na tela)
         if (portrait && carChip != null) ui.setChip(ui.chipGate, null, null)
     }
@@ -319,6 +321,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- carro ----------
+
+    private val dateFormat = java.text.SimpleDateFormat("EEEE, d 'de' MMMM, HH:mm", java.util.Locale("pt", "BR"))
+
+    /** A data, a marcha e o painel do carro (velocidade, bateria, tanque e pneus) no meio da tela. */
+    private fun renderDash() {
+        val now = System.currentTimeMillis()
+        val cfg = Brain.cfg
+        val full = CarLink.full?.takeIf { cfg.carEnabled && it.hasData && now - it.at < 5 * 60_000L }
+        val quick = CarLink.quick?.takeIf { cfg.carEnabled && it.hasData && now - it.at < 60_000L }
+        val date = dateFormat.format(java.util.Date(now)).replaceFirstChar { it.uppercase() }
+        ui.showDash(date, full, quick)
+    }
 
     /** Toque em bateria e tanque: abre os dados do carro e pede uma leitura nova. */
     private fun showCar() {
@@ -398,24 +412,51 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** "Liberar de longe por 5 minutos": confirma e libera 2 comandos do portão (abrir e fechar). */
+    /**
+     * "Liberar de longe por 5 minutos": pede o PIN cadastrado em Configurações e libera 2 comandos do
+     * portão (abrir e fechar). Sem PIN cadastrado, explica onde cadastrar.
+     */
     private fun onRemoteTap() {
         try {
-            AlertDialog.Builder(this)
+            if (!Brain.cfg.hasGatePin()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Cadastre um PIN primeiro")
+                    .setMessage("Para liberar o portão de longe, cadastre um PIN de 4 a 8 números em Configurações, na parte do portão.")
+                    .setPositiveButton("Abrir Configurações") { _, _ -> startActivity(Intent(this, SettingsActivity::class.java)) }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+                return
+            }
+            val pin = android.widget.EditText(this).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                hint = "PIN"
+                filters = arrayOf(android.text.InputFilter.LengthFilter(8))
+                textSize = 26f
+            }
+            val box = android.widget.FrameLayout(this).apply {
+                val pad = (24 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad / 2, pad, 0)
+                addView(pin)
+            }
+            val dialog = AlertDialog.Builder(this)
                 .setTitle("Liberar o portão de longe?")
                 .setMessage(
                     "Por 5 minutos, o portão abre e fecha daqui mesmo, longe de casa (dois comandos: abrir e fechar). " +
-                        "Depois ele volta a funcionar só perto de casa."
+                        "Depois ele volta a funcionar só perto de casa. Digite o PIN:"
                 )
+                .setView(box)
                 .setPositiveButton("Liberar") { _, _ ->
-                    val r = Brain.unlockRemoteGate()
+                    val r = Brain.unlockRemoteGate(pin.text.toString())
                     showExchange(null, r, muted = false)
                     renderGate()
                     // volta a bloquear sozinho: redesenha quando acabar o prazo
-                    handler.postDelayed({ if (resumed) renderGate() }, Brain.REMOTE_MS + 1000)
+                    if (Brain.remoteLeft() > 0) handler.postDelayed({ if (resumed) renderGate() }, Brain.REMOTE_MS + 1000)
                 }
                 .setNegativeButton("Cancelar", null)
-                .show()
+                .create()
+            dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+            dialog.show()
+            pin.requestFocus()
         } catch (e: Exception) {
             Registro.e("tela", "liberar de longe não abriu", e)
         }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Moldura da marcha (P, R, N, D) no canto da tela principal -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/panel" />
+    <stroke android:width="2dp" android:color="@color/contorno" />
+    <corners android:radius="25dp" />
+</shape>

@@ -36,11 +36,11 @@ class TelaPrincipalTest {
     fun deitadaPortaoAberto() = render("1-deitada-aberto") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
-        ui.setCarChip("Bateria 80%, tanque 62%", alert = false)
         ui.setChip(ui.chipWeather, Weather.chip(fakeForecast()), null)
         ui.setChip(ui.chipPlace, "Vilhena", null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
         ui.showExchange("Você disse: o portão fechou?", "Não. O portão está aberto há 3 minutos.", muted = false)
+        ui.showDash("Sexta-feira, 11 de dezembro, 08:30", fakeCar(alert = false), null)
         ui.showWork(JarvisListener.WorkMessage("Reunião confirmada às 14h, na sala 2.", now - 4 * minute), now)
         ui.showGate(GateInfo(GateInfo.State.OPEN, since = now - 3 * minute), "A 40 m de casa.", far = false, armed = null, now = now)
     }
@@ -85,14 +85,14 @@ class TelaPrincipalTest {
     @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
     fun emPe() = render("4-em-pe") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
-        ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
-        // em pé, com bateria e tanque na barra, o "Portão conectado" sai (como a MainActivity faz)
+        // em pé, com um alerta do carro na barra, o "Portão conectado" sai (como a MainActivity faz)
         ui.setChip(ui.chipGate, null, null)
-        ui.setCarChip("Bat. 80%, tanque 62%", alert = false)
+        ui.setCarChip("Pneu com pressão baixa", alert = true)
         ui.setChip(ui.chipWeather, "31°, poucas nuvens", null)
         ui.setChip(ui.chipPlace, null, null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
-        ui.showExchange(null, "Bom dia.", muted = false)
+        ui.showExchange(null, "Bom dia.", muted = false, greeting = true)
+        ui.showDash("Sexta-feira, 11 de dezembro, 08:30", fakeCar(alert = true), null)
         ui.showWork(JarvisListener.WorkMessage("Reunião confirmada às 14h, na sala 2.", now - 42 * minute), now)
         ui.showGate(GateInfo(GateInfo.State.CLOSED, since = now - 21 * minute), "A 15 m de casa.", far = false, armed = false, now = now)
     }
@@ -104,7 +104,10 @@ class TelaPrincipalTest {
         ui.setChip(ui.chipGate, "Portão sem conexão", MainScreen.Tone.OFF)
         ui.setChip(ui.chipPlace, null, null)
         ui.setOrb(OrbView.Mode.LISTENING, "Ouvindo…\ntoque para parar")
-        ui.showExchange(null, "Boa noite.", muted = false)
+        ui.showExchange(null, "Boa noite.", muted = false, greeting = true)
+        // andando: marcha D e velocidade da leitura rápida
+        val quick = CarState(org.json.JSONObject().put("lido_em", now).put("velocidade", 62.4).put("marcha", "D").put("energia", 3))
+        ui.showDash("Sexta-feira, 11 de dezembro, 08:30", fakeCar(alert = false), quick)
         ui.showWork(null, now)
         ui.showGate(GateInfo(GateInfo.State.OFFLINE, note = "O módulo do portão está sem internet."), null, far = false, armed = null, now = now)
     }

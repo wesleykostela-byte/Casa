@@ -160,6 +160,38 @@ class Config(ctx: Context) {
         get() = s("gate_remote_left").toIntOrNull() ?: 0
         set(v) = put("gate_remote_left", v.toString())
 
+    /**
+     * PIN para liberar o portão de longe. Fica guardado só como resumo (hash com sal), nunca o número:
+     * nem o registro nem a cópia das configurações mostram o PIN.
+     */
+    fun hasGatePin(): Boolean = s("gate_pin_hash").isNotBlank()
+
+    fun setGatePin(pin: String) {
+        val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        put("gate_pin_salt", salt)
+        put("gate_pin_hash", pinHash(salt, pin))
+        gatePinFails = 0
+    }
+
+    fun checkGatePin(pin: String): Boolean {
+        val salt = s("gate_pin_salt")
+        val stored = s("gate_pin_hash")
+        return stored.isNotBlank() && pinHash(salt, pin.trim()) == stored
+    }
+
+    private fun pinHash(salt: String, pin: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest((salt + ":" + pin).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    /** Tentativas erradas seguidas e até quando o liberar de longe fica bloqueado depois de 3 erros. */
+    var gatePinFails: Int
+        get() = s("gate_pin_fails").toIntOrNull() ?: 0
+        set(v) = put("gate_pin_fails", v.toString())
+
+    var gatePinLockUntil: Long
+        get() = s("gate_pin_lock_until").toLongOrNull() ?: 0L
+        set(v) = put("gate_pin_lock_until", v.toString())
+
     /** Funções do carro (dados, janelas, ar, porta-malas) pelo ajudante aberto no ADB da central. */
     var carEnabled: Boolean
         get() = flag("car_enabled", true)

@@ -36,6 +36,20 @@ class MainScreen(val root: View) {
     val btnOpen: TextView = root.findViewById(R.id.btnOpen)
     val btnClose: TextView = root.findViewById(R.id.btnClose)
     val btnRemote: TextView = root.findViewById(R.id.btnRemote)
+    private val tvDate: TextView = root.findViewById(R.id.tvDate)
+    private val tvGear: TextView = root.findViewById(R.id.tvGear)
+    val carDash: View = root.findViewById(R.id.carDash)
+    private val dashSpeed: View = root.findViewById(R.id.dashSpeed)
+    private val dashBattery: View = root.findViewById(R.id.dashBattery)
+    private val dashFuel: View = root.findViewById(R.id.dashFuel)
+    private val dashTyres: View = root.findViewById(R.id.dashTyres)
+    private val tvDashSpeed: TextView = root.findViewById(R.id.tvDashSpeed)
+    private val tvDashBattery: TextView = root.findViewById(R.id.tvDashBattery)
+    private val tvDashBatteryNote: TextView = root.findViewById(R.id.tvDashBatteryNote)
+    private val tvDashFuel: TextView = root.findViewById(R.id.tvDashFuel)
+    private val tvDashFuelNote: TextView = root.findViewById(R.id.tvDashFuelNote)
+    private val tvTyres: List<TextView> = listOf(R.id.tvTyre0, R.id.tvTyre1, R.id.tvTyre2, R.id.tvTyre3).map { root.findViewById(it) }
+    private val tvTyreNote: TextView = root.findViewById(R.id.tvTyreNote)
 
     private val ciano = ctx.getColor(R.color.ciano)
     private val ambar = ctx.getColor(R.color.ambar)
@@ -77,14 +91,84 @@ class MainScreen(val root: View) {
         tvOrbHint.text = hint
     }
 
-    /** A última fala (em cima, pequena) e a resposta (grande; quanto mais longa, menor a letra). */
-    fun showExchange(said: String?, answer: String, muted: Boolean) {
+    /**
+     * A última fala (em cima, pequena) e a resposta (grande; quanto mais longa, menor a letra).
+     * A saudação ("Boa tarde.") fica menor, para sobrar espaço para o painel do carro.
+     */
+    fun showExchange(said: String?, answer: String, muted: Boolean, greeting: Boolean = false) {
         tvSaid.visibility = if (said.isNullOrBlank()) View.GONE else View.VISIBLE
         tvSaid.text = said.orEmpty()
         tvAnswer.text = answer
         tvAnswer.setTextColor(if (muted) suave else texto)
-        tvAnswer.textSize = answerSize(answer.length)
+        tvAnswer.textSize = if (greeting) 30f else answerSize(answer.length)
         answerScroll.scrollTo(0, 0)
+    }
+
+    /**
+     * A data, a marcha (no canto) e o painel do carro: velocidade, bateria, tanque e os quatro pneus.
+     * `full` = a leitura completa (a cada minuto); `quick` = a rápida (a cada poucos segundos), que
+     * traz velocidade e marcha mais novas. Sem dados do carro, só a data aparece.
+     */
+    fun showDash(date: String, full: CarState?, quick: CarState?) {
+        tvDate.text = date
+        val live = listOfNotNull(quick, full).maxByOrNull { it.at }
+        val gear = live?.gear ?: full?.gear
+        tvGear.visibility = if (gear != null) View.VISIBLE else View.GONE
+        tvGear.text = gear?.let { gearText(it) } ?: ""
+        tvGear.contentDescription = gear?.let { "Marcha $it" }
+
+        val speed = live?.speed
+        dashSpeed.visibility = if (speed != null) View.VISIBLE else View.GONE
+        tvDashSpeed.text = speed?.let { Math.round(it).toString() }.orEmpty()
+
+        val battery = full?.battery
+        dashBattery.visibility = if (battery != null) View.VISIBLE else View.GONE
+        tvDashBattery.text = battery?.let { "${Math.round(it)}%" }.orEmpty()
+        tvDashBatteryNote.text = "bateria" + (full?.evRange?.let { ", ${CarState.num(it)} km" } ?: "")
+
+        val fuel = full?.fuel
+        dashFuel.visibility = if (fuel != null) View.VISIBLE else View.GONE
+        tvDashFuel.text = fuel?.let { "$it%" }.orEmpty()
+        tvDashFuelNote.text = "tanque" + (full?.fuelRange?.let { ", ${CarState.num(it)} km" } ?: "")
+
+        val tyres = full?.tyres.orEmpty()
+        val hasTyres = tyres.any { it != null }
+        dashTyres.visibility = if (hasTyres) View.VISIBLE else View.GONE
+        var warn: String? = null
+        for (i in 0..3) {
+            val kpa = tyres.getOrNull(i)
+            val leak = full?.leaks?.getOrNull(i)
+            val st = full?.tyreStates?.getOrNull(i)
+            val alert = leak == 1 || leak == 2 || st == 1 || st == 2
+            tvTyres[i].text = kpa?.let { CarState.psi(it).toString() } ?: "--"
+            tvTyres[i].setTextColor(if (alert) ambar else texto)
+            if (alert && warn == null) {
+                warn = when {
+                    leak == 1 || leak == 2 -> "vazamento no " + CarState.TYRE[i]
+                    st == 2 -> "baixo no " + CarState.TYRE[i]
+                    else -> "alto no " + CarState.TYRE[i]
+                }
+            }
+        }
+        tvTyreNote.text = warn ?: "pneus, em psi"
+        tvTyreNote.setTextColor(if (warn != null) ambar else suave)
+
+        carDash.visibility = if (speed != null || battery != null || fuel != null || hasTyres) View.VISIBLE else View.GONE
+    }
+
+    /** "P R N D" com a marcha atual acesa e maior (ré em âmbar); S ou M entram no fim quando forem a atual. */
+    private fun gearText(gear: String): CharSequence {
+        val letters = listOf("P", "R", "N", "D").let { if (gear in it) it else it + gear }
+        val sb = android.text.SpannableStringBuilder()
+        letters.forEachIndexed { i, l ->
+            if (i > 0) sb.append("  ")
+            val start = sb.length
+            sb.append(l)
+            val on = l == gear
+            sb.setSpan(android.text.style.ForegroundColorSpan(if (on) (if (l == "R") ambar else texto) else apagado), start, sb.length, 0)
+            if (on) sb.setSpan(android.text.style.RelativeSizeSpan(1.3f), start, sb.length, 0)
+        }
+        return sb
     }
 
     private fun answerSize(len: Int): Float = when {
