@@ -19,29 +19,10 @@
         android:paddingStart="24dp"
         android:paddingEnd="24dp">
 
-        <ImageView
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:importantForAccessibility="no"
-            android:src="@drawable/ic_jarvis" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:fontFamily="@font/fira_sans_medium"
-            android:text="Jarvis"
-            android:textColor="@color/text"
-            android:textSize="22sp" />
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
         <TextView
             android:id="@+id/chipWheel"
             style="@style/Tela.Chip"
+            android:layout_marginStart="0dp"
             android:background="?android:attr/selectableItemBackground"
             android:drawableStart="@drawable/dot"
             android:text="Volante pronto" />
@@ -71,6 +52,27 @@
             android:id="@+id/chipPlace"
             style="@style/Tela.Chip"
             android:text="" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="16dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_jarvis" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:fontFamily="@font/fira_sans_medium"
+            android:text="Jarvis"
+            android:textColor="@color/text"
+            android:textSize="22sp" />
     </LinearLayout>
 
     <View style="@style/Tela.Divisor" />

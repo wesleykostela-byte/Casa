@@ -221,6 +221,22 @@
             android:text="Liberar as duas pelo ADB da central (recomendado na BYD)"
             android:textAllCaps="false"
             android:textColor="#FFFFFF" />
+        <TextView
+            style="@style/Label"
+            android:text="Registro e diagnóstico: WhatsApp que recebe o arquivo direto, sem escolher (número com 55 e DDD; vazio = escolher na hora)" />
+        <EditText
+            android:id="@+id/etLogNumber"
+            style="@style/Field"
+            android:hint="ex.: 5565999998888"
+            android:inputType="phone"
+            android:textColorHint="@color/muted" />
+        <TextView
+            style="@style/Label"
+            android:text="Nome de quem recebe" />
+        <EditText
+            android:id="@+id/etLogName"
+            style="@style/Field"
+            android:inputType="textPersonName" />
         <Button
             android:id="@+id/btnWheelReport"
             android:layout_width="match_parent"

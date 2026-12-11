@@ -23,6 +23,9 @@ navegador=waze
 # Jarvis pelo WhatsApp: número com 55 + DDD, e o nome do contato como aparece no WhatsApp
 jarvis_numero=5595900000000
 jarvis_nome=Jarvis
+# para onde o "Enviar registro" e o diagnóstico vão direto pelo WhatsApp (número com 55 e DDD; vazio = escolher na hora)
+registro_whatsapp=
+registro_nome=
 
 # Uma linha "luz=" por lâmpada:  luz=Nome=DeviceID
 luz=Sala=DEVICE-ID-DA-LAMPADA-DA-SALA

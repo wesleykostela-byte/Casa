@@ -109,13 +109,26 @@ class CarroTest {
         assertEquals("A janela do motorista já estava fechada.", CarVoice.windowsResult(listOf(0), "fechar", null, r))
     }
 
+    /** Depois de o carro aceitar, só diz o que mandou: não fica acompanhando a janela andar. */
     @Test
-    fun janelaQueNaoSeMexeNaoViraSucesso() {
+    fun soMandaOComandoSemAcompanhar() {
         FakeCar.windowsStuck = true
+        val started = System.currentTimeMillis()
         val r = bus().handle(listOf("janelas", "1", "abrir"))
+        assertTrue(System.currentTimeMillis() - started < 1500)
         assertTrue(r.getBoolean("ok"))
-        val text = CarVoice.windowsResult(listOf(1), "abrir", null, r)
-        assertTrue(text, text.contains("não se mexeu"))
+        assertEquals("Abrindo a janela do passageiro.", CarVoice.windowsResult(listOf(1), "abrir", null, r))
+    }
+
+    @Test
+    fun pontoExatoFechandoOuJaNoPonto() {
+        FakeCar.windows[0] = 100
+        val r = bus().handle(listOf("janelas", "0", "pct", "30"))
+        assertEquals("Fechando a janela do motorista até 30%.", CarVoice.windowsResult(listOf(0), "pct", 30, r))
+        FakeCar.windows[0] = 50
+        val r2 = bus().handle(listOf("janelas", "0", "pct", "50"))
+        assertTrue(r2.getBoolean("ja_estava"))
+        assertEquals("A janela do motorista já estava em 50%.", CarVoice.windowsResult(listOf(0), "pct", 50, r2))
     }
 
     @Test
@@ -126,8 +139,7 @@ class CarroTest {
         assertEquals(30, FakeCar.windows[0])
         assertTrue(FakeCar.calls.toString(), FakeCar.calls.contains("set(1001,1276219408,30)"))
         assertTrue(FakeCar.calls.toString(), FakeCar.calls.contains("set(1001,1276219408,255)"))
-        val text = CarVoice.windowsResult(listOf(0), "pct", 30, r)
-        assertTrue(text, text.startsWith("Deixando a janela do motorista 30% aberta."))
+        assertEquals("Abrindo a janela do motorista até 30%.", CarVoice.windowsResult(listOf(0), "pct", 30, r))
     }
 
     @Test

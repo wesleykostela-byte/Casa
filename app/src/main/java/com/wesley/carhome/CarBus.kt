@@ -310,7 +310,8 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
 
     /**
      * Janelas. `which` = posições (0..3); `state` = 1 abrir tudo, 2 fechar, 3 parar, 4 até a metade, 5 só
-     * uma fresta. Lê antes e depois, para dizer se a janela se mexeu.
+     * uma fresta. Lê antes só para não mandar à toa (fechar a que já está fechada); depois de o carro
+     * aceitar, não fica acompanhando: a janela anda sozinha até o ponto.
      */
     fun windows(which: List<Int>, state: Int): JSONObject {
         val areas = windowAreas()
@@ -339,9 +340,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         }
         r.put("codigos", codes).put("pedidas", JSONArray(wanted))
         if (!accepted) return r.put("ok", false).put("erro", "recusado").put("problema", lastProblem("bodywork"))
-        // a janela leva uns segundos para andar: espera um pouco e lê de novo
-        settle(2600) { windowPercents().let { now -> wanted.any { now[it] != before[it] } } }
-        return r.put("ok", true).put("depois", nullable(windowPercents()))
+        return r.put("ok", true)
     }
 
     /** Janela num ponto exato (0 = fechada, 100 = toda aberta), quando o carro tem essa função; senão o mais perto. */
@@ -350,7 +349,12 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         val ids = which.map { featureId(TARGET_FEATURES[it]) }
         val before = windowPercents()
         if (ids.any { it == null } || which.any { before[it] == null }) {
-            return windows(which, nearestState(p)).put("aproximado", true).put("pedido_pct", p)
+            val st = nearestState(p)
+            return windows(which, st).put("aproximado", st).put("pedido_pct", p)
+        }
+        // já está no ponto (com folga de 3%): não manda
+        if (which.all { kotlin.math.abs((before[it] ?: -100) - p) <= 3 }) {
+            return JSONObject().put("ok", true).put("ja_estava", true).put("antes", nullable(before)).put("pedido_pct", p)
         }
         val codes = JSONArray()
         var accepted = false
@@ -363,9 +367,11 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         pause(300)
         for (k in which.indices) setFeature("bodywork", ids[k]!!, 255)
         val r = JSONObject().put("antes", nullable(before)).put("codigos", codes).put("pedido_pct", p).put("pedidas", JSONArray(which))
-        if (!accepted) return windows(which, nearestState(p)).put("aproximado", true).put("pedido_pct", p)
-        settle(2600) { windowPercents().let { now -> which.any { now[it] != before[it] } } }
-        return r.put("ok", true).put("depois", nullable(windowPercents()))
+        if (!accepted) {
+            val st = nearestState(p)
+            return windows(which, st).put("aproximado", st).put("pedido_pct", p)
+        }
+        return r.put("ok", true)
     }
 
     private fun nearestState(p: Int) = when {
@@ -481,11 +487,11 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             ?: return r.put("ok", false).put("erro", "sem_funcao")
         val luggage = doorAreas()[5]
         val before = int("bodywork", "getDoorState", luggage)
+        if (before != null && before == (if (open) 1 else 0)) return r.put("ok", true).put("ja_estava", true)
         val c = setFeature("setting", id, if (open) 1 else 3)
         r.put("codigo", c ?: JSONObject.NULL).putOpt("antes", before)
         if (c == null || c < 0) return r.put("ok", false).put("erro", "recusado").put("problema", lastProblem("setting"))
-        settle(2500) { int("bodywork", "getDoorState", luggage) != before }
-        return r.put("ok", true).putOpt("depois", int("bodywork", "getDoorState", luggage))
+        return r.put("ok", true)
     }
 
     private fun lastProblem(dev: String): String? =

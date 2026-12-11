@@ -133,6 +133,12 @@ class WhatsAppSender : AccessibilityService() {
                     val d = n.contentDescription?.toString()?.trim()?.lowercase()
                     n.isClickable && n.isEnabled && (d == "enviar" || d == "send")
                 }
+                // ao mandar um arquivo (o registro), o WhatsApp pergunta "Enviar para ...?" com um botão ENVIAR
+                ?: findNode(root) { n ->
+                    val text = n.text?.toString()?.trim()?.lowercase()
+                    n.isClickable && n.isEnabled && n.className?.toString()?.endsWith("Button") == true &&
+                        (text == "enviar" || text == "send")
+                }
         }
         val wanted = t.text.trim().lowercase()
         if (wanted.isEmpty()) return null

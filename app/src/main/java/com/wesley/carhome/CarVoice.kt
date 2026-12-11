@@ -55,6 +55,10 @@ object CarVoice {
         return windowsResult(which, act, pct, r)
     }
 
+    /**
+     * A frase do comando das janelas. Depois de o carro aceitar, o Jarvis não fica acompanhando a
+     * janela andar: diz o que mandou e pronto (pedido do Wesley em 11/12, depois do teste no carro).
+     */
     fun windowsResult(which: List<Int>, act: String, pct: Int?, r: JSONObject): String {
         val name = CarState.windowsName(which)
         val plural = which.size > 1
@@ -64,43 +68,43 @@ object CarVoice {
                 else -> "Não consegui mexer em $name." + problem(r)
             }
         }
-        val before = ints(r.optJSONArray("antes"))
-        val after = ints(r.optJSONArray("depois"))
+        val p = pct ?: r.optInt("pedido_pct", -1)
         if (r.optBoolean("ja_estava")) {
-            return when (act) {
-                "fechar" -> if (plural) "${name.cap()} já estavam fechadas." else "${name.cap()} já estava fechada."
-                "abrir" -> if (plural) "${name.cap()} já estavam todas abertas." else "${name.cap()} já estava toda aberta."
-                else -> "${name.cap()} já estava assim."
+            return when {
+                act == "fechar" || (act == "pct" && p == 0) -> if (plural) "${name.cap()} já estavam fechadas." else "${name.cap()} já estava fechada."
+                act == "abrir" || (act == "pct" && p == 100) -> if (plural) "${name.cap()} já estavam todas abertas." else "${name.cap()} já estava toda aberta."
+                act == "pct" -> "${name.cap()} já ${if (plural) "estavam" else "estava"} em $p%."
+                else -> "${name.cap()} já ${if (plural) "estavam" else "estava"} assim."
             }
         }
-        val asked = ints(r.optJSONArray("pedidas")).filterNotNull().ifEmpty { which }
-        val moved = asked.any { i -> before.getOrNull(i) != null && after.getOrNull(i) != null && before[i] != after[i] }
-        val known = asked.any { i -> after.getOrNull(i) != null }
-        val done = when (act) {
-            "fechar" -> "Fechando $name"
-            "meio" -> "Abrindo $name até a metade"
-            "fresta" -> "Deixando uma fresta " + inName(name)
-            "pct" -> {
-                val p = pct ?: r.optInt("pedido_pct")
-                val target = when {
-                    p <= 0 -> if (plural) "fechadas" else "fechada"
-                    p >= 100 -> if (plural) "todas abertas" else "toda aberta"
-                    else -> "$p% " + if (plural) "abertas" else "aberta"
+        if (act == "pct") {
+            val before = ints(r.optJSONArray("antes"))
+            val asked = ints(r.optJSONArray("pedidas")).filterNotNull().ifEmpty { which }
+            val closing = asked.all { i -> (before.getOrNull(i) ?: 0) > p }
+            val approx = r.optInt("aproximado", 0)
+            if (approx != 0) {
+                // o carro não tem o ponto exato: foi o comando mais perto
+                val what = when (approx) {
+                    CarBus.WIN_CLOSE -> "Fechando $name"
+                    CarBus.WIN_VENT -> "Deixando uma fresta " + inName(name)
+                    CarBus.WIN_HALF -> "Deixando $name na metade"
+                    else -> "Abrindo $name"
                 }
-                "Deixando $name $target"
+                return "$what, o mais perto de $p% que este carro deixa escolher pela central."
             }
-            else -> "Abrindo $name"
+            return when {
+                p <= 0 -> "Fechando $name."
+                p >= 100 -> "Abrindo $name por completo."
+                closing -> "Fechando $name até $p%."
+                else -> "Abrindo $name até $p%."
+            }
         }
-        val approx = if (r.optBoolean("aproximado") && act == "pct") {
-            " Este carro não deixa escolher o ponto exato pela central; usei o mais perto (fechada, fresta, metade ou toda aberta)."
-        } else ""
-        val now = if (known) {
-            " Agora: " + asked.joinToString(", ") { i -> "${CarState.WINDOW[i].removePrefix("do ")} ${after.getOrNull(i) ?: "?"}% aberta" } + "."
-        } else ""
-        return when {
-            act == "parar" -> "Parei $name.$now"
-            moved || !known -> "$done.$approx$now"
-            else -> "Mandei, e o carro aceitou, mas $name não se mexeu ainda. Pode ser que ele só deixe com o carro ligado.$now"
+        return when (act) {
+            "fechar" -> "Fechando $name."
+            "parar" -> "Parei $name."
+            "meio" -> "Abrindo $name até a metade."
+            "fresta" -> "Deixando uma fresta " + inName(name) + "."
+            else -> "Abrindo $name."
         }
     }
 
@@ -190,12 +194,8 @@ object CarVoice {
                 else -> "Não consegui $what o porta-malas." + problem(r)
             }
         }
-        val after = if (r.has("depois") && !r.isNull("depois")) r.optInt("depois") else null
-        return when {
-            open && after == 1 -> "Abri o porta-malas."
-            !open && after == 0 -> "Fechei o porta-malas."
-            else -> "Mandei $what o porta-malas e o carro aceitou, mas ainda não vi ele ${if (open) "abrir" else "fechar"}."
-        }
+        if (r.optBoolean("ja_estava")) return if (open) "O porta-malas já estava aberto." else "O porta-malas já estava fechado."
+        return if (open) "Abrindo o porta-malas." else "Fechando o porta-malas."
     }
 
     // ---------- apoio ----------

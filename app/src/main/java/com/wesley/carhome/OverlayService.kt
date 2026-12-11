@@ -370,21 +370,34 @@ class OverlayService : Service() {
 
     // ---------- música ----------
 
-    /** Pausa a música (ou o rádio) enquanto a janelinha está aberta; ela volta quando a janelinha some. */
+    /**
+     * Música enquanto a janelinha está aberta (ouvindo, pensando e falando), conforme Configurações >
+     * Voz: com "baixar" (o padrão) ela fica baixinha, como na câmera de ré; com "pausar", para e volta
+     * quando a janelinha some. Até a 49 a janelinha sempre pausava, mesmo com "baixar" marcado.
+     */
     private fun holdAudio() {
         if (focus != null) return
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            val snd = LocalTts.sound(this)
+            val duck = snd.focusGain == android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            val req = android.media.AudioFocusRequest.Builder(snd.focusGain)
                 .setAudioAttributes(
                     android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                        .setUsage(snd.usage)
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                .setOnAudioFocusChangeListener { }
+                .setWillPauseWhenDucked(false)
+                // se outro app (por exemplo o reconhecimento de voz) tomar o som, fica no registro
+                .setOnAudioFocusChangeListener { change -> Registro.i("janelinha", "som: a vez mudou ($change)") }
                 .build()
-            am.requestAudioFocus(req)
+            val r = am.requestAudioFocus(req)
+            Registro.i(
+                "janelinha",
+                "música ${if (duck) "abaixada" else "pausada"} enquanto a janelinha está aberta; " +
+                    if (r == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "concedido" else "negado ($r)",
+            )
             focus = req
         } catch (e: Throwable) { }
     }
