@@ -22,6 +22,9 @@ object MusicDip {
     private val lock = Any()
     @Volatile private var track: AudioTrack? = null
 
+    /** Quem pediu a música baixa (a janelinha, a tela principal): o som mudo só para quando todos soltam. */
+    private val holders = mutableSetOf<String>()
+
     /** true enquanto o som mudo está tocando. */
     val active: Boolean get() = track != null
 
@@ -38,12 +41,13 @@ object MusicDip {
         .build()
 
     /**
-     * Começa o som mudo. Devolve uma frase para o registro. Se já estava tocando, não faz nada.
-     * Primeiro tenta meio segundo de silêncio repetido sem fim (não gasta nada); se a central não aceitar, escreve
-     * silêncio sem parar numa linha à parte.
+     * [who] quer a música baixa: começa o som mudo. Devolve uma frase para o registro. Se já estava tocando, só
+     * anota quem pediu. Primeiro tenta meio segundo de silêncio repetido sem fim (não gasta nada); se a central não
+     * aceitar, escreve silêncio sem parar numa linha à parte.
      */
-    fun start(): String {
+    fun start(who: String): String {
         synchronized(lock) {
+            holders.add(who)
             if (track != null) return "som de navegação mudo já estava tocando"
             val looped = try { loopTrack() } catch (e: Throwable) { null }
             if (looped != null) {
@@ -62,9 +66,10 @@ object MusicDip {
         }
     }
 
-    /** Para o som mudo: a central devolve a música ao volume de antes. */
-    fun stop(): Boolean {
+    /** [who] não precisa mais da música baixa. Se ninguém mais precisa, para o som mudo e a música volta. */
+    fun stop(who: String): Boolean {
         synchronized(lock) {
+            if (!holders.remove(who) || holders.isNotEmpty()) return false
             val t = track ?: return false
             track = null
             try { t.pause() } catch (e: Throwable) { }

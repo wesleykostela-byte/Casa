@@ -193,6 +193,7 @@ class MainActivity : AppCompatActivity() {
         if (Brain.gateListener === gateListener) Brain.gateListener = null
         if (CarLink.listener === carListener) CarLink.listener = null
         if (listening) stopListening()
+        holdMusic(false)
         super.onPause()
     }
 
@@ -203,6 +204,7 @@ class MainActivity : AppCompatActivity() {
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         voice.shutdown()
+        holdMusic(false)
         super.onDestroy()
     }
 
@@ -235,6 +237,28 @@ class MainActivity : AppCompatActivity() {
     private fun setOrb(mode: OrbView.Mode) {
         orbMode = mode
         ui.setOrb(mode, orbHint())
+        holdMusic(mode != OrbView.Mode.IDLE)
+    }
+
+    private var musicHeld = false
+
+    /**
+     * Com "Baixar a música" e a voz como navegação, a música fica baixa do "ouvindo" até o fim da resposta, como na
+     * janelinha (veja [MusicDip]). Com "pausar", nada muda aqui: a própria fala pausa a música.
+     */
+    private fun holdMusic(on: Boolean) {
+        if (on == musicHeld) return
+        if (on) {
+            val snd = LocalTts.sound(this)
+            if (snd.focusGain != android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK ||
+                snd.usage != android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+            ) return
+            musicHeld = true
+            Registro.i("tela", "música: " + MusicDip.start("tela"))
+        } else {
+            musicHeld = false
+            MusicDip.stop("tela")
+        }
     }
 
     private fun orbHint(): String = when (orbMode) {

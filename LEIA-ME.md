@@ -16,7 +16,7 @@ Os botões grandes na tela continuam lá como reserva.
 
 ## Novidades da versão 54
 
-- **A música abaixa enquanto a janelinha ouve.** Com "Baixar a música" (Configurações > Voz), a música abaixava quando o Jarvis falava, mas continuava alta enquanto ele ouvia. A BYD só abaixa a música enquanto um som de navegação está tocando de verdade (é assim com a voz do Jarvis e com o Waze); só pedir a vez no som não basta. Agora, enquanto a janelinha está aberta, o Jarvis toca um som de navegação mudo (silêncio) e a central segura a música baixa do mesmo jeito que faz quando ele fala: ouvindo, pensando e respondendo. Quando a janelinha fecha, a música volta sozinha; o volume do carro não é mexido. Vale com a voz no canal "Navegação" (o padrão). "Pausar a música" continua igual.
+- **A música abaixa enquanto a janelinha ouve.** Com "Baixar a música" (Configurações > Voz), a música abaixava quando o Jarvis falava, mas continuava alta enquanto ele ouvia. A BYD só abaixa a música enquanto um som de navegação está tocando de verdade (é assim com a voz do Jarvis e com o Waze); só pedir a vez no som não basta. Agora, enquanto a janelinha está aberta, o Jarvis toca um som de navegação mudo (silêncio) e a central segura a música baixa do mesmo jeito que faz quando ele fala: ouvindo, pensando e respondendo. Quando a janelinha fecha, a música volta sozinha; o volume do carro não é mexido. Vale para a janelinha do volante e para a tela principal (do "Ouvindo" até o fim da resposta), com a voz no canal "Navegação" (o padrão). "Pausar a música" continua igual.
 
 ## Novidades da versão 53
 

@@ -399,7 +399,7 @@ class OverlayService : Service() {
             // com "baixar", a central só abaixa a música enquanto um som de navegação toca de verdade
             val dip = when {
                 !duck -> null
-                snd.usage == android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE -> MusicDip.start()
+                snd.usage == android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE -> MusicDip.start("janelinha")
                 else -> "a voz não sai como navegação (Configurações > Voz), então a central não abaixa a música enquanto ouve"
             }
             Registro.i(
@@ -412,7 +412,7 @@ class OverlayService : Service() {
     }
 
     private fun releaseAudio() {
-        if (MusicDip.stop()) Registro.i("janelinha", "som de navegação mudo parado: a música volta")
+        if (MusicDip.stop("janelinha")) Registro.i("janelinha", "som de navegação mudo parado: a música volta")
         val f = focus ?: return
         focus = null
         try { (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).abandonAudioFocusRequest(f) } catch (e: Throwable) { }
