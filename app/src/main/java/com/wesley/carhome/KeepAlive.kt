@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 
 /**
@@ -116,7 +117,7 @@ object KeepAlive {
                         .putExtra("motivo", reason)
                 )
             } catch (e2: Exception) {
-                Config(ctx).lastGuard = "não consegui iniciar o serviço fixo: ${e.message}"
+                log(ctx, "não consegui iniciar o serviço fixo: ${e.message}")
             }
         }
     }
@@ -137,37 +138,97 @@ object KeepAlive {
     fun canWriteSecure(ctx: Context): Boolean =
         ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
 
+    /** true enquanto uma tela do Jarvis está aberta (se precisar destravar, ela é reaberta). */
+    @Volatile var screenVisible = false
+
+    /** Anota no registro do volante (aparece em Configurações e vai no relatório). */
+    @Synchronized
+    fun log(ctx: Context, msg: String) {
+        try {
+            val cfg = Config(ctx)
+            val time = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
+            val line = "$time $msg"
+            cfg.lastGuard = line
+            cfg.guardLog = (listOf(line) + cfg.guardLog.lines().filter { it.isNotBlank() }).take(15).joinToString("\n")
+        } catch (e: Throwable) { }
+    }
+
     @Volatile private var busy = false
 
-    /** Se o serviço do volante não está rodando, religa (pelo próprio app; senão pelo ADB). */
+    private fun waitRunning(ms: Long): Boolean {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (SystemClock.elapsedRealtime() < end) {
+            if (WhatsAppSender.isRunning()) return true
+            Thread.sleep(500)
+        }
+        return WhatsAppSender.isRunning()
+    }
+
+    /**
+     * Se o serviço do volante não está rodando, religa. Em degraus:
+     *  1. espera o sistema subir sozinho;
+     *  2. desliga e liga o serviço (pelo próprio app, ou pelo ADB se a permissão faltar);
+     *  3. se continuar parado, o Android "travou" o serviço (acontece ao reiniciar o carro) e só
+     *     destrava fechando o app à força, como a atualização faz: o app se fecha e se reabre sozinho.
+     */
     fun ensureWheelService(ctx: Context, reason: String) {
         if (WhatsAppSender.isRunning() || busy) return
         busy = true
         val app = ctx.applicationContext
         Thread {
-            val cfg = Config(app)
-            val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
             try {
-                // dá um tempo para o sistema subir o serviço sozinho
-                for (i in 0 until 5) { if (WhatsAppSender.isRunning()) return@Thread; Thread.sleep(1000) }
-                if (canWriteSecure(app)) {
+                val justBooted = SystemClock.elapsedRealtime() < 3 * 60_000L
+                if (waitRunning(if (justBooted) 12_000L else 5_000L)) return@Thread
+                log(app, "$reason: serviço do volante parado, religando")
+                val viaAdb = !canWriteSecure(app)
+                if (!viaAdb) {
                     toggleDirect(app)
-                    Thread.sleep(2500)
-                    if (WhatsAppSender.isRunning()) {
-                        cfg.lastGuard = "$time ($reason): religado pelo próprio app"
-                        return@Thread
-                    }
+                } else {
+                    val out = try { LocalAdb.grantJarvisAccess(app) } catch (e: Throwable) { "falhou: ${e.message}" }
+                    log(app, "ADB: " + (out.lines().firstOrNull { it.startsWith("Acessibilidade") } ?: out.take(120)))
                 }
-                cfg.lastGuard = "$time ($reason): religando pelo ADB..."
-                val out = try { LocalAdb.grantJarvisAccess(app) } catch (e: Throwable) { "falhou: ${e.message}" }
-                Thread.sleep(2500)
-                cfg.lastGuard = "$time ($reason): ADB -> " + (if (WhatsAppSender.isRunning()) "rodando" else "ainda parado (${out.take(120)})")
+                if (waitRunning(8_000L)) {
+                    log(app, "religado " + if (viaAdb) "pelo ADB" else "pelo próprio app")
+                    return@Thread
+                }
+                if (OverlayService.running) {
+                    log(app, "continua parado; a janelinha está aberta, tento de novo em 1 minuto")
+                    return@Thread
+                }
+                if (!LocalAdb.isOpen()) {
+                    log(app, "continua parado; o ADB da central ainda está fechado, tento de novo em 1 minuto")
+                    return@Thread
+                }
+                val blocked = hardResetBlocked(app)
+                if (blocked != null) {
+                    log(app, "continua parado ($blocked)")
+                    return@Thread
+                }
+                log(app, "travado: fechando e reabrindo o Jarvis para destravar")
+                val out = try { LocalAdb.hardReset(app, reopenScreen = screenVisible) } catch (e: Throwable) { "falhou: ${e.message}" }
+                log(app, "destravar: $out")
             } catch (e: Throwable) {
-                cfg.lastGuard = "$time ($reason): erro ${e.message}"
+                log(app, "$reason: erro ${e.message}")
             } finally {
                 busy = false
             }
         }.start()
+    }
+
+    /** No máximo 3 vezes por partida do carro e 1 a cada 3 minutos, para nunca virar um looping. */
+    private fun hardResetBlocked(ctx: Context): String? {
+        val cfg = Config(ctx)
+        val boot = try {
+            Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT).toLong()
+        } catch (e: Exception) {
+            (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 600_000L
+        }
+        if (cfg.hardResetBoot != boot) { cfg.hardResetBoot = boot; cfg.hardResetCount = 0 }
+        if (cfg.hardResetCount >= 3) return "já tentei destravar 3 vezes desde que o carro ligou"
+        if (System.currentTimeMillis() - cfg.hardResetAt < 3 * 60_000L) return "destravei há pouco, esperando o sistema"
+        cfg.hardResetCount = cfg.hardResetCount + 1
+        cfg.hardResetAt = System.currentTimeMillis()
+        return null
     }
 
     /** Desliga e liga o serviço de acessibilidade do app direto nas configurações seguras. */
@@ -178,7 +239,8 @@ object KeepAlive {
         val others = current.split(':').map { it.trim() }
             .filter { it.isNotEmpty() && it != "null" && !it.startsWith(ctx.packageName + "/") }
         Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others.joinToString(":"))
-        Thread.sleep(800)
+        // espera o sistema perceber que desligou; se ligar rápido demais ele nem nota a troca
+        Thread.sleep(2000)
         Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (others + me).joinToString(":"))
         Settings.Secure.putString(cr, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
     }

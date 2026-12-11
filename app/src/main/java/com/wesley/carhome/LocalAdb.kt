@@ -86,4 +86,59 @@ object LocalAdb {
             log.toString().trim()
         }
     }
+
+    /**
+     * Destrava o serviço do volante quando o Android o deixa "ligado mas parado" (acontece ao
+     * reiniciar o carro; desligar e ligar não resolve, só a parada forçada, que é o que a
+     * atualização do app faz). O roteiro roda solto na central porque fechar o app derruba
+     * esta conexão: fecha o app, liga o serviço de novo (o sistema reabre o app sozinho),
+     * religa a leitura de notificações e avisa o app para subir o serviço fixo.
+     */
+    fun hardReset(ctx: Context, reopenScreen: Boolean): String {
+        val pkg = ctx.packageName
+        val sender = "$pkg/$pkg.WhatsAppSender"
+        val listener = "$pkg/$pkg.JarvisListener"
+        return run(ctx, 30) { adb ->
+            val current = adb.shell("settings get secure enabled_accessibility_services").output.trim()
+            val others = current.split(':').map { it.trim() }
+                .filter { it.isNotEmpty() && it != "null" && !it.startsWith("$pkg/") }
+            val value = (others + sender).joinToString(":")
+            val steps = mutableListOf(
+                "sleep 2",
+                "am force-stop $pkg",
+                "sleep 2",
+                "settings put secure enabled_accessibility_services \"$value\"",
+                "settings put secure accessibility_enabled 1",
+                "sleep 3",
+                "cmd notification allow_listener $listener",
+                "am broadcast --include-stopped-packages -a $pkg.RELIGAR -n $pkg/.BootReceiver",
+            )
+            if (reopenScreen) steps.add("am start -n $pkg/.MainActivity")
+            val r = adb.shell("nohup sh -c '" + steps.joinToString("; ") + "' </dev/null >/dev/null 2>&1 &")
+            r.allOutput.trim().ifBlank { "o Jarvis vai fechar e voltar em uns 10 segundos" }
+        }
+    }
+
+    /** Junta o que o sistema sabe do serviço do volante, para mandar ao Claude analisar. */
+    fun wheelReport(ctx: Context): String {
+        val pkg = ctx.packageName
+        return run(ctx, 60) { adb ->
+            val sb = StringBuilder()
+            fun section(title: String, cmd: String, max: Int = 5000) {
+                val out = try { adb.shell(cmd).allOutput.trim() } catch (e: Throwable) { "erro: ${e.message}" }
+                sb.append("== ").append(title).append(" ==\n").append(out.takeLast(max)).append("\n\n")
+            }
+            section("Central", "getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.model; getprop ro.build.display.id; uptime")
+            section("Acessibilidade ligada", "settings get secure enabled_accessibility_services; settings get secure accessibility_enabled")
+            section("Estado da acessibilidade", "dumpsys accessibility | head -60", 4000)
+            section("App", "dumpsys package $pkg | grep -iE 'versionName|stopped=|enabled=|WRITE_SECURE_SETTINGS|BOOT_COMPLETED' | head -20")
+            section("Processo", "dumpsys activity processes $pkg | grep -iE 'ProcessRecord|adj|state' | head -12")
+            section(
+                "Registro do sistema",
+                "logcat -d -b main,system,crash -v time 2>/dev/null | grep -iE '$pkg|AccessibilityManager|AccessibilityService|force.?stop|forceStop' | tail -160",
+                9000,
+            )
+            sb.toString()
+        }
+    }
 }

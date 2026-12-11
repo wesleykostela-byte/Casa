@@ -34,6 +34,8 @@ class TuyaClient(
             .joinToString("") { "%02x".format(it) }
 
     private fun hmacUpper(s: String): String {
+        if (secret.isBlank()) throw IOException("O Access Secret da Tuya está vazio em Configurações.")
+        if (clientId.isBlank()) throw IOException("O Access ID da Tuya está vazio em Configurações.")
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(secret.toByteArray(), "HmacSHA256"))
         return mac.doFinal(s.toByteArray()).joinToString("") { "%02X".format(it) }

@@ -180,6 +180,12 @@
             android:textAllCaps="false"
             android:textColor="#FFFFFF" />
         <Button
+            android:id="@+id/btnWheelReport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Enviar relatório do volante (para o Claude analisar)"
+            android:textAllCaps="false" />
+        <Button
             android:id="@+id/btnNotifAccess"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

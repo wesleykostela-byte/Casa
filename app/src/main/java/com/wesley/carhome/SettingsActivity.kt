@@ -119,17 +119,19 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnPaste).setOnClickListener {
             val box = findViewById<EditText>(R.id.etPaste)
-            val n = cfg.importText(box.text.toString())
-            if (n > 0) {
+            val keys = cfg.importFields(box.text.toString())
+            if (keys.isNotEmpty()) {
                 box.setText("")
                 fillFields()
             }
-            tvResult.text = if (n > 0) "Importados $n campos do texto colado." else "Não achei nenhum campo no texto colado."
+            tvResult.text = if (keys.isNotEmpty()) "Importados ${keys.size} campos: ${keys.joinToString(", ")}."
+            else "Não achei nenhum campo no texto colado (o formato é chave=valor, por exemplo tuya_secret=...)."
         }
         findViewById<Button>(R.id.btnDiagnostic).setOnClickListener {
             startActivity(Intent(this, DiagnosticActivity::class.java))
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
+        findViewById<Button>(R.id.btnWheelReport).setOnClickListener { wheelReport() }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { calibrate() }
         findViewById<Button>(R.id.btnReadGateTuya).setOnClickListener {
             save()
@@ -219,6 +221,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        KeepAlive.screenVisible = true
         // atualiza a cada segundo: assim a "última tecla vista" muda na hora em que você aperta o volante
         tvJarvisStatus.removeCallbacks(refresher)
         refresher.run()
@@ -226,6 +229,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onPause() {
         tvJarvisStatus.removeCallbacks(refresher)
+        KeepAlive.screenVisible = false
         super.onPause()
     }
 
@@ -319,9 +323,52 @@ class SettingsActivity : AppCompatActivity() {
                 "Não consegui: ${e.message}"
             }
             // o sistema leva um instante para ligar os serviços
-            kotlinx.coroutines.delay(1500)
+            var waited = 0
+            while (!WhatsAppSender.isRunning() && waited < 10) { kotlinx.coroutines.delay(1000); waited++ }
+            if (!WhatsAppSender.isRunning()) {
+                // ligado mas parado: o Android travou o serviço; só a parada forçada destrava
+                tvResult.text = msg + "\n\nO serviço do volante continua travado. Vou fechar e reabrir o Jarvis para destravar (uns 10 segundos)."
+                KeepAlive.log(applicationContext, "Liberar pelo ADB: continua parado, destravando")
+                val r = withContext(Dispatchers.IO) {
+                    try { LocalAdb.hardReset(applicationContext, reopenScreen = true) } catch (e: Throwable) { "falhou: ${e.message}" }
+                }
+                tvResult.append("\n" + r)
+                return@launch
+            }
             updateJarvisStatus()
             tvResult.text = msg + "\n" + tvJarvisStatus.text
+        }
+    }
+
+    /** Junta o registro do Jarvis e o que o sistema sabe do serviço do volante, para mandar ao Claude. */
+    private fun wheelReport() {
+        tvResult.text = "Juntando o relatório do volante (até 1 minuto)..."
+        lifecycleScope.launch {
+            val sys = withContext(Dispatchers.IO) {
+                try { LocalAdb.wheelReport(applicationContext) } catch (e: Throwable) { "Não consegui ler pelo ADB: ${e.message}\n" }
+            }
+            val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
+            val text = buildString {
+                append("Relatório do volante - Jarvis ").append(version).append("\n")
+                append("Serviço do volante: ").append(if (WhatsAppSender.isRunning()) "rodando" else "PARADO")
+                append(" · religar sozinho: ").append(if (KeepAlive.canWriteSecure(this@SettingsActivity)) "liberado" else "NÃO liberado")
+                append("\n\n== Registro do Jarvis ==\n").append(cfg.guardLog.ifBlank { "(vazio)" }).append("\n\n")
+                append(sys)
+            }
+            tvResult.text = "Relatório pronto: toque em Enviar, mande para você mesmo no WhatsApp e cole na conversa com o Claude."
+            try {
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Relatório do volante")
+                    .setMessage(if (text.length > 3000) text.take(3000) + "\n..." else text)
+                    .setPositiveButton("Enviar") { _, _ ->
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                        try { startActivity(Intent.createChooser(send, "Enviar relatório do volante")) } catch (e: Exception) {
+                            tvResult.text = "Não achei um app para enviar o relatório."
+                        }
+                    }
+                    .setNegativeButton("Fechar", null)
+                    .show()
+            } catch (e: Exception) { }
         }
     }
 
@@ -333,7 +380,8 @@ class SettingsActivity : AppCompatActivity() {
             "Serviço do volante: " + (if (WhatsAppSender.isRunning()) "rodando" else "PARADO") +
             " · religar sozinho: " + (if (KeepAlive.canWriteSecure(this)) "liberado" else "NÃO liberado (toque em Liberar pelo ADB)") +
             "\nÚltima tecla vista pelo app: ${cfg.lastKeySeen}\nJanelinha por cima dos apps: $overlay\nÚltima chamada pelo volante: ${cfg.lastWake}" +
-            "\nConferência ao ligar o carro: ${cfg.lastGuard}\nLocalização do carro: ${cfg.lastLocation}" +
+            "\nRegistro do volante:\n" + cfg.guardLog.lines().filter { it.isNotBlank() }.take(5).joinToString("\n").ifBlank { cfg.lastGuard } +
+            "\nLocalização do carro: ${cfg.lastLocation}" +
             "\nFiltro de voz: ${cfg.lastGate}"
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"
     }
@@ -381,7 +429,18 @@ class SettingsActivity : AppCompatActivity() {
         etWakeKeys.setText(cfg.wakeKeyCodes)
     }
 
+    /** Se ficou texto no quadro de colar, importa antes; senão os campos vazios apagariam o que foi colado. */
+    private fun importPendingPaste() {
+        val box = findViewById<EditText>(R.id.etPaste) ?: return
+        if (box.text.isNullOrBlank()) return
+        if (cfg.importFields(box.text.toString()).isNotEmpty()) {
+            box.setText("")
+            fillFields()
+        }
+    }
+
     private fun save() {
+        importPendingPaste()
         cfg.anthropicKey = etKey.text.toString()
         cfg.model = etModel.text.toString()
         cfg.tuyaBaseUrl = Config.REGIONS[spRegion.selectedItemPosition.coerceAtLeast(0)].second

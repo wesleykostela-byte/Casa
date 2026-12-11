@@ -22,6 +22,8 @@ class Config(ctx: Context) {
 
     private fun s(k: String, d: String = ""): String = p.getString(k, d) ?: d
     private fun put(k: String, v: String) = p.edit().putString(k, v.trim()).apply()
+    /** Grava já no disco: usado antes de o app ser fechado à força para destravar o volante. */
+    private fun putNow(k: String, v: String) { p.edit().putString(k, v.trim()).commit() }
     private fun flag(k: String, d: Boolean): Boolean = s(k, if (d) "1" else "0") == "1"
     private fun putFlag(k: String, v: Boolean) = put(k, if (v) "1" else "0")
 
@@ -179,7 +181,23 @@ class Config(ctx: Context) {
     /** Diagnóstico: última conferência do serviço do volante. */
     var lastGuard: String
         get() = s("last_guard", "ainda não conferido")
-        set(v) = put("last_guard", v)
+        set(v) = putNow("last_guard", v)
+
+    /** Diagnóstico: as últimas conferências do serviço do volante (mais recente em cima). */
+    var guardLog: String
+        get() = s("guard_log", "")
+        set(v) = putNow("guard_log", v)
+
+    /** Controle para não ficar fechando o app em looping ao destravar o volante. */
+    var hardResetBoot: Long
+        get() = s("hard_reset_boot", "-1").toLongOrNull() ?: -1L
+        set(v) = putNow("hard_reset_boot", v.toString())
+    var hardResetCount: Int
+        get() = s("hard_reset_count", "0").toIntOrNull() ?: 0
+        set(v) = putNow("hard_reset_count", v.toString())
+    var hardResetAt: Long
+        get() = s("hard_reset_at", "0").toLongOrNull() ?: 0L
+        set(v) = putNow("hard_reset_at", v.toString())
 
     /** Diagnóstico: última leitura da localização do carro. */
     var lastLocation: String
@@ -192,38 +210,58 @@ class Config(ctx: Context) {
      * Importa um arquivo de texto (ex.: de um pendrive) no formato chave=valor.
      * Retorna quantos campos foram lidos.
      */
-    fun importText(text: String): Int {
-        var count = 0
+    fun importText(text: String): Int = importFields(text).size
+
+    /**
+     * Lê "chave=valor" do texto colado. Aceita uma chave por linha ou tudo grudado numa
+     * linha só (acontece quando o celular cola o texto sem as quebras de linha).
+     * Retorna os nomes das chaves lidas.
+     */
+    fun importFields(text: String): List<String> {
+        val clean = text.replace("\r", "\n").lines()
+            .filterNot { it.trim().startsWith("#") }
+            .joinToString("\n")
+        val matches = KEY_RX.findAll(clean).toList()
+        val done = mutableListOf<String>()
         val lightLines = mutableListOf<String>()
-        for (raw in text.lines()) {
-            val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("#") || !line.contains('=')) continue
-            val key = line.substringBefore('=').trim().lowercase()
-            val value = line.substringAfter('=').trim()
+        for ((i, m) in matches.withIndex()) {
+            val end = if (i + 1 < matches.size) matches[i + 1].range.first else clean.length
+            val value = clean.substring(m.range.last + 1, end).substringBefore('\n').trim()
+            val key = m.groupValues[1].lowercase()
             when (key) {
-                "anthropic_key" -> { anthropicKey = value; count++ }
-                "modelo" -> { model = value; count++ }
-                "tuya_regiao" -> { tuyaBaseUrl = value; count++ }
-                "tuya_client_id" -> { tuyaClientId = value; count++ }
-                "tuya_secret" -> { tuyaSecret = value; count++ }
-                "portao_id" -> { gateDeviceId = value; count++ }
-                "portao_codigo" -> { gateCode = value; count++ }
-                "portao_app" -> { gateApp = value; count++ }
-                "portao_botao" -> { gateButton = value; count++ }
-                "portao_botao_fechar" -> { gateCloseButton = value; count++ }
-                "portao_confirmar" -> { gateConfirm = value; count++ }
-                "navegador" -> { navApp = value; count++ }
-                "jarvis_numero" -> { jarvisNumber = value; count++ }
-                "jarvis_nome" -> { jarvisName = value; count++ }
-                "luz" -> { lightLines.add(value); count++ }
+                "anthropic_key" -> anthropicKey = value
+                "modelo" -> model = value
+                "tuya_regiao" -> tuyaBaseUrl = value
+                "tuya_client_id" -> tuyaClientId = value
+                "tuya_secret" -> tuyaSecret = value
+                "portao_id" -> gateDeviceId = value
+                "portao_codigo" -> gateCode = value
+                "portao_app" -> gateApp = value
+                "portao_botao" -> gateButton = value
+                "portao_botao_fechar" -> gateCloseButton = value
+                "portao_confirmar" -> gateConfirm = value
+                "navegador" -> navApp = value
+                "jarvis_numero" -> jarvisNumber = value
+                "jarvis_nome" -> jarvisName = value
+                "luz" -> lightLines.add(value)
+                else -> continue
             }
+            done.add(key)
         }
         if (lightLines.isNotEmpty()) lightsText = lightLines.joinToString("\n")
-        return count
+        return done
     }
 
     companion object {
         const val DEFAULT_MODEL = "claude-haiku-5-5"
+
+        private val IMPORT_KEYS = listOf(
+            "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret",
+            "portao_id", "portao_codigo", "portao_app", "portao_botao_fechar", "portao_botao",
+            "portao_confirmar", "navegador", "jarvis_numero", "jarvis_nome", "luz",
+        )
+        /** Uma chave conhecida seguida de "=", no começo do texto ou depois de espaço/quebra de linha. */
+        private val KEY_RX = Regex("(?i)(?<![^\\s])(" + IMPORT_KEYS.joinToString("|") + ")\\s*=")
 
         val REGIONS = listOf(
             "Américas Oeste (padrão p/ Brasil)" to "https://openapi.tuyaus.com",

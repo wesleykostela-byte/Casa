@@ -56,6 +56,7 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         startForeground(NOTIFICATION_ID, notification())
         gate = VoiceGate(this)
         voice = Voice(this, onDone = { id -> if (id == UTT) onSpeechDone() })
@@ -97,6 +98,7 @@ class OverlayService : Service() {
         voice?.shutdown()
         removeCard()
         io.shutdownNow()
+        running = false
         super.onDestroy()
     }
 
@@ -390,6 +392,8 @@ class OverlayService : Service() {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     companion object {
+        /** true enquanto a janelinha de voz está aberta. */
+        @Volatile var running = false
         private const val CHANNEL = "voz"
         private const val NOTIFICATION_ID = 41
         private const val UTT = "janelinha"

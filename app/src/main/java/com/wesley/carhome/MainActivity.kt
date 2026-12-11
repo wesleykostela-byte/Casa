@@ -129,6 +129,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        KeepAlive.screenVisible = true
         Brain.reload(this)
         buildLightButtons()
         statusView.text = Brain.statusLine()
@@ -142,6 +143,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         resumed = false
+        KeepAlive.screenVisible = false
         if (listening) stopListening()
         super.onPause()
     }

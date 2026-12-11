@@ -29,6 +29,13 @@ class WhatsAppSender : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        KeepAlive.log(this, "serviço do volante conectado")
+        try { KeepAlive.start(applicationContext, "serviço do volante conectado") } catch (e: Throwable) { }
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        KeepAlive.log(this, "o sistema desligou o serviço do volante")
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
