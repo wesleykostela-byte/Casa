@@ -412,24 +412,51 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** "Liberar de longe por 5 minutos": confirma e libera 2 comandos do portão (abrir e fechar). */
+    /**
+     * "Liberar de longe por 5 minutos": pede o PIN cadastrado em Configurações e libera 2 comandos do
+     * portão (abrir e fechar). Sem PIN cadastrado, explica onde cadastrar.
+     */
     private fun onRemoteTap() {
         try {
-            AlertDialog.Builder(this)
+            if (!Brain.cfg.hasGatePin()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Cadastre um PIN primeiro")
+                    .setMessage("Para liberar o portão de longe, cadastre um PIN de 4 a 8 números em Configurações, na parte do portão.")
+                    .setPositiveButton("Abrir Configurações") { _, _ -> startActivity(Intent(this, SettingsActivity::class.java)) }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+                return
+            }
+            val pin = android.widget.EditText(this).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                hint = "PIN"
+                filters = arrayOf(android.text.InputFilter.LengthFilter(8))
+                textSize = 26f
+            }
+            val box = android.widget.FrameLayout(this).apply {
+                val pad = (24 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad / 2, pad, 0)
+                addView(pin)
+            }
+            val dialog = AlertDialog.Builder(this)
                 .setTitle("Liberar o portão de longe?")
                 .setMessage(
                     "Por 5 minutos, o portão abre e fecha daqui mesmo, longe de casa (dois comandos: abrir e fechar). " +
-                        "Depois ele volta a funcionar só perto de casa."
+                        "Depois ele volta a funcionar só perto de casa. Digite o PIN:"
                 )
+                .setView(box)
                 .setPositiveButton("Liberar") { _, _ ->
-                    val r = Brain.unlockRemoteGate()
+                    val r = Brain.unlockRemoteGate(pin.text.toString())
                     showExchange(null, r, muted = false)
                     renderGate()
                     // volta a bloquear sozinho: redesenha quando acabar o prazo
-                    handler.postDelayed({ if (resumed) renderGate() }, Brain.REMOTE_MS + 1000)
+                    if (Brain.remoteLeft() > 0) handler.postDelayed({ if (resumed) renderGate() }, Brain.REMOTE_MS + 1000)
                 }
                 .setNegativeButton("Cancelar", null)
-                .show()
+                .create()
+            dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+            dialog.show()
+            pin.requestFocus()
         } catch (e: Exception) {
             Registro.e("tela", "liberar de longe não abriu", e)
         }

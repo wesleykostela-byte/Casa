@@ -375,6 +375,15 @@
             android:id="@+id/cbGateLeave"
             style="@style/Check"
             android:text="Saindo de casa com o portão aberto, avisar e oferecer fechar" />
+        <TextView
+            style="@style/Label"
+            android:text="PIN para liberar o portão de longe (4 a 8 números). Ele é pedido no Liberar de longe da tela principal; sem PIN, não dá para liberar." />
+        <EditText
+            android:id="@+id/etGatePin"
+            style="@style/Field"
+            android:inputType="numberPassword"
+            android:maxLength="8"
+            android:textColorHint="@color/muted" />
 
         <TextView style="@style/Section" android:text="Carro" />
         <TextView

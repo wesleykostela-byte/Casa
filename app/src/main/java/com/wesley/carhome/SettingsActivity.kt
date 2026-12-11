@@ -37,6 +37,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbGateArrival: CheckBox
     private lateinit var cbGateLeave: CheckBox
     private lateinit var cbCarEnabled: CheckBox
+    private lateinit var etGatePin: EditText
     private lateinit var cbCarWarnOff: CheckBox
     private lateinit var etHomeRadius: EditText
     private lateinit var etLights: EditText
@@ -91,6 +92,7 @@ class SettingsActivity : AppCompatActivity() {
         cbGateArrival = findViewById(R.id.cbGateArrival)
         cbGateLeave = findViewById(R.id.cbGateLeave)
         cbCarEnabled = findViewById(R.id.cbCarEnabled)
+        etGatePin = findViewById(R.id.etGatePin)
         cbCarWarnOff = findViewById(R.id.cbCarWarnOff)
         etHomeRadius = findViewById(R.id.etHomeRadius)
         etLights = findViewById(R.id.etLights)
@@ -552,6 +554,20 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /** PIN do liberar de longe: em branco mantém o que já está; 4 a 8 números troca. */
+    private fun savePin() {
+        val pin = etGatePin.text.toString().trim()
+        if (pin.isEmpty()) return
+        if (!pin.all { it.isDigit() } || pin.length !in 4..8) {
+            Toast.makeText(this, "O PIN precisa ter de 4 a 8 números. Ele não foi trocado.", Toast.LENGTH_LONG).show()
+            return
+        }
+        cfg.setGatePin(pin)
+        etGatePin.setText("")
+        etGatePin.hint = "PIN cadastrado. Digite outro para trocar."
+        Registro.i("configurações", "PIN do portão de longe cadastrado")
+    }
+
     /** O WhatsApp do registro vale na hora, mesmo sem tocar em Salvar. */
     private fun saveLogContact() {
         val cfg = Config(this)
@@ -618,6 +634,8 @@ class SettingsActivity : AppCompatActivity() {
         cbGateArrival.isChecked = cfg.gateAskOnArrival
         cbGateLeave.isChecked = cfg.gateWarnOnLeave
         cbCarEnabled.isChecked = cfg.carEnabled
+        etGatePin.setText("")
+        etGatePin.hint = if (cfg.hasGatePin()) "PIN cadastrado. Digite outro para trocar." else "Nenhum PIN cadastrado"
         cbCarWarnOff.isChecked = cfg.carWarnOff
         etLights.setText(cfg.lightsText)
         val nav = Config.NAV_APPS.indexOfFirst { it.second == cfg.navApp }
@@ -663,6 +681,7 @@ class SettingsActivity : AppCompatActivity() {
         saveHome()
         cfg.gateAskOnArrival = cbGateArrival.isChecked
         cfg.gateWarnOnLeave = cbGateLeave.isChecked
+        savePin()
         cfg.carEnabled = cbCarEnabled.isChecked
         cfg.carWarnOff = cbCarWarnOff.isChecked
         cfg.lightsText = etLights.text.toString()

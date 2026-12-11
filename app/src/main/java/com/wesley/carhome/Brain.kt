@@ -325,7 +325,7 @@ object Brain {
         if (d <= radius) return null
         return "Não $verb o portão: você está a ${Fmt.spokenDistance(d)} de casa, e por segurança ele só " +
             "${if (close) "fecha" else "abre"} a até ${Fmt.spokenDistance(radius.toFloat())}. " +
-            "Se precisar mesmo, diga \"libera o portão de longe\" ou toque em Liberar de longe, na tela: aí ele abre e fecha daqui por 5 minutos."
+            "Se precisar mesmo, toque em Liberar de longe, embaixo dos botões do portão, e digite o PIN: aí ele abre e fecha daqui por 5 minutos."
     }
 
     // ---------- portão liberado de longe ----------
@@ -340,8 +340,28 @@ object Brain {
     /** Comandos de longe que ainda restam (0 = não está liberado). */
     fun remoteLeft(): Int = if (System.currentTimeMillis() < cfg.gateRemoteUntil) cfg.gateRemoteLeft.coerceAtLeast(0) else 0
 
-    /** Libera o portão de longe: 2 comandos em 5 minutos. Não aciona nada. */
-    fun unlockRemoteGate(): String {
+    /**
+     * Libera o portão de longe com o PIN cadastrado em Configurações: 2 comandos em 5 minutos. Não aciona
+     * nada. Três PINs errados seguidos bloqueiam o liberar de longe por 5 minutos.
+     */
+    fun unlockRemoteGate(pin: String): String {
+        if (!cfg.hasGatePin()) return "Cadastre um PIN em Configurações, na parte do portão, para poder liberar de longe."
+        val now = System.currentTimeMillis()
+        if (now < cfg.gatePinLockUntil) {
+            return "O liberar de longe está bloqueado por causa de PIN errado. Tente de novo depois das ${Fmt.clock(cfg.gatePinLockUntil)}."
+        }
+        if (!cfg.checkGatePin(pin)) {
+            val fails = cfg.gatePinFails + 1
+            Registro.w("portão", "PIN errado ao liberar de longe ($fails seguido(s))")
+            if (fails >= 3) {
+                cfg.gatePinFails = 0
+                cfg.gatePinLockUntil = now + REMOTE_MS
+                return "PIN errado. Por segurança, o liberar de longe fica bloqueado por 5 minutos."
+            }
+            cfg.gatePinFails = fails
+            return "PIN errado."
+        }
+        cfg.gatePinFails = 0
         val until = System.currentTimeMillis() + REMOTE_MS
         cfg.gateRemoteUntil = until
         cfg.gateRemoteLeft = REMOTE_COMMANDS
@@ -931,7 +951,8 @@ object Brain {
                     args.optString("lado").ifBlank { null },
                 )
                 "porta_malas" -> CarVoice.trunk(ctx, args.optString("acao", "abrir") != "fechar")
-                "liberar_portao_de_longe" -> unlockRemoteGate()
+                // pela voz não libera: precisa do PIN, digitado na tela
+                "liberar_portao_de_longe" -> "Liberar o portão de longe é só pela tela, com o PIN: toque em Liberar de longe, embaixo dos botões do portão."
                 "controlar_musica" -> Musica.run(ctx, args.optString("acao"))
                 else -> "Ferramenta desconhecida: $name"
             }
@@ -973,12 +994,6 @@ object Brain {
             .put(tool(
                 "fechar_portao",
                 "Fecha o portão da garagem de casa. Se os sensores disserem que já está fechado, não aciona; chamada de novo logo depois, aciona.",
-                JSONObject(), emptyList()
-            ))
-            .put(tool(
-                "liberar_portao_de_longe",
-                "Libera o portão para ser aberto e fechado com o carro longe de casa: vale 2 comandos em 5 minutos " +
-                    "(abrir para alguém e fechar depois). Não aciona o portão. Use só quando o usuário pedir para liberar ou desbloquear o portão de longe.",
                 JSONObject(), emptyList()
             ))
             .put(tool(
@@ -1120,7 +1135,7 @@ object Brain {
             Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: $abilities.
-            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Se o usuário pedir para liberar ou desbloquear o portão de longe, use liberar_portao_de_longe (vale 2 comandos em 5 minutos) e, se ele já tiver pedido para abrir ou fechar, acione em seguida. Para música (próxima, anterior, pausar, tocar), use controlar_musica. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
+            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Liberar o portão de longe (2 comandos em 5 minutos) é só pela tela, com o PIN: se pedirem por voz, diga para tocar em Liberar de longe, embaixo dos botões do portão. Para música (próxima, anterior, pausar, tocar), use controlar_musica. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
             Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.
