@@ -160,6 +160,7 @@ object LocalAdb {
      */
     fun carReport(ctx: Context): String {
         val sb = StringBuilder()
+        sb.append(helperReport(ctx))
         sb.append(classesReport())
         sb.append(diPlusReport())
         val shell = try {
@@ -206,6 +207,26 @@ object LocalAdb {
             "== ADB ==\n${e.message}\n\n"
         }
         sb.append(shell)
+        return sb.toString()
+    }
+
+    /**
+     * Abre o ajudante do carro (se preciso) e mostra o que ele consegue ler, as partes do carro que abriram
+     * e os métodos de cada uma. Só leitura: nenhum comando é mandado ao carro.
+     */
+    private fun helperReport(ctx: Context): String {
+        val sb = StringBuilder("== Ajudante do carro ==\n")
+        try {
+            val read = CarLink.request(ctx, "ler", 25_000)
+            sb.append("caminho: ").append(CarLink.route).append('\n')
+            sb.append("resumo: ").append(CarState(read).summary()).append('\n')
+            sb.append("leitura: ").append(read.toString().take(5000)).append('\n')
+            val cat = CarLink.request(ctx, "catalogo", 25_000)
+            sb.append("partes do carro:\n").append(cat.optString("texto").take(14000)).append('\n')
+        } catch (e: Exception) {
+            sb.append("falhou: ").append(e.message).append('\n')
+        }
+        sb.append("registro do ajudante:\n").append(CarLink.helperLog(ctx).takeLast(3000)).append("\n\n")
         return sb.toString()
     }
 

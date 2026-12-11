@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dados do carro: abre ao tocar em bateria e tanque na barra de cima. As linhas entram pelo código. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/carroRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/painel_tempo"
+    android:orientation="vertical"
+    android:paddingStart="30dp"
+    android:paddingTop="24dp"
+    android:paddingEnd="30dp"
+    android:paddingBottom="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="bottom"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/boxCarBattery"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvCarBattery"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/fira_sans_light"
+                android:includeFontPadding="false"
+                android:textColor="@color/text"
+                android:textSize="60sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/fira_sans_regular"
+                android:text="bateria"
+                android:textColor="@color/muted"
+                android:textSize="17sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/boxCarFuel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="44dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvCarFuel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/fira_sans_light"
+                android:includeFontPadding="false"
+                android:textColor="@color/text"
+                android:textSize="60sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/fira_sans_regular"
+                android:text="tanque"
+                android:textColor="@color/muted"
+                android:textSize="17sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/tvCarRead"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:fontFamily="@font/fira_sans_medium"
+            android:gravity="end"
+            android:lineSpacingMultiplier="1.1"
+            android:textColor="@color/muted"
+            android:textSize="17sp" />
+    </LinearLayout>
+
+    <View
+        style="@style/Tela.Divisor"
+        android:layout_marginTop="20dp" />
+
+    <LinearLayout
+        android:id="@+id/carRows"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="vertical" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnCarWindows"
+            android:layout_width="wrap_content"
+            android:layout_height="52dp"
+            android:background="@drawable/btn_contorno"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="@font/fira_sans_medium"
+            android:gravity="center"
+            android:paddingStart="22dp"
+            android:paddingEnd="22dp"
+            android:text="Fechar as janelas abertas"
+            android:textColor="@color/ambar"
+            android:textSize="18sp"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/btnCarClose"
+            style="@style/Tela.Link"
+            android:paddingStart="14dp"
+            android:text="Fechar" />
+    </LinearLayout>
+</LinearLayout>

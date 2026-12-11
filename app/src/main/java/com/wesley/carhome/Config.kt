@@ -151,6 +151,29 @@ class Config(ctx: Context) {
         get() = flag("gate_warn_leave", true)
         set(v) = putFlag("gate_warn_leave", v)
 
+    /** Funções do carro (dados, janelas, ar, porta-malas) pelo ajudante aberto no ADB da central. */
+    var carEnabled: Boolean
+        get() = flag("car_enabled", true)
+        set(v) = putFlag("car_enabled", v)
+
+    /** Ao desligar o carro, avisar janela ou porta-malas aberto (e oferecer fechar as janelas). */
+    var carWarnOff: Boolean
+        get() = flag("car_warn_off", true)
+        set(v) = putFlag("car_warn_off", v)
+
+    /**
+     * Senha do ajudante do carro: gerada no primeiro uso e só vale dentro da central (o ajudante só
+     * escuta em 127.0.0.1). Impede que outro app da central mande comandos ao carro por ele.
+     */
+    fun carToken(): String {
+        val t = s("car_token")
+        if (t.length >= 32) return t
+        val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        val fresh = bytes.joinToString("") { "%02x".format(it) }
+        put("car_token", fresh)
+        return fresh
+    }
+
     /** Coordenadas de casa. O portão só é acionado com o carro a até [homeRadius] metros daqui. */
     fun home(): Pair<Double, Double>? {
         val lat = s("home_lat").toDoubleOrNull() ?: return null

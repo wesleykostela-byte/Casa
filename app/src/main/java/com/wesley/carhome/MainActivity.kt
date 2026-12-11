@@ -59,6 +59,19 @@ class MainActivity : AppCompatActivity() {
     private var weatherLoading = false
     private var weatherFailAt = 0L
     private var weatherDialog: android.app.Dialog? = null
+    private var carDialog: android.app.Dialog? = null
+    private var carPanel: CarPanel? = null
+    private var carLoading = false
+
+    /** Leitura nova do carro (vem do vigia, fora da tela): atualiza a barra de cima e a janela do carro. */
+    private val carListener: (CarState) -> Unit = { s ->
+        handler.post {
+            if (resumed) {
+                refreshChips()
+                if (s.hasData && carDialog?.isShowing == true && s === CarLink.full) carPanel?.fill(s)
+            }
+        }
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val disarm = Runnable { armed = null; renderGate() }
@@ -125,6 +138,7 @@ class MainActivity : AppCompatActivity() {
         ui.btnClear.setOnClickListener { clearConversation() }
         ui.chipWheel.setOnClickListener { onWheelChipTap() }
         ui.chipWeather.setOnClickListener { showWeather() }
+        ui.chipCar.setOnClickListener { showCar() }
         ui.showExchange(said, answer, answerMuted)
         ui.setOrb(orbMode, orbHint())
         renderWork()
@@ -158,6 +172,7 @@ class MainActivity : AppCompatActivity() {
         Brain.reload(this)
         KeepAlive.start(this, "app aberto")
         Brain.gateListener = gateListener
+        CarLink.listener = carListener
         if (greetingShown) showExchange(null, greeting(), muted = false, greeting = true)
         renderWork()
         handler.removeCallbacks(tick)
@@ -174,12 +189,14 @@ class MainActivity : AppCompatActivity() {
         KeepAlive.screenVisible = false
         handler.removeCallbacks(tick)
         if (Brain.gateListener === gateListener) Brain.gateListener = null
+        if (CarLink.listener === carListener) CarLink.listener = null
         if (listening) stopListening()
         super.onPause()
     }
 
     override fun onDestroy() {
         try { weatherDialog?.dismiss() } catch (e: Exception) { }
+        try { carDialog?.dismiss() } catch (e: Exception) { }
         JarvisListener.onReply = null
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
@@ -246,6 +263,10 @@ class MainActivity : AppCompatActivity() {
         // em pé não cabe tudo na barra: a cidade sai (ela aparece na previsão do tempo)
         val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         ui.setChip(ui.chipPlace, if (portrait) null else CarLocation.recent()?.city, null)
+        // bateria e tanque (ou um alerta), da última leitura do carro de até 5 minutos atrás
+        val car = CarLink.full?.takeIf { cfg.carEnabled && System.currentTimeMillis() - it.at < 5 * 60_000L }
+        val carChip = car?.chip(short = portrait)
+        ui.setCarChip(carChip?.first, carChip?.second == true)
     }
 
     // ---------- tempo ----------
@@ -292,6 +313,61 @@ class MainActivity : AppCompatActivity() {
             Registro.e("tela", "previsão do tempo não abriu", e)
         }
         if (System.currentTimeMillis() - f.at > 15 * 60_000L) refreshWeather(force = true)
+    }
+
+    // ---------- carro ----------
+
+    /** Toque em bateria e tanque: abre os dados do carro e pede uma leitura nova. */
+    private fun showCar() {
+        try {
+            carDialog?.dismiss()
+            val (dialog, panel) = CarPanel.show(this, CarLink.full, "Lendo o carro…")
+            carDialog = dialog
+            carPanel = panel
+            panel.btnWindows.setOnClickListener { closeOpenWindows() }
+        } catch (e: Exception) {
+            Registro.e("tela", "dados do carro não abriram", e)
+            return
+        }
+        readCar()
+    }
+
+    private fun readCar() {
+        if (carLoading) return
+        carLoading = true
+        lifecycleScope.launch {
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    CarLink.request(applicationContext, "ler")
+                    null
+                } catch (e: Exception) {
+                    e.message ?: "não consegui ler o carro"
+                }
+            }
+            carLoading = false
+            if (carDialog?.isShowing == true) {
+                val s = CarLink.full
+                carPanel?.fill(s, if (error != null) "Sem leitura nova: $error" else null)
+            }
+            refreshChips()
+        }
+    }
+
+    /** Botão "Fechar as janelas abertas" da janela do carro. */
+    private fun closeOpenWindows() {
+        carPanel?.btnWindows?.isEnabled = false
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    CarVoice.windows(applicationContext, "todas", "fechar", null)
+                } catch (e: Exception) {
+                    "Não consegui fechar as janelas: ${e.message}"
+                }
+            }
+            carPanel?.btnWindows?.isEnabled = true
+            showExchange(null, result, muted = false)
+            readCar()
+        }
     }
 
     /** "Volante parado": um toque tenta religar o serviço do volante. */

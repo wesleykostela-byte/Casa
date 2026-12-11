@@ -53,6 +53,8 @@ class KeepAliveService : Service() {
         handler.postDelayed(tick, 3000)
         // posição do carro sempre pronta para "o que tem perto daqui"
         CarLocation.startTracking(this)
+        // dados do carro para a tela e o aviso de "desligou com janela aberta"
+        CarWatch.start(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

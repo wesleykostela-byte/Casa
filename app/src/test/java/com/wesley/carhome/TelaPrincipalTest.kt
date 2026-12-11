@@ -36,6 +36,7 @@ class TelaPrincipalTest {
     fun deitadaPortaoAberto() = render("1-deitada-aberto") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
+        ui.setCarChip("Bateria 80%, tanque 62%", alert = false)
         ui.setChip(ui.chipWeather, Weather.chip(fakeForecast()), null)
         ui.setChip(ui.chipPlace, "Vilhena", null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
@@ -49,6 +50,7 @@ class TelaPrincipalTest {
     fun deitadaLongeDeCasa() = render("2-deitada-longe") { ui ->
         ui.setChip(ui.chipWheel, "Volante parado", MainScreen.Tone.OFF)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
+        ui.setCarChip("Pneu com pressão baixa", alert = true)
         ui.setChip(ui.chipPlace, null, null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
         ui.showExchange(
@@ -84,6 +86,7 @@ class TelaPrincipalTest {
     fun emPe() = render("4-em-pe") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
+        ui.setCarChip("Bat. 80%, tanque 62%", alert = false)
         ui.setChip(ui.chipWeather, "31°, poucas nuvens", null)
         ui.setChip(ui.chipPlace, null, null)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
@@ -126,6 +129,50 @@ class TelaPrincipalTest {
         File(dir, "8-previsao.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         // o texto que o Claude recebe da ferramenta previsao_do_tempo
         File(dir, "tempo-resumo.txt").writeText(Weather.summary(f, now))
+    }
+
+    /** A janela dos dados do carro, com uma leitura como a que o ajudante devolve. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun dadosDoCarro() = carPanel("9-carro", fakeCar(alert = false))
+
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun dadosDoCarroComAlerta() = carPanel("10-carro-alerta", fakeCar(alert = true))
+
+    private fun carPanel(name: String, s: CarState) {
+        val app = RuntimeEnvironment.getApplication()
+        val ctx = ContextThemeWrapper(app, R.style.Theme_CarHome)
+        val root = LayoutInflater.from(ctx).inflate(R.layout.dialog_carro, null)
+        CarPanel(root).fill(s)
+        val host = Robolectric.buildActivity(Activity::class.java).setup().get()
+        host.setContentView(root, ViewGroup.LayoutParams(860, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(860, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        root.layout(0, 0, 860, root.measuredHeight)
+        val bmp = Bitmap.createBitmap(860, root.measuredHeight, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bmp))
+        val dir = File("build/telas").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "$name.txt").writeText(s.summary())
+    }
+
+    private fun fakeCar(alert: Boolean): CarState {
+        val o = org.json.JSONObject()
+            .put("lido_em", now).put("energia", if (alert) 0 else 3).put("velocidade", 0.0).put("marcha", "P")
+            .put("janelas", org.json.JSONArray(if (alert) listOf(30, 0, 0, 100) else listOf(0, 0, 0, 0)))
+            .put("portas", org.json.JSONArray(listOf(0, 0, 0, 0, 0, if (alert) 1 else 0)))
+            .put("bateria", 80.4).put("tanque", 62).put("autonomia_eletrica", 85).put("autonomia_combustivel", 540)
+            .put("hodometro", 12345).put("consumo_eletrico", 15.2).put("consumo_combustivel", 4.1)
+            .put("fora", 31).put("ar_ligado", true).put("ar_temp", 22).put("ar_temp_passageiro", 22).put("ar_vento", 3)
+            .put("ar_auto", true).put("ar_recircula", false)
+            .put("pneus", org.json.JSONArray(listOf(250, 252, 245, if (alert) 180 else 248)))
+            .put("pneus_estado", org.json.JSONArray(listOf(0, 0, 0, if (alert) 2 else 0)))
+            .put("pneus_vazamento", org.json.JSONArray(listOf(0, 0, 0, 0)))
+            .put("travas", org.json.JSONArray(listOf(2, 2, 2, 2)))
+        return CarState(o)
     }
 
     /** Uma resposta do Open-Meteo como a de verdade (timeformat=unixtime), lida pelo app. */

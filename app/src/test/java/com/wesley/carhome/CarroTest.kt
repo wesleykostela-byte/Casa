@@ -1,0 +1,240 @@
+package com.wesley.carhome
+
+import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.HandlerThread
+import androidx.core.content.pm.PackageInfoCompat
+import com.wesley.carhome.fakecar.FakeCar
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import org.robolectric.annotation.Config as RoboConfig
+
+/**
+ * As funções do carro contra um carro de mentira (pacote fakecar, com as mesmas classes e métodos
+ * das classes android.hardware.bydauto da central): leitura, janelas, ar, porta-malas, as frases
+ * e a conversa do app com o ajudante pela porta local.
+ */
+@RunWith(RobolectricTestRunner::class)
+@RoboConfig(sdk = [34], application = Application::class)
+class CarroTest {
+    private val fake = "com.wesley.carhome.fakecar."
+    private lateinit var app: Application
+
+    @Before
+    fun setUp() {
+        app = RuntimeEnvironment.getApplication()
+        FakeCar.reset()
+    }
+
+    private fun bus() = CarBus(CarContext(app), fake)
+
+    @Test
+    fun appComumERecusadoEOContextoDoCarroPassa() {
+        assumeTrue(app.checkCallingOrSelfPermission(FakeCar.PERMISSION) == PackageManager.PERMISSION_DENIED)
+        val plain = CarBus(app, fake)
+        val r = plain.read(full = false)
+        assertTrue(plain.problems.toString(), plain.problems["bodywork"].orEmpty().contains("SecurityException"))
+        assertTrue(r.getJSONArray("janelas").isNull(0))
+
+        FakeCar.windows[0] = 30
+        val ok = bus().read(full = false)
+        assertEquals(30, ok.getJSONArray("janelas").getInt(0))
+    }
+
+    @Test
+    fun leTudo() {
+        FakeCar.windows[0] = 30
+        FakeCar.acOn = 1
+        FakeCar.acTemp = 21
+        val s = CarState(bus().read(full = true))
+        assertEquals(80.4, s.battery!!, 0.01)
+        assertEquals(62, s.fuel)
+        assertEquals(625, s.range)
+        assertEquals(31, s.outside)
+        assertEquals("P", s.gear)
+        assertEquals(true, s.on)
+        assertEquals(30, s.windows[0])
+        assertNull("65535 é 'sem leitura'", s.fuelUse)
+        assertEquals(listOf(250, 252, 245, 180), s.tyres)
+        val text = s.summary()
+        assertTrue(text, text.contains("Bateria 80%, autonomia elétrica 85 km."))
+        assertTrue(text, text.contains("Autonomia total 625 km."))
+        assertTrue(text, text.contains("Ar-condicionado ligado em 21 °C"))
+        assertTrue(text, text.contains("do motorista 30% aberta"))
+        assertTrue(text, text.contains("pressão baixa no traseiro direito"))
+        assertEquals("Pneu com pressão baixa" to true, s.chip())
+        File("build/telas").mkdirs()
+        File("build/telas/carro-resumo.txt").writeText(text)
+    }
+
+    @Test
+    fun fechaTodasAsJanelasDeUmaVez() {
+        FakeCar.windows = intArrayOf(100, 20, 40, 5)
+        val r = bus().handle(listOf("janelas", "0,1,2,3", "fechar"))
+        assertTrue(r.toString(), r.getBoolean("ok"))
+        assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
+        assertTrue(FakeCar.calls.toString(), FakeCar.calls.contains("setAllWindowState(2,2,2,2)"))
+        val text = CarVoice.windowsResult(listOf(0, 1, 2, 3), "fechar", null, r)
+        assertTrue(text, text.startsWith("Fechando todas as janelas."))
+    }
+
+    @Test
+    fun soMexeNasJanelasQuePrecisam() {
+        FakeCar.windows = intArrayOf(100, 0, 40, 0)
+        val r = bus().handle(listOf("janelas", "0,1,2,3", "fechar"))
+        assertTrue(r.getBoolean("ok"))
+        assertEquals(listOf("setBodyWindowCtrlState(1,2)", "setBodyWindowCtrlState(3,2)"), FakeCar.calls.filter { it.startsWith("set") })
+    }
+
+    @Test
+    fun janelaJaFechada() {
+        val r = bus().handle(listOf("janelas", "0", "fechar"))
+        assertTrue(r.getBoolean("ja_estava"))
+        assertTrue(FakeCar.calls.none { it.startsWith("setBody") || it.startsWith("setAll") })
+        assertEquals("A janela do motorista já estava fechada.", CarVoice.windowsResult(listOf(0), "fechar", null, r))
+    }
+
+    @Test
+    fun janelaQueNaoSeMexeNaoViraSucesso() {
+        FakeCar.windowsStuck = true
+        val r = bus().handle(listOf("janelas", "1", "abrir"))
+        assertTrue(r.getBoolean("ok"))
+        val text = CarVoice.windowsResult(listOf(1), "abrir", null, r)
+        assertTrue(text, text.contains("não se mexeu"))
+    }
+
+    @Test
+    fun janelaNoPontoExatoEPedidoApagado() {
+        val r = bus().handle(listOf("janelas", "0", "pct", "30"))
+        assertTrue(r.toString(), r.getBoolean("ok"))
+        assertFalse(r.optBoolean("aproximado"))
+        assertEquals(30, FakeCar.windows[0])
+        assertTrue(FakeCar.calls.toString(), FakeCar.calls.contains("set(1001,1276219408,30)"))
+        assertTrue(FakeCar.calls.toString(), FakeCar.calls.contains("set(1001,1276219408,255)"))
+        val text = CarVoice.windowsResult(listOf(0), "pct", 30, r)
+        assertTrue(text, text.startsWith("Deixando a janela do motorista 30% aberta."))
+    }
+
+    @Test
+    fun temperaturaTentaAOrigemDeVoz() {
+        FakeCar.acOn = 1
+        FakeCar.tempOnlyFromVoice = true
+        val r = bus().handle(listOf("ar", "temp", "20"))
+        assertTrue(r.toString(), r.getBoolean("ok"))
+        assertEquals(20, FakeCar.acTemp)
+        assertTrue(FakeCar.calls.contains("setAcTemperature(1,20,0,1)"))
+        assertTrue(FakeCar.calls.contains("setAcTemperature(1,20,1,1)"))
+    }
+
+    @Test
+    fun temperaturaForaDaFaixaLigaOArEVentilacao() {
+        val r = bus().handle(listOf("ar", "temp", "40"))
+        assertTrue(r.toString(), r.getBoolean("ok"))
+        assertEquals(33, FakeCar.acTemp)
+        assertEquals(1, FakeCar.acOn)
+        val r2 = bus().handle(listOf("ar", "vento", "5"))
+        assertTrue(r2.getBoolean("ok"))
+        assertEquals(5, FakeCar.fan)
+        assertTrue(FakeCar.calls.contains("setAcWindLevel(0,5)"))
+        val r3 = bus().handle(listOf("ar", "desliga"))
+        assertTrue(r3.getBoolean("ok"))
+        assertEquals(0, FakeCar.acOn)
+    }
+
+    @Test
+    fun portaMalasSoComOCarroParado() {
+        FakeCar.speed = 30.0
+        FakeCar.gear = 4
+        val r = bus().handle(listOf("portamalas", "abre"))
+        assertFalse(r.getBoolean("ok"))
+        assertEquals("andando", r.getString("erro"))
+        assertEquals(0, FakeCar.doors[5])
+        FakeCar.speed = 0.0
+        FakeCar.gear = 1
+        val r2 = bus().handle(listOf("portamalas", "abre"))
+        assertTrue(r2.toString(), r2.getBoolean("ok"))
+        assertEquals(1, FakeCar.doors[5])
+    }
+
+    @Test
+    fun pedidoEstranhoNaoQuebra() {
+        assertFalse(bus().handle(listOf("janelas", "9", "abrir")).getBoolean("ok"))
+        assertFalse(bus().handle(listOf("janelas", "0", "voar")).getBoolean("ok"))
+        assertFalse(bus().handle(listOf("explodir")).getBoolean("ok"))
+        assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
+    }
+
+    @Test
+    fun avisoAoDesligar() {
+        assertEquals(
+            "Atenção: ficou aberta a janela traseira direita. Quer que eu feche a janela?",
+            CarWatch.warningText(listOf(3), emptyList()),
+        )
+        assertEquals(
+            "Atenção: ficaram abertas as janelas da frente. O porta-malas está aberto. Quer que eu feche as janelas?",
+            CarWatch.warningText(listOf(0, 1), listOf("o porta-malas")),
+        )
+        assertEquals("Atenção: o porta-malas está aberto.", CarWatch.warningText(emptyList(), listOf("o porta-malas")))
+    }
+
+    @Test
+    fun nomesDasJanelas() {
+        assertEquals("todas as janelas", CarState.windowsName(listOf(0, 1, 2, 3)))
+        assertEquals("a janela do motorista e a traseira esquerda", CarState.windowsName(listOf(0, 2)))
+        assertEquals("a janela do motorista, a do passageiro e a traseira direita", CarState.windowsName(listOf(0, 1, 3)))
+        assertEquals("as janelas de trás", CarState.windowsName(listOf(3, 2)))
+    }
+
+    /** De ponta a ponta: o app (CarLink) fala com o ajudante (CarHelper) pela porta local, com a senha. */
+    @Test
+    fun appFalaComOAjudantePelaPortaLocal() {
+        val token = Config(app).carToken()
+        val version = PackageInfoCompat.getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0))
+        val server = ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress("127.0.0.1", CarLink.PORT), 8)
+        }
+        val ht = HandlerThread("carro-teste").apply { start() }
+        Thread { CarHelper.serve(server, token, version, bus(), Handler(ht.looper), exitOnQuit = false) }
+            .apply { isDaemon = true; start() }
+        try {
+            val r = CarLink.request(app, "ler")
+            assertTrue(r.toString(), r.getBoolean("ok"))
+            assertEquals("ajudante", CarLink.route)
+            assertEquals(62, CarLink.full!!.fuel)
+
+            FakeCar.windows = intArrayOf(0, 0, 0, 100)
+            val text = CarVoice.windows(app, "traseira_direita", "fechar", null)
+            assertTrue(text, text.startsWith("Fechando a janela traseira direita."))
+            assertEquals(0, FakeCar.windows[3])
+
+            // senha errada: o ajudante responde que não e não faz nada
+            FakeCar.windows = intArrayOf(0, 0, 0, 0)
+            val wrong = Socket("127.0.0.1", CarLink.PORT).use { s ->
+                s.getOutputStream().write("senhaerrada janelas 0,1,2,3 abrir\n".toByteArray())
+                s.getOutputStream().flush()
+                BufferedReader(InputStreamReader(s.getInputStream())).readLine()
+            }
+            assertTrue(wrong, wrong.contains("\"senha\""))
+            assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
+        } finally {
+            server.close()
+            ht.quitSafely()
+        }
+    }
+}

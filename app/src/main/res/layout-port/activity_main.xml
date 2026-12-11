@@ -53,6 +53,14 @@
             android:text="Portão conectado" />
 
         <TextView
+            android:id="@+id/chipCar"
+            style="@style/Tela.Chip"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="Dados do carro"
+            android:text=""
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/chipWeather"
             style="@style/Tela.Chip"
             android:background="?android:attr/selectableItemBackground"

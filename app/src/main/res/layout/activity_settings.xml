@@ -360,6 +360,19 @@
             style="@style/Check"
             android:text="Saindo de casa com o portão aberto, avisar e oferecer fechar" />
 
+        <TextView style="@style/Section" android:text="Carro" />
+        <TextView
+            style="@style/Label"
+            android:text="Janelas, ar-condicionado, porta-malas e dados do carro (bateria, tanque, autonomia, pneus) pela voz e na tela. O Jarvis abre um ajudante pelo ADB da central, que só atende o próprio Jarvis." />
+        <CheckBox
+            android:id="@+id/cbCarEnabled"
+            style="@style/Check"
+            android:text="Usar as funções do carro" />
+        <CheckBox
+            android:id="@+id/cbCarWarnOff"
+            style="@style/Check"
+            android:text="Ao desligar o carro, avisar janela, porta-malas ou capô aberto (e oferecer fechar as janelas)" />
+
         <TextView style="@style/Section" android:text="Luzes" />
         <TextView
             style="@style/Label"

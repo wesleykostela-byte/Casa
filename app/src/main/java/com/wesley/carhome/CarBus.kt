@@ -1,0 +1,634 @@
+package com.wesley.carhome
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+
+/**
+ * Contexto entregue às classes do carro. Elas mesmas conferem permissões BYDAUTO_* antes de
+ * falar com o serviço do carro (e um app comum não consegue essas permissões); este contexto
+ * responde "permitido" só a essas checagens. Quem decide de verdade é o serviço do carro, que
+ * aceita o usuário "shell" do ADB, que é como o ajudante roda.
+ * `pkg` troca o nome do pacote: no ajudante é "com.android.shell", o dono do usuário shell.
+ */
+class CarContext(base: Context, private val pkg: String? = null) : ContextWrapper(base) {
+    private fun byd(p: String?) = p != null && p.contains("BYDAUTO")
+
+    override fun enforceCallingOrSelfPermission(permission: String, message: String?) {
+        if (!byd(permission)) super.enforceCallingOrSelfPermission(permission, message)
+    }
+
+    override fun enforceCallingPermission(permission: String, message: String?) {
+        if (!byd(permission)) super.enforceCallingPermission(permission, message)
+    }
+
+    override fun enforcePermission(permission: String, pid: Int, uid: Int, message: String?) {
+        if (!byd(permission)) super.enforcePermission(permission, pid, uid, message)
+    }
+
+    override fun checkCallingOrSelfPermission(permission: String): Int =
+        if (byd(permission)) PackageManager.PERMISSION_GRANTED else super.checkCallingOrSelfPermission(permission)
+
+    override fun checkCallingPermission(permission: String): Int =
+        if (byd(permission)) PackageManager.PERMISSION_GRANTED else super.checkCallingPermission(permission)
+
+    override fun checkPermission(permission: String, pid: Int, uid: Int): Int =
+        if (byd(permission)) PackageManager.PERMISSION_GRANTED else super.checkPermission(permission, pid, uid)
+
+    override fun checkSelfPermission(permission: String): Int =
+        if (byd(permission)) PackageManager.PERMISSION_GRANTED else super.checkSelfPermission(permission)
+
+    override fun getApplicationContext(): Context = this
+
+    override fun getPackageName(): String = pkg ?: super.getPackageName()
+
+    override fun getOpPackageName(): String = pkg ?: super.getOpPackageName()
+}
+
+/**
+ * As funções do carro (classes android.hardware.bydauto da central), chamadas por reflexão:
+ * ler os dados (bateria, tanque, autonomia, temperatura lá fora, ar, janelas, portas, pneus) e
+ * mandar comandos (janelas, ar, porta-malas), sempre lendo de volta para saber se o carro fez.
+ *
+ * Roda no ajudante ([CarHelper], processo do usuário "shell" aberto pelo ADB da central) e, se ele
+ * não abrir, dentro do próprio app (aí o carro costuma recusar). Não usa nada do app (registro,
+ * configurações): no ajudante só existe o que vem aqui. Nada é chamado sozinho: só o que o app pede.
+ *
+ * Posições, em todas as listas: 0 motorista (frente esquerda), 1 passageiro (frente direita),
+ * 2 traseira esquerda, 3 traseira direita; nas portas, 4 é o capô e 5 o porta-malas.
+ */
+class CarBus(private val ctx: Context, private val base: String = BASE) {
+
+    private val instances = HashMap<String, Any>()
+    private val failedAt = HashMap<String, Long>()
+    private val methods = HashMap<String, Method?>()
+    private val consts = HashMap<String, Int?>()
+    private val features = HashMap<String, Int?>()
+
+    /** Por que cada parte do carro não abriu, ou o último erro de um método ("ac.start" -> motivo). */
+    val problems = LinkedHashMap<String, String>()
+
+    // ---------- acesso às classes do carro ----------
+
+    /** A instância de uma parte do carro ("ac", "bodywork"...), ou null (o motivo fica em [problems]). */
+    fun device(name: String): Any? {
+        instances[name]?.let { return it }
+        val cls = DEVICES[name] ?: return null
+        failedAt[name]?.let { if (SystemClock.elapsedRealtime() - it < RETRY_MS) return null }
+        return try {
+            val c = Class.forName(base + cls)
+            val inst = c.getMethod("getInstance", Context::class.java).invoke(null, ctx)
+            if (inst == null) {
+                fail(name, "getInstance não devolveu nada")
+                null
+            } else {
+                instances[name] = inst
+                problems.remove(name)
+                failedAt.remove(name)
+                inst
+            }
+        } catch (e: ClassNotFoundException) {
+            fail(name, "não existe nesta central")
+            null
+        } catch (e: Throwable) {
+            fail(name, describe(e))
+            null
+        }
+    }
+
+    private fun fail(name: String, why: String) {
+        problems[name] = why
+        failedAt[name] = SystemClock.elapsedRealtime()
+    }
+
+    /** Constante (static) de uma classe do carro, pelo nome; `fallback` se ela não existir. */
+    fun const(dev: String, field: String, fallback: Int): Int {
+        val key = "$dev.$field"
+        if (!consts.containsKey(key)) {
+            consts[key] = try {
+                (Class.forName(base + DEVICES.getValue(dev)).getField(field).get(null) as? Number)?.toInt()
+            } catch (e: Throwable) {
+                null
+            }
+        }
+        return consts[key] ?: fallback
+    }
+
+    /** Número de uma função do carro pelo nome (em BYDAutoFeatureIds ou nos grupos dentro dela). */
+    fun featureId(name: String): Int? {
+        if (!features.containsKey(name)) {
+            features[name] = try {
+                val root = Class.forName(base + "BYDAutoFeatureIds")
+                (listOf(root) + root.declaredClasses).firstNotNullOfOrNull { c ->
+                    try {
+                        val f = c.getDeclaredField(name)
+                        f.isAccessible = true
+                        if (Modifier.isStatic(f.modifiers)) (f.get(null) as? Number)?.toInt() else null
+                    } catch (e: Throwable) {
+                        null
+                    }
+                }
+            } catch (e: Throwable) {
+                null
+            }
+        }
+        return features[name]
+    }
+
+    private fun method(cls: Class<*>, name: String, n: Int): Method? {
+        val key = "${cls.name}#$name/$n"
+        if (!methods.containsKey(key)) {
+            methods[key] = cls.methods.firstOrNull { m ->
+                m.name == name && m.parameterTypes.size == n && m.parameterTypes.all { it == Int::class.javaPrimitiveType } &&
+                    !Modifier.isStatic(m.modifiers)
+            }
+        }
+        return methods[key]
+    }
+
+    /** Chama `name(args...)` numa parte do carro. Devolve o resultado, ou null (o motivo fica em [problems]). */
+    fun call(dev: String, name: String, vararg args: Int): Any? {
+        val d = device(dev) ?: return null
+        val m = method(d.javaClass, name, args.size)
+        if (m == null) {
+            problems["$dev.$name"] = "não existe neste carro"
+            return null
+        }
+        return try {
+            m.invoke(d, *args.toTypedArray()).also { problems.remove("$dev.$name") }
+        } catch (e: Throwable) {
+            problems["$dev.$name"] = describe(e)
+            null
+        }
+    }
+
+    /** Número lido, sem os valores que o carro usa para "sem leitura". */
+    fun int(dev: String, name: String, vararg args: Int): Int? {
+        val v = (call(dev, name, *args) as? Number)?.toInt() ?: return null
+        return if (v in INVALID) null else v
+    }
+
+    fun dbl(dev: String, name: String, vararg args: Int): Double? {
+        val v = call(dev, name, *args) as? Number ?: return null
+        if (v is Int && v in INVALID) return null
+        val d = v.toDouble()
+        return if (d.isNaN() || d.isInfinite()) null else d
+    }
+
+    /** Código devolvido por um comando (0 ou mais = o carro aceitou; negativo = recusou), ou null. */
+    fun code(dev: String, name: String, vararg args: Int): Int? = (call(dev, name, *args) as? Number)?.toInt()
+
+    private fun declared(cls: Class<*>, name: String, vararg types: Class<*>): Method? {
+        var c: Class<*>? = cls
+        while (c != null && c != Any::class.java) {
+            try {
+                return c.getDeclaredMethod(name, *types).also { it.isAccessible = true }
+            } catch (e: NoSuchMethodException) {
+            } catch (e: Throwable) {
+                return null
+            }
+            c = c.superclass
+        }
+        return null
+    }
+
+    private fun deviceType(dev: String): Int? = int(dev, "getType") ?: int(dev, "getDevicetype")
+
+    /** Escreve uma função do carro pelo número (o "set" genérico das classes do carro). Devolve o código ou null. */
+    fun setFeature(dev: String, id: Int, value: Int): Int? {
+        val d = device(dev) ?: return null
+        val type = deviceType(dev) ?: run {
+            problems["$dev.set"] = "sem o tipo do aparelho"
+            return null
+        }
+        val i = Int::class.javaPrimitiveType!!
+        return try {
+            declared(d.javaClass, "set", i, i, i)?.let { return (it.invoke(d, type, id, value) as? Number)?.toInt() }
+            declared(d.javaClass, "set", i, IntArray::class.java, IntArray::class.java)?.let {
+                return (it.invoke(d, type, intArrayOf(id), intArrayOf(value)) as? Number)?.toInt()
+            }
+            problems["$dev.set"] = "sem escrita por número neste carro"
+            null
+        } catch (e: Throwable) {
+            problems["$dev.set"] = describe(e)
+            null
+        }
+    }
+
+    // ---------- posições ----------
+
+    private fun windowAreas() = listOf(
+        const("bodywork", "BODYWORK_CMD_WINDOW_LEFT_FRONT", 1),
+        const("bodywork", "BODYWORK_CMD_WINDOW_RIGHT_FRONT", 2),
+        const("bodywork", "BODYWORK_CMD_WINDOW_LEFT_REAR", 3),
+        const("bodywork", "BODYWORK_CMD_WINDOW_RIGHT_REAR", 4),
+    )
+
+    private fun doorAreas() = listOf(
+        const("bodywork", "BODYWORK_CMD_DOOR_LEFT_FRONT", 1),
+        const("bodywork", "BODYWORK_CMD_DOOR_RIGHT_FRONT", 2),
+        const("bodywork", "BODYWORK_CMD_DOOR_LEFT_REAR", 3),
+        const("bodywork", "BODYWORK_CMD_DOOR_RIGHT_REAR", 4),
+        const("bodywork", "BODYWORK_CMD_DOOR_HOOD", 5),
+        const("bodywork", "BODYWORK_CMD_DOOR_LUGGAGE_DOOR", 6),
+    )
+
+    private fun tyreAreas() = listOf(
+        const("tyre", "TYRE_COMMAND_AREA_LEFT_FRONT", 1),
+        const("tyre", "TYRE_COMMAND_AREA_RIGHT_FRONT", 2),
+        const("tyre", "TYRE_COMMAND_AREA_LEFT_REAR", 3),
+        const("tyre", "TYRE_COMMAND_AREA_RIGHT_REAR", 4),
+    )
+
+    private fun lockAreas() = listOf(
+        const("doorlock", "DOOR_LOCK_AREA_LEFT_FRONT", 1),
+        const("doorlock", "DOOR_LOCK_AREA_RIGHT_FRONT", 3),
+        const("doorlock", "DOOR_LOCK_AREA_LEFT_REAR", 2),
+        const("doorlock", "DOOR_LOCK_AREA_RIGHT_REAR", 4),
+    )
+
+    private fun gearName(code: Int): String? =
+        listOf("P", "R", "N", "D", "S", "M").firstOrNull { const("gearbox", "GEARBOX_AUTO_MODE_$it", Int.MIN_VALUE) == code }
+
+    private fun windowPercents(): List<Int?> = windowAreas().map { int("bodywork", "getWindowOpenPercent", it)?.takeIf { p -> p in 0..100 } }
+
+    // ---------- leitura ----------
+
+    /**
+     * Lê o carro. `full = false` lê só o básico (ligado, marcha, velocidade, janelas, portas), que é o
+     * que o vigia de "desligou com janela aberta" precisa a cada poucos segundos.
+     */
+    fun read(full: Boolean): JSONObject {
+        val o = JSONObject().put("lido_em", System.currentTimeMillis())
+        o.putOpt("energia", int("bodywork", "getPowerLevel")?.takeIf { it in 0..10 })
+        o.putOpt("velocidade", dbl("speed", "getCurrentSpeed")?.takeIf { it in 0.0..300.0 })
+        int("gearbox", "getGearboxAutoModeType")?.let { g ->
+            o.put("marcha_cod", g)
+            o.putOpt("marcha", gearName(g))
+        }
+        o.put("janelas", nullable(windowPercents()))
+        o.put("janelas_estado", nullable(windowAreas().map { int("bodywork", "getWindowState", it)?.takeIf { s -> s in 0..10 } }))
+        o.put("portas", nullable(doorAreas().map { int("bodywork", "getDoorState", it)?.takeIf { s -> s == 0 || s == 1 } }))
+        if (full) {
+            o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
+            o.putOpt("tanque", int("statistic", "getFuelPercentageValue")?.takeIf { it in 0..100 })
+            o.putOpt("autonomia_eletrica", int("statistic", "getElecDrivingRangeValue")?.takeIf { it in 0..2000 })
+            o.putOpt("autonomia_combustivel", int("statistic", "getFuelDrivingRangeValue")?.takeIf { it in 0..3000 })
+            o.putOpt("hodometro", (call("statistic", "getTotalMileageValue") as? Number)?.toInt()?.takeIf { it in 0..3_000_000 })
+            o.putOpt("consumo_eletrico", dbl("statistic", "getTotalElecConPHMValue")?.takeIf { it > 0.0 && it < 100.0 })
+            o.putOpt("consumo_combustivel", dbl("statistic", "getTotalFuelConPHMValue")?.takeIf { it > 0.0 && it < 50.0 })
+
+            val outside = int("ac", "getTemprature", const("ac", "AC_TEMPERATURE_OUT", 4))?.takeIf { it in -40..60 }
+                ?: int("instrument", "getOutCarTemperature")?.takeIf { it in -40..60 }
+            o.putOpt("fora", outside)
+            int("ac", "getAcStartState")?.let { if (it == 0 || it == 1) o.put("ar_ligado", it == const("ac", "AC_POWER_ON", 1)) }
+            o.putOpt("ar_temp", int("ac", "getTemprature", const("ac", "AC_TEMPERATURE_MAIN", 1))?.takeIf { it in 10..40 })
+            o.putOpt("ar_temp_passageiro", int("ac", "getTemprature", const("ac", "AC_TEMPERATURE_DEPUTY", 2))?.takeIf { it in 10..40 })
+            o.putOpt("ar_vento", int("ac", "getAcWindLevel")?.takeIf { it in 0..7 })
+            int("ac", "getAcControlMode")?.let { if (it == 0 || it == 1) o.put("ar_auto", it == const("ac", "AC_CTRLMODE_AUTO", 0)) }
+            int("ac", "getAcCycleMode")?.let { if (it == 0 || it == 1) o.put("ar_recircula", it == const("ac", "AC_CYCLEMODE_INLOOP", 1)) }
+            o.putOpt("ar_unidade", int("ac", "getTemperatureUnit"))
+
+            o.put("pneus", nullable(tyreAreas().map { int("tyre", "getTyrePressureValue", it)?.takeIf { p -> p in 1..1000 } }))
+            o.put("pneus_estado", nullable(tyreAreas().map { int("tyre", "getTyrePressureState", it)?.takeIf { s -> s in 0..2 } }))
+            o.put("pneus_vazamento", nullable(tyreAreas().map { int("tyre", "getTyreAirLeakState", it)?.takeIf { s -> s in 0..2 } }))
+            o.put("travas", nullable(lockAreas().map { int("doorlock", "getDoorLockStatus", it)?.takeIf { s -> s == 1 || s == 2 } }))
+        }
+        if (problems.isNotEmpty()) o.put("problemas", JSONObject(HashMap<String, String>(problems) as Map<*, *>))
+        return o
+    }
+
+    private fun nullable(values: List<Any?>): JSONArray = JSONArray().apply { values.forEach { put(it ?: JSONObject.NULL) } }
+
+    // ---------- comandos ----------
+
+    /**
+     * Janelas. `which` = posições (0..3); `state` = 1 abrir tudo, 2 fechar, 3 parar, 4 até a metade, 5 só
+     * uma fresta. Lê antes e depois, para dizer se a janela se mexeu.
+     */
+    fun windows(which: List<Int>, state: Int): JSONObject {
+        val areas = windowAreas()
+        val before = windowPercents()
+        val wanted = which.filter { i ->
+            val p = before[i]
+            // já está onde foi pedido: não manda (fechar fechada, abrir toda aberta)
+            !(p != null && ((state == WIN_CLOSE && p == 0) || (state == WIN_OPEN && p == 100)))
+        }
+        val r = JSONObject().put("antes", nullable(before))
+        if (wanted.isEmpty()) return r.put("ok", true).put("ja_estava", true).put("depois", nullable(before))
+        val codes = JSONArray()
+        var accepted = false
+        if (wanted.size == 4) {
+            val c = code("bodywork", "setAllWindowState", state, state, state, state)
+            codes.put("todas=" + (c ?: "erro"))
+            accepted = c != null && c >= 0
+        }
+        if (!accepted) {
+            for (i in wanted) {
+                val c = code("bodywork", "setBodyWindowCtrlState", areas[i], state)
+                codes.put("$i=" + (c ?: "erro"))
+                if (c != null && c >= 0) accepted = true
+                pause(150)
+            }
+        }
+        r.put("codigos", codes).put("pedidas", JSONArray(wanted))
+        if (!accepted) return r.put("ok", false).put("erro", "recusado").put("problema", lastProblem("bodywork"))
+        // a janela leva uns segundos para andar: espera um pouco e lê de novo
+        settle(2600) { windowPercents().let { now -> wanted.any { now[it] != before[it] } } }
+        return r.put("ok", true).put("depois", nullable(windowPercents()))
+    }
+
+    /** Janela num ponto exato (0 = fechada, 100 = toda aberta), quando o carro tem essa função; senão o mais perto. */
+    fun windowsPercent(which: List<Int>, percent: Int): JSONObject {
+        val p = percent.coerceIn(0, 100)
+        val ids = which.map { featureId(TARGET_FEATURES[it]) }
+        val before = windowPercents()
+        if (ids.any { it == null } || which.any { before[it] == null }) {
+            return windows(which, nearestState(p)).put("aproximado", true).put("pedido_pct", p)
+        }
+        val codes = JSONArray()
+        var accepted = false
+        for ((k, i) in which.withIndex()) {
+            val c = setFeature("bodywork", ids[k]!!, p)
+            codes.put("$i=" + (c ?: "erro"))
+            if (c != null && c >= 0) accepted = true
+        }
+        // o ponto pedido fica guardado no carro: apaga logo depois (255 = nenhum pedido), como o app da BYD faz
+        pause(300)
+        for (k in which.indices) setFeature("bodywork", ids[k]!!, 255)
+        val r = JSONObject().put("antes", nullable(before)).put("codigos", codes).put("pedido_pct", p).put("pedidas", JSONArray(which))
+        if (!accepted) return windows(which, nearestState(p)).put("aproximado", true).put("pedido_pct", p)
+        settle(2600) { windowPercents().let { now -> which.any { now[it] != before[it] } } }
+        return r.put("ok", true).put("depois", nullable(windowPercents()))
+    }
+
+    private fun nearestState(p: Int) = when {
+        p <= 5 -> WIN_CLOSE
+        p <= 25 -> WIN_VENT
+        p <= 70 -> WIN_HALF
+        else -> WIN_OPEN
+    }
+
+    /** Liga ou desliga o ar. */
+    fun acPower(on: Boolean): JSONObject {
+        val target = if (on) const("ac", "AC_POWER_ON", 1) else const("ac", "AC_POWER_OFF", 0)
+        val before = int("ac", "getAcStartState")
+        val r = JSONObject().putOpt("antes", before)
+        if (before == target) return r.put("ok", true).put("ja_estava", true)
+        val name = if (on) "start" else "stop"
+        // origem 0 = botão do painel; se não pegar, origem 1 = comando de voz
+        for (source in listOf(0, 1)) {
+            val c = code("ac", name, source)
+            r.put("codigo_$source", c ?: JSONObject.NULL)
+            if (settle(2000) { int("ac", "getAcStartState") == target }) return r.put("ok", true).put("depois", target)
+        }
+        return r.put("ok", false).putOpt("depois", int("ac", "getAcStartState")).put("problema", lastProblem("ac"))
+    }
+
+    /** Temperatura do ar, em graus. `zones` = 1 motorista, 2 passageiro (vazio = motorista, e o passageiro se o ar estiver separado). */
+    fun acTemp(celsius: Int, zones: List<Int>): JSONObject {
+        val r = JSONObject()
+        val unit = int("ac", "getTemperatureUnit")
+        if (unit != null && unit == const("ac", "AC_TEMPERATURE_UNIT_OF", 0)) {
+            return r.put("ok", false).put("erro", "fahrenheit")
+        }
+        val min = const("ac", "AC_TEMP_IN_CELSIUS_MIN", 17)
+        val max = const("ac", "AC_TEMP_IN_CELSIUS_MAX", 33)
+        val t = celsius.coerceIn(min, max)
+        r.put("pedido", celsius).put("temperatura", t).put("min", min).put("max", max)
+        val main = const("ac", "AC_TEMPERATURE_MAIN", 1)
+        val deputy = const("ac", "AC_TEMPERATURE_DEPUTY", 2)
+        val list = zones.ifEmpty {
+            val separate = int("ac", "getAcTemperatureControlMode") == const("ac", "AC_TEMPCTRL_SEPARATE_ON", 1)
+            if (separate) listOf(main, deputy) else listOf(main)
+        }
+        // com o ar desligado, ligar primeiro (como o botão de temperatura do carro faz)
+        if (int("ac", "getAcStartState") == const("ac", "AC_POWER_OFF", 0)) {
+            r.put("ligou", acPower(true).optBoolean("ok"))
+        }
+        var all = true
+        for (zone in list) {
+            if (int("ac", "getTemprature", zone) == t) continue
+            var done = false
+            for (source in listOf(0, 1)) {
+                val c = code("ac", "setAcTemperature", zone, t, source, const("ac", "AC_TEMPERATURE_UNIT_OC", 1))
+                r.put("codigo_${zone}_$source", c ?: JSONObject.NULL)
+                if (settle(1800) { int("ac", "getTemprature", zone) == t }) { done = true; break }
+                pause(400)
+            }
+            if (!done) all = false
+        }
+        r.putOpt("depois", int("ac", "getTemprature", main))
+        return if (all) r.put("ok", true) else r.put("ok", false).put("problema", lastProblem("ac"))
+    }
+
+    /** Velocidade do ventilador, 1 a 7. */
+    fun acFan(level: Int): JSONObject {
+        val l = level.coerceIn(1, 7)
+        val r = JSONObject().put("nivel", l).putOpt("antes", int("ac", "getAcWindLevel"))
+        if (int("ac", "getAcWindLevel") == l) return r.put("ok", true).put("ja_estava", true)
+        // a ordem dos números é (origem, nível)
+        for (source in listOf(0, 1)) {
+            val c = code("ac", "setAcWindLevel", source, l)
+            r.put("codigo_$source", c ?: JSONObject.NULL)
+            if (settle(1800) { int("ac", "getAcWindLevel") == l }) return r.put("ok", true).put("depois", l)
+            pause(300)
+        }
+        return r.put("ok", false).putOpt("depois", int("ac", "getAcWindLevel")).put("problema", lastProblem("ac"))
+    }
+
+    /** Ar no automático. */
+    fun acAuto(): JSONObject {
+        val auto = const("ac", "AC_CTRLMODE_AUTO", 0)
+        val r = JSONObject()
+        if (int("ac", "getAcControlMode") == auto) return r.put("ok", true).put("ja_estava", true)
+        val c = code("ac", "setAcControlMode", auto, 0)
+        r.put("codigo", c ?: JSONObject.NULL)
+        if (settle(1800) { int("ac", "getAcControlMode") == auto }) return r.put("ok", true)
+        return r.put("ok", false).put("problema", lastProblem("ac"))
+    }
+
+    /** Recirculação do ar (true = ar de dentro, false = ar de fora). */
+    fun acRecirculate(on: Boolean): JSONObject {
+        val target = if (on) const("ac", "AC_CYCLEMODE_INLOOP", 1) else const("ac", "AC_CYCLEMODE_OUTLOOP", 0)
+        val r = JSONObject()
+        if (int("ac", "getAcCycleMode") == target) return r.put("ok", true).put("ja_estava", true)
+        // nem todo carro usa a mesma ordem (valor, origem): tenta as duas e confere
+        for ((a, b) in listOf(target to 0, 0 to target)) {
+            val c = code("ac", "setAcCycleMode", a, b)
+            r.put("codigo_${a}_$b", c ?: JSONObject.NULL)
+            if (settle(1800) { int("ac", "getAcCycleMode") == target }) return r.put("ok", true)
+            pause(300)
+        }
+        return r.put("ok", false).put("problema", lastProblem("ac"))
+    }
+
+    /** Porta-malas: só com o carro parado (e no P, quando dá para ler a marcha). */
+    fun trunk(open: Boolean): JSONObject {
+        val r = JSONObject()
+        val speed = dbl("speed", "getCurrentSpeed")
+        val gear = int("gearbox", "getGearboxAutoModeType")?.let { gearName(it) }
+        if (speed == null) return r.put("ok", false).put("erro", "sem_velocidade")
+        if (speed > 1.0) return r.put("ok", false).put("erro", "andando").put("velocidade", speed)
+        if (gear != null && gear != "P") return r.put("ok", false).put("erro", "fora_do_p").put("marcha", gear)
+        val id = TRUNK_FEATURES.firstNotNullOfOrNull { featureId(it) }
+            ?: return r.put("ok", false).put("erro", "sem_funcao")
+        val luggage = doorAreas()[5]
+        val before = int("bodywork", "getDoorState", luggage)
+        val c = setFeature("setting", id, if (open) 1 else 3)
+        r.put("codigo", c ?: JSONObject.NULL).putOpt("antes", before)
+        if (c == null || c < 0) return r.put("ok", false).put("erro", "recusado").put("problema", lastProblem("setting"))
+        settle(2500) { int("bodywork", "getDoorState", luggage) != before }
+        return r.put("ok", true).putOpt("depois", int("bodywork", "getDoorState", luggage))
+    }
+
+    private fun lastProblem(dev: String): String? =
+        problems.entries.lastOrNull { it.key == dev || it.key.startsWith("$dev.") }?.let { "${it.key}: ${it.value}" }
+
+    /** Espera até `ms` a condição ficar verdadeira, lendo a cada 250 ms. */
+    private fun settle(ms: Long, ok: () -> Boolean): Boolean {
+        var left = ms
+        while (true) {
+            if (ok()) return true
+            if (left <= 0) return false
+            pause(250)
+            left -= 250
+        }
+    }
+
+    private fun pause(ms: Long) {
+        try { Thread.sleep(ms) } catch (e: InterruptedException) { }
+    }
+
+    // ---------- diagnóstico ----------
+
+    /** O que esta central tem: cada parte do carro (abriu ou não), os métodos dela e as funções por número. */
+    fun catalog(): String {
+        val sb = StringBuilder()
+        for ((name, cls) in DEVICES) {
+            val c = try { Class.forName(base + cls) } catch (e: Throwable) { null }
+            if (c == null) {
+                sb.append(name).append(": não existe\n")
+                continue
+            }
+            val inst = device(name)
+            sb.append(name).append(": ").append(if (inst != null) "abriu" else "NÃO abriu (${problems[name]})").append('\n')
+            val ms = c.methods.filter { m ->
+                !Modifier.isStatic(m.modifiers) && m.declaringClass != Any::class.java &&
+                    (m.name.startsWith("get") || m.name.startsWith("set") || m.name == "start" || m.name == "stop")
+            }.map { m -> m.name + "(" + m.parameterTypes.joinToString(",") { it.simpleName } + ")" }.distinct().sorted()
+            sb.append("  ").append(ms.joinToString(" ").take(3000)).append('\n')
+        }
+        try {
+            val root = Class.forName(base + "BYDAutoFeatureIds")
+            val wanted = Regex("WINDOW|DOOR|TRUNK|LUGGAGE|AC_POWER|AC_TEMP|AC_WIND|OUT_?CAR|TYRE|SEAT_VENT")
+            val names = (listOf(root) + root.declaredClasses).flatMap { k ->
+                k.declaredFields.filter { Modifier.isStatic(it.modifiers) && wanted.containsMatchIn(it.name) }
+                    .map { f -> (if (k == root) "" else k.simpleName + ".") + f.name }
+            }
+            sb.append("funções por número (").append(names.size).append("): ").append(names.take(160).joinToString(" ")).append('\n')
+        } catch (e: Throwable) {
+            sb.append("BYDAutoFeatureIds: ").append(describe(e)).append('\n')
+        }
+        return sb.toString()
+    }
+
+    // ---------- pedidos (o mesmo texto vem do app para o ajudante) ----------
+
+    /**
+     * Executa um pedido: "ler", "resumo", "janelas 0,1 fechar", "janelas 0 pct 30", "ar liga",
+     * "ar temp 22", "ar temp 22 1", "ar vento 3", "ar auto", "ar recircula sim", "portamalas abre",
+     * "catalogo". Devolve sempre um JSON com "ok".
+     */
+    fun handle(parts: List<String>): JSONObject {
+        val cmd = parts.firstOrNull().orEmpty()
+        val a = parts.drop(1)
+        return try {
+            when (cmd) {
+                "ler" -> read(full = true).put("ok", true)
+                "resumo" -> read(full = false).put("ok", true)
+                "catalogo" -> JSONObject().put("ok", true).put("texto", catalog())
+                "janelas" -> {
+                    val which = a.getOrNull(0).orEmpty().split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..3 }.distinct()
+                    if (which.isEmpty()) return bad("quais janelas?")
+                    val act = a.getOrNull(1).orEmpty()
+                    if (act == "pct") windowsPercent(which, a.getOrNull(2)?.toIntOrNull() ?: return bad("porcentagem?"))
+                    else windows(which, WINDOW_ACTIONS[act] ?: return bad("ação $act?"))
+                }
+                "ar" -> when (a.getOrNull(0)) {
+                    "liga" -> acPower(true)
+                    "desliga" -> acPower(false)
+                    "temp" -> acTemp(
+                        a.getOrNull(1)?.toIntOrNull() ?: return bad("temperatura?"),
+                        a.getOrNull(2).orEmpty().mapNotNull { it.toString().toIntOrNull() }.filter { it == 1 || it == 2 },
+                    )
+                    "vento" -> acFan(a.getOrNull(1)?.toIntOrNull() ?: return bad("nível?"))
+                    "auto" -> acAuto()
+                    "recircula" -> acRecirculate(a.getOrNull(1) != "nao")
+                    else -> bad("ar o quê?")
+                }
+                "portamalas" -> trunk(a.getOrNull(0) != "fecha")
+                else -> bad("pedido desconhecido: $cmd")
+            }
+        } catch (e: Throwable) {
+            JSONObject().put("ok", false).put("erro", "falha").put("problema", describe(e))
+        }
+    }
+
+    private fun bad(why: String) = JSONObject().put("ok", false).put("erro", "pedido").put("problema", why)
+
+    companion object {
+        const val BASE = "android.hardware.bydauto."
+        private const val RETRY_MS = 60_000L
+
+        const val WIN_OPEN = 1
+        const val WIN_CLOSE = 2
+        const val WIN_STOP = 3
+        const val WIN_HALF = 4
+        const val WIN_VENT = 5
+
+        val WINDOW_ACTIONS = mapOf(
+            "abrir" to WIN_OPEN, "fechar" to WIN_CLOSE, "parar" to WIN_STOP, "meio" to WIN_HALF, "fresta" to WIN_VENT,
+        )
+
+        /** Partes do carro que o Jarvis usa (nome curto -> classe dentro de android.hardware.bydauto). */
+        val DEVICES = linkedMapOf(
+            "bodywork" to "bodywork.BYDAutoBodyworkDevice",
+            "ac" to "ac.BYDAutoAcDevice",
+            "statistic" to "statistic.BYDAutoStatisticDevice",
+            "speed" to "speed.BYDAutoSpeedDevice",
+            "gearbox" to "gearbox.BYDAutoGearboxDevice",
+            "tyre" to "tyre.BYDAutoTyreDevice",
+            "instrument" to "instrument.BYDAutoInstrumentDevice",
+            "doorlock" to "doorlock.BYDAutoDoorLockDevice",
+            "setting" to "setting.BYDAutoSettingDevice",
+        )
+
+        /** Valores que o carro devolve para "sem leitura", "não tem" ou "falhou". */
+        val INVALID = setOf(-10011, 65535, -2147482645, -2147482646, -2147482647, -2147482648, Int.MIN_VALUE)
+
+        private val TARGET_FEATURES = listOf(
+            "BODYWORK_LF_WINDOW_TARGET_POSITION_SET",
+            "BODYWORK_RF_WINDOW_TARGET_POSITION_SET",
+            "BODYWORK_LR_WINDOW_TARGET_POSITION_SET",
+            "BODYWORK_RR_WINDOW_TARGET_POSITION_SET",
+        )
+
+        private val TRUNK_FEATURES = listOf("SET_VOICE_CTRL_BACK_DOOR_SET")
+
+        fun describe(e: Throwable): String {
+            var c: Throwable = e
+            var guard = 0
+            while ((c is InvocationTargetException || c is java.lang.reflect.UndeclaredThrowableException) && guard++ < 5) {
+                c = c.cause ?: break
+            }
+            return (c.javaClass.simpleName + ": " + (c.message ?: "")).trim().take(220)
+        }
+    }
+}

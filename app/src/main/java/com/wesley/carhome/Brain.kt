@@ -875,6 +875,23 @@ object Brain {
                 "escolher_no_mapa" -> doPickOnMap(args.optString("opcao"))
                 "navegar" -> doNavigate(args.optString("destino"), args.optString("app").ifBlank { null }, args.optBoolean("perto_de_mim", false))
                 "enviar_ao_jarvis" -> doSendJarvis(args.optString("mensagem"))
+                "dados_do_carro" -> CarVoice.data(ctx)
+                "janelas_do_carro" -> CarVoice.windows(
+                    ctx,
+                    args.optString("quais", "todas").ifBlank { "todas" },
+                    args.optString("acao"),
+                    if (args.has("porcentagem") && !args.isNull("porcentagem")) args.optInt("porcentagem") else null,
+                )
+                "ar_do_carro" -> CarVoice.ac(
+                    ctx,
+                    optBool(args, "ligar"),
+                    if (args.has("temperatura") && !args.isNull("temperatura")) args.optInt("temperatura") else null,
+                    if (args.has("ventilacao") && !args.isNull("ventilacao")) args.optInt("ventilacao") else null,
+                    optBool(args, "automatico"),
+                    optBool(args, "recircular"),
+                    args.optString("lado").ifBlank { null },
+                )
+                "porta_malas" -> CarVoice.trunk(ctx, args.optString("acao", "abrir") != "fechar")
                 else -> "Ferramenta desconhecida: $name"
             }
         } catch (e: Exception) {
@@ -884,6 +901,9 @@ object Brain {
         Registro.i("ferramenta", "$name $args -> $result (${System.currentTimeMillis() - started} ms)")
         return result
     }
+
+    private fun optBool(args: JSONObject, key: String): Boolean? =
+        if (args.has(key) && !args.isNull(key)) args.optBoolean(key) else null
 
     private fun tool(name: String, description: String, properties: JSONObject, required: List<String>): JSONObject =
         JSONObject()
@@ -901,7 +921,9 @@ object Brain {
         lights.forEach { names.put(it.name) }
         names.put("todas")
 
-        return JSONArray()
+        val list = JSONArray()
+        if (cfg.carEnabled) carTools().forEach { list.put(it) }
+        return list
             .put(tool(
                 "abrir_portao",
                 "Abre o portão da garagem de casa. Se os sensores disserem que já está aberto, não aciona; chamada de novo logo depois, aciona.",
@@ -969,6 +991,51 @@ object Brain {
             ))
     }
 
+    /** As ferramentas do carro (dados, janelas, ar e porta-malas). */
+    private fun carTools(): List<JSONObject> {
+        val which = JSONArray().apply { CarVoice.WHICH.keys.forEach { put(it) } }
+        val actions = JSONArray().apply { CarVoice.ACTIONS.forEach { put(it) } }
+        return listOf(
+            tool(
+                "dados_do_carro",
+                "Lê o carro agora: bateria, tanque, autonomia, temperatura lá fora (sensor do carro), ar-condicionado, " +
+                    "janelas, portas e porta-malas, travas, pneus (calibragem e alertas), marcha, velocidade, hodômetro e consumo médio.",
+                JSONObject(), emptyList()
+            ),
+            tool(
+                "janelas_do_carro",
+                "Abre, fecha, deixa uma fresta, abre até a metade ou para as janelas do carro. Diz depois em que ponto cada uma ficou.",
+                JSONObject()
+                    .put("quais", JSONObject().put("type", "string").put("enum", which)
+                        .put("description", "Quais janelas. 'dianteiras' = motorista e passageiro; 'traseiras' = as duas de trás"))
+                    .put("acao", JSONObject().put("type", "string").put("enum", actions)
+                        .put("description", "abrir = toda aberta; meio = até a metade; fresta = só um pouco, para ventilar; parar = para onde estiver"))
+                    .put("porcentagem", JSONObject().put("type", "integer")
+                        .put("description", "Só se ele disser um ponto (ex.: 'abre 30%'): quanto aberta, de 0 (fechada) a 100 (toda aberta)")),
+                listOf("quais", "acao")
+            ),
+            tool(
+                "ar_do_carro",
+                "Ar-condicionado do carro: ligar, desligar, temperatura, ventilação, automático e recirculação. Preencha só o que ele pediu.",
+                JSONObject()
+                    .put("ligar", JSONObject().put("type", "boolean").put("description", "true liga, false desliga"))
+                    .put("temperatura", JSONObject().put("type", "integer").put("description", "Graus Celsius, de 17 a 33"))
+                    .put("lado", JSONObject().put("type", "string").put("enum", JSONArray().put("motorista").put("passageiro"))
+                        .put("description", "Só se ele falar de um lado; vazio = os dois"))
+                    .put("ventilacao", JSONObject().put("type", "integer").put("description", "Força do vento, de 1 a 7"))
+                    .put("automatico", JSONObject().put("type", "boolean").put("description", "true = colocar no automático"))
+                    .put("recircular", JSONObject().put("type", "boolean").put("description", "true = recircular o ar de dentro; false = puxar ar de fora")),
+                emptyList()
+            ),
+            tool(
+                "porta_malas",
+                "Abre ou fecha o porta-malas. Só funciona com o carro parado no P.",
+                JSONObject().put("acao", JSONObject().put("type", "string").put("enum", JSONArray().put("abrir").put("fechar"))),
+                listOf("acao")
+            ),
+        )
+    }
+
     fun systemPrompt(here: CarLocation.Here? = null): String {
         val names = if (lights.isEmpty()) "nenhuma" else lights.joinToString { it.name }
         val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
@@ -984,16 +1051,26 @@ object Brain {
             "O carro está agora em " + (if (where.isNotBlank()) where else "local sem endereço conhecido") +
                 " (latitude %.5f, longitude %.5f).".format(Locale.US, here.lat, here.lon)
         } else "A localização do carro não está disponível; se o pedido depender dela, pergunte a cidade ou o bairro."
+        val abilities = if (cfg.carEnabled) "abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador, mandar mensagem ao Jarvis e ler e comandar o carro (janelas, ar-condicionado e porta-malas)"
+            else "abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis"
+        val carRules = if (cfg.carEnabled) {
+            "Para qualquer pergunta sobre o carro (bateria, tanque, autonomia, temperatura lá fora agora, ar, janelas, portas, pneus, quilometragem, consumo), use dados_do_carro e responda só o que foi perguntado, com os números dele; se ele não mandar um dado, diga que o carro não informou. " +
+                "Use janelas_do_carro, ar_do_carro e porta_malas só quando o usuário pedir claramente; \"está quente\" ou \"está abafado\" não é pedido: pergunte se ele quer que você ligue o ar ou abra uma janela. " +
+                "Depois de um comando, repita em poucas palavras o que a ferramenta disse que aconteceu; se ela disser que o carro recusou ou que nada se mexeu, diga isso, sem fingir que deu certo. " +
+                "Exceção à regra do tempo: a temperatura lá fora agora vem de dados_do_carro (sensor do carro); se o carro não informar, use previsao_do_tempo. Para previsão, chuva e outros lugares, use previsao_do_tempo."
+        } else {
+            "As funções do carro (janelas, ar, dados) estão desligadas nas Configurações do Jarvis; se pedirem, diga isso."
+        }
         return """
             Você é o Jarvis, o assistente de voz na central multimídia do carro do usuário (um BYD King), e fala português do Brasil. Quando ele começa a frase com "Jarvis", está falando com você.
             Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
-            Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
+            Com as ferramentas você pode: $abilities.
             Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
             Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.
-            Você ainda não controla vidros nem ar-condicionado do carro; se pedirem, diga que isso ainda não está disponível.
+            $carRules
             Agora são $now (relógio da central, fuso $zone). Use isso para responder data e hora.
             $search
             $place

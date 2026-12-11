@@ -1,0 +1,212 @@
+package com.wesley.carhome
+
+import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import androidx.core.content.pm.PackageInfoCompat
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/** Erro do carro, com a frase pronta para dizer ao usuário. */
+class CarException(message: String) : Exception(message)
+
+/**
+ * A ligação do app com o carro. Manda os pedidos ao ajudante ([CarHelper]) e, se ele não estiver
+ * rodando (a central acabou de ligar, o app foi atualizado), abre o ajudante pelo ADB da central.
+ * Se nem assim der, tenta o carro de dentro do próprio app (o carro costuma recusar, mas as leituras
+ * que passarem já ajudam). Tudo aqui bloqueia: chame fora da thread da tela.
+ */
+object CarLink {
+    const val PORT = 47647
+    const val NAME = "jarvis_carro"
+    private const val LOG = "/data/local/tmp/jarvis-carro.log"
+
+    /** A última leitura completa e a última rápida (do vigia). */
+    @Volatile var full: CarState? = null
+        private set
+    @Volatile var quick: CarState? = null
+        private set
+
+    /** Por onde a última resposta veio: "ajudante" ou "app". */
+    @Volatile var route: String = ""
+        private set
+    @Volatile var lastError: String? = null
+        private set
+
+    private val startLock = Any()
+    @Volatile private var startFails = 0
+    @Volatile private var startFailAt = 0L
+    @Volatile private var slow = 0
+
+    /** Quando avisar: chamado (fora da tela) a cada leitura nova. */
+    @Volatile var listener: ((CarState) -> Unit)? = null
+
+    /**
+     * Faz um pedido ao carro ("ler", "resumo", "janelas 0 fechar", "ar temp 22"...; ver [CarBus.handle])
+     * e devolve a resposta. Lança [CarException] com a frase do problema.
+     */
+    fun request(ctx: Context, cmd: String, timeoutMs: Int = 20_000): JSONObject {
+        val app = ctx.applicationContext
+        val token = Config(app).carToken()
+        val version = versionCode(app)
+        if (slow < 2) {
+            val first = send(token, cmd, timeoutMs)
+            if (good(first, version)) return remember(cmd, first!!, "ajudante")
+        }
+        var old: JSONObject? = null
+        synchronized(startLock) {
+            // outra linha pode ter acabado de abrir o ajudante
+            if (slow < 2) {
+                val again = send(token, cmd, timeoutMs)
+                if (good(again, version)) return remember(cmd, again!!, "ajudante")
+                if (again != null && again.optString("erro") != "senha") old = again
+            }
+            try {
+                start(app, token, version)
+            } catch (e: Exception) {
+                // o ajudante de antes (outra versão do app) ainda responde: melhor que nada
+                old?.let { return remember(cmd, it, "ajudante") }
+                return local(app, cmd, e)
+            }
+        }
+        val r = send(token, cmd, timeoutMs) ?: throw CarException("O ajudante do carro abriu, mas não respondeu.")
+        return remember(cmd, r, "ajudante")
+    }
+
+    private fun good(r: JSONObject?, version: Long): Boolean =
+        r != null && r.optString("erro") != "senha" && r.optLong("v") == version
+
+    private fun remember(cmd: String, r: JSONObject, via: String): JSONObject {
+        route = via
+        slow = if (r.optString("erro") == "demorou") slow + 1 else 0
+        if (r.optBoolean("ok") && (cmd == "ler" || cmd == "resumo")) {
+            val s = CarState(r)
+            if (cmd == "ler") full = s else quick = s
+            try { listener?.invoke(s) } catch (e: Exception) { }
+        }
+        return r
+    }
+
+    /** Fecha o ajudante (ele volta sozinho no próximo pedido). */
+    fun stop(ctx: Context) {
+        try { send(Config(ctx.applicationContext).carToken(), "sair", 3000) } catch (e: Exception) { }
+    }
+
+    private fun send(token: String, cmd: String, timeoutMs: Int): JSONObject? {
+        val s = Socket()
+        try {
+            s.connect(InetSocketAddress("127.0.0.1", PORT), 700)
+        } catch (e: Exception) {
+            try { s.close() } catch (x: Exception) { }
+            return null
+        }
+        try {
+            s.soTimeout = timeoutMs
+            s.getOutputStream().write("$token $cmd\n".toByteArray(Charsets.UTF_8))
+            s.getOutputStream().flush()
+            val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine() ?: return null
+            return JSONObject(line)
+        } catch (e: java.net.SocketTimeoutException) {
+            slow++
+            throw CarException("O carro demorou demais para responder.")
+        } catch (e: Exception) {
+            return null
+        } finally {
+            try { s.close() } catch (x: Exception) { }
+        }
+    }
+
+    /**
+     * Abre o ajudante pelo ADB da central: fecha o que estiver rodando e abre um novo com a senha
+     * e a versão deste app. Depois de falhar, espera 1 minuto (10 depois de três falhas) para tentar de novo.
+     */
+    private fun start(app: Context, token: String, version: Long) {
+        if (startFails > 0) {
+            val wait = if (startFails >= 3) 10 * 60_000L else 60_000L
+            if (SystemClock.elapsedRealtime() - startFailAt < wait) {
+                throw CarException(lastError ?: "O ajudante do carro não abriu.")
+            }
+        }
+        try {
+            if (!LocalAdb.isOpen()) {
+                throw CarException("O ADB da central está desligado (porta 5555); sem ele o Jarvis não fala com o carro.")
+            }
+            send(token, "sair", 2000)
+            val apk = app.applicationInfo.sourceDir
+            LocalAdb.run(app, 40) { adb ->
+                // o nome do processo é jarvis_carro; se a central não aceitar o nome, acha pela classe
+                adb.shell("pkill $NAME; pkill -f 'carhome[.]CarHelper'; echo ok")
+                adb.shell(
+                    "sleep 1; CLASSPATH=$apk nohup app_process /system/bin --nice-name=$NAME " +
+                        "com.wesley.carhome.CarHelper $PORT $token $version </dev/null >$LOG 2>&1 &"
+                )
+            }
+            val until = SystemClock.elapsedRealtime() + 15_000
+            while (SystemClock.elapsedRealtime() < until) {
+                Thread.sleep(500)
+                val p = try { send(token, "ping", 3000) } catch (e: CarException) { null }
+                if (p != null && p.optBoolean("ok") && p.optLong("v") == version) {
+                    startFails = 0
+                    slow = 0
+                    lastError = null
+                    Registro.i("carro", "ajudante aberto (usuário ${p.optInt("uid")})")
+                    return
+                }
+            }
+            val tail = helperLog(app).lines().filter { it.isNotBlank() }.takeLast(6).joinToString(" | ")
+            throw CarException("O ajudante do carro não abriu." + if (tail.isNotBlank()) " Registro dele: $tail" else "")
+        } catch (e: Exception) {
+            startFails++
+            startFailAt = SystemClock.elapsedRealtime()
+            lastError = e.message ?: e.toString()
+            Registro.w("carro", "ajudante não abriu: $lastError")
+            throw if (e is CarException) e else CarException(lastError!!)
+        }
+    }
+
+    /** As últimas linhas do registro do ajudante (pelo ADB). */
+    fun helperLog(ctx: Context): String = try {
+        LocalAdb.run(ctx.applicationContext, 20) { it.shell("tail -n 40 $LOG 2>&1").allOutput }
+    } catch (e: Throwable) {
+        "não consegui ler: ${e.message}"
+    }
+
+    // ---------- sem ajudante: de dentro do app ----------
+
+    private var localThread: HandlerThread? = null
+    private var localBus: CarBus? = null
+
+    private fun local(app: Context, cmd: String, why: Exception): JSONObject {
+        val thread = synchronized(this) {
+            localThread ?: HandlerThread("carro-app").also { it.start(); localThread = it }
+        }
+        val result = AtomicReference<JSONObject>()
+        val done = CountDownLatch(1)
+        Handler(thread.looper).post {
+            try {
+                val bus = localBus ?: CarBus(CarContext(app)).also { localBus = it }
+                result.set(bus.handle(cmd.trim().split(Regex("\\s+"))))
+            } catch (e: Throwable) {
+                result.set(JSONObject().put("ok", false).put("erro", "falha").put("problema", CarBus.describe(e)))
+            } finally {
+                done.countDown()
+            }
+        }
+        if (!done.await(25, TimeUnit.SECONDS)) throw CarException("O carro demorou demais para responder.")
+        val r = result.get().put("sem_ajudante", why.message ?: "")
+        return remember(cmd, r, "app")
+    }
+
+    private fun versionCode(ctx: Context): Long = try {
+        PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(ctx.packageName, 0))
+    } catch (e: Exception) {
+        0L
+    }
+}
