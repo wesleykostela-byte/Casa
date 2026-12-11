@@ -177,7 +177,7 @@ object Brain {
                 if (pos == null) Registro.i("portão", "posição desconhecida (sensores sem leitura confiável ainda): aciono como o controle")
                 if (!close && pos?.open == true) { Registro.i("portão", "não acionei: os sensores dizem que já está aberto"); return "O portão já está aberto." }
                 if (close && pos?.closed == true) { Registro.i("portão", "não acionei: os sensores dizem que já está fechado"); return "O portão já está fechado." }
-                press(t, id, trigger)
+                press(t, id, trigger, state)
                 watchGate(t, id, trigger)
                 return done
             }
@@ -241,16 +241,16 @@ object Brain {
         return if ("gate1" in bools) "gate1" else null
     }
 
-    /** Aperta o "botão" do módulo: liga; se em ~1,5 s ele não voltar sozinho, desliga (solta o botão). */
-    private fun press(t: TuyaClient, id: String, code: String) {
-        Registro.i("portão", "apertando $code (pulso)")
-        t.send(id, code, true)
-        Thread.sleep(1500)
-        val now = try { t.readState(id)[code] } catch (e: Exception) { null }
-        if (now == true || now?.toString() == "true") {
-            Registro.i("portão", "$code continuou ligado; soltando o botão")
-            t.send(id, code, false)
-        }
+    /**
+     * Aciona o "botão" do módulo com UM comando só: manda o contrário do valor atual. No módulo da
+     * Garen cada mudança no gate1 já é um pulso; ligar e depois desligar dava dois pulsos (o portão
+     * começava a abrir e parava).
+     */
+    private fun press(t: TuyaClient, id: String, code: String, state: Map<String, Any?>) {
+        val cur = state[code]
+        val on = cur == true || cur?.toString().equals("true", ignoreCase = true)
+        Registro.i("portão", "acionando $code: $cur -> ${!on} (um comando só)")
+        t.send(id, code, !on)
     }
 
     private class GatePos(val open: Boolean, val closed: Boolean)
