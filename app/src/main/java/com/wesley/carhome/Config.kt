@@ -126,6 +126,16 @@ class Config(ctx: Context) {
         get() = s("gate_confirm", "OK")
         set(v) = put("gate_confirm", v)
 
+    /** Chegando em casa (de longe para menos de 300 m), perguntar se quer abrir o portão. */
+    var gateAskOnArrival: Boolean
+        get() = flag("gate_ask_arrival", true)
+        set(v) = putFlag("gate_ask_arrival", v)
+
+    /** Saindo de casa com o portão aberto, avisar e oferecer fechar. */
+    var gateWarnOnLeave: Boolean
+        get() = flag("gate_warn_leave", true)
+        set(v) = putFlag("gate_warn_leave", v)
+
     /** Coordenadas de casa. O portão só é acionado com o carro a até [homeRadius] metros daqui. */
     fun home(): Pair<Double, Double>? {
         val lat = s("home_lat").toDoubleOrNull() ?: return null

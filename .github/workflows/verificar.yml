@@ -48,6 +48,12 @@ jobs:
             base64 "$f"
             echo "===== FIM"
           done
+          for t in app/build/telas/*.txt; do
+            [ -f "$t" ] || continue
+            echo "===== TEXTO $(basename "$t")"
+            cat "$t"
+            echo "===== FIM"
+          done
           for x in app/build/test-results/testDebugUnitTest/*.xml; do
             [ -f "$x" ] || continue
             grep -A25 "<failure" "$x" | head -60 || true
