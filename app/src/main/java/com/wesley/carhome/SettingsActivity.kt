@@ -36,6 +36,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etHome: EditText
     private lateinit var cbGateArrival: CheckBox
     private lateinit var cbGateLeave: CheckBox
+    private lateinit var cbCarEnabled: CheckBox
+    private lateinit var cbCarWarnOff: CheckBox
     private lateinit var etHomeRadius: EditText
     private lateinit var etLights: EditText
     private lateinit var spNav: Spinner
@@ -86,6 +88,8 @@ class SettingsActivity : AppCompatActivity() {
         etHome = findViewById(R.id.etHome)
         cbGateArrival = findViewById(R.id.cbGateArrival)
         cbGateLeave = findViewById(R.id.cbGateLeave)
+        cbCarEnabled = findViewById(R.id.cbCarEnabled)
+        cbCarWarnOff = findViewById(R.id.cbCarWarnOff)
         etHomeRadius = findViewById(R.id.etHomeRadius)
         etLights = findViewById(R.id.etLights)
         spNav = findViewById(R.id.spNav)
@@ -578,6 +582,8 @@ class SettingsActivity : AppCompatActivity() {
         etHomeRadius.setText(cfg.homeRadius.toString())
         cbGateArrival.isChecked = cfg.gateAskOnArrival
         cbGateLeave.isChecked = cfg.gateWarnOnLeave
+        cbCarEnabled.isChecked = cfg.carEnabled
+        cbCarWarnOff.isChecked = cfg.carWarnOff
         etLights.setText(cfg.lightsText)
         val nav = Config.NAV_APPS.indexOfFirst { it.second == cfg.navApp }
         spNav.setSelection(if (nav >= 0) nav else 0)
@@ -620,6 +626,8 @@ class SettingsActivity : AppCompatActivity() {
         saveHome()
         cfg.gateAskOnArrival = cbGateArrival.isChecked
         cfg.gateWarnOnLeave = cbGateLeave.isChecked
+        cfg.carEnabled = cbCarEnabled.isChecked
+        cfg.carWarnOff = cbCarWarnOff.isChecked
         cfg.lightsText = etLights.text.toString()
         cfg.navApp = Config.NAV_APPS[spNav.selectedItemPosition.coerceAtLeast(0)].second
         cfg.jarvisNumber = etJarvisNumber.text.toString()

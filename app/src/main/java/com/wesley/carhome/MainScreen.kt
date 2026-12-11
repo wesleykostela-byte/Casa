@@ -14,6 +14,7 @@ class MainScreen(val root: View) {
 
     val chipWheel: TextView = root.findViewById(R.id.chipWheel)
     val chipGate: TextView = root.findViewById(R.id.chipGate)
+    val chipCar: TextView = root.findViewById(R.id.chipCar)
     val chipWeather: TextView = root.findViewById(R.id.chipWeather)
     val chipPlace: TextView = root.findViewById(R.id.chipPlace)
     val orb: OrbView = root.findViewById(R.id.orb)
@@ -62,6 +63,12 @@ class MainScreen(val root: View) {
                 },
             )
         }
+    }
+
+    /** Bateria e tanque na barra de cima; um alerta (pneu baixo, porta-malas aberto) aparece em âmbar. */
+    fun setCarChip(text: String?, alert: Boolean) {
+        setChip(chipCar, text, null)
+        chipCar.setTextColor(if (alert) ambar else suave)
     }
 
     fun setOrb(mode: OrbView.Mode, hint: String) {

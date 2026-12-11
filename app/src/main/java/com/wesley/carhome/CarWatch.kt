@@ -1,0 +1,120 @@
+package com.wesley.carhome
+
+import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+
+/**
+ * Vigia do carro, rodando junto com o serviço fixo do app:
+ * - a cada 5 s lê o básico (ligado, janelas, portas) e a cada minuto lê tudo (para a barra de cima);
+ * - quando o carro é desligado com janela aberta, avisa e oferece fechar; com o porta-malas ou o capô
+ *   aberto, avisa. Nada é acionado sem você dizer sim.
+ * Sem o ajudante do carro (ADB desligado), tenta de novo a cada minuto.
+ */
+object CarWatch {
+    private const val FAST_MS = 5_000L
+    private const val SLOW_MS = 60_000L
+    private const val WARN_GAP_MS = 5 * 60_000L
+
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    @Volatile private var wasOn: Boolean? = null
+    @Volatile private var lastFullAt = 0L
+    @Volatile private var lastWarnAt = 0L
+    @Volatile private var noPowerLogged = false
+
+    fun start(ctx: Context) {
+        if (thread != null) return
+        val app = ctx.applicationContext
+        val t = HandlerThread("vigia-carro").also { it.start() }
+        thread = t
+        handler = Handler(t.looper).also { h ->
+            // deixa a central terminar de ligar antes de abrir o ajudante
+            h.postDelayed({ tick(app) }, 20_000)
+        }
+    }
+
+    private fun tick(app: Context) {
+        var next = FAST_MS
+        try {
+            val cfg = Config(app)
+            if (!cfg.carEnabled) {
+                next = SLOW_MS
+                // funções do carro desligadas: fecha o ajudante, se ele estiver aberto
+                if (wasOn != null) {
+                    wasOn = null
+                    CarLink.stop(app)
+                }
+            } else {
+                val now = System.currentTimeMillis()
+                val full = now - lastFullAt >= SLOW_MS
+                val r = CarLink.request(app, if (full) "ler" else "resumo", 15_000)
+                if (full) lastFullAt = now
+                val s = CarState(r)
+                if (!s.hasData) next = SLOW_MS
+                check(app, cfg, s)
+            }
+        } catch (e: Exception) {
+            next = SLOW_MS
+        }
+        handler?.postDelayed({ tick(app) }, next)
+    }
+
+    private fun check(app: Context, cfg: Config, s: CarState) {
+        val on = s.on
+        if (on == null) {
+            if (!noPowerLogged && s.hasData) {
+                noPowerLogged = true
+                Registro.w("carro", "o carro não informa se está ligado: sem aviso de janela aberta ao desligar")
+            }
+            return
+        }
+        val was = wasOn
+        wasOn = on
+        if (was == true && !on) {
+            Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
+            if (cfg.carWarnOff) warn(app, s)
+        }
+    }
+
+    /** Monta o aviso de "desligou com algo aberto" e pergunta se fecha as janelas. */
+    private fun warn(app: Context, s: CarState) {
+        if (System.currentTimeMillis() - lastWarnAt < WARN_GAP_MS) return
+        val open = s.openWindows(min = 5)
+        val others = listOfNotNull(
+            if (s.doors.getOrNull(5) == 1) "o porta-malas" else null,
+            if (s.doors.getOrNull(4) == 1) "o capô" else null,
+        )
+        if (open.isEmpty() && others.isEmpty()) return
+        lastWarnAt = System.currentTimeMillis()
+        val text = warningText(open, others)
+        Registro.i("carro", "aviso: $text")
+        Brain.reload(app)
+        if (open.isNotEmpty()) {
+            Brain.askConfirm(text, close = true) { CarVoice.windows(app, keyFor(open), "fechar", null) }
+        }
+        Handler(Looper.getMainLooper()).post { OverlayService.ask(app, text) }
+    }
+
+    /** "Ficou aberta a janela do motorista. Quer que eu feche?" e companhia. */
+    fun warningText(open: List<Int>, others: List<String>): String {
+        val parts = mutableListOf<String>()
+        if (open.isNotEmpty()) {
+            val name = CarState.windowsName(open)
+            val plural = open.size > 1
+            parts += "Atenção: " + (if (plural) "ficaram abertas $name." else "ficou aberta $name.")
+        }
+        if (others.isNotEmpty()) {
+            val start = if (parts.isEmpty()) "Atenção: " else ""
+            parts += start + CarState.joinPt(others).replaceFirstChar { c -> if (start.isEmpty()) c.uppercaseChar() else c } +
+                (if (others.size > 1) " estão abertos." else " está aberto.")
+        }
+        if (open.isNotEmpty()) parts += if (open.size > 1) "Quer que eu feche as janelas?" else "Quer que eu feche a janela?"
+        return parts.joinToString(" ")
+    }
+
+    /** As janelas abertas como o nome que [CarVoice.windows] entende. */
+    private fun keyFor(open: List<Int>): String =
+        CarVoice.WHICH.entries.firstOrNull { it.value == open.sorted() }?.key ?: "todas"
+}

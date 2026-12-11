@@ -13,6 +13,14 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 47
+
+- **Janelas, ar e porta-malas pela voz.** Exemplos: "fecha todas as janelas", "abre a janela do motorista", "deixa uma fresta nas janelas de trás", "abre a janela do passageiro 30%", "liga o ar em 22", "ventilação no 3", "põe o ar no automático", "recircula o ar", "desliga o ar", "abre o porta-malas". Depois de cada comando o Jarvis lê o carro de novo e diz o que aconteceu de verdade (ex.: "a janela não se mexeu"), em vez de dizer que deu certo sem conferir. O porta-malas só abre com o carro parado no P. Teto solar, travas e portas ficam de fora, por segurança.
+- **Dados do carro pela voz e na tela.** Pergunte "quanto tem de bateria?", "qual a autonomia?", "quanto está fazendo lá fora?" (pelo sensor do carro), "os pneus estão calibrados?", "tem alguma janela aberta?". Na barra de cima aparecem bateria e tanque (ou um alerta em âmbar, como pneu com pressão baixa ou porta-malas aberto); tocando ali abre a janela do carro, com autonomia, temperatura lá fora, ar, janelas, portas, pneus (em psi), hodômetro e consumo médio, e o botão "Fechar as janelas abertas" quando tiver alguma aberta.
+- **Aviso ao desligar o carro.** Se você desligar o carro com janela aberta, a janelinha avisa qual ficou aberta e pergunta "quer que eu feche?"; é só dizer sim. Porta-malas ou capô aberto também são avisados. Nada é fechado sem você dizer sim.
+- **Como funciona:** a central só deixa mexer no carro quem entra pelo ADB (os apps comuns são recusados, como o diagnóstico mostrou). Então o Jarvis abre pelo ADB da própria central um ajudante pequeno, que só escuta dentro da central, só atende o Jarvis (com uma senha gerada no seu aparelho) e só faz os pedidos acima. Ele fecha sozinho quando a central desliga e o Jarvis abre de novo quando precisa. Em Configurações, na parte "Carro", dá para desligar tudo isso ou só o aviso ao desligar.
+- **Primeira vez:** os nomes das funções vêm da própria central, mas cada modelo da BYD tem detalhes diferentes. Se algum comando não fizer nada no seu King, toque em Configurações > "Diagnóstico do carro" (só lê) e depois em "Enviar registro para o Claude": agora ele também mostra o que o ajudante conseguiu ler e quais funções o carro tem, e com isso eu ajusto.
+
 ## Novidades da versão 46
 
 - **Voz mais alta.** Em Configurações > Voz, a barra "Volume da voz" aumenta a voz do Jarvis acima do volume do carro (de 100% a 250%; começa em 160%), com um limitador para não estourar. O "Testar voz" já usa o que estiver marcado.
