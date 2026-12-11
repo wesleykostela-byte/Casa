@@ -267,6 +267,43 @@
             android:text="Ler o portão na Tuya (comandos e estado, não aciona nada)"
             android:textAllCaps="false" />
 
+        <TextView
+            style="@style/Label"
+            android:text="Sensores do portão: com ele parado no fim, olhe para o portão e toque no botão que diz como ele está. É assim que o Jarvis aprende a ler aberto e fechado." />
+        <Button
+            android:id="@+id/btnGateIsClosed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="O portão está fechado agora"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnGateIsOpen"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="O portão está aberto agora"
+            android:textAllCaps="false" />
+
+        <TextView
+            style="@style/Label"
+            android:text="Casa: o portão só abre e fecha com o carro perto dela (vale para a voz e para os botões). Deixe vazio para não limitar." />
+        <EditText
+            android:id="@+id/etHome"
+            style="@style/Field"
+            android:hint="latitude, longitude (como no Google Maps)"
+            android:inputType="text"
+            android:textColorHint="@color/muted" />
+        <Button
+            android:id="@+id/btnHomeHere"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Usar a posição atual do carro como casa"
+            android:textAllCaps="false" />
+        <TextView style="@style/Label" android:text="Distância máxima de casa para abrir e fechar, em metros (padrão 500)" />
+        <EditText
+            android:id="@+id/etHomeRadius"
+            style="@style/Field"
+            android:inputType="number" />
+
         <TextView style="@style/Section" android:text="Luzes" />
         <TextView
             style="@style/Label"

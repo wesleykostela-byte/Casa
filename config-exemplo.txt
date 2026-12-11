@@ -12,6 +12,10 @@ tuya_secret=COLE-O-ACCESS-SECRET
 portao_id=DEVICE-ID-DO-RELE
 portao_codigo=switch_1
 # Opcional: portao_modo pode ser auto (padrão), pulso, abre_fecha ou alternar
+# Opcional: o portão só abre e fecha perto de casa (latitude, longitude do Google Maps)
+# e a distância máxima em metros. Mais fácil: Configurações > Usar a posição atual do carro como casa.
+casa_coordenadas=COLE-A-LATITUDE-E-A-LONGITUDE
+portao_raio=500
 
 # Rota: waze ou maps
 navegador=waze
