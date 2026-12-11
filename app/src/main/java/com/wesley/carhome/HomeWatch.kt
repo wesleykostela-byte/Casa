@@ -7,7 +7,8 @@ import kotlin.math.roundToInt
 
 /**
  * Vigia a distância de casa com a posição que o app já acompanha (só com a casa salva):
- * - chegando (de mais de 600 m para menos de 300 m): pergunta se quer abrir o portão;
+ * - chegando (de mais de 600 m para menos de 300 m, ou menos que o limite do portão em Configurações,
+ *   se ele for menor): pergunta se quer abrir o portão, já perto o bastante para ele abrir;
  * - saindo (de menos de 100 m para mais de 150 m) com o portão aberto: avisa e oferece fechar,
  *   ainda dentro do limite de distância do portão.
  * As folgas entre as distâncias evitam perguntar de novo com o GPS pulando. Nada é acionado sem
@@ -32,11 +33,14 @@ object HomeWatch {
         val home = c.home() ?: return
         if (accuracy > 150f) return
         val d = CarLocation.distanceM(home.first, home.second, lat, lon)
+        // pergunta só quando o portão já pode abrir (limite de distância em Configurações)
+        val arrive = minOf(ARRIVE_M, c.homeRadius.toFloat())
+        val away = maxOf(AWAY_M, arrive + 300f)
         when {
             d <= HOME_M -> { wasHome = true; wasAway = false }
-            d >= AWAY_M -> { wasAway = true; wasHome = false }
+            d >= away -> { wasAway = true; wasHome = false }
         }
-        if (wasAway && d <= ARRIVE_M) {
+        if (wasAway && d <= arrive) {
             wasAway = false
             if (c.gateAskOnArrival) check(ctx, arriving = true, d)
         }

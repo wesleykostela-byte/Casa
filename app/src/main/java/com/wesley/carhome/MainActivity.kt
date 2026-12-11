@@ -88,6 +88,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var lastMoveRender = 0L
+
+    /** Posição nova do carro: atualiza a distância de casa na hora (no máximo uma vez por segundo). */
+    private val moveListener: () -> Unit = {
+        handler.post {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (resumed && now - lastMoveRender >= 900L) {
+                lastMoveRender = now
+                renderGate()
+            }
+        }
+    }
+
     private val gateListener: (GateInfo) -> Unit = { info ->
         handler.post {
             if (resumed) {
@@ -175,6 +188,7 @@ class MainActivity : AppCompatActivity() {
         KeepAlive.start(this, "app aberto")
         Brain.gateListener = gateListener
         CarLink.listener = carListener
+        CarLocation.onMove = moveListener
         if (greetingShown) showExchange(null, greeting(), muted = false, greeting = true)
         renderWork()
         handler.removeCallbacks(tick)
@@ -192,6 +206,7 @@ class MainActivity : AppCompatActivity() {
         handler.removeCallbacks(tick)
         if (Brain.gateListener === gateListener) Brain.gateListener = null
         if (CarLink.listener === carListener) CarLink.listener = null
+        if (CarLocation.onMove === moveListener) CarLocation.onMove = null
         if (listening) stopListening()
         holdMusic(false)
         super.onPause()

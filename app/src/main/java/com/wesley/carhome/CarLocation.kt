@@ -42,6 +42,39 @@ object CarLocation {
     @Volatile private var misses = 0
     @Volatile private var freshening = false
     private val exec = Executors.newCachedThreadPool()
+    @Volatile private var cfg: Config? = null
+
+    /** Ritmo pedido agora ao GPS, em ms (0 = ainda não pediu). */
+    @Volatile private var gpsMs = 0L
+
+    /** Perto de casa o GPS entrega a posição a cada segundo; longe, a cada 5 s. */
+    const val NEAR_HOME_M = 1500f
+    /** Volta ao ritmo de longe só depois desta distância (folga para não ficar trocando na divisa). */
+    const val FAR_AGAIN_M = 1800f
+    const val NEAR_MS = 1_000L
+    const val FAR_MS = 5_000L
+
+    /**
+     * A tela se inscreve aqui para atualizar a distância de casa assim que chega posição nova
+     * (antes ela só relia a cada 30 s, e a distância pulava de 400 em 400 m).
+     */
+    @Volatile var onMove: (() -> Unit)? = null
+
+    /** O ritmo do GPS para esta distância de casa: a cada segundo até 1,5 km; a cada 5 s a partir de 1,8 km; no meio, mantém. */
+    internal fun rateFor(distanceM: Float?, current: Long): Long = when {
+        distanceM == null -> FAR_MS
+        distanceM <= NEAR_HOME_M -> NEAR_MS
+        distanceM >= FAR_AGAIN_M -> FAR_MS
+        current == NEAR_MS -> NEAR_MS
+        else -> FAR_MS
+    }
+
+    /** Distância de casa desta posição (null = casa não salva). */
+    private fun homeDistance(l: Location): Float? {
+        val c = cfg ?: appCtx?.let { Config(it) }?.also { cfg = it } ?: return null
+        val home = c.home() ?: return null
+        return distanceM(home.first, home.second, l.latitude, l.longitude)
+    }
 
     private val tracker = object : LocationListener {
         override fun onLocationChanged(location: Location) { offer(location) }
@@ -69,7 +102,13 @@ object CarLocation {
             try {
                 HomeWatch.onLocation(c, l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 100f)
             } catch (e: Exception) { }
+            // perto de casa, GPS a cada segundo; longe, a cada 5 s
+            try {
+                val want = rateFor(homeDistance(l), gpsMs)
+                if (tracking && gpsMs != 0L && want != gpsMs) setGpsRate(c, want)
+            } catch (e: Exception) { }
         }
+        try { onMove?.invoke() } catch (e: Exception) { }
         // andou mais de 1 km desde o último nome de cidade: atualiza o nome em segundo plano
         val prev = lastHere
         val ctx = appCtx
@@ -90,7 +129,11 @@ object CarLocation {
         }
     }
 
-    /** Começa a acompanhar a posição (GPS a cada ~20 s ou 30 m, e de graça o que outros apps, como o Waze, pedirem). */
+    /**
+     * Começa a acompanhar a posição: GPS a cada segundo perto de casa (até 1,5 km) e a cada 5 s longe dela,
+     * e de graça o que outros apps, como o Waze, pedirem. O GPS do carro já calcula a posição a cada segundo
+     * de qualquer jeito: aqui só muda quantas vezes ela é entregue ao app (uma conta de distância por posição).
+     */
     @SuppressLint("MissingPermission")
     fun startTracking(ctx: Context) {
         appCtx = ctx.applicationContext
@@ -98,20 +141,38 @@ object CarLocation {
         val lm = ctx.applicationContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         Handler(Looper.getMainLooper()).post {
             if (tracking) return@post
+            val gps = rateFor(latest?.let { homeDistance(it) }, 0L)
             var any = false
             for ((provider, minMs, minM) in listOf(
                 Triple(LocationManager.PASSIVE_PROVIDER, 0L, 0f),
-                Triple(LocationManager.GPS_PROVIDER, 20_000L, 30f),
+                Triple(LocationManager.GPS_PROVIDER, gps, 0f),
                 Triple(LocationManager.NETWORK_PROVIDER, 60_000L, 100f),
             )) {
                 try {
                     if (provider in lm.allProviders) {
                         lm.requestLocationUpdates(provider, minMs, minM, tracker, Looper.getMainLooper())
+                        if (provider == LocationManager.GPS_PROVIDER) gpsMs = gps
                         any = true
                     }
                 } catch (e: Exception) { }
             }
             tracking = any
+        }
+    }
+
+    /** Troca o ritmo do GPS (o pedido novo substitui o antigo só do GPS; o passivo e o da rede ficam). */
+    @SuppressLint("MissingPermission")
+    private fun setGpsRate(ctx: Context, ms: Long) {
+        gpsMs = ms
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        Handler(Looper.getMainLooper()).post {
+            if (!tracking || gpsMs != ms) return@post
+            try {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, tracker, Looper.getMainLooper())
+                Registro.i("localização", if (ms == NEAR_MS) "perto de casa: GPS a cada segundo" else "longe de casa: GPS a cada ${ms / 1000} s")
+            } catch (e: Exception) {
+                Registro.w("localização", "não consegui trocar o ritmo do GPS: ${e.message}")
+            }
         }
     }
 
@@ -143,6 +204,7 @@ object CarLocation {
                     Handler(Looper.getMainLooper()).post {
                         try { lm.removeUpdates(tracker) } catch (e: Exception) { }
                         tracking = false
+                        gpsMs = 0L
                         startTracking(app)
                     }
                 }
@@ -177,7 +239,7 @@ object CarLocation {
         }
         val age = if (lastOfferAt == 0L) "nenhuma ainda" else "${(SystemClock.elapsedRealtime() - lastOfferAt) / 1000} s atrás"
         return "localização ${if (hasPermission(app)) "liberada" else "SEM PERMISSÃO"}, em segundo plano ${if (bg) "liberada" else "NÃO liberada"}, " +
-            "acesso $mode, acompanhando ${if (tracking) "sim" else "não"}, última posição $age, serviço fixo em primeiro plano: " +
+            "acesso $mode, acompanhando ${if (tracking) "sim (GPS a cada ${if (gpsMs == 0L) "?" else "${gpsMs / 1000} s"})" else "não"}, última posição $age, serviço fixo em primeiro plano: " +
             when (KeepAliveService.foreground) { true -> "sim"; false -> "NÃO"; null -> "?" }
     }
 
