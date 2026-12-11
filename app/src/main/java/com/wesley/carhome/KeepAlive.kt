@@ -36,6 +36,8 @@ class KeepAliveService : Service() {
         override fun run() {
             KeepAlive.ensureWheelService(this@KeepAliveService, KeepAlive.PERIODIC)
             KeepAlive.grantMissing(this@KeepAliveService)
+            // a posição não pode ficar parada: o vigia de casa (portão na chegada e na saída) depende dela
+            CarLocation.keepFresh(this@KeepAliveService)
             handler.postDelayed(this, 60_000)
         }
     }
@@ -45,10 +47,25 @@ class KeepAliveService : Service() {
     override fun onCreate() {
         super.onCreate()
         val n = notification()
+        // em primeiro plano "com localização": sem isso, com o Jarvis atrás do Waze o Android para de
+        // mandar a posição ao app, e o "chegando em casa" só acontecia ao abrir o Jarvis (11/12)
         try {
-            if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            else startForeground(ID, n)
-        } catch (e: Exception) { }
+            if (Build.VERSION.SDK_INT >= 34) {
+                val located = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                startForeground(
+                    ID, n,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (located) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0),
+                )
+            } else {
+                // sem tipo: vale o que está no manifesto (localização e uso especial)
+                startForeground(ID, n)
+            }
+            foreground = true
+        } catch (e: Exception) {
+            foreground = false
+            KeepAlive.log(this, "o serviço fixo não ficou em primeiro plano: ${e.javaClass.simpleName}: ${e.message}")
+        }
         KeepAlive.scheduleJob(this)
         handler.postDelayed(tick, 3000)
         // posição do carro sempre pronta para "o que tem perto daqui"
@@ -84,6 +101,9 @@ class KeepAliveService : Service() {
     companion object {
         private const val CHANNEL = "ativo"
         private const val ID = 77
+
+        /** O serviço fixo conseguiu ficar em primeiro plano (para o registro). */
+        @Volatile var foreground: Boolean? = null
     }
 }
 

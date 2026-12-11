@@ -13,6 +13,11 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 49
+
+- **"Chegando em casa" sem precisar abrir o Jarvis.** Com o Jarvis atrás de outro app (o Waze, por exemplo), o Android podia deixar de mandar a posição do carro para ele, e a pergunta do portão só aparecia ao abrir o Jarvis de novo. Agora o serviço fixo do Jarvis fica em primeiro plano como serviço de localização (o mesmo jeito que os apps de navegação usam), então a posição continua chegando com ele em segundo plano. Além disso, a cada minuto ele confere se chegou posição nova; se não chegou, pede uma na hora e, se continuar sem, religa o GPS sozinho.
+- O registro agora diz se o app pode ver a posição em segundo plano e quando chegou a última, para conferir se isso voltar a acontecer.
+
 ## Novidades da versão 48
 
 - **Volante parado depois de algumas viagens: corrigido.** Toda vez que o carro liga, o Android deixa o serviço do volante "ligado mas parado", e o Jarvis destrava sozinho fechando e reabrindo o app (uns 20 segundos depois de ligar o carro). Para nunca virar um looping, ele fazia isso no máximo 3 vezes, mas contava por reinício da central, e a central da BYD não reinicia entre uma viagem e outra, só dorme. No registro de 11/12 dá para ver: ele destravou às 12:04, 13:47 e 14:03 e, na viagem das 15:02, não tentou mais, e você precisou tocar em "Liberar pelo ADB". Agora a conta recomeça a cada vez que o carro liga (e depois de 1 hora sem precisar), então ele destrava sozinho em todas as viagens.

@@ -137,6 +137,7 @@ object Registro {
             .append(" · sensibilidade: ").append(cfg.sensitivity).append(" · teclas: ").append(cfg.wakeKeyCodes).append('\n')
         sb.append("Última tecla: ").append(cfg.lastKeySeen).append('\n')
         sb.append("Localização: ").append(cfg.lastLocation).append('\n')
+        sb.append("Posição em segundo plano: ").append(try { CarLocation.status(app) } catch (e: Throwable) { "?" }).append('\n')
         sb.append("WhatsApp: ").append(cfg.whatsappApp).append(" · em uso: ").append(cfg.whatsappSeen.ifBlank { "ainda não visto" }).append('\n')
         sb.append("Jarvis do trabalho: ").append(cfg.lastJarvisEvent).append('\n')
         sb.append("\n== Registro do volante ==\n").append(cfg.guardLog.ifBlank { "(vazio)" }).append('\n')

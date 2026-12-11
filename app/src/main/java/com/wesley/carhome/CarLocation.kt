@@ -36,6 +36,11 @@ object CarLocation {
     @Volatile private var lastFailAt = 0L
     @Volatile private var naming = false
     @Volatile private var appCtx: Context? = null
+    /** Quando chegou a última posição (relógio desde que a central ligou), por qualquer caminho. */
+    @Volatile private var lastOfferAt = 0L
+    @Volatile private var lastRestartAt = 0L
+    @Volatile private var misses = 0
+    @Volatile private var freshening = false
     private val exec = Executors.newCachedThreadPool()
 
     private val tracker = object : LocationListener {
@@ -55,6 +60,8 @@ object CarLocation {
         (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
 
     private fun offer(l: Location) {
+        lastOfferAt = SystemClock.elapsedRealtime()
+        misses = 0
         val cur = latest
         if (cur == null || ageMs(l) <= ageMs(cur) || (ageMs(l) - ageMs(cur) < 5_000 && l.accuracy < cur.accuracy)) latest = l
         // chegando ou saindo de casa: o vigia decide se pergunta algo sobre o portão
@@ -106,6 +113,72 @@ object CarLocation {
             }
             tracking = any
         }
+    }
+
+    /**
+     * Chamado a cada minuto pelo serviço fixo. Se nenhuma posição chegou no último minuto e meio (o
+     * Android cortou o GPS do app em segundo plano, ou a central dormiu e o pedido antigo morreu), pede
+     * uma posição nova na hora; se três seguidas não vierem, registra o acompanhamento de novo.
+     * Assim o vigia de casa (portão na chegada e na saída) não fica sem saber onde o carro está.
+     */
+    @SuppressLint("MissingPermission")
+    fun keepFresh(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        if (!hasPermission(app) || freshening) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastOfferAt != 0L && now - lastOfferAt < 90_000L) return
+        if (!tracking) startTracking(app)
+        freshening = true
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        exec.execute {
+            try {
+                val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
+                val fresh = current(lm, providers, 10_000L)
+                if (fresh != null) {
+                    offer(fresh)
+                } else if (++misses >= 3 && SystemClock.elapsedRealtime() - lastRestartAt > 10 * 60_000L) {
+                    lastRestartAt = SystemClock.elapsedRealtime()
+                    Registro.w("localização", "sem posição nova há ${(SystemClock.elapsedRealtime() - lastOfferAt) / 1000} s; religando o GPS (${status(app)})")
+                    Handler(Looper.getMainLooper()).post {
+                        try { lm.removeUpdates(tracker) } catch (e: Exception) { }
+                        tracking = false
+                        startTracking(app)
+                    }
+                }
+            } finally {
+                freshening = false
+            }
+        }
+    }
+
+    /** Para o registro: se o app pode ver a posição com o Jarvis atrás de outro app, e quando chegou a última. */
+    fun status(ctx: Context): String {
+        val app = ctx.applicationContext
+        val bg = if (Build.VERSION.SDK_INT >= 29) {
+            app.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } else true
+        val mode = try {
+            val ops = app.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+            val m = if (Build.VERSION.SDK_INT >= 29) {
+                ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_FINE_LOCATION, android.os.Process.myUid(), app.packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_FINE_LOCATION, android.os.Process.myUid(), app.packageName)
+            }
+            when (m) {
+                android.app.AppOpsManager.MODE_ALLOWED -> "sempre"
+                4 -> "só com o app na frente"
+                android.app.AppOpsManager.MODE_IGNORED -> "negada"
+                else -> "modo $m"
+            }
+        } catch (e: Throwable) {
+            "?"
+        }
+        val age = if (lastOfferAt == 0L) "nenhuma ainda" else "${(SystemClock.elapsedRealtime() - lastOfferAt) / 1000} s atrás"
+        return "localização ${if (hasPermission(app)) "liberada" else "SEM PERMISSÃO"}, em segundo plano ${if (bg) "liberada" else "NÃO liberada"}, " +
+            "acesso $mode, acompanhando ${if (tracking) "sim" else "não"}, última posição $age, serviço fixo em primeiro plano: " +
+            when (KeepAliveService.foreground) { true -> "sim"; false -> "NÃO"; null -> "?" }
     }
 
     /** A última posição já conhecida (sem esperar nada), se tiver até 10 minutos. Para buscas de lugar. */
