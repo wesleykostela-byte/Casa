@@ -13,10 +13,14 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 39
+
+- **Sensores do portão sem suposição.** Em alguns módulos o fim de curso fica "ligado" quando o portão NÃO está nele (polaridade invertida). O Jarvis agora aprende isso sozinho na primeira vez que vê o portão se mexer: enquanto não aprendeu, aciona como o controle e anota tudo no registro. Dá para fixar com `portao_sensor=normal` ou `portao_sensor=invertido`.
+
 ## Novidades da versão 38
 
 - **Registro (log) do app.** O app anota o que você falou, o que o Jarvis respondeu, cada chamada à Tuya e ao Claude (com o resultado e o tempo), o botão do volante, a localização, os erros e os travamentos. Em **Configurações → Enviar registro para o Claude (arquivo)** ele gera um arquivo `.txt`: mande para você mesmo no WhatsApp e anexe na conversa com o Claude. **Ver o registro aqui** mostra as últimas linhas na própria tela. Chaves, senhas e tokens nunca entram no registro.
-- **Portão Garen do jeito certo.** O módulo Wi-Fi da Garen aciona o portão com um pulso no comando `gate1`, igual ao botão do controle (o mesmo toque abre e fecha). Antes de acionar, o Jarvis olha os fins de curso (`gate1_fca` = aberto, `gate1_fcf` = fechado): "abre" com o portão já aberto não faz nada, e "fecha" com ele já fechado também não. Depois do comando, o movimento do portão fica anotado no registro por 45 segundos.
+- **Portão Garen do jeito certo.** O módulo Wi-Fi da Garen aciona o portão com um pulso no comando `gate1`, igual ao botão do controle (o mesmo toque abre e fecha). Antes de acionar, o Jarvis olha os fins de curso (`gate1_fca` = abertura, `gate1_fcf` = fechamento): "abre" com o portão já aberto não faz nada, e "fecha" com ele já fechado também não. Como em alguns módulos o sensor é invertido, o Jarvis aprende sozinho a polaridade na primeira vez que vê o portão se mexer (veja `portao_sensor`). Depois do comando, o movimento do portão fica anotado no registro por 45 segundos.
 - **"O portão está fechado?"** Agora dá para perguntar: o Jarvis responde pelos sensores, sem acionar nada.
 
 ## Novidades da versão 37
@@ -184,6 +188,7 @@ portao_modo=auto
   - `pulso`: liga e desliga em 1 segundo, como apertar o botão do controle.
   - `abre_fecha`: ligado abre, desligado fecha.
   - `alternar`: manda o contrário do estado atual.
+- `portao_sensor` (módulo Garen): como ler os fins de curso. `auto` (padrão) aprende sozinho na primeira vez que o portão se mexe pelo Jarvis; `normal` = sensor ligado quando o portão está no fim de curso; `invertido` = sensor ligado quando NÃO está; `desligado` = não olha os sensores (aciona sempre, como o controle).
 - `portao_valor_abrir` e `portao_valor_fechar`: o valor exato que abre e o que fecha, se o módulo usar outros valores (ex.: `open` e `close`). Com eles preenchidos, o modo é ignorado.
 
 Observação: depois disso o portão sai do G.Smart e passa a ser controlado pelo Smart Life e pelo Jarvis.

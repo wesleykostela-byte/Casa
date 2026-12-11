@@ -66,6 +66,19 @@ class Config(ctx: Context) {
         get() = s("gate_mode", "auto")
         set(v) = put("gate_mode", v.lowercase().replace(' ', '_').replace("/", "_").ifBlank { "auto" })
 
+    /**
+     * Como ler os fins de curso do portão: auto (aprende sozinho), normal (ligado = no fim de curso),
+     * invertido (ligado = fora do fim de curso) ou desligado (não usa os sensores).
+     */
+    var gateSensor: String
+        get() = s("gate_sensor", "auto")
+        set(v) = put("gate_sensor", v.lowercase().ifBlank { "auto" })
+
+    /** Polaridade dos fins de curso que o app aprendeu observando o portão ("normal" ou "invertido"). */
+    var gateSensorLearned: String
+        get() = s("gate_sensor_learned")
+        set(v) = put("gate_sensor_learned", v)
+
     /** Valor exato que ABRE (e que FECHA) o portão no comando escolhido, se o módulo usar outros valores. Vazio = automático. */
     var gateOpenValue: String
         get() = s("gate_open_value")
@@ -265,6 +278,7 @@ class Config(ctx: Context) {
                 "portao_id" -> gateDeviceId = value
                 "portao_codigo" -> gateCode = value
                 "portao_modo" -> gateMode = value
+                "portao_sensor" -> gateSensor = value
                 "portao_valor_abrir" -> gateOpenValue = value
                 "portao_valor_fechar" -> gateCloseValue = value
                 "portao_app" -> gateApp = value
@@ -288,7 +302,7 @@ class Config(ctx: Context) {
 
         private val IMPORT_KEYS = listOf(
             "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret",
-            "portao_id", "portao_codigo", "portao_modo", "portao_valor_abrir", "portao_valor_fechar",
+            "portao_id", "portao_codigo", "portao_modo", "portao_sensor", "portao_valor_abrir", "portao_valor_fechar",
             "portao_app", "portao_botao_fechar", "portao_botao",
             "portao_confirmar", "navegador", "jarvis_numero", "jarvis_nome", "luz",
         )
