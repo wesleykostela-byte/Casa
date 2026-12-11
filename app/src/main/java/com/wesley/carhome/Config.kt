@@ -55,6 +55,25 @@ class Config(ctx: Context) {
         get() = s("gate_code", "switch_1")
         set(v) = put("gate_code", v.ifBlank { "switch_1" })
 
+    /**
+     * Como acionar o portão pela Tuya quando o comando é liga/desliga:
+     *  auto = decide sozinho (portão de garagem: ligado abre, desligado fecha; relé comum: pulso);
+     *  pulso = liga e desliga em 1 s (como o botão do controle);
+     *  abre_fecha = ligado abre, desligado fecha;
+     *  alternar = manda o contrário do estado atual.
+     */
+    var gateMode: String
+        get() = s("gate_mode", "auto")
+        set(v) = put("gate_mode", v.lowercase().replace(' ', '_').replace("/", "_").ifBlank { "auto" })
+
+    /** Valor exato que ABRE (e que FECHA) o portão no comando escolhido, se o módulo usar outros valores. Vazio = automático. */
+    var gateOpenValue: String
+        get() = s("gate_open_value")
+        set(v) = put("gate_open_value", v)
+    var gateCloseValue: String
+        get() = s("gate_close_value")
+        set(v) = put("gate_close_value", v)
+
     /** Pacote do app do portão instalado na central (ex.: o G Smart). Vazio = usa a Tuya. */
     var gateApp: String
         get() = s("gate_app")
@@ -199,6 +218,11 @@ class Config(ctx: Context) {
         get() = s("hard_reset_at", "0").toLongOrNull() ?: 0L
         set(v) = putNow("hard_reset_at", v.toString())
 
+    /** Versão do app em que as permissões que faltavam já foram pedidas ao ADB. */
+    var lastAutoGrant: String
+        get() = s("last_auto_grant")
+        set(v) = put("last_auto_grant", v)
+
     /** Diagnóstico: última leitura da localização do carro. */
     var lastLocation: String
         get() = s("last_location", "ainda não lida")
@@ -219,23 +243,26 @@ class Config(ctx: Context) {
      */
     fun importFields(text: String): List<String> {
         val clean = text.replace("\r", "\n").lines()
-            .filterNot { it.trim().startsWith("#") }
+            .filterNot { it.trim().startsWith("#") && !KEY_RX.containsMatchIn(it) }
             .joinToString("\n")
         val matches = KEY_RX.findAll(clean).toList()
         val done = mutableListOf<String>()
         val lightLines = mutableListOf<String>()
         for ((i, m) in matches.withIndex()) {
             val end = if (i + 1 < matches.size) matches[i + 1].range.first else clean.length
-            val value = clean.substring(m.range.last + 1, end).substringBefore('\n').trim()
+            val value = clean.substring(m.range.last + 1, end).substringBefore('\n').substringBefore(" #").trim()
             val key = m.groupValues[1].lowercase()
             when (key) {
                 "anthropic_key" -> anthropicKey = value
                 "modelo" -> model = value
-                "tuya_regiao" -> tuyaBaseUrl = value
+                "tuya_regiao" -> tuyaBaseUrl = regionUrl(value)
                 "tuya_client_id" -> tuyaClientId = value
                 "tuya_secret" -> tuyaSecret = value
                 "portao_id" -> gateDeviceId = value
                 "portao_codigo" -> gateCode = value
+                "portao_modo" -> gateMode = value
+                "portao_valor_abrir" -> gateOpenValue = value
+                "portao_valor_fechar" -> gateCloseValue = value
                 "portao_app" -> gateApp = value
                 "portao_botao" -> gateButton = value
                 "portao_botao_fechar" -> gateCloseButton = value
@@ -257,7 +284,8 @@ class Config(ctx: Context) {
 
         private val IMPORT_KEYS = listOf(
             "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret",
-            "portao_id", "portao_codigo", "portao_app", "portao_botao_fechar", "portao_botao",
+            "portao_id", "portao_codigo", "portao_modo", "portao_valor_abrir", "portao_valor_fechar",
+            "portao_app", "portao_botao_fechar", "portao_botao",
             "portao_confirmar", "navegador", "jarvis_numero", "jarvis_nome", "luz",
         )
         /** Uma chave conhecida seguida de "=", no começo do texto ou depois de espaço/quebra de linha. */
@@ -273,6 +301,21 @@ class Config(ctx: Context) {
         )
 
         val NAV_APPS = listOf("Waze" to "waze", "Google Maps" to "maps")
+
+        /** Aceita o endereço do data center ou o nome dele (ex.: "Western America", "us", "Américas Oeste"). */
+        fun regionUrl(v: String): String {
+            val t = v.trim()
+            if (t.startsWith("http", ignoreCase = true)) return t.trimEnd('/')
+            val k = t.lowercase()
+            return when {
+                k.contains("east") || k.contains("leste") || k.contains("ueaz") -> REGIONS[1].second
+                k.contains("west") && k.contains("europ") || k.contains("weaz") -> REGIONS[3].second
+                k.contains("europ") || k == "eu" -> REGIONS[2].second
+                k.contains("china") || k == "cn" -> REGIONS[4].second
+                k.contains("india") || k.contains("índia") || k == "in" -> REGIONS[5].second
+                else -> REGIONS[0].second
+            }
+        }
 
         fun parseLights(text: String): List<Light> = text.lines().mapNotNull { raw ->
             val line = raw.trim()

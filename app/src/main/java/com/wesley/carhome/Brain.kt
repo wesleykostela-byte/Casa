@@ -47,8 +47,9 @@ object Brain {
         ctx = context.applicationContext
         cfg = Config(ctx)
         lights = cfg.lights()
-        tuya = if (cfg.tuyaClientId.isNotBlank() && cfg.tuyaSecret.isNotBlank())
-            TuyaClient(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret) else null
+        tuya = if (cfg.tuyaClientId.isBlank() || cfg.tuyaSecret.isBlank()) null
+        else tuya?.takeIf { it.sameConfig(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret) }
+            ?: TuyaClient(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret)
         val key = cfg.anthropicKey
         claude = if (key.isBlank()) null
         else claude?.takeIf { it.sameConfig(key, cfg.model) } ?: ClaudeClient(key, cfg.model)
@@ -63,15 +64,19 @@ object Brain {
 
     /** Entende uma fala e devolve a resposta a ser dita. */
     fun answer(text: String, onText: ((String) -> Unit)? = null): Answer {
-        // "Jarvis, ..." vai direto para o WhatsApp, sem passar pelo Claude
-        val jarvis = JARVIS_PREFIX.find(text)
-        if (jarvis != null) {
-            val message = text.substring(jarvis.range.last + 1).trim()
-            val result = try { doSendJarvis(message) } catch (e: Exception) { "Erro: ${e.message}" }
-            return Answer(result, true)
+        // "manda / pergunta / avisa pro Jarvis ..." vai direto para o WhatsApp, sem passar pelo Claude.
+        // ("Jarvis, abre o portão" é com o próprio carro: o app também se chama Jarvis.)
+        val fwd = FORWARD.find(text)
+        if (fwd != null) {
+            val message = forwardText(fwd.groupValues[1], text.substring(fwd.range.last + 1))
+            if (message.length >= 2) {
+                val result = try { doSendJarvis(message) } catch (e: Exception) { "Erro: ${e.message}" }
+                return Answer(result, true)
+            }
         }
         val c = claude ?: return Answer("Configure a chave da API do Claude em Configurações.", false)
-        val here = try { CarLocation.get(ctx) } catch (e: Throwable) { null }
+        // a posição já costuma estar pronta (o app acompanha o GPS); se não, espera no máximo 2,5 s
+        val here = try { CarLocation.get(ctx, 2500) } catch (e: Throwable) { null }
         c.city = here?.city
         c.region = here?.region
         var leftApp = false
@@ -81,9 +86,39 @@ object Brain {
                 execTool(name, args)
             }
         } catch (e: Exception) {
-            "Desculpe, deu um erro: ${e.message}"
+            friendlyError(e)
         }
         return splitAnswer(reply, leftApp)
+    }
+
+    /** O recado como o Jarvis do trabalho deve receber: sem "dizendo"/"que" e, se for pergunta, com "?". */
+    private fun forwardText(verb: String, rest: String): String {
+        var m = rest.trim().trimStart(',', ':', '-').trim()
+        m = m.replace(Regex("^(dizendo|falando|que)\\s+", RegexOption.IGNORE_CASE), "")
+        if (verb.lowercase().startsWith("pergunt")) {
+            m = m.replace(Regex("^se\\s+", RegexOption.IGNORE_CASE), "")
+            if (m.isNotEmpty() && !m.endsWith("?")) m = m.trimEnd('.', '!') + "?"
+        }
+        return m.replaceFirstChar { it.uppercase() }
+    }
+
+    /** Erro em frase que dá para ouvir (em vez de "API 529: Overloaded"). */
+    fun friendlyError(e: Throwable): String {
+        val m = e.message.orEmpty()
+        return when {
+            e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException ->
+                "Estou sem internet agora. Tente de novo daqui a pouco."
+            e is java.net.SocketTimeoutException || e is java.io.InterruptedIOException && m.contains("timeout", true) ->
+                "A resposta demorou demais. Tente de novo."
+            m.contains("Canceled", true) || m.contains("Socket closed", true) -> "Tudo bem, parei."
+            m.contains("credit balance", true) -> "Acabaram os créditos da API do Claude. Dá para colocar mais no console da Anthropic."
+            m.startsWith("API 401") -> "A chave da API do Claude foi recusada. Confira em Configurações."
+            m.startsWith("API 403") -> "A API do Claude recusou o pedido. Confira a chave e o modelo em Configurações."
+            m.startsWith("API 404") -> "O modelo configurado não existe na API. Confira o nome do modelo em Configurações."
+            m.startsWith("API 429") -> "Foram muitos pedidos seguidos. Espere um pouquinho e tente de novo."
+            m.startsWith("API 5") || m.contains("overloaded", true) -> "O serviço do Claude está sobrecarregado agora. Tente de novo em instantes."
+            else -> "Desculpe, deu um erro: $m"
+        }
     }
 
     // ---------- ações ----------
@@ -108,65 +143,81 @@ object Brain {
         val t = tuya ?: return "O portão não está configurado: escolha o app do portão ou a Tuya em Configurações."
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
+        val done = if (close) "Fechando o portão." else "Abrindo o portão."
         try {
-            // Comandos e estado: primeiro no modo padrão da Tuya; se vier vazio (módulo de fabricante,
-            // como o da Garen), lê os DPs direto pela API nova e manda por ela.
-            val std = try { t.functions(id) } catch (e: Exception) { emptyList() }
-            val byDp = std.isEmpty()
-            val props = if (byDp) (try { t.model(id) } catch (e: Exception) { emptyList() }) else emptyList()
-            val funcs = if (!byDp) std
-                else props.filter { it.access.contains("w") }.map { TuyaClient.Function(it.code, it.type, it.values) }
-            val status: Map<String, Any?> = try { if (byDp) t.shadow(id) else t.status(id) } catch (e: Exception) { emptyMap() }
-            val send: (String, Any) -> Unit = { c, v -> if (byDp) t.issue(id, c, v) else t.sendCommand(id, c, v) }
+            // valores exatos configurados (portao_valor_abrir / portao_valor_fechar): manda e pronto
+            val exact = if (close) cfg.gateCloseValue else cfg.gateOpenValue
+            if (exact.isNotBlank()) {
+                t.send(id, cfg.gateCode, parseValue(exact))
+                return done
+            }
+            // como falar com o módulo (modo padrão ou por DP), guardado por 10 minutos
+            val p = t.profile(id)
+            val state = try { t.readState(id) } catch (e: Exception) { emptyMap() }
 
             // Se o módulo tem sensor de portão aberto/fechado, não aciona à toa
             // (o mesmo pulso abre e fecha: acionar "abrir" com o portão aberto fecharia).
-            val sensor = status.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
+            val sensor = state.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
             if (sensor != null) {
                 val isOpen = sensor.value as Boolean
                 if (close && !isOpen) return "O portão já está fechado."
                 if (!close && isOpen) return "O portão já está aberto."
             }
             // Módulo com comando próprio de abrir/fechar (ex.: "control" = open/close): usa ele.
-            val control = funcs.firstOrNull {
-                it.type.equals("Enum", true) && it.values.contains("\"open\"") && it.values.contains("\"close\"")
+            val control = p.funcs.firstOrNull {
+                TuyaClient.isEnum(it.type) && it.values.contains("\"open\"") && it.values.contains("\"close\"")
             }
             if (control != null) {
-                send(control.code, if (close) "close" else "open")
-                return if (close) "Fechando o portão." else "Abrindo o portão."
+                t.send(id, control.code, if (close) "close" else "open")
+                return done
             }
-            val isBool = { f: TuyaClient.Function -> f.type.equals("Boolean", true) || f.type.equals("bool", true) }
-            val bools = funcs.filter(isBool)
+            // Senão, o liga/desliga do módulo.
+            val bools = p.funcs.filter { TuyaClient.isBool(it.type) }
             val code = when {
-                bools.any { it.code == cfg.gateCode } || funcs.isEmpty() -> cfg.gateCode
-                else -> bools.firstOrNull { it.code.startsWith("switch") }?.code ?: bools.firstOrNull()?.code ?: cfg.gateCode
+                bools.isEmpty() || bools.any { it.code == cfg.gateCode } -> cfg.gateCode
+                else -> bools.firstOrNull { it.code.startsWith("switch") }?.code ?: bools.first().code
             }
-            // Módulo de portão de garagem (tem sensor, ou é da categoria de portão): ligado abre, desligado fecha.
-            // Relé comum: um pulso (liga e desliga), como apertar o botão do controle.
-            val category = try { t.details(id).category } catch (e: Exception) { "" }
-            val garage = sensor != null || category == "ckmkzq" || props.any { it.code.lowercase() in SENSOR_CODES }
-            if (garage) {
-                send(code, !close)
-            } else {
-                send(code, true)
-                Thread.sleep(1000)
-                send(code, false)
+            val garage = sensor != null || p.category == "ckmkzq" ||
+                (p.props.map { it.code } + p.funcs.map { it.code }).any { it.lowercase() in SENSOR_CODES }
+            val mode = cfg.gateMode.let { if (it == "auto") (if (garage) "abre_fecha" else "pulso") else it }
+            when (mode) {
+                "abre_fecha" -> t.send(id, code, !close)
+                "alternar" -> {
+                    val cur = state[code]
+                    val on = cur == true || cur.toString().equals("true", ignoreCase = true)
+                    t.send(id, code, !on)
+                }
+                else -> t.pulse(id, code)
             }
-            return if (close) "Fechando o portão." else "Abrindo o portão."
+            return done
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
             if (msg.contains("permission", true) || msg.contains("1106")) {
-                return "A Tuya não deu permissão para comandar o portão. Na plataforma da Tuya, mude a permissão do portão para controle."
+                return "A Tuya não deu permissão para comandar o portão. Na plataforma da Tuya, deixe o portão como Controllable."
+            }
+            if (msg.contains("offline", true) || msg.contains("2001")) {
+                return "O módulo do portão está desconectado da internet."
+            }
+            if (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException) {
+                return "Estou sem internet para falar com o portão agora."
             }
             throw e
         }
+    }
+
+    /** "true"/"false" viram liga/desliga, números viram número, o resto vai como texto. */
+    private fun parseValue(v: String): Any = when {
+        v.equals("true", true) || v.equals("ligado", true) || v.equals("on", true) -> true
+        v.equals("false", true) || v.equals("desligado", true) || v.equals("off", true) -> false
+        v.toIntOrNull() != null -> v.toInt()
+        else -> v
     }
 
     private val SENSOR_CODES = listOf("doorcontact_state", "door_state", "contact_state", "door_contact_state")
 
     fun doSetLight(light: Light, on: Boolean): String {
         val t = tuya ?: return "Tuya não configurada."
-        t.sendCommand(light.deviceId, light.code, on)
+        t.setSwitch(light.deviceId, light.code, on)
         return "${light.name} ${if (on) "ligada" else "desligada"}."
     }
 
@@ -196,7 +247,7 @@ object Brain {
             val message: String
             val intent: Intent
             if (which == "waze") {
-                val place = if (nearby) null else Geo.lookup(destination)
+                val place = if (nearby) null else Geo.lookup(destination, CarLocation.recent())
                 val uri = if (place != null) {
                     message = "Navegação iniciada no Waze para ${place.name}."
                     "waze://?ll=${place.lat},${place.lon}&navigate=yes"
@@ -228,7 +279,8 @@ object Brain {
         val number = cfg.jarvisNumber
         if (number.isBlank()) return "O número do WhatsApp do Jarvis não está configurado."
 
-        val auto = WhatsAppSender.isEnabled(ctx)
+        // o envio automático depende do serviço de acessibilidade estar rodando (não só ligado)
+        val auto = WhatsAppSender.isEnabled(ctx) && WhatsAppSender.ensureRunning(ctx)
         val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(message))
         var opened = false
         for (pkg in WhatsAppSender.WHATSAPP_PACKAGES) {
@@ -244,7 +296,7 @@ object Brain {
             }
         }
         if (!opened) return "O WhatsApp não está instalado na multimídia."
-        if (!auto) return "Deixei a mensagem escrita no WhatsApp, mas o envio automático não está ativado. Toque em enviar."
+        if (!auto) return "Deixei a mensagem escrita no WhatsApp, mas o envio automático não está funcionando agora. Toque em enviar."
         return if (WhatsAppSender.awaitSent(12_000))
             "Mensagem enviada ao Jarvis. A resposta dele será lida em voz alta quando chegar."
         else
@@ -259,7 +311,7 @@ object Brain {
     /** Abre a busca no Waze e devolve os nomes que apareceram na lista de resultados. */
     fun doShowOnMap(query: String): String {
         if (query.isBlank()) return "Faltou o que procurar."
-        if (!WhatsAppSender.isEnabled(ctx)) return "O serviço de acessibilidade não está liberado; não consigo ler o mapa."
+        if (!WhatsAppSender.ensureRunning(ctx)) return "O serviço de acessibilidade do Jarvis está parado; não consigo ler o mapa."
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("waze://?q=" + Uri.encode(query)))
             .setPackage(WAZE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try { ctx.startActivity(intent) } catch (e: ActivityNotFoundException) { return "O Waze não está instalado." }
@@ -394,8 +446,8 @@ object Brain {
             ))
             .put(tool(
                 "enviar_ao_jarvis",
-                "Envia uma mensagem de WhatsApp para o Jarvis, o assistente de trabalho do usuário. " +
-                    "A resposta do Jarvis chega depois e o carro a lê sozinho; você não a recebe.",
+                "Envia uma mensagem de WhatsApp para o Jarvis do trabalho (o assistente do usuário no servidor da empresa). " +
+                    "A resposta chega depois e o carro a lê sozinho; você não a recebe.",
                 JSONObject()
                     .put("mensagem", JSONObject().put("type", "string")
                         .put("description", "O pedido para o Jarvis, com as palavras do usuário")),
@@ -419,11 +471,12 @@ object Brain {
                 " (latitude %.5f, longitude %.5f).".format(Locale.US, here.lat, here.lon)
         } else "A localização do carro não está disponível; se o pedido depender dela, pergunte a cidade ou o bairro."
         return """
-            Você é o Jarvis, o assistente de voz na central multimídia do carro do usuário (um BYD King), e fala português do Brasil.
+            Você é o Jarvis, o assistente de voz na central multimídia do carro do usuário (um BYD King), e fala português do Brasil. Quando ele começa a frase com "Jarvis", está falando com você.
+            Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis.
-            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar.
-            Quando o usuário pedir algo de trabalho ou disser para perguntar ou avisar o Jarvis, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis: diga apenas que a mensagem foi enviada.
+            Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso.
+            Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.
             Você ainda não controla vidros nem ar-condicionado do carro; se pedirem, diga que isso ainda não está disponível.
@@ -441,6 +494,16 @@ object Brain {
     }
 
 
-    /** "Jarvis, ..." no começo da frase (com as variações que o reconhecimento costuma escrever). */
-    private val JARVIS_PREFIX = Regex("^\\s*(ei |ok |olá |oi )?(j[aá]rvis|j[aá]rvi|jarves|djarvis)\\b[\\s,.:;!?-]*", RegexOption.IGNORE_CASE)
+    /**
+     * "manda pro Jarvis ...", "pergunta pro Jarvis ...", "avisa o Jarvis que ...": recado direto para o
+     * Jarvis do trabalho (com as variações que o reconhecimento de voz costuma escrever).
+     * Só "Jarvis, ..." no começo da frase é com o próprio carro.
+     */
+    private val FORWARD = Regex(
+        "^\\s*(?:(?:ei|ok|olá|oi)\\s+)?(?:j[aá]rvis[\\s,.:;!?-]+)?" +
+            "(manda|mande|envia|envie|pergunta|pergunte|avisa|avise|fala|fale|diz|diga|repassa|repasse)\\s+" +
+            "(?:(?:uma\\s+)?mensagem\\s+)?(?:pro|pra|para\\s+o|para|ao|o)\\s+" +
+            "(?:j[aá]rvis|j[aá]rvi|jarves|djarvis)(?:\\s+do\\s+trabalho)?\\b[\\s,.:;!?-]*(?:que\\s+)?",
+        RegexOption.IGNORE_CASE,
+    )
 }

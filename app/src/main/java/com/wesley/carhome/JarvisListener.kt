@@ -23,12 +23,10 @@ class JarvisListener : NotificationListenerService() {
     private var lastKey = ""
     private val main = Handler(Looper.getMainLooper())
 
-    override fun onCreate() {
-        super.onCreate()
-        voice = Voice(this, onState = { ready, _ ->
-            if (ready) { waiting?.let { speak(it) }; waiting = null }
-        })
-    }
+    /** A voz só é carregada quando chega a primeira resposta (não pesa na memória ao ligar o carro). */
+    private fun voice(): Voice = voice ?: Voice(this, onState = { ready, _ ->
+        if (ready) { waiting?.let { speak(it) }; waiting = null }
+    }).also { voice = it }
 
     override fun onDestroy() {
         voice?.shutdown()
@@ -79,14 +77,20 @@ class JarvisListener : NotificationListenerService() {
         else message
         val line = "Jarvis: $spoken"
 
-        // Com a tela principal aberta, quem fala é ela (a voz dela já está pronta); senão, fala o serviço.
+        // Com a janelinha de voz numa conversa, quem fala é ela (o microfone não pega a própria voz);
+        // com a tela principal aberta, é a tela; senão, fala o próprio serviço.
+        if (OverlayService.deliverExternal(line)) {
+            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" entregue à janelinha de voz"
+            return
+        }
         val screen = onReply
         if (screen != null) {
             cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" entregue à tela do app para falar"
             main.post { screen.invoke(message, line) }
         } else {
-            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" falada pelo serviço (${voice?.info})"
-            if (voice?.ready == true) speak(line) else waiting = line
+            val v = voice()
+            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" falada pelo serviço (${v.info})"
+            if (v.ready) speak(line) else waiting = line
         }
     }
 
