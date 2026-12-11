@@ -1,13 +1,16 @@
 package com.wesley.carhome
 
+import android.app.Activity
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.GraphicsMode
@@ -108,6 +111,9 @@ class TelaPrincipalTest {
         val dm = ctx.resources.displayMetrics
         val w = dm.widthPixels
         val h = dm.heightPixels
+        // presa numa janela, como na central: só assim os ícones "start" dos textos são resolvidos
+        val host = Robolectric.buildActivity(Activity::class.java).setup().get()
+        host.setContentView(root, ViewGroup.LayoutParams(w, h))
         root.measure(
             View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),

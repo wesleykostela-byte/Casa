@@ -135,14 +135,20 @@ class MainScreen(val root: View) {
             GateInfo.State.OPEN -> btnClose
             else -> null
         }
-        styleButton(btnOpen, primary === btnOpen, if (armed == false) "Toque de novo" else "Abrir", far)
-        styleButton(btnClose, primary === btnClose, if (armed == true) "Toque de novo" else "Fechar", far)
+        // longe de casa: nenhum botão em destaque e os dois apagados (tocar explica por que não aciona)
+        styleButton(btnOpen, !far && primary === btnOpen, if (armed == false) "Toque de novo" else "Abrir", far)
+        styleButton(btnClose, !far && primary === btnClose, if (armed == true) "Toque de novo" else "Fechar", far)
     }
 
     private fun styleButton(b: TextView, primary: Boolean, label: String, far: Boolean) {
         b.text = label
         b.setBackgroundResource(if (primary) R.drawable.btn_ambar else R.drawable.btn_contorno)
-        b.setTextColor(if (primary) ambarTinta else texto)
-        b.alpha = if (far) 0.45f else 1f
+        b.setTextColor(
+            when {
+                primary -> ambarTinta
+                far -> apagado
+                else -> texto
+            },
+        )
     }
 }
