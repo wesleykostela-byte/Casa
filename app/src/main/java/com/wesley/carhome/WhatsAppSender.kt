@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Serviço de acessibilidade do app. Faz só o que o app pede, na hora em que pede:
  *  1. aperta "Enviar" no WhatsApp quando você manda mensagem ao Jarvis;
- *  2. aperta um botão em outro app instalado (ex.: o app do portão), a seu pedido;
+ *  2. toca no lugar escolhido na lista do Waze, a seu pedido;
  *  3. percebe dois toques no mudo do volante para chamar a voz.
  * Fora desses momentos ele ignora tudo o que passa na tela.
  * (O nome da classe ficou "WhatsAppSender" para a liberação já feita continuar valendo.)
@@ -198,28 +198,6 @@ class WhatsAppSender : AccessibilityService() {
         }, delay)
     }
 
-    /** Lista o que há de texto e de botões na tela do app que está na frente. */
-    private fun dumpFront(): String {
-        val root = rootInActiveWindow ?: return "Não consegui ler a tela."
-        val sb = StringBuilder("App na frente: ${root.packageName}\n")
-        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
-            if (n == null || depth > 30) return
-            val text = n.text?.toString()?.trim().orEmpty()
-            val desc = n.contentDescription?.toString()?.trim().orEmpty()
-            val id = n.viewIdResourceName?.substringAfterLast('/').orEmpty()
-            if (text.isNotEmpty() || desc.isNotEmpty() || (n.isClickable && id.isNotEmpty())) {
-                sb.append(if (n.isClickable) "[botão] " else "        ")
-                if (text.isNotEmpty()) sb.append("texto=\"").append(text.take(40)).append("\" ")
-                if (desc.isNotEmpty()) sb.append("descrição=\"").append(desc.take(40)).append("\" ")
-                if (id.isNotEmpty()) sb.append("id=").append(id)
-                sb.append('\n')
-            }
-            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
-        }
-        walk(root, 0)
-        return sb.toString().take(6000)
-    }
-
     // ---------- teclas do volante ----------
 
     /**
@@ -297,48 +275,6 @@ class WhatsAppSender : AccessibilityService() {
             val ok = t.clicked || t.latch.await(timeoutMs, TimeUnit.MILLISECONDS)
             if (!ok) t.gaveUp = true
             return ok
-        }
-
-        /**
-         * Abre outro app instalado e aperta o botão com esse texto (ou descrição, ou id).
-         * Bloqueia até apertar ou até o tempo acabar. Devolve uma frase com o resultado.
-         */
-        fun clickInApp(ctx: Context, pkg: String, buttonText: String, confirmText: String = "", timeoutMs: Long = 20_000): String {
-            if (!isEnabled(ctx)) return "O serviço de acessibilidade do app não está liberado."
-            if (!ensureRunning(ctx)) return "O serviço de acessibilidade do Jarvis está parado. Abra o app e toque em Liberar pelo ADB."
-            val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)
-                ?: return "O app $pkg não está instalado ou não tem tela para abrir."
-            val t = Task(listOf(pkg), buttonText, false, System.currentTimeMillis() + timeoutMs + 10_000, confirmText)
-            task = t
-            try {
-                ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: Exception) {
-                task = null
-                return "Não consegui abrir o app: ${e.message}"
-            }
-            val ok = t.latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-            if (!ok && task === t) task = null
-            return if (ok) "ok" else "Abri o app, mas não achei o botão \"$buttonText\" na tela."
-        }
-
-        /** Abre o app e devolve a lista de textos e botões da tela dele (para descobrir o que apertar). */
-        fun dumpApp(ctx: Context, pkg: String): String {
-            if (!isEnabled(ctx)) return "O serviço de acessibilidade do app não está liberado."
-            ensureRunning(ctx)
-            val service = instance ?: return "O serviço de acessibilidade ainda não está rodando. Libere de novo pelo ADB."
-            val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)
-                ?: return "O app $pkg não está instalado ou não tem tela para abrir."
-            try {
-                ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: Exception) {
-                return "Não consegui abrir o app: ${e.message}"
-            }
-            Thread.sleep(6000)   // tempo para o app abrir e carregar
-            var out = ""
-            val done = CountDownLatch(1)
-            service.handler.post { out = service.dumpFront(); done.countDown() }
-            done.await(5, TimeUnit.SECONDS)
-            return out.ifBlank { "Não consegui ler a tela." }
         }
 
         /** Textos visíveis do app que está na frente, se for o pacote pedido (sem abrir nada). */

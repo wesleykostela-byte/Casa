@@ -222,6 +222,47 @@ class TelaPrincipalTest {
         controller.pause().stop().destroy()
     }
 
+    /**
+     * A tela de Configurações de verdade: abre (todos os ids ligados ao código), não mostra mais o que
+     * saiu na limpeza da v53 e vira uma imagem inteira, de cima a baixo.
+     */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun configuracoes() {
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val activity = controller.get()
+        val scroll = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
+        val content = scroll.getChildAt(0)
+        val texts = mutableListOf<String>()
+        fun walk(v: View) {
+            if (v is android.widget.TextView) texts.add(v.text.toString())
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(content)
+        val all = texts.joinToString("\n")
+        for (gone in listOf(
+            "Opção 1", "app do portão", "Testar o portão agora", "Liberar leitura das respostas",
+            "Liberar envio automático", "Diagnóstico do carro (vidros", "Liberar as duas",
+        )) {
+            org.junit.Assert.assertFalse("ainda aparece em Configurações: $gone", all.contains(gone, ignoreCase = true))
+        }
+        val w = 1280
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        content.layout(0, 0, w, content.measuredHeight)
+        val bmp = Bitmap.createBitmap(w, content.measuredHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(activity.getColor(R.color.bg))
+        content.draw(canvas)
+        val dir = File("build/telas").apply { mkdirs() }
+        File(dir, "11-configuracoes.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "11-configuracoes.txt").writeText(texts.filter { it.isNotBlank() }.joinToString("\n"))
+        println("tela 11-configuracoes: ${w}x${content.measuredHeight}")
+        controller.pause().stop().destroy()
+    }
+
     private fun render(name: String, fill: (MainScreen) -> Unit) {
         val app = RuntimeEnvironment.getApplication()
         val ctx = ContextThemeWrapper(app, R.style.Theme_CarHome)

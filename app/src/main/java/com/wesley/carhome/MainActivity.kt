@@ -256,7 +256,7 @@ class MainActivity : AppCompatActivity() {
         val g = gate
         when {
             Brain.tuya == null || cfg.gateDeviceId.isBlank() ->
-                ui.setChip(ui.chipGate, if (cfg.gateApp.isNotBlank()) "Portão pelo app" else null, MainScreen.Tone.HOME)
+                ui.setChip(ui.chipGate, null, MainScreen.Tone.HOME)
             g == null -> ui.setChip(ui.chipGate, "Portão", MainScreen.Tone.OFF)
             g.state == GateInfo.State.OFFLINE -> ui.setChip(ui.chipGate, "Portão sem conexão", MainScreen.Tone.OFF)
             else -> ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)

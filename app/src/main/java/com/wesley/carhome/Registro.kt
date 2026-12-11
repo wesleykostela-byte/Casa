@@ -122,7 +122,7 @@ object Registro {
             .append(" · chave do Claude ").append(if (cfg.anthropicKey.isNotBlank()) "preenchida" else "VAZIA")
             .append(" · Tuya ").append(if (cfg.tuyaClientId.isNotBlank() && cfg.tuyaSecret.isNotBlank()) "preenchida" else "VAZIA")
             .append(" (").append(cfg.tuyaBaseUrl).append(")\n")
-        sb.append("Portão: app=").append(cfg.gateApp.ifBlank { "-" }).append(" · id=").append(cfg.gateDeviceId.ifBlank { "-" })
+        sb.append("Portão: id=").append(cfg.gateDeviceId.ifBlank { "-" })
             .append(" · comando=").append(cfg.gateCode).append(" · modo=").append(cfg.gateMode)
             .append(" · abrir=").append(cfg.gateOpenValue.ifBlank { "-" }).append(" · fechar=").append(cfg.gateCloseValue.ifBlank { "-" })
             .append(" · sensores=").append(cfg.gateSensor).append('/').append(cfg.gateSensorLearned.ifBlank { "não aprendido" })

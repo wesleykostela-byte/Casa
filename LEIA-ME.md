@@ -5,13 +5,23 @@ App de voz para a central do carro. Você fala e ele:
 - **abre o portão** e **liga/desliga as luzes** de casa (nuvem da Tuya, sem servidor em casa);
 - **abre a rota** no Google Maps ou no Waze;
 - **manda mensagem ao Jarvis pelo WhatsApp** e **lê a resposta em voz alta** quando ela chega;
+- **abre e fecha as janelas, liga o ar e abre o porta-malas**, e mostra bateria, tanque e pneus (pelo ADB da própria central);
 - conversa com o **Claude** sobre qualquer outra coisa.
 
-Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado ainda **não** estão nesta versão (dependem de um teste no carro).
+Os botões grandes na tela continuam lá como reserva.
 
 > **Estado:** em uso no BYD King. Cada versão nova sai no mesmo link de download e instala por cima, sem perder as configurações.
 
 ---
+
+## Novidades da versão 53
+
+- **Configurações mais limpas.** Saiu o que não se usa mais:
+  - a "Opção 1" do portão (usar o app do portão instalado na central, que apertava o botão do G.Smart). O portão agora é só pela Tuya, como já estava funcionando;
+  - os botões "Liberar leitura das respostas" e "Liberar envio automático": tudo isso é liberado pelo **Liberar pelo ADB da central**;
+  - o "Testar o portão agora" (os botões da tela principal já fazem isso);
+  - o "Diagnóstico do carro (vidros, ar, bateria)" antigo, do começo. O que vale agora é o **Diagnóstico do carro (só lê, não aciona nada)**.
+- **Arrumação:** no fim da tela ficou a parte **Acessos e registro**, com o Liberar pelo ADB, a situação do volante, o WhatsApp que recebe o registro, Enviar registro, Ver o registro e o Diagnóstico do carro. O resultado aparece logo embaixo. Os códigos da tecla do volante foram para baixo do "Dois toques no botão de mudo" e o "Testar a localização do carro" foi para perto do "Usar a posição atual do carro como casa".
 
 ## Novidades da versão 52
 
@@ -158,15 +168,15 @@ Se a compilação falhar, abra a execução em *Actions*, copie a mensagem de er
 3. Toque em **Testar Tuya** → deve aparecer "Conexão com a Tuya OK".
 4. **Salvar**. Pronto.
 
-## Diagnóstico do carro (vidros, ar, bateria)
+## Diagnóstico do carro
 
-Antes de criar comandos de vidro, ar-condicionado e leitura de bateria, o app precisa descobrir o que o seu King oferece.
+Se algum comando do carro não fizer nada, ou um dado aparecer errado:
 
-1. Com o carro ligado e parado, abra **Configurações → Diagnóstico do carro → Rodar diagnóstico**.
+1. Com o carro ligado e parado, abra **Configurações → Acessos e registro → Diagnóstico do carro (só lê, não aciona nada)**.
 2. Se aparecer "Permitir depuração?", toque em **Sempre permitir**.
-3. No fim, toque em **Enviar** e mande o arquivo `diagnostico-byd.txt` para você mesmo; depois anexe na conversa com o Claude.
+3. No fim, toque em **Enviar** (vai direto para o WhatsApp cadastrado em "Acessos e registro") ou em **Enviar registro para o Claude** e anexe o arquivo na conversa com o Claude.
 
-O diagnóstico é **somente leitura**: lista funções e lê valores, sem enviar comando ao carro. Ele usa o ADB da própria central (porta 5555), o mesmo caminho dos apps Mestre BYD e Electro; se o ADB estiver desligado, ele avisa.
+O diagnóstico é **somente leitura**: lê o ajudante do carro, as funções que a central oferece e os valores, sem enviar comando ao carro. Ele usa o ADB da própria central (porta 5555); se o ADB estiver desligado, ele avisa.
 
 ## Como usar (por voz)
 
@@ -216,16 +226,16 @@ Dois toques no mudo do volante abrem a conversa. Daí em diante é como falar co
 
 Dois toques rápidos no botão de **mudo** do volante abrem uma **janelinha de voz** por cima do app que estiver na tela (Waze, música...). Ela ouve o pedido, responde em voz alta e some. A tela cheia do app não abre.
 
-- Depende das liberações pelo ADB: toque em **Liberar as duas pelo ADB da central** depois de atualizar (isso também libera a janelinha a aparecer por cima).
+- Depende das liberações pelo ADB: se o volante parar, toque em **Configurações → Acessos e registro → Liberar pelo ADB da central** (isso também libera a janelinha a aparecer por cima).
 - **Enquanto a voz fala:** dois toques no mudo interrompem e ela já começa a ouvir (para escolher uma opção sem esperar).
 - **Responder por cima (experimental):** quando a resposta termina em pergunta, o microfone também ouve enquanto a voz fala; se você disser a escolha, ela para e segue. Pode confundir a própria voz do carro com a sua; vem desligado e dá para ligar em Configurações.
 - Enquanto a janelinha está aberta, a música e o rádio ficam pausados; voltam quando ela some.
 - Opções aparecem na janelinha em lista numerada; a voz fala só o essencial.
 - Tocar na janelinha cancela.
 - **Depois de desligar e ligar o carro, ou de atualizar o app:** o app tem um serviço fixo (aparece um aviso discreto "Jarvis") que confere o serviço do volante a cada minuto e o religa sozinho, sem ADB, com uma permissão dada uma vez pelo botão **Liberar pelo ADB**. Deixe a **inicialização automática** do app ligada nos ajustes da central. Em Configurações, "religar sozinho: liberado" confirma que está tudo certo.
-- **Volante parado depois de ligar o carro ("ligado mas parado"):** às vezes o Android trava o serviço do volante ao reiniciar, e desligar e ligar o serviço não resolve; só a parada forçada destrava, que é o que a atualização do app faz. O Jarvis percebe isso sozinho em até 1 minuto: fecha e reabre a si mesmo pelo ADB da central (no máximo 3 vezes por partida). O que aconteceu aparece em Configurações, em "Registro do volante". Se mesmo assim não voltar, toque em **Enviar relatório do volante** e mande o texto para o Claude.
+- **Volante parado depois de ligar o carro ("ligado mas parado"):** às vezes o Android trava o serviço do volante ao reiniciar, e desligar e ligar o serviço não resolve; só a parada forçada destrava, que é o que a atualização do app faz. O Jarvis percebe isso sozinho em até 1 minuto: fecha e reabre a si mesmo pelo ADB da central (no máximo 3 vezes por partida). O que aconteceu aparece em Configurações, em "Registro do volante". Se mesmo assim não voltar, toque em **Enviar registro para o Claude** e mande o arquivo para o Claude.
 - O mudo continua funcionando normalmente (dois toques = muda e desmuda).
-- Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. No BYD King o mudo chega como código 293, que o app já reconhece. Se aparecer outro código, escreva ele no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla.
+- Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações → Acessos e registro** e veja a linha **Última tecla vista pelo app**. No BYD King o mudo chega como código 293, que o app já reconhece. Se aparecer outro código, escreva ele em **Configurações → Voz → Códigos da tecla que ativa a voz**. Se não aparecer nada, a central não repassa essa tecla.
 
 ## Portão sem abrir tela nenhuma (módulo Garen no Smart Life)
 
@@ -266,27 +276,12 @@ portao_modo=auto
 
 Observação: depois disso o portão sai do G.Smart e passa a ser controlado pelo Smart Life e pelo Jarvis.
 
-## Portão pelo app que já está instalado (sem relé)
-
-Se o app do portão (ex.: G Smart 4.0) já funciona na central, o Casa no Carro pode usá-lo: abre o app, aperta o botão e sai.
-
-1. **Configurações → Portão → Escolher o app do portão na lista.**
-2. **Ler os botões do app do portão**: ele abre o app, lê a tela e mostra a lista de textos e botões, sem apertar nada.
-3. Escreva em **Texto do botão** o texto (ou a descrição, ou o id) do botão que abre o portão, igual ao da lista.
-4. Se o app tiver um botão separado para fechar, escreva o texto dele em **Texto do botão que FECHA** (ex.: `fechar portão`). Aí "abre o portão" e "fecha o portão" usam botões diferentes.
-5. Se o app do portão mostrar um aviso depois de abrir, escreva em **Botão do aviso** o texto do botão que fecha esse aviso (o padrão é `OK`). O app aperta esse botão e só então sai.
-6. **Testar o portão agora**: aperta o botão de verdade.
-
-Limites: o app do portão aparece na tela por alguns segundos; se ele pedir senha, confirmação ou demorar a conectar, o clique pode falhar; e uma atualização dele pode mudar o botão.
-
 ## Jarvis pelo WhatsApp
 
 Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta como aparelho complementar.
 
 1. Em **Configurações**, preencha o **número do Jarvis** (55 + DDD + número) e o **nome do contato** exatamente como aparece no WhatsApp da central.
-2. Toque em **Liberar as duas pelo ADB da central**. Na BYD, a tela de ajustes responde "o sistema IVI não suporta esta operação", então o app usa o ADB da própria multimídia. Se aparecer "Permitir depuração?", toque em Sempre permitir. A linha de estado deve mostrar as duas como liberadas. Em outras centrais, os dois botões seguintes abrem as telas do Android:
-   - **Liberar leitura das respostas** → ative "Jarvis: ler respostas do WhatsApp".
-   - **Liberar envio automático** → ative "Jarvis: volante, portão e WhatsApp".
+2. Toque em **Configurações → Acessos e registro → Liberar pelo ADB da central**. Na BYD, a tela de ajustes responde "o sistema IVI não suporta esta operação", então o app usa o ADB da própria multimídia. Se aparecer "Permitir depuração?", toque em Sempre permitir. A linha de estado, na parte do Jarvis, deve mostrar a leitura das respostas e o envio automático como liberados.
    - Funciona com o **WhatsApp** e com o **WhatsApp Business** (o app usa o que estiver com a sua conta; para fixar, `whatsapp=business` ou `whatsapp=normal`).
 3. Se nada disso funcionar, os comandos pelo ADB, a partir de outro aparelho, são:
    ```
@@ -321,7 +316,7 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 - Enquanto o serviço fixo roda, o app acompanha o GPS (e aproveita a posição que o Waze já pede), então "o que tem aqui perto" sai na hora.
 - A janelinha por cima do Waze conta como "segundo plano" para o Android, que exige a permissão de **localização em segundo plano**. Ela é dada sozinha pelo ADB da central (uma vez por versão) e também pelo botão **Liberar pelo ADB**.
-- Em **Configurações → Testar a localização do carro** aparece de quando é a posição e de qual provedor ela veio.
+- Em **Configurações → Portão → Testar a localização do carro** aparece de quando é a posição e de qual provedor ela veio.
 
 ## Ajustes
 
@@ -335,5 +330,5 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 - As chaves ficam guardadas só na multimídia. Quem estiver com o carro destravado consegue abrir o portão, igual a um controle remoto, e também falar com o Jarvis pelo seu WhatsApp.
 - O app não abre nenhuma porta de entrada: só faz chamadas para fora (Tuya e Anthropic) e usa o WhatsApp que já está na central.
-- O serviço de acessibilidade só age quando você pede: aperta "Enviar" no WhatsApp, aperta o botão do app do portão (se usar essa opção), lê a lista de lugares do Waze e percebe os dois toques no mudo. Fora disso, ele ignora o que passa na tela.
+- O serviço de acessibilidade só age quando você pede: aperta "Enviar" no WhatsApp, lê a lista de lugares do Waze e percebe os dois toques no mudo. Fora disso, ele ignora o que passa na tela.
 - Apague a mensagem com o texto de configuração depois de importar: ela tem as suas chaves.
