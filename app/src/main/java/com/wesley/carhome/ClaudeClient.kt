@@ -107,7 +107,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
                     send(requestBody(system, tools, false), onText)
                 } else throw e
             }
-            val content = resp.getJSONArray("content")
+            val content = withoutEmptyThinking(resp.getJSONArray("content"))
             history.add(JSONObject().put("role", "assistant").put("content", content))
             if (usedWebSearch(content)) searched = true
 
@@ -268,6 +268,22 @@ class ClaudeClient(val apiKey: String, val model: String) {
         }
     }
 
+    /**
+     * Tira blocos de raciocínio que vieram sem texto (a API recusa devolvê-los assim: "each thinking
+     * block must contain thinking"). Os completos, e os "redacted_thinking", ficam como vieram.
+     */
+    private fun withoutEmptyThinking(content: JSONArray): JSONArray {
+        val out = JSONArray()
+        var dropped = 0
+        for (i in 0 until content.length()) {
+            val b = content.getJSONObject(i)
+            if (b.optString("type") == "thinking" && b.optString("thinking").isBlank()) { dropped++; continue }
+            out.put(b)
+        }
+        if (dropped > 0) Registro.w("claude", "tirei $dropped bloco(s) de raciocínio vazio(s) antes de continuar")
+        return out
+    }
+
     private fun transient(e: IOException): Boolean {
         val m = e.message.orEmpty()
         return e is java.net.SocketTimeoutException || e is java.net.UnknownHostException ||
@@ -344,6 +360,10 @@ class ClaudeClient(val apiKey: String, val model: String) {
                                 if (t.isNotEmpty()) onText(t)
                             }
                             "input_json_delta" -> partial.getOrPut(idx) { StringBuilder() }.append(delta.optString("partial_json"))
+                            // o modelo pode "pensar" antes de usar uma ferramenta: esse bloco tem que voltar
+                            // inteiro (texto e assinatura) na próxima chamada, senão a API recusa (erro 400)
+                            "thinking_delta" -> block.put("thinking", block.optString("thinking") + delta.optString("thinking"))
+                            "signature_delta" -> block.put("signature", block.optString("signature") + delta.optString("signature"))
                             "citations_delta" -> {
                                 val arr = block.optJSONArray("citations") ?: JSONArray().also { block.put("citations", it) }
                                 delta.optJSONObject("citation")?.let { arr.put(it) }

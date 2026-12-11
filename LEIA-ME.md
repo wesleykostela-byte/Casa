@@ -13,6 +13,10 @@ Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado 
 
 ---
 
+## Novidades da versão 43
+
+- **Corrigido o "erro 400 ... each thinking block must contain thinking".** Às vezes o Claude "pensa" antes de usar uma ferramenta (por exemplo, mandar o recado ao Jarvis do trabalho). Na janelinha, que recebe a resposta ao vivo, o app perdia esse pensamento e a chamada seguinte era recusada: o recado saía, mas a resposta final dava erro. Agora o pensamento é remontado e devolvido como a API exige.
+
 ## Novidades da versão 42
 
 - **Recado ao Jarvis do trabalho sem abrir o WhatsApp.** Quando tem uma notificação da conversa com o Jarvis do trabalho na central, o recado sai pelo "Responder" dessa notificação, do mesmo jeito que a leitura: nada abre na tela, o Waze continua na frente. Sem notificação (por exemplo, o primeiro recado do dia, ou depois de abrir a conversa no WhatsApp), ele abre o WhatsApp e aperta Enviar, como antes.
