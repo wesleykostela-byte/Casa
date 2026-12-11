@@ -36,7 +36,10 @@ jobs:
 
       - name: Lint
         continue-on-error: true
-        run: gradle lintDebug --no-daemon -Pandroid.lint.abortOnError=false
+        run: |
+          gradle lintDebug --no-daemon
+          echo "===== LINT ====="
+          cat app/build/reports/lint-texto.txt || true
 
       - uses: actions/upload-artifact@v4
         if: always()

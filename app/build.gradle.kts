@@ -51,6 +51,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // o lint só roda na compilação de verificação (branch); não trava a compilação
+    lint {
+        abortOnError = false
+        textReport = true
+        textOutput = file("build/reports/lint-texto.txt")
+    }
 }
 
 dependencies {
