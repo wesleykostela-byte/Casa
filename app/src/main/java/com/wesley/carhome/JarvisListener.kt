@@ -37,6 +37,11 @@ class JarvisListener : NotificationListenerService() {
         sbn ?: return
         if (sbn.packageName !in WhatsAppSender.WHATSAPP_PACKAGES) return
         val cfg = Config(this)
+        // o WhatsApp que manda notificação é o que está com a conta conectada (normal ou Business)
+        if (cfg.whatsappSeen != sbn.packageName) {
+            cfg.whatsappSeen = sbn.packageName
+            Registro.i("whatsapp", "WhatsApp em uso agora: ${WhatsAppSender.label(sbn.packageName)}")
+        }
         if (!cfg.readJarvis) return
         val name = cfg.jarvisName
         if (name.isBlank()) return
@@ -81,15 +86,18 @@ class JarvisListener : NotificationListenerService() {
         // com a tela principal aberta, é a tela; senão, fala o próprio serviço.
         if (OverlayService.deliverExternal(line)) {
             cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" entregue à janelinha de voz"
+            Registro.i("whatsapp", "resposta do Jarvis do trabalho (${spoken.length} letras) entregue à janelinha de voz")
             return
         }
         val screen = onReply
         if (screen != null) {
             cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" entregue à tela do app para falar"
+            Registro.i("whatsapp", "resposta do Jarvis do trabalho (${spoken.length} letras) entregue à tela do app")
             main.post { screen.invoke(message, line) }
         } else {
             val v = voice()
             cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" falada pelo serviço (${v.info})"
+            Registro.i("whatsapp", "resposta do Jarvis do trabalho (${spoken.length} letras) falada pelo serviço")
             if (v.ready) speak(line) else waiting = line
         }
     }

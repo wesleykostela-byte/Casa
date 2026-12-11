@@ -150,7 +150,23 @@ class Config(ctx: Context) {
     /** Diagnóstico: o que aconteceu com a última notificação do WhatsApp (só o nome do contato, nunca o texto). */
     var lastJarvisEvent: String
         get() = s("last_jarvis_event", "nenhuma notificação do WhatsApp vista ainda")
-        set(v) { put("last_jarvis_event", v); Registro.i("whatsapp", v) }
+        set(v) = put("last_jarvis_event", v)
+
+    /** Qual WhatsApp usar para falar com o Jarvis do trabalho: auto, business ou normal. */
+    var whatsappApp: String
+        get() = s("whatsapp_app", "auto")
+        set(v) = put("whatsapp_app", v.lowercase().let {
+            when {
+                it.contains("bus") || it.contains("w4b") -> "business"
+                it.startsWith("norm") || it == "whatsapp" || it == "com.whatsapp" -> "normal"
+                else -> "auto"
+            }
+        })
+
+    /** O WhatsApp que mostrou notificação por último (é o que está com a conta conectada). */
+    var whatsappSeen: String
+        get() = s("whatsapp_seen")
+        set(v) = put("whatsapp_seen", v)
 
     /** Dois toques no botão de mudo do volante chamam a voz. */
     var wheelWake: Boolean
@@ -288,6 +304,7 @@ class Config(ctx: Context) {
                 "navegador" -> navApp = value
                 "jarvis_numero" -> jarvisNumber = value
                 "jarvis_nome" -> jarvisName = value
+                "whatsapp" -> whatsappApp = value
                 "luz" -> lightLines.add(value)
                 else -> continue
             }
@@ -304,7 +321,7 @@ class Config(ctx: Context) {
             "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret",
             "portao_id", "portao_codigo", "portao_modo", "portao_sensor", "portao_valor_abrir", "portao_valor_fechar",
             "portao_app", "portao_botao_fechar", "portao_botao",
-            "portao_confirmar", "navegador", "jarvis_numero", "jarvis_nome", "luz",
+            "portao_confirmar", "navegador", "jarvis_numero", "jarvis_nome", "whatsapp", "luz",
         )
         /** Uma chave conhecida seguida de "=", no começo do texto ou depois de espaço/quebra de linha. */
         private val KEY_RX = Regex("(?i)(?<![^\\s])(" + IMPORT_KEYS.joinToString("|") + ")\\s*=")

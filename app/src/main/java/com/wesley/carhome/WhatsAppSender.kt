@@ -230,6 +230,9 @@ class WhatsAppSender : AccessibilityService() {
 
     companion object {
         val WHATSAPP_PACKAGES = listOf("com.whatsapp", "com.whatsapp.w4b")
+        const val BUSINESS = "com.whatsapp.w4b"
+
+        fun label(pkg: String) = if (pkg == BUSINESS) "WhatsApp Business" else "WhatsApp"
 
         @Volatile private var instance: WhatsAppSender? = null
         @Volatile private var task: Task? = null
