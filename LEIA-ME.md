@@ -14,6 +14,12 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 55
+
+- **Posição do carro quase em tempo real perto de casa.** Até 1,5 km de casa, o GPS entrega a posição ao Jarvis a cada segundo; mais longe, a cada 5 segundos (antes era a cada 20 s, e a tela só relia a cada 30 s, por isso a distância pulava de uns 400 em 400 m). A distância de casa na tela muda assim que chega posição nova. O GPS do carro já calcula a posição a cada segundo de qualquer jeito: o app só passa a recebê-la mais vezes, e o processamento quase não muda.
+- **O portão confere a distância com posição de até 10 segundos** (antes aceitava de até 1 minuto, quando o carro podia já estar bem mais perto).
+- **A pergunta da chegada respeita o limite do portão.** Se o limite em Configurações for menor que 300 m, o "Quer que eu abra o portão?" só aparece dentro dele, para o sim já abrir de primeira.
+
 ## Novidades da versão 54
 
 - **A música abaixa enquanto a janelinha ouve.** Com "Baixar a música" (Configurações > Voz), a música abaixava quando o Jarvis falava, mas continuava alta enquanto ele ouvia. A BYD só abaixa a música enquanto um som de navegação está tocando de verdade (é assim com a voz do Jarvis e com o Waze); só pedir a vez no som não basta. Agora, enquanto a janelinha está aberta, o Jarvis toca um som de navegação mudo (silêncio) e a central segura a música baixa do mesmo jeito que faz quando ele fala: ouvindo, pensando e respondendo. Quando a janelinha fecha, a música volta sozinha; o volume do carro não é mexido. Vale para a janelinha do volante e para a tela principal (do "Ouvindo" até o fim da resposta), com a voz no canal "Navegação" (o padrão). "Pausar a música" continua igual.

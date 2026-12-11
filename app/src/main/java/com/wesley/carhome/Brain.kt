@@ -292,7 +292,8 @@ object Brain {
         val home = cfg.home() ?: return null
         val radius = cfg.homeRadius
         val verb = if (close) "fechei" else "abri"
-        val fix = try { CarLocation.fix(ctx, 6000) } catch (e: Throwable) { null }
+        // posição de até 10 s (perto de casa o GPS entrega uma por segundo); mais velha, pede uma nova
+        val fix = try { CarLocation.fix(ctx, 6000, freshMs = 10_000L) } catch (e: Throwable) { null }
         // liberado de longe (de propósito, pela tela ou pela voz): vale sem olhar a distância
         val left = remoteLeft()
         if (left > 0 && (fix == null || CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon) > radius)) {

@@ -318,4 +318,19 @@ class CarroTest {
         assertFalse(MusicDip.active)
         assertFalse(MusicDip.stop("janelinha"))
     }
+
+    /** Ritmo do GPS conforme a distância de casa: a cada segundo até 1,5 km, a cada 5 s a partir de 1,8 km, com folga no meio. */
+    @Test
+    fun ritmoDoGpsPertoDeCasa() {
+        val near = CarLocation.NEAR_MS
+        val far = CarLocation.FAR_MS
+        assertEquals(1_000L, near)
+        assertEquals(far, CarLocation.rateFor(null, 0L)) // sem casa salva
+        assertEquals(near, CarLocation.rateFor(300f, 0L))
+        assertEquals(near, CarLocation.rateFor(1500f, far))
+        assertEquals(far, CarLocation.rateFor(1600f, far)) // na folga, chegando de longe: continua a cada 5 s
+        assertEquals(near, CarLocation.rateFor(1700f, near)) // na folga, saindo: continua a cada segundo
+        assertEquals(far, CarLocation.rateFor(1800f, near))
+        assertEquals(far, CarLocation.rateFor(25_000f, near))
+    }
 }
