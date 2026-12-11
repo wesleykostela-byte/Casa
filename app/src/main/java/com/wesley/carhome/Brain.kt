@@ -426,7 +426,12 @@ object Brain {
         val number = cfg.jarvisNumber
         if (number.isBlank()) return "O número do WhatsApp do Jarvis não está configurado."
 
-        // o envio automático depende do serviço de acessibilidade estar rodando (não só ligado)
+        // 1º: pelo "Responder" da notificação do Jarvis (não abre nada na tela)
+        if (JarvisListener.replyViaNotification(ctx, message, whatsappOrder())) {
+            return "Mensagem enviada ao Jarvis. A resposta dele será lida em voz alta quando chegar."
+        }
+        // 2º: abre a conversa no WhatsApp e aperta Enviar
+        // (o envio automático depende do serviço de acessibilidade estar rodando, não só ligado)
         val auto = WhatsAppSender.isEnabled(ctx) && WhatsAppSender.ensureRunning(ctx)
         val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(message))
         var opened = false
