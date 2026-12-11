@@ -333,4 +333,61 @@ class CarroTest {
         assertEquals(far, CarLocation.rateFor(1800f, near))
         assertEquals(far, CarLocation.rateFor(25_000f, near))
     }
+
+    /** Anda um passo do portão automático e devolve o que ele faria. */
+    private class Saida(var t: Long) {
+        var m = GateAuto.Mem()
+        fun step(gear: String?, speed: Double?, d: Float?, open: Boolean = true, close: Boolean = true): GateAuto.Act {
+            val (n, a) = GateAuto.decide(m, t, gear, speed, d, 100f, open, close)
+            m = n
+            t += 1000
+            return a
+        }
+    }
+
+    /** Ré em casa abre; no D pergunta; sem resposta e indo embora, fecha uma vez só. */
+    @Test
+    fun portaoAutomaticoNaRe() {
+        val s = Saida(1_000_000L)
+        assertEquals(GateAuto.Act.NONE, s.step("P", 0.0, 10f))
+        assertEquals(GateAuto.Act.OPEN, s.step("R", 0.0, 10f))
+        assertEquals(GateAuto.Act.NONE, s.step("R", 3.0, 15f)) // continua de ré: não abre de novo
+        assertEquals(GateAuto.Act.ASK, s.step("D", 0.0, 25f))
+        assertEquals(GateAuto.Act.NONE, s.step("D", 8.0, 30f)) // devagar e perto: nada
+        assertEquals(GateAuto.Act.NONE, s.step("D", 20.0, 30f)) // rápido, mas ainda perto do portão: nada
+        assertEquals(GateAuto.Act.CLOSE, s.step("D", 18.0, 60f))
+        assertEquals(GateAuto.Act.NONE, s.step("D", 30.0, 120f))
+    }
+
+    /** "Não" na pergunta: não fecha nem indo embora. Longe de casa ou sem posição, a ré não abre nada. */
+    @Test
+    fun portaoAutomaticoRespeitaONao() {
+        val s = Saida(5_000_000L)
+        s.step("P", 0.0, 5f)
+        assertEquals(GateAuto.Act.OPEN, s.step("R", 0.0, 5f))
+        assertEquals(GateAuto.Act.ASK, s.step("D", 0.0, 20f))
+        s.m = s.m.copy(declined = true)
+        assertEquals(GateAuto.Act.NONE, s.step("D", 20.0, 80f))
+        assertEquals(GateAuto.Act.NONE, GateAuto.decide(GateAuto.Mem(lastGear = "D"), 0L, "R", 0.0, 800f, 100f, true, true).second)
+        assertEquals(GateAuto.Act.NONE, GateAuto.decide(GateAuto.Mem(lastGear = "P"), 0L, "R", 0.0, null, 100f, true, true).second)
+        // com a opção de abrir desligada, a ré não abre, mas o D ainda pergunta
+        val off = Saida(7_000_000L)
+        off.step("P", 0.0, 5f)
+        assertEquals(GateAuto.Act.NONE, off.step("R", 0.0, 5f, open = false))
+        assertEquals(GateAuto.Act.ASK, off.step("D", 0.0, 20f, open = false))
+    }
+
+    /** Manobra na garagem: outra ré logo depois não abre de novo; a saída vale 5 minutos. */
+    @Test
+    fun portaoAutomaticoManobraEPrazo() {
+        val s = Saida(9_000_000L)
+        s.step("P", 0.0, 5f)
+        assertEquals(GateAuto.Act.OPEN, s.step("R", 0.0, 5f))
+        assertEquals(GateAuto.Act.ASK, s.step("D", 0.0, 8f))
+        s.t += 60_000L
+        assertEquals(GateAuto.Act.NONE, s.step("R", 0.0, 6f))
+        s.t += GateAuto.SESSION_MS + 1
+        assertEquals(GateAuto.Act.NONE, s.step("D", 0.0, 6f))
+        assertEquals(GateAuto.Act.NONE, s.step("D", 25.0, 90f))
+    }
 }

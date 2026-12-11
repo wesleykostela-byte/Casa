@@ -32,6 +32,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etHome: EditText
     private lateinit var cbGateArrival: CheckBox
     private lateinit var cbGateLeave: CheckBox
+    private lateinit var cbGateAutoReverse: CheckBox
+    private lateinit var cbGateAutoClose: CheckBox
     private lateinit var cbCarEnabled: CheckBox
     private lateinit var etGatePin: EditText
     private lateinit var cbCarWarnOff: CheckBox
@@ -83,6 +85,9 @@ class SettingsActivity : AppCompatActivity() {
         etHome = findViewById(R.id.etHome)
         cbGateArrival = findViewById(R.id.cbGateArrival)
         cbGateLeave = findViewById(R.id.cbGateLeave)
+        cbGateAutoReverse = findViewById(R.id.cbGateAutoReverse)
+        cbGateAutoClose = findViewById(R.id.cbGateAutoClose)
+        findViewById<TextView>(R.id.tvVersion).text = versionLine()
         cbCarEnabled = findViewById(R.id.cbCarEnabled)
         etGatePin = findViewById(R.id.etGatePin)
         cbCarWarnOff = findViewById(R.id.cbCarWarnOff)
@@ -526,6 +531,16 @@ class SettingsActivity : AppCompatActivity() {
         tvJarvisStatus.text = "Leitura das respostas: $read  ·  Envio automático: $send\nÚltimo evento: ${cfg.lastJarvisEvent}"
     }
 
+    /** "Versão instalada: 56 (de 11/12 às 19:40)", para saber qual está no carro. */
+    private fun versionLine(): String = try {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val code = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)
+        val at = java.text.SimpleDateFormat("dd/MM 'às' HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date(info.lastUpdateTime))
+        "Versão instalada: $code (de $at)"
+    } catch (e: Exception) {
+        "Versão instalada: ?"
+    }
+
     override fun onDestroy() {
         voice?.shutdown()
         super.onDestroy()
@@ -544,6 +559,8 @@ class SettingsActivity : AppCompatActivity() {
         etHomeRadius.setText(cfg.homeRadius.toString())
         cbGateArrival.isChecked = cfg.gateAskOnArrival
         cbGateLeave.isChecked = cfg.gateWarnOnLeave
+        cbGateAutoReverse.isChecked = cfg.gateAutoReverse
+        cbGateAutoClose.isChecked = cfg.gateAutoClose
         cbCarEnabled.isChecked = cfg.carEnabled
         etGatePin.setText("")
         etGatePin.hint = if (cfg.hasGatePin()) "PIN cadastrado. Digite outro para trocar." else "Nenhum PIN cadastrado"
@@ -588,6 +605,8 @@ class SettingsActivity : AppCompatActivity() {
         saveHome()
         cfg.gateAskOnArrival = cbGateArrival.isChecked
         cfg.gateWarnOnLeave = cbGateLeave.isChecked
+        cfg.gateAutoReverse = cbGateAutoReverse.isChecked
+        cfg.gateAutoClose = cbGateAutoClose.isChecked
         savePin()
         cfg.carEnabled = cbCarEnabled.isChecked
         cfg.carWarnOff = cbCarWarnOff.isChecked

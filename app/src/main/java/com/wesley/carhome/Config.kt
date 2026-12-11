@@ -131,6 +131,16 @@ class Config(ctx: Context) {
         get() = flag("gate_warn_leave", true)
         set(v) = putFlag("gate_warn_leave", v)
 
+    /** Ré engatada em casa com o portão fechado: abre sozinho (veja [GateAuto]). */
+    var gateAutoReverse: Boolean
+        get() = flag("gate_auto_reverse", true)
+        set(v) = putFlag("gate_auto_reverse", v)
+
+    /** D depois da ré: pergunta se fecha; sem resposta, fecha quando o carro ganha velocidade. */
+    var gateAutoClose: Boolean
+        get() = flag("gate_auto_close", true)
+        set(v) = putFlag("gate_auto_close", v)
+
     /** Portão liberado de longe (pedido de propósito): até quando vale e quantos comandos ainda restam. */
     var gateRemoteUntil: Long
         get() = s("gate_remote_until").toLongOrNull() ?: 0L

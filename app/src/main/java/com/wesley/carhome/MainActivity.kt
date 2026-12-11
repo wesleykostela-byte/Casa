@@ -76,7 +76,10 @@ class MainActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val disarm = Runnable { armed = null; renderGate() }
 
-    /** Lê o portão a cada 30 s com a tela aberta (a cada 3 s enquanto ele anda) e o tempo a cada 15 min. */
+    /**
+     * Lê o portão a cada 30 s com a tela aberta (a cada 3 s enquanto ele anda; a cada 5 s perto de casa com ele fora
+     * do fechado, para um fechamento pelo controle aparecer logo) e o tempo a cada 15 min.
+     */
     private val tick = object : Runnable {
         override fun run() {
             if (!resumed) return
@@ -84,8 +87,16 @@ class MainActivity : AppCompatActivity() {
             refreshWeather()
             refreshChips()
             val fast = gate?.moving == true || System.currentTimeMillis() - Brain.lastCommandAt < 60_000L
-            handler.postDelayed(this, if (fast) 3_000L else 30_000L)
+            val near = !fast && gate?.state != GateInfo.State.CLOSED && nearHome(300f)
+            handler.postDelayed(this, if (fast) 3_000L else if (near) 5_000L else 30_000L)
         }
+    }
+
+    /** O carro está a até [m] metros de casa (pela posição mais nova que já se conhece)? */
+    private fun nearHome(m: Float): Boolean {
+        val home = Brain.cfg.home() ?: return false
+        val fix = CarLocation.lastFix(this) ?: return false
+        return CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon) <= m
     }
 
     private var lastMoveRender = 0L

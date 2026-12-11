@@ -11,6 +11,9 @@
         android:padding="24dp">
 
         <TextView style="@style/Title" android:text="Configurações do Jarvis" />
+        <TextView
+            android:id="@+id/tvVersion"
+            style="@style/Label" />
 
         <Button
             android:id="@+id/btnImport"
@@ -265,6 +268,14 @@
             android:id="@+id/cbGateLeave"
             style="@style/Check"
             android:text="Saindo de casa com o portão aberto, avisar e oferecer fechar" />
+        <CheckBox
+            android:id="@+id/cbGateAutoReverse"
+            style="@style/Check"
+            android:text="Ao engatar a ré em casa, abrir o portão sozinho (só se ele estiver fechado)" />
+        <CheckBox
+            android:id="@+id/cbGateAutoClose"
+            style="@style/Check"
+            android:text="Depois da ré, ao engatar o D: perguntar se fecho; sem resposta, fechar quando o carro passar de 15 km/h" />
         <TextView
             style="@style/Label"
             android:text="PIN para liberar o portão de longe (4 a 8 números). Ele é pedido no Liberar de longe da tela principal; sem PIN, não dá para liberar." />

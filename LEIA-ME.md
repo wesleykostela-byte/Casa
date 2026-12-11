@@ -14,6 +14,16 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 56
+
+- **Portão automático na ré** (Configurações > Portão, as duas opções já vêm ligadas):
+  - **Ré em casa:** ao engatar a ré perto de casa (até 100 m), o Jarvis lê o portão na hora e, se ele estiver fechado, abre sozinho e avisa "Abrindo o portão". Não precisa do volante nem da voz. Se o portão já estiver aberto, não faz nada.
+  - **D depois da ré:** ele pergunta "Quer que eu feche o portão?". Com sim, fecha. Com não, deixa aberto, para o caso de você estar voltando para dentro.
+  - **Sem resposta:** fecha sozinho quando o carro passa de 15 km/h no D, já a uns 40 m de casa. Devagar perto do portão, nunca fecha.
+  - Como o módulo usa o mesmo botão para abrir e fechar, o Jarvis sempre lê o portão antes de mandar o comando. Também espera o portão terminar de abrir (até 30 s depois do comando), para não pará-lo no meio. Perto de casa, a marcha é lida a cada segundo.
+- **Portão na tela:** perto de casa, com o portão fora do fechado, a tela relê o portão a cada 5 s (antes, a cada 30 s). Assim, um fechamento pelo controle aparece logo.
+- **Versão instalada em Configurações**, logo embaixo do título, com o dia e a hora em que foi instalada.
+
 ## Novidades da versão 55
 
 - **Posição do carro quase em tempo real perto de casa.** Até 1,5 km de casa, o GPS entrega a posição ao Jarvis a cada segundo; mais longe, a cada 5 segundos (antes era a cada 20 s, e a tela só relia a cada 30 s, por isso a distância pulava de uns 400 em 400 m). A distância de casa na tela muda assim que chega posição nova. O GPS do carro já calcula a posição a cada segundo de qualquer jeito: o app só passa a recebê-la mais vezes, e o processamento quase não muda.
