@@ -34,7 +34,7 @@ class KeepAliveService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
-            KeepAlive.ensureWheelService(this@KeepAliveService, "conferência periódica")
+            KeepAlive.ensureWheelService(this@KeepAliveService, KeepAlive.PERIODIC)
             KeepAlive.grantMissing(this@KeepAliveService)
             handler.postDelayed(this, 60_000)
         }
@@ -107,6 +107,7 @@ class LauncherActivity : Activity() {
 
 object KeepAlive {
     private const val JOB_ID = 4242
+    const val PERIODIC = "conferência periódica"
 
     fun start(ctx: Context, reason: String) {
         val i = Intent(ctx, KeepAliveService::class.java).putExtra("motivo", reason)
@@ -201,6 +202,8 @@ object KeepAlive {
     }
 
     @Volatile private var busy = false
+    /** Depois de esgotar as tentativas, a conferência de cada minuto espera mais (não fica religando à toa). */
+    @Volatile private var nextPeriodicTry = 0L
 
     private fun waitRunning(ms: Long): Boolean {
         val end = SystemClock.elapsedRealtime() + ms
@@ -220,6 +223,7 @@ object KeepAlive {
      */
     fun ensureWheelService(ctx: Context, reason: String, allowHardReset: Boolean = true) {
         if (WhatsAppSender.isRunning() || busy) return
+        if (reason == PERIODIC && System.currentTimeMillis() < nextPeriodicTry) return
         busy = true
         val app = ctx.applicationContext
         Thread {
@@ -249,10 +253,17 @@ object KeepAlive {
                 val blocked = hardResetBlocked(app)
                 if (blocked != null) {
                     log(app, "continua parado ($blocked)")
+                    if (blocked.startsWith("já tentei")) nextPeriodicTry = System.currentTimeMillis() + 10 * 60_000L
                     return@Thread
                 }
                 log(app, "travado: fechando e reabrindo o Jarvis para destravar")
-                val out = try { LocalAdb.hardReset(app, reopenScreen = screenVisible) } catch (e: Throwable) { "falhou: ${e.message}" }
+                val reopen = screenVisible
+                if (reopen) Handler(Looper.getMainLooper()).post {
+                    try {
+                        android.widget.Toast.makeText(app, "Destravando o botão do volante: o Jarvis vai fechar e abrir de novo.", android.widget.Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) { }
+                }
+                val out = try { LocalAdb.hardReset(app, reopenScreen = reopen) } catch (e: Throwable) { "falhou: ${e.message}" }
                 log(app, "destravar: $out")
             } catch (e: Throwable) {
                 log(app, "$reason: erro ${e.message}")

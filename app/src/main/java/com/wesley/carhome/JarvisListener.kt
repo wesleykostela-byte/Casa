@@ -75,7 +75,7 @@ class JarvisListener : NotificationListenerService() {
         val spoken = if (message.length > MAX_SPOKEN)
             message.take(MAX_SPOKEN) + ". A mensagem é longa; o restante está no WhatsApp."
         else message
-        val line = "Jarvis: $spoken"
+        val line = SPOKEN_PREFIX + spoken
 
         // Com a janelinha de voz numa conversa, quem fala é ela (o microfone não pega a própria voz);
         // com a tela principal aberta, é a tela; senão, fala o próprio serviço.
@@ -103,6 +103,8 @@ class JarvisListener : NotificationListenerService() {
 
     companion object {
         private const val MAX_SPOKEN = 900
+        /** O carro também se chama Jarvis: a voz deixa claro de quem é a mensagem. */
+        const val SPOKEN_PREFIX = "Mensagem do Jarvis do trabalho: "
 
         /** A tela principal usa isto para mostrar e falar a resposta: (texto completo, frase a falar). */
         @Volatile var onReply: ((String, String) -> Unit)? = null

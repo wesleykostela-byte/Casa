@@ -9,9 +9,21 @@ App de voz para a central do carro. Você fala e ele:
 
 Os botões grandes na tela continuam lá como reserva. Vidros e ar-condicionado ainda **não** estão nesta versão (dependem de um teste no carro).
 
-> **Estado:** o código ainda não foi compilado nem testado no carro. Pode aparecer erro na primeira compilação ou no primeiro uso; anote a mensagem para corrigirmos.
+> **Estado:** em uso no BYD King. Cada versão nova sai no mesmo link de download e instala por cima, sem perder as configurações.
 
 ---
+
+## Novidades da versão 37
+
+- **"Jarvis, ..." agora é com o carro.** Como o app passou a se chamar Jarvis, "Jarvis, abre o portão" abre o portão. Para o Jarvis do trabalho, diga "**manda** pro Jarvis...", "**pergunta** pro Jarvis..." ou "**avisa** o Jarvis que...". As mensagens dele chegam como "Mensagem do Jarvis do trabalho".
+- **"Fecha o portão" na janelinha fecha o portão.** Antes, frases começando com "fecha", "cancela" ou "deixa" eram entendidas como despedida e a janelinha só se fechava. Agora só a despedida sozinha encerra ("tchau", "valeu", "fecha", "pode fechar").
+- **Localização mais rápida e funcionando por cima do Waze.** O app acompanha o GPS em segundo plano e ganhou a permissão de localização em segundo plano (dada sozinha pelo ADB). Pedidos como "pizzaria aqui perto" não esperam mais até 18 segundos pelo GPS.
+- **Portão pela Tuya mais rápido:** o app guarda por 10 minutos como falar com o módulo, sem refazer as consultas a cada comando. Dá para escolher o jeito de acionar sem atualizar o app (veja "Modo do portão").
+- **Lâmpadas:** o app descobre sozinho o comando de liga/desliga de cada uma e também funciona com aparelhos de fabricante (como o módulo da Garen).
+- **Erros falados em português:** "estou sem internet", "o serviço está sobrecarregado"... em vez de códigos. Falhas passageiras da internet são repetidas sozinhas antes de desistir.
+- **Configurações se salvam sozinhas** ao sair da tela. Os botões de liberar notificações e acessibilidade voltaram a funcionar. Colar um modelo sem preencher não apaga mais as chaves já salvas.
+- **Tela principal:** segure o botão do portão para **fechar**.
+- **Resposta do Jarvis do trabalho com a janelinha aberta:** a janelinha para de ouvir, fala a mensagem e volta a ouvir, em vez de o microfone pegar a própria voz.
 
 ## 1. O que você precisa ter
 
@@ -84,12 +96,13 @@ O microfone só abre quando você chama: dois toques no mudo do volante ou o bot
 | "Abre o portão" / "Fecha o portão" | Aciona o portão |
 | "Acende a luz da varanda" / "Desliga todas as luzes" | Liga/desliga pela Tuya |
 | "Me leva para o aeroporto de Boa Vista" | Abre o Waze (ou Maps) com a rota |
-| "**Jarvis,** como estão as obras de hoje?" | Envia a frase ao Jarvis pelo WhatsApp |
+| "Jarvis, abre o portão" | É com o próprio carro (o app se chama Jarvis) |
+| "**Pergunta pro Jarvis** como estão as obras de hoje" / "**Manda pro Jarvis** ..." / "**Avisa o Jarvis** que ..." | Vai direto ao Jarvis do trabalho pelo WhatsApp |
 | "Me mostra as pizzarias aqui perto" | Abre o Waze com as pizzarias no mapa, fala as opções e pergunta qual; responda "a segunda" e ele toca nela e inicia a rota (experimental: depende de ler a tela do Waze) |
 | Qualquer outra pergunta | O Claude responde em voz alta |
 
-- **Palavra de ativação ("Ei, Claude") ainda não existe:** é preciso o app estar aberto. Dá para acrescentar depois, com um reconhecedor offline.
-- **Portão pelo botão da tela:** dois toques (o primeiro só "arma" por 3 s).
+- **Palavra de ativação ainda não existe:** chame com dois toques no mudo do volante ou pelo botão Falar.
+- **Portão pelo botão da tela:** dois toques para abrir (o primeiro só "arma" por 3 s); **segure** o botão para fechar.
 - O reconhecimento de voz usa o do Android (app Google). Se a central não tiver, use o campo de texto.
 
 ## Voz (o app fala as respostas)
@@ -128,7 +141,7 @@ Dois toques rápidos no botão de **mudo** do volante abrem uma **janelinha de v
 - Enquanto a janelinha está aberta, a música e o rádio ficam pausados; voltam quando ela some.
 - Opções aparecem na janelinha em lista numerada; a voz fala só o essencial.
 - Tocar na janelinha cancela.
-- **Depois de desligar e ligar o carro, ou de atualizar o app:** o app tem um serviço fixo (aparece um aviso discreto "Casa no Carro") que confere o serviço do volante a cada minuto e o religa sozinho, sem ADB, com uma permissão dada uma vez pelo botão **Liberar pelo ADB**. Deixe a **inicialização automática** do app ligada nos ajustes da central. Em Configurações, "religar sozinho: liberado" confirma que está tudo certo.
+- **Depois de desligar e ligar o carro, ou de atualizar o app:** o app tem um serviço fixo (aparece um aviso discreto "Jarvis") que confere o serviço do volante a cada minuto e o religa sozinho, sem ADB, com uma permissão dada uma vez pelo botão **Liberar pelo ADB**. Deixe a **inicialização automática** do app ligada nos ajustes da central. Em Configurações, "religar sozinho: liberado" confirma que está tudo certo.
 - **Volante parado depois de ligar o carro ("ligado mas parado"):** às vezes o Android trava o serviço do volante ao reiniciar, e desligar e ligar o serviço não resolve; só a parada forçada destrava, que é o que a atualização do app faz. O Jarvis percebe isso sozinho em até 1 minuto: fecha e reabre a si mesmo pelo ADB da central (no máximo 3 vezes por partida). O que aconteceu aparece em Configurações, em "Registro do volante". Se mesmo assim não voltar, toque em **Enviar relatório do volante** e mande o texto para o Claude.
 - O mudo continua funcionando normalmente (dois toques = muda e desmuda).
 - Só funciona se a central entregar a tecla do volante ao Android. Para conferir: aperte o mudo uma vez, abra **Configurações** e veja a linha **Última tecla vista pelo app**. No BYD King o mudo chega como código 293, que o app já reconhece. Se aparecer outro código, escreva ele no campo logo abaixo. Se não aparecer nada, a central não repassa essa tecla.
@@ -147,6 +160,23 @@ O G.Smart 4.0 é feito sobre a plataforma Tuya, e o módulo Wi-Fi da Garen tamb�
 7. Teste "abre o portão" com o Jarvis fechado.
 
 Se o módulo tiver sensor de portão aberto/fechado, o Jarvis respeita: "abre" com o portão já aberto não faz nada (em vez de fechar).
+
+**Módulo de fabricante (como o da Garen):** no "modo padrão" da Tuya ele não lista comando nenhum. O Jarvis percebe e passa a falar com o módulo "por DP" (a API nova da Tuya), sozinho. Em **Ler o portão na Tuya** aparecem os dois jeitos: "Comandos (modo padrão)" e "DPs do módulo".
+
+**Modo do portão** (opcional, pelo texto colado em Configurações, sem atualizar o app):
+
+```
+portao_codigo=switch_1
+portao_modo=auto
+```
+
+- `portao_codigo`: qual comando (DP) aciona o portão, como aparece em "Ler o portão na Tuya".
+- `portao_modo`:
+  - `auto` (padrão): se o módulo for de portão de garagem (tem sensor ou é da categoria de portão), "ligado" abre e "desligado" fecha; senão, um pulso.
+  - `pulso`: liga e desliga em 1 segundo, como apertar o botão do controle.
+  - `abre_fecha`: ligado abre, desligado fecha.
+  - `alternar`: manda o contrário do estado atual.
+- `portao_valor_abrir` e `portao_valor_fechar`: o valor exato que abre e o que fecha, se o módulo usar outros valores (ex.: `open` e `close`). Com eles preenchidos, o modo é ignorado.
 
 Observação: depois disso o portão sai do G.Smart e passa a ser controlado pelo Smart Life e pelo Jarvis.
 
@@ -169,8 +199,8 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 1. Em **Configurações**, preencha o **número do Jarvis** (55 + DDD + número) e o **nome do contato** exatamente como aparece no WhatsApp da central.
 2. Toque em **Liberar as duas pelo ADB da central**. Na BYD, a tela de ajustes responde "o sistema IVI não suporta esta operação", então o app usa o ADB da própria multimídia. Se aparecer "Permitir depuração?", toque em Sempre permitir. A linha de estado deve mostrar as duas como liberadas. Em outras centrais, os dois botões seguintes abrem as telas do Android:
-   - **Liberar leitura das respostas** → ative "Casa no Carro: ler respostas do Jarvis".
-   - **Liberar envio automático** → ative "Casa no Carro: enviar ao Jarvis".
+   - **Liberar leitura das respostas** → ative "Jarvis: ler respostas do WhatsApp".
+   - **Liberar envio automático** → ative "Jarvis: volante, portão e WhatsApp".
 3. Se nada disso funcionar, os comandos pelo ADB, a partir de outro aparelho, são:
    ```
    adb shell cmd notification allow_listener com.wesley.carhome/com.wesley.carhome.JarvisListener
@@ -182,7 +212,7 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 - **Envio:** o app abre a conversa do Jarvis com o texto pronto, aperta "Enviar" e volta para a tela dele. Você vê o WhatsApp piscar por um segundo.
 - **Resposta:** o app lê a notificação do WhatsApp vinda do contato do Jarvis e fala o texto. **A resposta não passa pelo Claude nem por nenhum servidor**: vai da notificação direto para a voz do carro.
-- **Pergunta:** se a frase começa com "Jarvis", ela vai direto ao WhatsApp, também sem passar pelo Claude. Se você pedir de outro jeito ("pergunta pro Jarvis se..."), quem monta a mensagem é o Claude, então a sua pergunta passa pela API da Anthropic.
+- **Pergunta:** frases como "manda pro Jarvis ...", "pergunta pro Jarvis ..." ou "avisa o Jarvis que ..." vão direto ao WhatsApp, sem passar pelo Claude. Se você pedir de outro jeito (por exemplo, um assunto de trabalho sem citar o Jarvis), quem monta a mensagem é o Claude, então o pedido passa pela API da Anthropic. Só "Jarvis, ..." no começo da frase é com o próprio carro.
 - Os avisos que o Jarvis manda por conta própria também são lidos em voz alta (dá para desligar nas Configurações). **Quem estiver no carro ouve.**
 - Mensagens de outros contatos são ignoradas.
 
@@ -197,18 +227,25 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 - Padrão: **Waze**. Para um lugar com nome ou um endereço, o app descobre as coordenadas (pelo OpenStreetMap) e o Waze já começa a navegar; o app fala o lugar que encontrou, para você conferir. Se não achar o lugar, ou se o pedido for genérico ("posto mais próximo"), o Waze abre na busca e pede um toque para confirmar.
 - Para o **Google Maps**, que começa a navegar direto, troque nas Configurações ou diga "pelo Maps".
 - Se o app preferido não estiver instalado, ele tenta o outro.
+- Ao procurar um lugar pelo nome, o app dá preferência ao que fica perto do carro (num raio de uns 50 km).
+
+## Localização do carro
+
+- Enquanto o serviço fixo roda, o app acompanha o GPS (e aproveita a posição que o Waze já pede), então "o que tem aqui perto" sai na hora.
+- A janelinha por cima do Waze conta como "segundo plano" para o Android, que exige a permissão de **localização em segundo plano**. Ela é dada sozinha pelo ADB da central (uma vez por versão) e também pelo botão **Liberar pelo ADB**.
+- Em **Configurações → Testar a localização do carro** aparece de quando é a posição e de qual provedor ela veio.
 
 ## Ajustes
 
 - **Pesquisa na internet:** vem ligada. O Claude pesquisa quando a pergunta pede informação atual. A API cobra US$ 10 a cada 1.000 pesquisas, mais os tokens dos resultados. Dá para desligar nas Configurações. Se a pesquisa estiver desativada na sua conta da Anthropic Console, o app segue funcionando sem ela.
 - **Modelo:** vem `claude-haiku-5-5` (rápido e barato). Pode trocar por `claude-sonnet-5-5` nas Configurações.
-- **Comando do portão:** relés Tuya normalmente usam `switch_1`. O app manda "liga", espera 1 s e manda "desliga", como apertar o controle.
-- **Lâmpada que não responde:** algumas usam `switch_1` em vez de `switch_led`. Escreva `Sala=DEVICEID:switch_1`.
+- **Comando do portão:** veja "Modo do portão" acima. Relés Tuya comuns usam `switch_1` com um pulso de 1 segundo, como apertar o controle.
+- **Lâmpada:** o app descobre sozinho o comando de liga/desliga (`switch_led`, `switch_1`...). Se precisar forçar um, escreva `Sala=DEVICEID:switch_1`.
 - **Erro de região/token:** confira o data center escolhido nas Configurações (o mesmo do projeto na Tuya).
 
 ## Segurança
 
 - As chaves ficam guardadas só na multimídia. Quem estiver com o carro destravado consegue abrir o portão, igual a um controle remoto, e também falar com o Jarvis pelo seu WhatsApp.
 - O app não abre nenhuma porta de entrada: só faz chamadas para fora (Tuya e Anthropic) e usa o WhatsApp que já está na central.
-- O serviço de acessibilidade só age no WhatsApp, e só nos segundos seguintes a um envio pedido por você.
+- O serviço de acessibilidade só age quando você pede: aperta "Enviar" no WhatsApp, aperta o botão do app do portão (se usar essa opção), lê a lista de lugares do Waze e percebe os dois toques no mudo. Fora disso, ele ignora o que passa na tela.
 - Apague a mensagem com o texto de configuração depois de importar: ela tem as suas chaves.

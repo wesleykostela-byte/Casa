@@ -242,9 +242,11 @@ class Config(ctx: Context) {
      * Retorna os nomes das chaves lidas.
      */
     fun importFields(text: String): List<String> {
-        val clean = text.replace("\r", "\n").lines()
-            .filterNot { it.trim().startsWith("#") && !KEY_RX.containsMatchIn(it) }
-            .joinToString("\n")
+        val lines = text.replace("\r", "\n").lines()
+        // várias linhas: linhas de comentário (#) saem inteiras; tudo numa linha só: o comentário
+        // depois de um valor é cortado mais abaixo
+        val multi = lines.count { it.isNotBlank() } > 1
+        val clean = (if (multi) lines.filterNot { it.trim().startsWith("#") } else lines).joinToString("\n")
         val matches = KEY_RX.findAll(clean).toList()
         val done = mutableListOf<String>()
         val lightLines = mutableListOf<String>()
@@ -252,6 +254,8 @@ class Config(ctx: Context) {
             val end = if (i + 1 < matches.size) matches[i + 1].range.first else clean.length
             val value = clean.substring(m.range.last + 1, end).substringBefore('\n').substringBefore(" #").trim()
             val key = m.groupValues[1].lowercase()
+            // exemplo do modelo que não foi preenchido: não apaga o valor que já estava salvo
+            if (isPlaceholder(value)) continue
             when (key) {
                 "anthropic_key" -> anthropicKey = value
                 "modelo" -> model = value
@@ -301,6 +305,11 @@ class Config(ctx: Context) {
         )
 
         val NAV_APPS = listOf("Waze" to "waze", "Google Maps" to "maps")
+
+        /** Valores de exemplo do config-exemplo.txt ("COLE-...", "DEVICE-ID-...", o número de exemplo). */
+        private fun isPlaceholder(v: String): Boolean =
+            v.contains("COLE") || v.startsWith("DEVICE-ID") || v.contains("=DEVICE-ID") ||
+                v == "Nome=DeviceID" || v == "5595900000000"
 
         /** Aceita o endereço do data center ou o nome dele (ex.: "Western America", "us", "Américas Oeste"). */
         fun regionUrl(v: String): String {

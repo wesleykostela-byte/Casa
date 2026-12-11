@@ -45,6 +45,7 @@ class OverlayService : Service() {
     @Volatile private var busy = false
     @Volatile private var speakingNow = false
     @Volatile private var listeningNow = false
+    @Volatile private var thinkingNow = false
     /** Respostas do Jarvis do trabalho que chegaram com a janelinha aberta, para falar na vez certa. */
     private val external = ArrayDeque<String>()
     @Volatile private var turn = 0
@@ -113,6 +114,7 @@ class OverlayService : Service() {
         busy = false
         speakingNow = false
         listeningNow = false
+        thinkingNow = false
         external.clear()
         turn++
         gate?.stop()
@@ -218,6 +220,7 @@ class OverlayService : Service() {
 
     private fun think(text: String) {
         val myTurn = ++turn
+        thinkingNow = true
         show("Pensando...", "Você: $text")
         lastSpoken = ""
         closeAfterSpeech = false
@@ -247,6 +250,7 @@ class OverlayService : Service() {
                 Brain.Answer("Erro: ${e.message}", false)
             }
             main.post {
+                if (turn == myTurn) thinkingNow = false
                 if (turn != myTurn || !busy) return@post
                 lastActivity = System.currentTimeMillis()
                 closeAfterSpeech = answer.leftApp || !live
@@ -290,6 +294,7 @@ class OverlayService : Service() {
     /** Você falou por cima (ou deu dois toques): a voz para, a resposta em andamento é cancelada, e ela ouve. */
     private fun interruptAndListen() {
         speakingNow = false
+        thinkingNow = false
         turn++
         gate?.stop()
         voice?.stop()
@@ -302,17 +307,21 @@ class OverlayService : Service() {
     private fun sayExternal(line: String) {
         if (!busy) return
         external.addLast(line)
-        if (listeningNow && !speakingNow) {
+        // pensando ou falando: fala quando a vez atual terminar
+        if (speakingNow || thinkingNow) return
+        if (listeningNow) {
             listeningNow = false
             try { recognizer?.cancel() } catch (e: Exception) { }
-            speakExternal()
         }
-        // pensando ou falando: fala quando a vez atual terminar
+        // se ela ia se fechar (ex.: acabou de mandar o recado), espera esta mensagem
+        main.removeCallbacks(hide)
+        main.postDelayed(hide, 10 * 60_000L)
+        speakExternal()
     }
 
     private fun speakExternal() {
         val line = external.removeFirstOrNull() ?: return
-        show("Jarvis do trabalho", line.removePrefix("Jarvis: "))
+        show("Jarvis do trabalho", line.removePrefix(JarvisListener.SPOKEN_PREFIX))
         lastActivity = System.currentTimeMillis()
         if (voice?.speak(line, UTT, flush = true) == true) speakingNow = true
         else main.postDelayed({ onSpeechDone() }, (2000 + line.length * 50L).coerceAtMost(12_000))
