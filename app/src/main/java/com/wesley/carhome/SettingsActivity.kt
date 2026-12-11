@@ -124,6 +124,7 @@ class SettingsActivity : AppCompatActivity() {
                 box.setText("")
                 fillFields()
             }
+            Registro.i("configurações", "texto colado: ${if (keys.isEmpty()) "nenhum campo" else keys.joinToString(", ")}")
             tvResult.text = if (keys.isNotEmpty()) "Importados ${keys.size} campos: ${keys.joinToString(", ")}."
             else "Não achei nenhum campo no texto colado (o formato é chave=valor, por exemplo tuya_secret=...)."
         }
@@ -137,7 +138,8 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
             openSystemScreen(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         }
-        findViewById<Button>(R.id.btnWheelReport).setOnClickListener { wheelReport() }
+        findViewById<Button>(R.id.btnWheelReport).setOnClickListener { sendLog() }
+        findViewById<Button>(R.id.btnViewLog).setOnClickListener { viewLog() }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { calibrate() }
         findViewById<Button>(R.id.btnReadGateTuya).setOnClickListener {
             save()
@@ -154,6 +156,7 @@ class SettingsActivity : AppCompatActivity() {
                     (if (cfg.gateOpenValue.isNotBlank() || cfg.gateCloseValue.isNotBlank())
                         ", abrir = ${cfg.gateOpenValue.ifBlank { "-" }}, fechar = ${cfg.gateCloseValue.ifBlank { "-" }}" else "")
                 Brain.tuya?.forget(cfg.gateDeviceId)
+                Registro.i("configurações", "Ler o portão na Tuya:\n$out")
                 tvResult.text = out
                 try {
                     androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
@@ -317,8 +320,12 @@ class SettingsActivity : AppCompatActivity() {
         tvResult.text = "Testando o portão..."
         lifecycleScope.launch {
             val out = withContext(Dispatchers.IO) {
-                try { Brain.reload(applicationContext); Brain.overlayMode = false; Brain.doOpenGate() } catch (e: Throwable) { "Erro: ${e.message}" }
+                try { Brain.reload(applicationContext); Brain.overlayMode = false; Brain.doOpenGate() } catch (e: Throwable) {
+                    Registro.e("configurações", "testar o portão falhou", e)
+                    "Erro: ${e.message}"
+                }
             }
+            Registro.i("configurações", "Testar o portão: $out")
             tvResult.text = out
         }
     }
@@ -351,36 +358,49 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Junta o registro do Jarvis e o que o sistema sabe do serviço do volante, para mandar ao Claude. */
-    private fun wheelReport() {
-        tvResult.text = "Juntando o relatório do volante (até 1 minuto)..."
+    /**
+     * Gera o arquivo do registro (o que aconteceu no app + o que o sistema sabe do serviço do volante)
+     * e abre o "compartilhar" para mandar ao Claude, por exemplo pelo WhatsApp para você mesmo.
+     */
+    private fun sendLog() {
+        tvResult.text = "Montando o registro (até 1 minuto)..."
         lifecycleScope.launch {
             val sys = withContext(Dispatchers.IO) {
-                try { LocalAdb.wheelReport(applicationContext) } catch (e: Throwable) { "Não consegui ler pelo ADB: ${e.message}\n" }
+                try { LocalAdb.wheelReport(applicationContext) } catch (e: Throwable) { "Não consegui ler o sistema pelo ADB: ${e.message}" }
             }
-            val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
-            val text = buildString {
-                append("Relatório do volante - Jarvis ").append(version).append("\n")
-                append("Serviço do volante: ").append(if (WhatsAppSender.isRunning()) "rodando" else "PARADO")
-                append(" · religar sozinho: ").append(if (KeepAlive.canWriteSecure(this@SettingsActivity)) "liberado" else "NÃO liberado")
-                append("\n\n== Registro do Jarvis ==\n").append(cfg.guardLog.ifBlank { "(vazio)" }).append("\n\n")
-                append(sys)
+            val file = withContext(Dispatchers.IO) {
+                try { Registro.export(applicationContext, sys) } catch (e: Throwable) { null }
             }
-            tvResult.text = "Relatório pronto: toque em Enviar, mande para você mesmo no WhatsApp e cole na conversa com o Claude."
+            if (file == null) {
+                tvResult.text = "Não consegui montar o arquivo do registro."
+                return@launch
+            }
             try {
-                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
-                    .setTitle("Relatório do volante")
-                    .setMessage(if (text.length > 3000) text.take(3000) + "\n..." else text)
-                    .setPositiveButton("Enviar") { _, _ ->
-                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                        try { startActivity(Intent.createChooser(send, "Enviar relatório do volante")) } catch (e: Exception) {
-                            tvResult.text = "Não achei um app para enviar o relatório."
-                        }
-                    }
-                    .setNegativeButton("Fechar", null)
-                    .show()
-            } catch (e: Exception) { }
+                val uri = androidx.core.content.FileProvider.getUriForFile(this@SettingsActivity, "com.wesley.carhome.files", file)
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .putExtra(Intent.EXTRA_SUBJECT, file.name)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                startActivity(Intent.createChooser(send, "Enviar registro do Jarvis"))
+                tvResult.text = "Registro pronto (${file.length() / 1024} KB): mande para você mesmo no WhatsApp e anexe o arquivo na conversa com o Claude."
+            } catch (e: Exception) {
+                tvResult.text = "Não achei um app para enviar o arquivo: ${e.message}"
+            }
         }
+    }
+
+    /** Mostra as últimas linhas do registro aqui mesmo. */
+    private fun viewLog() {
+        val text = Registro.tail(150).ifBlank { "(o registro ainda está vazio)" }
+        try {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Registro (últimas linhas)")
+                .setMessage(text)
+                .setPositiveButton("Fechar", null)
+                .setNeutralButton("Enviar arquivo") { _, _ -> sendLog() }
+                .show()
+        } catch (e: Exception) { }
     }
 
     private fun updateJarvisStatus() {
@@ -489,6 +509,7 @@ class SettingsActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 "Falhou: ${e.message}"
             }
+            Registro.i("configurações", "Testar Tuya: $msg")
             tvResult.text = msg
         }
     }

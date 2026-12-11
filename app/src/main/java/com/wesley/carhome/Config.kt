@@ -137,7 +137,7 @@ class Config(ctx: Context) {
     /** Diagnóstico: o que aconteceu com a última notificação do WhatsApp (só o nome do contato, nunca o texto). */
     var lastJarvisEvent: String
         get() = s("last_jarvis_event", "nenhuma notificação do WhatsApp vista ainda")
-        set(v) = put("last_jarvis_event", v)
+        set(v) { put("last_jarvis_event", v); Registro.i("whatsapp", v) }
 
     /** Dois toques no botão de mudo do volante chamam a voz. */
     var wheelWake: Boolean
@@ -165,7 +165,7 @@ class Config(ctx: Context) {
     /** Diagnóstico: o que aconteceu na última vez que a voz foi chamada pelo volante. */
     var lastWake: String
         get() = s("last_wake", "a voz ainda não foi chamada pelo volante")
-        set(v) = put("last_wake", v)
+        set(v) { put("last_wake", v); Registro.i("janelinha", v) }
 
     /** Modo live: depois dos dois toques, a conversa fica aberta até um tempo de silêncio. */
     var liveMode: Boolean
@@ -226,7 +226,7 @@ class Config(ctx: Context) {
     /** Diagnóstico: última leitura da localização do carro. */
     var lastLocation: String
         get() = s("last_location", "ainda não lida")
-        set(v) = put("last_location", v)
+        set(v) { put("last_location", v); Registro.i("localização", v) }
 
     fun lights(): List<Light> = parseLights(lightsText)
 

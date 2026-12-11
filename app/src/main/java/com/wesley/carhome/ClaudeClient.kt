@@ -261,6 +261,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
             } catch (e: IOException) {
                 if (cancelled || emitted || attempt >= 2 || !transient(e)) throw e
                 attempt++
+                Registro.w("claude", "falha passageira (${e.javaClass.simpleName}: ${e.message}); tentando de novo ($attempt)")
                 Thread.sleep(if (attempt == 1) 1200L else 3000L)
                 if (cancelled) throw e
             }
@@ -281,8 +282,23 @@ class ClaudeClient(val apiKey: String, val model: String) {
      * Mesma chamada, mas a resposta chega aos poucos (streaming): cada pedaço de texto vai para
      * `onText` assim que chega. No fim, monta a resposta completa no mesmo formato de `post`.
      */
+    /** Uma linha no registro por chamada: modelo, tamanho da conversa, motivo de parada, tokens e tempo. */
+    private fun logCall(body: JSONObject, started: Long, stop: String, usage: JSONObject?, stream: Boolean) {
+        val inTok = usage?.optInt("input_tokens") ?: 0
+        val outTok = usage?.optInt("output_tokens") ?: 0
+        val searches = usage?.optJSONObject("server_tool_use")?.optInt("web_search_requests") ?: 0
+        Registro.i(
+            "claude",
+            "${body.optString("model")} · ${body.optJSONArray("messages")?.length() ?: 0} mensagens" +
+                (if (stream) " · ao vivo" else "") + " -> parou por '$stop' · tokens $inTok entrada / $outTok saída" +
+                (if (searches > 0) " · $searches pesquisas" else "") + " · ${System.currentTimeMillis() - started} ms",
+        )
+    }
+
     private fun postStream(body: JSONObject, onText: (String) -> Unit): JSONObject {
         body.put("stream", true)
+        val started = System.currentTimeMillis()
+        val usage = JSONObject()
         val req = Request.Builder()
             .url("https://api.anthropic.com/v1/messages")
             .header("x-api-key", apiKey)
@@ -296,6 +312,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
                 val text = r.body?.string().orEmpty()
                 val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }
                     .getOrDefault(text.take(200))
+                Registro.w("claude", "API ${r.code}: $msg (${System.currentTimeMillis() - started} ms)")
                 throw IOException("API ${r.code}: $msg")
             }
             val src = r.body?.source() ?: throw IOException("Resposta vazia")
@@ -340,13 +357,22 @@ class ClaudeClient(val apiKey: String, val model: String) {
                             blocks[idx]?.put("input", if (pj.isBlank()) JSONObject() else JSONObject(pj.toString()))
                         }
                     }
+                    "message_start" -> data.optJSONObject("message")?.optJSONObject("usage")?.let { u ->
+                        for (k in u.keys()) usage.put(k, u.get(k))
+                    }
                     "message_delta" -> {
                         val d = data.optJSONObject("delta")
                         if (d != null && d.has("stop_reason") && !d.isNull("stop_reason")) stopReason = d.getString("stop_reason")
+                        data.optJSONObject("usage")?.let { u -> for (k in u.keys()) usage.put(k, u.get(k)) }
                     }
-                    "error" -> throw IOException("API: " + (data.optJSONObject("error")?.optString("message") ?: "erro no fluxo"))
+                    "error" -> {
+                        val m = data.optJSONObject("error")?.optString("message") ?: "erro no fluxo"
+                        Registro.w("claude", "erro no meio da resposta: $m")
+                        throw IOException("API: $m")
+                    }
                 }
             }
+            logCall(body, started, stopReason, usage, stream = true)
             val content = JSONArray()
             for (b in blocks.values) content.put(b)
             return JSONObject().put("content", content).put("stop_reason", stopReason)
@@ -354,6 +380,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
     }
 
     private fun post(body: JSONObject): JSONObject {
+        val started = System.currentTimeMillis()
         val req = Request.Builder()
             .url("https://api.anthropic.com/v1/messages")
             .header("x-api-key", apiKey)
@@ -367,9 +394,12 @@ class ClaudeClient(val apiKey: String, val model: String) {
             if (!r.isSuccessful) {
                 val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }
                     .getOrDefault(text.take(200))
+                Registro.w("claude", "API ${r.code}: $msg (${System.currentTimeMillis() - started} ms)")
                 throw IOException("API ${r.code}: $msg")
             }
-            return JSONObject(text)
+            val json = JSONObject(text)
+            logCall(body, started, json.optString("stop_reason"), json.optJSONObject("usage"), stream = false)
+            return json
         }
     }
 }

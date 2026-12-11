@@ -45,7 +45,7 @@ class TuyaClient(
         return mac.doFinal(s.toByteArray()).joinToString("") { "%02X".format(it) }
     }
 
-    private fun request(method: String, path: String, body: String?, useToken: Boolean): JSONObject {
+    private fun request(method: String, path: String, body: String?, useToken: Boolean, log: Boolean = true): JSONObject {
         val t = System.currentTimeMillis().toString()
         val bodyStr = body ?: ""
         val stringToSign = "$method\n${sha256Hex(bodyStr)}\n\n$path"
@@ -62,18 +62,33 @@ class TuyaClient(
         val reqBody = if (method == "GET") null else bodyStr.toRequestBody("application/json".toMediaType())
         builder.method(method, reqBody)
 
-        http.newCall(builder.build()).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            val json = try { JSONObject(text) } catch (e: Exception) {
-                throw IOException("Resposta inválida da Tuya (HTTP ${resp.code})")
+        // o registro mostra o caminho e o corpo do comando, nunca cabeçalhos (chave, token, assinatura)
+        val what = "$method ${path.substringBefore('?')}" + (if (body.isNullOrBlank()) "" else " $body")
+        val started = System.currentTimeMillis()
+        try {
+            http.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val ms = System.currentTimeMillis() - started
+                val json = try { JSONObject(text) } catch (e: Exception) {
+                    Registro.w("tuya", "$what -> HTTP ${resp.code}, resposta inválida (${ms} ms)")
+                    throw IOException("Resposta inválida da Tuya (HTTP ${resp.code})")
+                }
+                if (!json.optBoolean("success")) {
+                    val code = json.optInt("code")
+                    Registro.w("tuya", "$what -> ERRO $code ${json.optString("msg")} (${ms} ms)")
+                    // token vencido: limpa para pedir outro na próxima chamada
+                    if (code == 1010) token = null
+                    throw TuyaException(code, "Tuya: ${json.optString("msg")} (código $code)")
+                }
+                if (path.startsWith("/v1.0/token")) Registro.i("tuya", "$what -> ok, token novo (${ms} ms)")
+                else if (log) Registro.i("tuya", "$what -> ok (${ms} ms) " + json.opt("result")?.toString().orEmpty().take(700))
+                return json
             }
-            if (!json.optBoolean("success")) {
-                val code = json.optInt("code")
-                // token vencido: limpa para pedir outro na próxima chamada
-                if (code == 1010) token = null
-                throw TuyaException(code, "Tuya: ${json.optString("msg")} (código $code)")
-            }
-            return json
+        } catch (e: TuyaException) {
+            throw e
+        } catch (e: IOException) {
+            Registro.w("tuya", "$what -> falha de rede: ${e.javaClass.simpleName}: ${e.message}")
+            throw e
         }
     }
 
@@ -88,18 +103,18 @@ class TuyaClient(
     }
 
     /** Chamada autenticada; se o token tiver vencido no meio do caminho, pega outro e tenta uma vez mais. */
-    private fun call(method: String, path: String, body: String? = null): JSONObject {
+    private fun call(method: String, path: String, body: String? = null, log: Boolean = true): JSONObject {
         ensureToken()
         return try {
-            request(method, path, body, useToken = true)
+            request(method, path, body, useToken = true, log = log)
         } catch (e: TuyaException) {
             if (e.code != 1010) throw e
             ensureToken()
-            request(method, path, body, useToken = true)
+            request(method, path, body, useToken = true, log = log)
         }
     }
 
-    private fun get(path: String): JSONObject = call("GET", path)
+    private fun get(path: String, log: Boolean = true): JSONObject = call("GET", path, log = log)
 
     /** Só testa se as credenciais estão certas. */
     fun testConnection() {
@@ -187,8 +202,8 @@ class TuyaClient(
     }
 
     /** Valores atuais de cada DP (API nova). */
-    fun shadow(deviceId: String): Map<String, Any?> {
-        val arr = get("/v2.0/cloud/thing/$deviceId/shadow/properties").getJSONObject("result")
+    fun shadow(deviceId: String, log: Boolean = true): Map<String, Any?> {
+        val arr = get("/v2.0/cloud/thing/$deviceId/shadow/properties", log).getJSONObject("result")
             .optJSONArray("properties") ?: JSONArray()
         val out = LinkedHashMap<String, Any?>()
         for (i in 0 until arr.length()) {

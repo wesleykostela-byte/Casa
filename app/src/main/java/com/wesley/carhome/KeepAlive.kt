@@ -192,6 +192,8 @@ object KeepAlive {
     /** Anota no registro do volante (aparece em Configurações e vai no relatório). */
     @Synchronized
     fun log(ctx: Context, msg: String) {
+        Registro.init(ctx)
+        Registro.i("volante", msg)
         try {
             val cfg = Config(ctx)
             val time = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date())
