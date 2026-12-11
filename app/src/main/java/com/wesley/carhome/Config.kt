@@ -219,6 +219,19 @@ class Config(ctx: Context) {
         get() = s("jarvis_name", "Jarvis")
         set(v) = put("jarvis_name", v.ifBlank { "Jarvis" })
 
+    /**
+     * Para onde o "Enviar registro" e o diagnóstico vão direto pelo WhatsApp da central (número com
+     * país e DDD). Vazio = escolher na hora, pelo compartilhar. Fica só no aparelho.
+     */
+    var logNumber: String
+        get() = s("log_number")
+        set(v) = put("log_number", v.filter { it.isDigit() })
+
+    /** Nome de quem recebe o registro (só para as mensagens do app). */
+    var logName: String
+        get() = s("log_name")
+        set(v) = put("log_name", v)
+
     /** Ler em voz alta as mensagens que chegam do Jarvis. */
     var readJarvis: Boolean
         get() = flag("read_jarvis", true)
@@ -404,6 +417,8 @@ class Config(ctx: Context) {
                 "navegador" -> navApp = value
                 "jarvis_numero" -> jarvisNumber = value
                 "jarvis_nome" -> jarvisName = value
+                "registro_whatsapp" -> logNumber = value
+                "registro_nome" -> logName = value
                 "whatsapp" -> whatsappApp = value
                 "luz" -> lightLines.add(value)
                 else -> continue
@@ -423,7 +438,7 @@ class Config(ctx: Context) {
             "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret",
             "portao_id", "portao_codigo", "portao_modo", "portao_sensor", "portao_valor_abrir", "portao_valor_fechar",
             "portao_app", "portao_botao_fechar", "portao_botao", "portao_raio",
-            "portao_confirmar", "casa_coordenadas", "navegador", "jarvis_numero", "jarvis_nome", "whatsapp", "luz",
+            "portao_confirmar", "casa_coordenadas", "navegador", "jarvis_numero", "jarvis_nome", "registro_whatsapp", "registro_nome", "whatsapp", "luz",
         )
 
         /**

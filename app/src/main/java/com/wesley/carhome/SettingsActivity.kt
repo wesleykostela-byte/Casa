@@ -43,6 +43,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var spNav: Spinner
     private lateinit var etJarvisNumber: EditText
     private lateinit var etJarvisName: EditText
+    private lateinit var etLogNumber: EditText
+    private lateinit var etLogName: EditText
     private lateinit var cbReadJarvis: CheckBox
     private lateinit var cbConversation: CheckBox
     private lateinit var cbListenOnOpen: CheckBox
@@ -95,6 +97,8 @@ class SettingsActivity : AppCompatActivity() {
         spNav = findViewById(R.id.spNav)
         etJarvisNumber = findViewById(R.id.etJarvisNumber)
         etJarvisName = findViewById(R.id.etJarvisName)
+        etLogNumber = findViewById(R.id.etLogNumber)
+        etLogName = findViewById(R.id.etLogName)
         cbReadJarvis = findViewById(R.id.cbReadJarvis)
         cbConversation = findViewById(R.id.cbConversation)
         cbListenOnOpen = findViewById(R.id.cbListenOnOpen)
@@ -400,13 +404,18 @@ class SettingsActivity : AppCompatActivity() {
 
     /** Lê o que a central tem do carro (versão, assistente de voz da BYD, serviços), sem acionar nada. */
     private fun carReport() {
+        saveLogContact()
         tvResult.text = "Lendo a central (até 1 minuto)..."
         lifecycleScope.launch {
             val out = withContext(Dispatchers.IO) {
                 try { LocalAdb.carReport(applicationContext) } catch (e: Throwable) { "Falhou: ${e.message}" }
             }
             Registro.i("diagnóstico do carro", "\n" + out)
-            tvResult.text = "Diagnóstico pronto e guardado no registro. Toque em \"Enviar registro para o Claude\" para me mandar."
+            tvResult.text = if (LogShare.configured(this@SettingsActivity)) {
+                "Diagnóstico pronto e guardado no registro. Toque em \"Enviar\" para mandar ao seu WhatsApp."
+            } else {
+                "Diagnóstico pronto e guardado no registro. Toque em \"Enviar registro para o Claude\" para me mandar."
+            }
             try {
                 val tv = TextView(this@SettingsActivity).apply {
                     text = out
@@ -414,10 +423,16 @@ class SettingsActivity : AppCompatActivity() {
                     setPadding(40, 24, 40, 24)
                     textSize = 13f
                 }
-                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                val dialog = androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
                     .setTitle("Diagnóstico do carro")
                     .setView(android.widget.ScrollView(this@SettingsActivity).apply { addView(tv) })
-                    .setPositiveButton("OK", null)
+                // com o número em Configurações, o diagnóstico (dentro do registro) vai direto para o seu WhatsApp
+                if (LogShare.configured(this@SettingsActivity)) {
+                    dialog.setPositiveButton("Enviar") { _, _ -> sendLog() }.setNegativeButton("Fechar", null)
+                } else {
+                    dialog.setPositiveButton("OK", null)
+                }
+                dialog
                     .show()
             } catch (e: Exception) { }
         }
@@ -497,6 +512,7 @@ class SettingsActivity : AppCompatActivity() {
      * e abre o "compartilhar" para mandar ao Claude, por exemplo pelo WhatsApp para você mesmo.
      */
     private fun sendLog() {
+        saveLogContact()
         tvResult.text = "Montando o registro (até 1 minuto)..."
         lifecycleScope.launch {
             val sys = withContext(Dispatchers.IO) {
@@ -507,6 +523,18 @@ class SettingsActivity : AppCompatActivity() {
             }
             if (file == null) {
                 tvResult.text = "Não consegui montar o arquivo do registro."
+                return@launch
+            }
+            if (LogShare.configured(this@SettingsActivity)) {
+                tvResult.text = "Mandando o registro (${file.length() / 1024} KB) pelo WhatsApp..."
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        LogShare.sendFile(applicationContext, file, "Registro do Jarvis, " + file.name.removePrefix("jarvis-registro-").removeSuffix(".txt"))
+                    } catch (e: Throwable) {
+                        "Não consegui mandar pelo WhatsApp: ${e.message}"
+                    }
+                }
+                tvResult.text = result
                 return@launch
             }
             try {
@@ -522,6 +550,13 @@ class SettingsActivity : AppCompatActivity() {
                 tvResult.text = "Não achei um app para enviar o arquivo: ${e.message}"
             }
         }
+    }
+
+    /** O WhatsApp do registro vale na hora, mesmo sem tocar em Salvar. */
+    private fun saveLogContact() {
+        val cfg = Config(this)
+        cfg.logNumber = etLogNumber.text.toString()
+        cfg.logName = etLogName.text.toString()
     }
 
     /** Mostra as últimas linhas do registro aqui mesmo. */
@@ -589,6 +624,8 @@ class SettingsActivity : AppCompatActivity() {
         spNav.setSelection(if (nav >= 0) nav else 0)
         etJarvisNumber.setText(cfg.jarvisNumber)
         etJarvisName.setText(cfg.jarvisName)
+        etLogNumber.setText(cfg.logNumber)
+        etLogName.setText(cfg.logName)
         cbReadJarvis.isChecked = cfg.readJarvis
         cbConversation.isChecked = cfg.conversationMode
         cbListenOnOpen.isChecked = cfg.listenOnOpen
@@ -632,6 +669,8 @@ class SettingsActivity : AppCompatActivity() {
         cfg.navApp = Config.NAV_APPS[spNav.selectedItemPosition.coerceAtLeast(0)].second
         cfg.jarvisNumber = etJarvisNumber.text.toString()
         cfg.jarvisName = etJarvisName.text.toString()
+        cfg.logNumber = etLogNumber.text.toString()
+        cfg.logName = etLogName.text.toString()
         cfg.readJarvis = cbReadJarvis.isChecked
         cfg.conversationMode = cbConversation.isChecked
         cfg.listenOnOpen = cbListenOnOpen.isChecked

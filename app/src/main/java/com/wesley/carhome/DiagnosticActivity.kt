@@ -59,6 +59,13 @@ class DiagnosticActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnDiagResumo).setOnClickListener {
             if (resumo.isEmpty()) {
                 Toast.makeText(this, "Rode o diagnóstico primeiro.", Toast.LENGTH_SHORT).show()
+            } else if (LogShare.configured(this)) {
+                // com o número em Configurações, vai direto para o seu WhatsApp
+                val text = resumo.toString()
+                Thread {
+                    val r = try { LogShare.sendText(applicationContext, text) } catch (e: Throwable) { "Não consegui enviar: ${e.message}" }
+                    runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
+                }.start()
             } else {
                 try {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, resumo.toString())
@@ -87,6 +94,15 @@ class DiagnosticActivity : AppCompatActivity() {
 
     /** Manda o relatório como arquivo por outro app da central (ex.: WhatsApp para você mesmo). */
     private fun shareReport() {
+        if (LogShare.configured(this)) {
+            val file = reportFile()
+            try { if (!file.exists()) file.writeText(report.toString()) } catch (e: Exception) { }
+            Thread {
+                val r = try { LogShare.sendFile(applicationContext, file, "Diagnóstico da BYD") } catch (e: Throwable) { "Não consegui enviar: ${e.message}" }
+                runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
+            }.start()
+            return
+        }
         try {
             val file = reportFile()
             if (!file.exists()) file.writeText(report.toString())
