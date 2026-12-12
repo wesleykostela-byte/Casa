@@ -16,6 +16,9 @@ Os botões grandes na tela continuam lá como reserva.
 
 ## Novidades da versão 65
 
+- **Motor com desenho e rotação.** Na janelinha do carro, o motor virou um desenho maior: bloco com três cilindros, correia, escape e cárter, laranja ligado e cinza desligado. Embaixo aparece a rotação, por exemplo "1.520 rpm", ou "desligado". O Wesley confirmou no carro em 12/12 que o "ligado" acompanha o motor de verdade, com 1 a 2 s de atraso.
+- **O mesmo desenho na tela do Jarvis.** No painel de baixo, os quatro números soltos dos pneus deram lugar ao carrinho com as pressões em volta e ao motor com a rotação ao lado. O bloco ficou mais largo; velocidade, bateria e tanque se ajustaram.
+
 - **App de radar abrindo sozinho.** Em Configurações > Carro, "Escolher o app" define um app que abre quando o carro começa a andar. Serve para o de radar, que só mostra o aviso flutuante depois de aberto. Ele fica 5 s na tela e o Jarvis volta para a tela de antes: o app que estava na frente (Waze, por exemplo), o próprio Jarvis ou a tela inicial. Abre uma vez por partida, só andando para a frente a 8 km/h ou mais, nunca na ré (a câmera não some) e nunca com a janelinha ou uma pergunta abertas. "Testar: abrir agora e voltar" faz o mesmo na hora. Para saber a tela de antes, o serviço do volante passa a anotar qual app está na frente.
 
 ## Novidades da versão 64

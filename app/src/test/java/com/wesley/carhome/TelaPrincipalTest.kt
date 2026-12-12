@@ -205,6 +205,8 @@ class TelaPrincipalTest {
             .put("pneus_estado", org.json.JSONArray(listOf(0, 0, 0, if (alert) 2 else 0)))
             .put("pneus_vazamento", org.json.JSONArray(listOf(0, 0, 0, 0)))
             .put("travas", org.json.JSONArray(listOf(2, 2, 2, 2)))
+            // motor a combustão: ligado na tela normal, desligado na de alerta
+            .put("motor_rpm", if (alert) 0 else 1520)
         return CarState(o)
     }
 
@@ -291,6 +293,7 @@ class TelaPrincipalTest {
             Triple(kpa, listOf(false, false, false, false), false as Boolean?),
             Triple(List<Int?>(4) { null }, listOf(false, false, false, false), null as Boolean?),
         )
+        val rpms = listOf(1520, 0, null)
         val probe = CarBubbleView(ctx)
         probe.measure(0, 0)
         val cw = probe.measuredWidth + 40
@@ -300,7 +303,7 @@ class TelaPrincipalTest {
         canvas.drawColor(0xFF6E7F73.toInt()) // um "mapa" atrás, para ver a borda
         for ((i, c) in cases.withIndex()) {
             val v = CarBubbleView(ctx)
-            v.show(c.first, c.second, c.third)
+            v.show(c.first, c.second, c.third, rpms[i])
             v.measure(0, 0)
             v.layout(0, 0, v.measuredWidth, v.measuredHeight)
             canvas.save()

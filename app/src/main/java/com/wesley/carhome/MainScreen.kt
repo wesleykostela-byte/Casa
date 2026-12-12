@@ -59,7 +59,7 @@ class MainScreen(val root: View) {
     private val tvDashBatteryNote: TextView = root.findViewById(R.id.tvDashBatteryNote)
     private val tvDashFuel: TextView = root.findViewById(R.id.tvDashFuel)
     private val tvDashFuelNote: TextView = root.findViewById(R.id.tvDashFuelNote)
-    private val tvTyres: List<TextView> = listOf(R.id.tvTyre0, R.id.tvTyre1, R.id.tvTyre2, R.id.tvTyre3).map { root.findViewById(it) }
+    private val carFigure: CarDashView = root.findViewById(R.id.carFigure)
     private val tvTyreNote: TextView = root.findViewById(R.id.tvTyreNote)
 
     private val ciano = ctx.getColor(R.color.ciano)
@@ -144,15 +144,21 @@ class MainScreen(val root: View) {
 
         val tyres = full?.tyres.orEmpty()
         val hasTyres = tyres.any { it != null }
-        dashTyres.visibility = if (hasTyres) View.VISIBLE else View.GONE
+        // o motor muda a toda hora no modo HEV: vale a leitura mais nova que trouxe a rotação
+        val engine = listOfNotNull(quick, full).filter { it.engineRpm != null }.maxByOrNull { it.at }
+        dashTyres.visibility = if (hasTyres || engine != null) View.VISIBLE else View.GONE
+        carFigure.show(
+            List(4) { tyres.getOrNull(it) },
+            (0..3).map { full?.tyreAlert(it) == true },
+            engine?.engineOn,
+            engine?.engineRpm,
+            hasEngine = engine != null,
+        )
         var warn: String? = null
         for (i in 0..3) {
-            val kpa = tyres.getOrNull(i)
             val leak = full?.leaks?.getOrNull(i)
             val st = full?.tyreStates?.getOrNull(i)
             val alert = leak == 1 || leak == 2 || st == 1 || st == 2
-            tvTyres[i].text = kpa?.let { CarState.psi(it).toString() } ?: "--"
-            tvTyres[i].setTextColor(if (alert) ambar else texto)
             if (alert && warn == null) {
                 warn = when {
                     leak == 1 || leak == 2 -> "vazamento no " + CarState.TYRE[i]
@@ -161,10 +167,10 @@ class MainScreen(val root: View) {
                 }
             }
         }
-        tvTyreNote.text = warn ?: "pneus, em psi"
+        tvTyreNote.text = warn ?: if (hasTyres) "pneus, em psi" else "motor"
         tvTyreNote.setTextColor(if (warn != null) ambar else suave)
 
-        carDash.visibility = if (speed != null || battery != null || fuel != null || hasTyres) View.VISIBLE else View.GONE
+        carDash.visibility = if (speed != null || battery != null || fuel != null || hasTyres || engine != null) View.VISIBLE else View.GONE
     }
 
     /** "P R N D" com a marcha atual acesa e maior (ré em âmbar); S ou M entram no fim quando forem a atual. */

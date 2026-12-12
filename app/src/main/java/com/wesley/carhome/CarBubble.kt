@@ -19,149 +19,230 @@ import android.view.WindowManager
 import kotlin.math.abs
 
 /**
- * O desenho da janelinha do carro: em cima, a pressão dos quatro pneus em volta de um carrinho visto de cima; embaixo,
- * o motor a combustão, laranja quando está ligado e cinza quando está desligado (como o painel do King pinta o motor).
+ * Os desenhos do carro, iguais na janelinha e na tela do Jarvis: o carrinho visto de cima com a pressão de cada pneu
+ * na altura da roda, e o motor a combustão (laranja ligado, cinza desligado, só o contorno sem leitura) com a
+ * rotação embaixo.
  */
-class CarBubbleView(ctx: Context) : View(ctx) {
-    private val density = resources.displayMetrics.density
-    private fun dp(v: Float) = v * density
+internal class CarArt(private val ctx: Context) {
+    private val density = ctx.resources.displayMetrics.density
+    fun dp(v: Float) = v * density
 
-    private var tyres: List<Int?> = List(4) { null }
-    private var alerts: List<Boolean> = List(4) { false }
-    private var engine: Boolean? = null
+    private fun font(id: Int): Typeface? = try { ctx.resources.getFont(id) } catch (e: Exception) { null }
 
-    /** [tyres] em kPa (como o carro manda; aparece em psi), [alerts] por pneu, [engine] null = sem leitura. */
-    fun show(tyres: List<Int?>, alerts: List<Boolean>, engine: Boolean?) {
-        if (tyres == this.tyres && alerts == this.alerts && engine == this.engine) return
-        this.tyres = tyres
-        this.alerts = alerts
-        this.engine = engine
-        invalidate()
-    }
-
-    private fun font(id: Int): Typeface? = try { context.resources.getFont(id) } catch (e: Exception) { null }
-
-    private val textColor = ctx.getColor(R.color.text)
-    private val muted = ctx.getColor(R.color.muted)
+    val textColor = ctx.getColor(R.color.text)
+    val muted = ctx.getColor(R.color.muted)
     private val ambar = ctx.getColor(R.color.ambar)
 
-    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF0152538.toInt() }
-    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dp(1f)
-        color = ctx.getColor(R.color.contorno)
-    }
     private val car = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dp(1.5f)
-        color = 0xFF4A6386.toInt()
+        color = CAR_LINE
     }
-    private val wheel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF4A6386.toInt() }
-    private val number = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = dp(27f)
+    private val wheel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CAR_LINE }
+    val number = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = font(R.font.fira_sans_medium)
         textAlign = Paint.Align.CENTER
     }
-    private val unit = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = dp(11f)
+    val small = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = font(R.font.fira_sans_regular)
         textAlign = Paint.Align.CENTER
         color = muted
     }
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = dp(15f)
+    val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = font(R.font.fira_sans_medium)
-        textAlign = Paint.Align.LEFT
+        textAlign = Paint.Align.CENTER
     }
-    private val enginePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val engine = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val slit = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+
+    /**
+     * O carrinho no meio de [box] (altura = altura de [box]) e as pressões dos lados, na altura das rodas.
+     * [tyres] em kPa (aparecem em psi), [alerts] em âmbar; [numberSp] o tamanho dos números.
+     */
+    fun drawTyres(c: Canvas, box: RectF, tyres: List<Int?>, alerts: List<Boolean>, numberSp: Float) {
+        val bodyH = box.height()
+        val bodyW = bodyH * 0.44f
+        val cx = box.centerX()
+        val body = RectF(cx - bodyW / 2, box.top, cx + bodyW / 2, box.bottom)
+        val front = box.top + bodyH * 0.23f
+        val rear = box.bottom - bodyH * 0.23f
+        val ww = bodyW * 0.13f
+        val wh = bodyH * 0.19f
+        for (y in listOf(front, rear)) {
+            c.drawRoundRect(body.left - ww, y - wh / 2, body.left + ww * 0.25f, y + wh / 2, ww / 2, ww / 2, wheel)
+            c.drawRoundRect(body.right - ww * 0.25f, y - wh / 2, body.right + ww, y + wh / 2, ww / 2, ww / 2, wheel)
+        }
+        val r = bodyW * 0.34f
+        c.drawRoundRect(body, r, r, car)
+        c.drawLine(body.left + bodyW * 0.16f, box.top + bodyH * 0.31f, body.right - bodyW * 0.16f, box.top + bodyH * 0.31f, car)
+        c.drawLine(body.left + bodyW * 0.18f, box.bottom - bodyH * 0.2f, body.right - bodyW * 0.18f, box.bottom - bodyH * 0.2f, car)
+
+        number.textSize = dp(numberSp)
+        val leftX = (box.left + body.left - ww) / 2
+        val rightX = (body.right + ww + box.right) / 2
+        for (i in 0..3) {
+            val x = if (i % 2 == 0) leftX else rightX
+            val y = if (i < 2) front else rear
+            number.color = if (alerts.getOrElse(i) { false }) ambar else textColor
+            val t = tyres.getOrNull(i)?.let { CarState.psi(it).toString() } ?: "--"
+            c.drawText(t, x, y + number.textSize * 0.35f, number)
+        }
+    }
+
+    /**
+     * O motor, centrado em [box] (proporção 24 x 17): bloco com três cilindros vazados, tampa de válvulas e bocal em
+     * cima, correia à esquerda, escape à direita e cárter embaixo. [cutColor] = a cor do fundo, para os cilindros.
+     */
+    fun drawEngine(c: Canvas, box: RectF, on: Boolean?, cutColor: Int) {
+        val unitW = minOf(box.width() / 24f, box.height() / 17f)
+        val w = unitW * 24f
+        val h = unitW * 17f
+        val ox = box.centerX() - w / 2
+        val oy = box.centerY() - h / 2
+        fun rect(l: Float, t: Float, r: Float, b: Float, round: Float = 0.7f) = Path().apply {
+            addRoundRect(ox + l * unitW, oy + t * unitW, ox + r * unitW, oy + b * unitW, round * unitW, round * unitW, Path.Direction.CW)
+        }
+        val shape = rect(5.5f, 5f, 19f, 14.5f, 1.2f)
+        listOf(
+            rect(7.5f, 2.6f, 17f, 5.6f), // tampa de válvulas
+            rect(10.8f, 0.6f, 13.8f, 3f, 0.5f), // bocal de óleo
+            rect(2.6f, 7.2f, 6f, 12.2f), // polia e correia
+            rect(0.4f, 5.8f, 2.9f, 13.6f, 0.6f),
+            rect(18.5f, 7.6f, 21.2f, 10.2f), // escape
+            rect(20.8f, 5.6f, 23.6f, 12.4f, 0.6f),
+            rect(8f, 14f, 16.5f, 16.4f, 0.8f), // cárter
+        ).forEach { shape.op(it, Path.Op.UNION) }
+        val color = if (on == true) ENGINE_ON else ENGINE_OFF
+        engine.color = color
+        if (on == null) {
+            engine.style = Paint.Style.STROKE
+            engine.strokeWidth = dp(1.5f)
+            c.drawPath(shape, engine)
+            return
+        }
+        engine.style = Paint.Style.FILL
+        c.drawPath(shape, engine)
+        // três cilindros vazados no bloco
+        slit.color = cutColor
+        slit.strokeWidth = unitW * 1.1f
+        for (x in listOf(9.2f, 12.25f, 15.3f)) {
+            c.drawLine(ox + x * unitW, oy + 7.4f * unitW, ox + x * unitW, oy + 12f * unitW, slit)
+        }
+    }
+
+    /** "1.520 rpm" ligado, "desligado", ou "sem leitura". */
+    fun engineText(on: Boolean?, rpm: Int?): String = when {
+        on == true && rpm != null -> CarState.num(rpm) + " rpm"
+        on == true -> "ligado"
+        on == false -> "desligado"
+        else -> "sem leitura"
+    }
+
+    fun engineTextColor(on: Boolean?) = if (on == true) ENGINE_ON else muted
+
+    companion object {
+        /** Laranja do motor ligado (o painel do King também pinta o motor de laranja). */
+        const val ENGINE_ON = 0xFFFF8A3D.toInt()
+        const val ENGINE_OFF = 0xFF5D6F87.toInt()
+        const val CAR_LINE = 0xFF4A6386.toInt()
+    }
+}
+
+/** A janelinha flutuante: o carrinho com os pneus, o motor e a rotação, um embaixo do outro. */
+class CarBubbleView(ctx: Context) : View(ctx) {
+    private val art = CarArt(ctx)
+    private var tyres: List<Int?> = List(4) { null }
+    private var alerts: List<Boolean> = List(4) { false }
+    private var engine: Boolean? = null
+    private var rpm: Int? = null
+
+    /** [tyres] em kPa, [alerts] por pneu, [engine] null = sem leitura, [rpm] a rotação. */
+    fun show(tyres: List<Int?>, alerts: List<Boolean>, engine: Boolean?, rpm: Int? = null) {
+        if (tyres == this.tyres && alerts == this.alerts && engine == this.engine && rpm == this.rpm) return
+        this.tyres = tyres
+        this.alerts = alerts
+        this.engine = engine
+        this.rpm = rpm
+        invalidate()
+    }
+
+    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PANEL }
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = art.dp(1f)
+        color = ctx.getColor(R.color.contorno)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(dp(WIDTH_DP).toInt(), dp(HEIGHT_DP).toInt())
+        setMeasuredDimension(art.dp(WIDTH_DP).toInt(), art.dp(HEIGHT_DP).toInt())
     }
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val r = dp(18f)
+        val r = art.dp(18f)
         c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, panel)
         c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, border)
-
-        // carrinho visto de cima, com as quatro rodas
-        val cx = w / 2
-        val top = dp(16f)
-        val bodyW = dp(38f)
-        val bodyH = dp(86f)
-        val body = RectF(cx - bodyW / 2, top, cx + bodyW / 2, top + bodyH)
-        val frontAxle = top + dp(20f)
-        val rearAxle = top + bodyH - dp(20f)
-        for (y in listOf(frontAxle, rearAxle)) {
-            c.drawRoundRect(body.left - dp(4f), y - dp(8f), body.left + dp(1f), y + dp(8f), dp(2f), dp(2f), wheel)
-            c.drawRoundRect(body.right - dp(1f), y - dp(8f), body.right + dp(4f), y + dp(8f), dp(2f), dp(2f), wheel)
-        }
-        c.drawRoundRect(body, dp(13f), dp(13f), car)
-        // para-brisa e vidro de trás
-        c.drawLine(body.left + dp(6f), top + dp(27f), body.right - dp(6f), top + dp(27f), car)
-        c.drawLine(body.left + dp(7f), body.bottom - dp(17f), body.right - dp(7f), body.bottom - dp(17f), car)
-
-        // pressões, na altura de cada roda
-        val leftX = (body.left - dp(4f)) / 2
-        val rightX = (body.right + dp(4f) + w) / 2
-        for (i in 0..3) {
-            val x = if (i % 2 == 0) leftX else rightX
-            val y = if (i < 2) frontAxle else rearAxle
-            number.color = if (alerts.getOrElse(i) { false }) ambar else textColor
-            val text = tyres.getOrNull(i)?.let { CarState.psi(it).toString() } ?: "--"
-            c.drawText(text, x, y + number.textSize * 0.35f, number)
-        }
-        c.drawText("psi", cx, body.bottom + dp(15f), unit)
-
-        // linha e o motor
-        val divY = body.bottom + dp(25f)
-        c.drawLine(dp(16f), divY, w - dp(16f), divY, border)
-        val rowY = divY + (h - divY) / 2
-        val iconW = dp(36f)
-        val iconH = dp(24f)
-        val word = when (engine) {
-            true -> "ligado"
-            false -> "desligado"
-            null -> "sem leitura"
-        }
-        val color = if (engine == true) ENGINE_ON else ENGINE_OFF
-        label.color = if (engine == true) ENGINE_ON else muted
-        val gap = dp(8f)
-        val startX = (w - (iconW + gap + label.measureText(word))) / 2
-        drawEngine(c, RectF(startX, rowY - iconH / 2, startX + iconW, rowY + iconH / 2), color, filled = engine != null)
-        c.drawText(word, startX + iconW + gap, rowY + label.textSize * 0.35f, label)
-    }
-
-    /** Um motor genérico (bloco, coletor em cima, correia à esquerda, escape à direita), numa grade de 24 x 16. */
-    private fun drawEngine(c: Canvas, box: RectF, color: Int, filled: Boolean) {
-        val sx = box.width() / 24f
-        val sy = box.height() / 16f
-        fun rect(l: Float, t: Float, r: Float, b: Float) = Path().apply {
-            addRoundRect(box.left + l * sx, box.top + t * sy, box.left + r * sx, box.top + b * sy, sx * 0.6f, sy * 0.6f, Path.Direction.CW)
-        }
-        val shape = rect(6f, 5f, 19f, 15f)
-        listOf(
-            rect(9f, 2.2f, 16f, 5.5f), // coletor
-            rect(11f, 0.5f, 14f, 2.6f), // tampa
-            rect(2.5f, 7f, 6.5f, 12f), // correia
-            rect(0.5f, 5.5f, 2.8f, 13.5f),
-            rect(18.5f, 7f, 21.5f, 10f), // escape
-            rect(21f, 5.5f, 23.5f, 12.5f),
-        ).forEach { shape.op(it, Path.Op.UNION) }
-        enginePaint.color = color
-        enginePaint.style = if (filled) Paint.Style.FILL else Paint.Style.STROKE
-        enginePaint.strokeWidth = dp(1.5f)
-        c.drawPath(shape, enginePaint)
+        val top = art.dp(16f)
+        art.drawTyres(c, RectF(art.dp(6f), top, w - art.dp(6f), top + art.dp(86f)), tyres, alerts, numberSp = 27f)
+        art.small.textSize = art.dp(11f)
+        c.drawText("psi", w / 2, top + art.dp(101f), art.small)
+        val div = top + art.dp(111f)
+        c.drawLine(art.dp(16f), div, w - art.dp(16f), div, border)
+        art.drawEngine(c, RectF(w / 2 - art.dp(32f), div + art.dp(12f), w / 2 + art.dp(32f), div + art.dp(57f)), engine, PANEL_SOLID)
+        art.label.textSize = art.dp(17f)
+        art.label.color = art.engineTextColor(engine)
+        c.drawText(art.engineText(engine, rpm), w / 2, div + art.dp(81f), art.label)
     }
 
     companion object {
         const val WIDTH_DP = 168f
-        const val HEIGHT_DP = 196f
-        /** Laranja do motor ligado (o painel do King também pinta de laranja). */
-        const val ENGINE_ON = 0xFFFF8A3D.toInt()
-        const val ENGINE_OFF = 0xFF5D6F87.toInt()
+        const val HEIGHT_DP = 232f
+        private const val PANEL = 0xF0152538.toInt()
+        private const val PANEL_SOLID = 0xFF152538.toInt()
+    }
+}
+
+/**
+ * O mesmo desenho no painel da tela do Jarvis (no lugar dos quatro números soltos): o carrinho com os pneus à
+ * esquerda e o motor com a rotação à direita, sem fundo.
+ */
+class CarDashView(ctx: Context, attrs: android.util.AttributeSet? = null) : View(ctx, attrs) {
+    private val art = CarArt(ctx)
+    private val bg = ctx.getColor(R.color.bg)
+    private var tyres: List<Int?> = List(4) { null }
+    private var alerts: List<Boolean> = List(4) { false }
+    private var engine: Boolean? = null
+    private var rpm: Int? = null
+    /** Sem leitura do motor (o carro não informou), só o carrinho. */
+    private var hasEngine = true
+
+    fun show(tyres: List<Int?>, alerts: List<Boolean>, engine: Boolean?, rpm: Int?, hasEngine: Boolean = true) {
+        if (tyres == this.tyres && alerts == this.alerts && engine == this.engine && rpm == this.rpm && hasEngine == this.hasEngine) return
+        val relayout = hasEngine != this.hasEngine
+        this.tyres = tyres
+        this.alerts = alerts
+        this.engine = engine
+        this.rpm = rpm
+        this.hasEngine = hasEngine
+        if (relayout) requestLayout()
+        invalidate()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = art.dp(if (hasEngine) 214f else 128f).toInt()
+        setMeasuredDimension(resolveSize(w, widthMeasureSpec), art.dp(68f).toInt())
+    }
+
+    override fun onDraw(c: Canvas) {
+        val h = height.toFloat()
+        art.drawTyres(c, RectF(0f, art.dp(4f), art.dp(128f), h - art.dp(4f)), tyres, alerts, numberSp = 21f)
+        if (!hasEngine) return
+        val ex = art.dp(171f)
+        art.drawEngine(c, RectF(ex - art.dp(26f), art.dp(6f), ex + art.dp(26f), art.dp(42f)), engine, bg)
+        art.label.textSize = art.dp(14f)
+        art.label.color = art.engineTextColor(engine)
+        c.drawText(art.engineText(engine, rpm), ex, h - art.dp(6f), art.label)
     }
 }
 
@@ -297,7 +378,7 @@ object CarBubble {
         val tyres = full?.tyres ?: List(4) { null }
         val alerts = (0..3).map { full?.tyreAlert(it) == true }
         // o motor muda a toda hora no modo HEV: vale a leitura mais nova que trouxe a rotação
-        val engine = listOfNotNull(quick, full).filter { it.engineRpm != null }.maxByOrNull { it.at }?.engineOn
-        v.show(tyres, alerts, engine)
+        val latest = listOfNotNull(quick, full).filter { it.engineRpm != null }.maxByOrNull { it.at }
+        v.show(tyres, alerts, latest?.engineOn, latest?.engineRpm)
     }
 }
