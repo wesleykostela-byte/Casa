@@ -200,6 +200,7 @@ class MainActivity : AppCompatActivity() {
         Brain.gateListener = gateListener
         CarLink.listener = carListener
         CarLocation.onMove = moveListener
+        ui.setGateStyle(Brain.cfg.gateStyle == "basculante")
         if (greetingShown) showExchange(null, greeting(), muted = false, greeting = true)
         renderWork()
         handler.removeCallbacks(tick)

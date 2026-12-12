@@ -231,6 +231,12 @@ class SettingsActivity : AppCompatActivity() {
             }
             Registro.i("configurações", "voz sai como: ${cfg.voiceChannel}")
         }
+        val rgGateStyle = findViewById<android.widget.RadioGroup>(R.id.rgGateStyle)
+        rgGateStyle.check(if (cfg.gateStyle == "basculante") R.id.rbGateTilt else R.id.rbGateSlide)
+        rgGateStyle.setOnCheckedChangeListener { _, id ->
+            cfg.gateStyle = if (id == R.id.rbGateTilt) "basculante" else "correr"
+            Registro.i("configurações", "tipo do portão: ${cfg.gateStyle}")
+        }
         val rgMusic = findViewById<android.widget.RadioGroup>(R.id.rgMusic)
         rgMusic.check(if (cfg.musicWhileSpeaking == "pausar") R.id.rbMusicPause else R.id.rbMusicDuck)
         rgMusic.setOnCheckedChangeListener { _, id ->

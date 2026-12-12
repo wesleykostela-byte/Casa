@@ -222,6 +222,36 @@ class TelaPrincipalTest {
         controller.pause().stop().destroy()
     }
 
+    /** Os dois desenhos do portão (de correr e basculante): fechado, abrindo, no meio e aberto. */
+    @Test
+    fun desenhosDoPortao() {
+        val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
+        val states = listOf(GateInfo.State.CLOSED, GateInfo.State.OPENING, GateInfo.State.PARTLY, GateInfo.State.OPEN)
+        val cw = 400
+        val ch = 140
+        val sheet = Bitmap.createBitmap(cw * states.size, ch * 2, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        canvas.drawColor(ctx.getColor(R.color.bg))
+        for ((row, tilt) in listOf(false, true).withIndex()) {
+            for ((col, st) in states.withIndex()) {
+                val v = GateView(ctx)
+                v.basculante = tilt
+                v.show(st)
+                v.measure(
+                    View.MeasureSpec.makeMeasureSpec(cw, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(ch, View.MeasureSpec.EXACTLY),
+                )
+                v.layout(0, 0, cw, ch)
+                canvas.save()
+                canvas.translate((col * cw).toFloat(), (row * ch).toFloat())
+                v.draw(canvas)
+                canvas.restore()
+            }
+        }
+        val dir = File("build/telas").apply { mkdirs() }
+        File(dir, "12-portao.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     /**
      * A tela de Configurações de verdade: abre (todos os ids ligados ao código), não mostra mais o que
      * saiu na limpeza da v53 e vira uma imagem inteira, de cima a baixo.

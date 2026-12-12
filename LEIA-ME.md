@@ -14,6 +14,10 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 58
+
+- **Portão basculante na tela.** Em Configurações > Portão, "Tipo do portão": escolha **Basculante (sobe inclinando)** e o desenho da tela principal passa a ser o de uma folha que sobe inclinando, sempre dentro do vão (o mesmo do GIF aprovado). "De correr" continua sendo o padrão.
+
 ## Novidades da versão 57
 
 - **Portão na ré agora só pergunta.** O registro de 11/12 mostrou que o módulo do portão não avisa quando o portão é mexido pelo controle: o Jarvis abriu às 19h19, você fechou pelo controle e o sensor seguiu "fora do fechado" até as 20h19. Como o botão é o mesmo para abrir e fechar, um comando automático podia fazer o contrário: fechar o portão com o carro saindo de ré, ou abrir um portão já fechado. Então:

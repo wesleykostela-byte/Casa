@@ -141,6 +141,11 @@ class Config(ctx: Context) {
         get() = flag("gate_ask_drive", true)
         set(v) = putFlag("gate_ask_drive", v)
 
+    /** Desenho do portão na tela: "correr" (para o lado) ou "basculante" (sobe inclinando). */
+    var gateStyle: String
+        get() = s("gate_style", "correr").ifBlank { "correr" }
+        set(v) = put("gate_style", v)
+
     /** A quantos metros de casa a pergunta da chegada aparece (separado do limite do portão). */
     var gateArriveM: Int
         get() = s("gate_arrive_m", "70").toIntOrNull()?.coerceIn(30, 500) ?: 70

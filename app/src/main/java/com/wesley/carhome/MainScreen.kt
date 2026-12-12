@@ -33,6 +33,11 @@ class MainScreen(val root: View) {
     private val tvGateSince: TextView = root.findViewById(R.id.tvGateSince)
     private val tvGateHome: TextView = root.findViewById(R.id.tvGateHome)
     private val gateView: GateView = root.findViewById(R.id.gateView)
+
+    /** Desenho do portão na tela (Configurações > Portão > tipo do portão). */
+    fun setGateStyle(basculante: Boolean) {
+        gateView.basculante = basculante
+    }
     val btnOpen: TextView = root.findViewById(R.id.btnOpen)
     val btnClose: TextView = root.findViewById(R.id.btnClose)
     val btnRemote: TextView = root.findViewById(R.id.btnRemote)

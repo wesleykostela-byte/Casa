@@ -201,6 +201,20 @@
             style="@style/Label" />
 
         <TextView style="@style/Section" android:text="Portão" />
+        <TextView style="@style/Label" android:text="Tipo do portão (o desenho na tela principal)" />
+        <RadioGroup
+            android:id="@+id/rgGateStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <RadioButton
+                android:id="@+id/rbGateSlide"
+                style="@style/Check"
+                android:text="De correr (abre para o lado)" />
+            <RadioButton
+                android:id="@+id/rbGateTilt"
+                style="@style/Check"
+                android:text="Basculante (sobe inclinando)" />
+        </RadioGroup>
         <TextView style="@style/Label" android:text="Device ID do portão (na plataforma da Tuya)" />
         <EditText
             android:id="@+id/etGateId"

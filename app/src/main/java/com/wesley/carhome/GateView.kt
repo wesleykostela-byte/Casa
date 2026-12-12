@@ -3,18 +3,26 @@ package com.wesley.carhome
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
 
 /**
- * O portão de correr visto de frente: dois pilares, o vão e, à direita, o trecho de muro por onde a
- * folha corre. A folha fica onde os sensores dizem (fechado, aberto, no meio) e anda quando o portão
- * está abrindo ou fechando. Âmbar = aberto ou andando; claro = fechado; apagado = sem leitura.
+ * O portão visto de frente, em dois desenhos (Configurações > Portão > tipo):
+ * - **de correr:** dois pilares, o vão e, à direita, o trecho de muro por onde a folha corre;
+ * - **basculante:** a folha única sobe inclinando, sempre dentro do vão (a parte de cima vai para dentro e fica mais
+ *   estreita; aberta, sobra uma faixa fina embaixo da viga).
+ * A folha fica onde os sensores dizem (fechado, aberto, no meio) e anda quando o portão está abrindo ou fechando.
+ * Âmbar = aberto ou andando; claro = fechado; apagado = sem leitura.
  */
 class GateView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
@@ -30,9 +38,18 @@ class GateView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private val muro = ctx.getColor(R.color.muro)
     private val chao = ctx.getColor(R.color.contorno)
     private val fundo = ctx.getColor(R.color.bg)
+    private val painel = ctx.getColor(R.color.panel)
+    private val dentro = 0xFF07101C.toInt()
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
+    private val path = Path()
+
+    /** true = portão basculante (sobe inclinando); false = de correr. */
+    var basculante = false
+        set(v) {
+            if (field != v) { field = v; invalidate() }
+        }
 
     fun show(state: GateInfo.State) {
         val (target, color, ms) = when (state) {
@@ -75,6 +92,11 @@ class GateView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         val k = width / 400f
         canvas.save()
         canvas.scale(k, k)
+        if (basculante) {
+            drawBasculante(canvas)
+            canvas.restore()
+            return
+        }
 
         // muro à direita do vão
         p.style = Paint.Style.FILL
@@ -117,5 +139,74 @@ class GateView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         r.set(210f, 18f, 226f, 124f)
         canvas.drawRoundRect(r, 3f, 3f, p)
         canvas.restore()
+    }
+
+    /**
+     * Basculante (o mesmo desenho do GIF aprovado em 11/12): vão no meio, viga e pilares por cima; a folha inclina
+     * conforme [position] (0 = fechada, em pé; 1 = aberta, deitada embaixo da viga) e nunca passa dos pilares.
+     */
+    private fun drawBasculante(canvas: Canvas) {
+        p.style = Paint.Style.FILL
+        // muro em cima e o vão (a garagem por dentro, escura)
+        p.color = muro
+        r.set(60f, 8f, 340f, 18f)
+        canvas.drawRoundRect(r, 3f, 3f, p)
+        p.color = dentro
+        canvas.drawRect(112f, 34f, 288f, 124f, p)
+
+        // folha: embaixo, a largura toda do vão; em cima, mais estreita conforme deita
+        val theta = position * Math.PI.toFloat() / 2f
+        val full = 121f - 35f
+        val h = max(full * cos(theta), 4f)
+        val cx = 200f
+        val halfBot = (288f - 112f - 4f) / 2f
+        val halfTop = halfBot * (1f - 0.14f * sin(theta))
+        val yTop = 35f
+        val yBot = yTop + h
+        path.reset()
+        path.moveTo(cx - halfTop, yTop)
+        path.lineTo(cx + halfTop, yTop)
+        path.lineTo(cx + halfBot, yBot)
+        path.lineTo(cx - halfBot, yBot)
+        path.close()
+        val shade = 1f - 0.35f * sin(theta)
+        p.color = Color.rgb(
+            (Color.red(painel) * shade).toInt(), (Color.green(painel) * shade).toInt(), (Color.blue(painel) * shade).toInt(),
+        )
+        canvas.drawPath(path, p)
+        p.style = Paint.Style.STROKE
+        p.strokeJoin = Paint.Join.ROUND
+        p.strokeCap = Paint.Cap.ROUND
+        p.color = leafColor
+        p.strokeWidth = 3f
+        canvas.drawPath(path, p)
+        if (h > 10f) {
+            val midY = yTop + h / 2f
+            val midHalf = (halfTop + halfBot) / 2f
+            canvas.drawLine(cx - midHalf, midY, cx + midHalf, midY, p)
+            p.strokeWidth = 2.4f
+            val pad = minOf(6f, h * 0.08f)
+            for (i in 1 until 10) {
+                val f = i / 10f
+                val xt = cx - halfTop + 2f * halfTop * f
+                val xb = cx - halfBot + 2f * halfBot * f
+                canvas.drawLine(xt + (xb - xt) * (pad / h), yTop + pad, xb - (xb - xt) * (pad / h), yBot - pad, p)
+            }
+        }
+
+        // pilares, viga e chão por cima: a folha some por trás da viga
+        p.style = Paint.Style.FILL
+        p.color = pilar
+        r.set(96f, 18f, 112f, 124f)
+        canvas.drawRoundRect(r, 3f, 3f, p)
+        r.set(288f, 18f, 304f, 124f)
+        canvas.drawRoundRect(r, 3f, 3f, p)
+        r.set(96f, 18f, 304f, 34f)
+        canvas.drawRoundRect(r, 3f, 3f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = 3f
+        p.color = chao
+        canvas.drawLine(56f, 124f, 344f, 124f, p)
     }
 }
