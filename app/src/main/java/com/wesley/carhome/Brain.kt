@@ -501,6 +501,9 @@ object Brain {
     @Volatile private var onlineAt = 0L
     @Volatile private var online = true
 
+    /** Há portão configurado (Tuya e o id do aparelho)? Não usa a internet. */
+    fun gateConfigured(): Boolean = tuya != null && cfg.gateDeviceId.isNotBlank()
+
     /** O próprio Jarvis mandou abrir há menos de [ms] (e não mandou fechar depois)? */
     fun openedByMeWithin(ms: Long): Boolean =
         !lastCommandClose && lastCommandAt > 0L && System.currentTimeMillis() - lastCommandAt < ms
@@ -862,28 +865,72 @@ object Brain {
 
     // ---------- perguntas do próprio app (sim ou não) ----------
 
-    private class Pending(val question: String, val at: Long, val close: Boolean, val onNo: (() -> Unit)?, val action: () -> String)
+    private class Pending(val id: Long, val question: String, val at: Long, val close: Boolean, val onNo: (() -> Unit)?, val action: () -> String) {
+        /** Respondida (por voz ou sinal de luz) ou cancelada: a ação nunca roda duas vezes. */
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+    }
 
+    /** A pergunta que a próxima fala responde (some com qualquer fala, como antes). */
     @Volatile private var pending: Pending? = null
+    /** A mesma pergunta, para o sinal de luz alta: vale 1 minuto, mesmo depois de uma fala que não era sim nem não. */
+    @Volatile private var flashable: Pending? = null
+    private val pendingSeq = java.util.concurrent.atomic.AtomicLong(0)
 
     /**
      * O app perguntou algo por conta própria (chegando em casa: "quer que eu abra o portão?"; saindo:
-     * "quer que eu feche?"). Se a próxima fala for sim, faz [action]; se for não, deixa para lá;
-     * qualquer outra coisa segue o caminho normal.
+     * "quer que eu feche?"). Se a próxima fala for sim (ou vier um sinal de luz alta), faz [action]; se for
+     * não, deixa para lá; qualquer outra coisa segue o caminho normal.
      */
     fun askConfirm(question: String, close: Boolean, onNo: (() -> Unit)? = null, action: () -> String) {
-        pending = Pending(question, System.currentTimeMillis(), close, onNo, action)
+        val p = Pending(pendingSeq.incrementAndGet(), question, System.currentTimeMillis(), close, onNo, action)
+        pending?.done?.set(true)
+        flashable?.done?.set(true)
+        pending = p
+        flashable = p
+        try { FlashYes.watch(ctx, p.id) } catch (e: Throwable) { }
     }
 
     /** Desiste da pergunta (ex.: o portão já foi fechado sozinho): um "sim" atrasado não aciona de novo. */
     fun cancelConfirm(question: String) {
-        if (pending?.question == question) pending = null
+        pending?.takeIf { it.question == question }?.let { it.done.set(true); pending = null }
+        flashable?.takeIf { it.question == question }?.let { it.done.set(true); flashable = null }
+    }
+
+    /** A pergunta [id] ainda espera um sinal de luz alta? */
+    fun flashWaiting(id: Long): Boolean {
+        val f = flashable ?: return false
+        return f.id == id && !f.done.get() && System.currentTimeMillis() - f.at < FlashYes.WINDOW_MS
+    }
+
+    /** Alguma pergunta do app esperando resposta agora (por voz ou sinal de luz)? */
+    fun hasQuestion(): Boolean {
+        val now = System.currentTimeMillis()
+        val f = flashable
+        if (f != null && !f.done.get() && now - f.at < FlashYes.WINDOW_MS) return true
+        val p = pending
+        return p != null && !p.done.get() && now - p.at < 90_000L
+    }
+
+    /** Número da pergunta que ainda espera um sinal de luz (0 = nenhuma). */
+    fun questionId(): Long = flashable?.takeIf { !it.done.get() }?.id ?: 0L
+
+    /** Sinal de luz alta depois da pergunta [id]: vale como "sim". Fala o resultado pela janelinha. */
+    fun confirmByFlash(app: Context, id: Long) {
+        val f = flashable ?: return
+        if (f.id != id || System.currentTimeMillis() - f.at > FlashYes.WINDOW_MS) return
+        if (!f.done.compareAndSet(false, true)) return
+        if (pending === f) pending = null
+        flashable = null
+        Registro.i("pergunta", "\"${f.question}\" -> sim (sinal de luz alta)")
+        val text = try { f.action() } catch (e: Exception) { "Não consegui: ${e.message}" }
+        Registro.i("resposta", "\"$text\"")
+        android.os.Handler(android.os.Looper.getMainLooper()).post { OverlayService.say(app, text) }
     }
 
     private fun confirmAnswer(text: String): Answer? {
         val p = pending ?: return null
         pending = null
-        if (System.currentTimeMillis() - p.at > 90_000L) return null
+        if (p.done.get() || System.currentTimeMillis() - p.at > 90_000L) return null
         val t = text.lowercase(Locale("pt", "BR"))
             .replace(Regex("[.,!?;:]"), " ")
             .replace(Regex("\\bj[aá]rvis\\b"), " ")
@@ -894,11 +941,16 @@ object Brain {
         return when {
             opposite.containsMatchIn(t) -> null
             NO.containsMatchIn(t) -> {
+                if (!p.done.compareAndSet(false, true)) return null
+                if (flashable === p) flashable = null
                 Registro.i("pergunta", "\"${p.question}\" -> não (\"$text\")")
                 try { p.onNo?.invoke() } catch (e: Exception) { }
                 Answer("Tudo bem.", false)
             }
             YES.containsMatchIn(t) || verb.containsMatchIn(t) -> {
+                // o sinal de luz pode ter respondido no mesmo instante: a ação nunca roda duas vezes
+                if (!p.done.compareAndSet(false, true)) return null
+                if (flashable === p) flashable = null
                 Registro.i("pergunta", "\"${p.question}\" -> sim (\"$text\")")
                 Answer(p.action(), false)
             }

@@ -11,6 +11,9 @@ import kotlin.math.roundToInt
  * - **Ré em casa:** ao engatar a ré perto de casa, a janelinha pergunta "Quer que eu abra o portão?" (não precisa do
  *   volante: ela já pergunta e ouve).
  * - **D depois da ré:** pergunta "Quer que eu feche o portão?". Sim fecha (esperando ele terminar de abrir); não deixa.
+ *   Pergunta mesmo se o Jarvis acabou de abrir: até a v58 ele calava nos 30 s depois do comando (registro de 11/12,
+ *   21:33: D 18 s depois de abrir e nenhuma pergunta).
+ * - Responde por voz ou com um sinal de luz alta ([FlashYes]): na ré o sensor de estacionamento apita alto.
  *
  * Por que não aciona sozinho (v56 acionava): o módulo do portão não avisa quando o portão é mexido pelo controle
  * (registro de 11/12: aberto pelo Jarvis às 19h19, fechado pelo controle, e o sensor seguiu "fora do fechado" até as
@@ -26,6 +29,8 @@ object GateAuto {
     /** Não pergunta de novo na ré antes de 2 minutos (manobra na garagem). */
     const val REASK_GAP_MS = 2 * 60_000L
     private const val TRAVEL_MS = 30_000L
+    /** Depois da ré em casa, o destravar do volante espera o D por até 2 minutos. */
+    private const val HOLD_AFTER_REVERSE_MS = 2 * 60_000L
     const val ASK_OPEN = "Quer que eu abra o portão?"
     const val ASK_CLOSE = "Quer que eu feche o portão?"
     private const val TAG = "portão na ré"
@@ -49,6 +54,10 @@ object GateAuto {
         askOpen: Boolean, askClose: Boolean,
     ): Pair<Mem, Act> {
         val prev = m.lastGear
+        // ré vista antes da posição de casa (logo depois de ligar o carro o GPS ainda está chegando): não gasta a
+        // troca de marcha; quando a posição chegar, com a ré ainda engatada, pergunta. Até a v58 a ré ficava
+        // "vista" e só perguntava desengatando e engatando de novo (registro de 11/12, 21:33).
+        if (gear == "R" && prev != "R" && distanceM == null) return m to Act.NONE
         var mem = m.copy(lastGear = gear ?: m.lastGear)
         if (gear == null) return mem to Act.NONE
         // engatou a ré em casa: começa uma saída
@@ -78,6 +87,22 @@ object GateAuto {
 
     /** Perguntou "quer que eu feche?" há menos de [ms] (a pergunta de saída de casa não repete). */
     fun askedCloseWithin(ms: Long): Boolean = mem.askedCloseAt != 0L && System.currentTimeMillis() - mem.askedCloseAt < ms
+
+    /** Quando o "sim" para fechar vai mandar o comando (esperando o portão terminar de abrir); 0 = nada marcado. */
+    @Volatile private var closeAt = 0L
+
+    /**
+     * Motivo para o destravar do volante esperar (ele fecha e reabre o app, e o que está na memória se perde), ou
+     * null: de ré, saindo de casa esperando o D, ou com o fechamento do portão marcado para daqui a pouco.
+     */
+    fun holdWheelReset(): String? {
+        val now = System.currentTimeMillis()
+        if (closeAt != 0L && now < closeAt + 10_000L) return "o portão vai fechar daqui a pouco"
+        val m = mem
+        if (m.lastGear == "R") return "carro de ré"
+        if (m.reverseAt != 0L && m.askedCloseAt == 0L && now - m.reverseAt < HOLD_AFTER_REVERSE_MS) return "saindo de casa, esperando o D"
+        return null
+    }
 
     /** Cada leitura do carro passa por aqui (na linha do vigia do carro). */
     fun onCar(ctx: Context, cfg: Config, s: CarState) {
@@ -115,13 +140,19 @@ object GateAuto {
     private fun ask(app: Context, close: Boolean, why: String) {
         try {
             Brain.reload(app)
-            val st = Brain.gateInfo().state
-            // sem portão ou sem internet não adianta perguntar; e se o Jarvis acabou de mandar, ele ainda está andando
+            // abrir: pergunta na hora, sem ler o portão na internet antes (logo depois de ligar o carro isso levava
+            // uns 3 s; e o módulo nem vê o controle remoto, então "aberto" na leitura não quer dizer aberto).
+            // Fechar: lê, para não perguntar com o portão fechado.
+            val st = if (close) Brain.gateInfo().state else null
+            val now = System.currentTimeMillis()
             val skip = when {
-                st == GateInfo.State.OFFLINE || st == GateInfo.State.NOT_SET -> "portão ${st.name}"
-                System.currentTimeMillis() - Brain.lastCommandAt < TRAVEL_MS -> "o Jarvis acabou de acionar o portão"
+                !Brain.gateConfigured() -> "portão não configurado"
+                st == GateInfo.State.OFFLINE || st == GateInfo.State.NOT_SET -> "portão ${st?.name}"
+                // abrir logo depois de o Jarvis mandar: ele ainda está andando
+                !close && now - Brain.lastCommandAt < TRAVEL_MS -> "o Jarvis acabou de acionar o portão"
                 !close && Brain.openedByMeWithin(2 * 60_000L) -> "o Jarvis abriu há menos de 2 minutos"
                 close && st == GateInfo.State.CLOSED -> "o sensor diz fechado"
+                close && st == GateInfo.State.CLOSING -> "o portão já está fechando"
                 else -> null
             }
             if (skip != null) {
@@ -129,7 +160,7 @@ object GateAuto {
                 return
             }
             val question = if (close) ASK_CLOSE else ASK_OPEN
-            Registro.i(TAG, "$why: portão lido como ${st.name}; perguntei: $question")
+            Registro.i(TAG, "$why: " + (st?.let { "portão lido como ${it.name}; " } ?: "") + "perguntei: $question")
             Brain.askConfirm(question, close = close) {
                 if (close) closeWhenStopped(app) else Brain.doGate(close = false)
             }
@@ -143,7 +174,8 @@ object GateAuto {
     private fun closeWhenStopped(app: Context): String {
         val wait = TRAVEL_MS - (System.currentTimeMillis() - Brain.lastCommandAt)
         if (wait <= 0) return Brain.doGate(close = true)
-        exec.execute {
+        closeAt = System.currentTimeMillis() + wait
+        Thread({
             try {
                 Thread.sleep(wait)
                 Brain.reload(app)
@@ -151,8 +183,11 @@ object GateAuto {
                 Registro.i(TAG, "você disse sim; esperei o portão terminar de abrir: $r")
             } catch (e: Exception) {
                 Registro.w(TAG, "fechar: ${e.message}")
+            } finally {
+                closeAt = 0L
             }
-        }
+        }, "fechar-portao").start()
+        Registro.i(TAG, "fecho daqui a ${(wait + 999) / 1000} s, quando o portão terminar de abrir")
         return "Fecho assim que ele terminar de abrir."
     }
 }

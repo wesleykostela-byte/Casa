@@ -387,6 +387,75 @@ class CarroTest {
         assertEquals(GateAuto.Act.NONE, s.step("D", 6f))
     }
 
+    /** Ligou o carro e já engatou a ré: pergunta assim que a posição chega, sem desengatar (registro de 11/12, 21:33). */
+    @Test
+    fun reJaEngatadaAoLigar() {
+        // a primeira leitura do app já é de ré
+        assertEquals(GateAuto.Act.ASK_OPEN, Saida(20_000_000L).step("R", 8f))
+        // o GPS ainda chegando: a ré não se perde
+        val s = Saida(21_000_000L)
+        assertEquals(GateAuto.Act.NONE, s.step("R", null))
+        assertEquals(GateAuto.Act.NONE, s.step("R", null))
+        assertEquals(GateAuto.Act.ASK_OPEN, s.step("R", 8f))
+        assertEquals(GateAuto.Act.NONE, s.step("R", 9f))
+        assertEquals(GateAuto.Act.ASK_CLOSE, s.step("D", 12f))
+    }
+
+    /** O ajudante lê só a luz alta, rápido (1 acesa, 0 apagada); a leitura completa traz os dois faróis. */
+    @Test
+    fun luzAltaPeloAjudante() {
+        val b = bus()
+        val off = b.handle(listOf("farol"))
+        assertTrue(off.toString(), off.getBoolean("ok"))
+        assertEquals(0, off.getInt("farol_alto"))
+        FakeCar.highBeam = 1
+        assertEquals(1, b.handle(listOf("farol")).getInt("farol_alto"))
+        FakeCar.lowBeam = 1
+        val r = b.read(full = true)
+        assertEquals(1, r.getInt("farol_alto"))
+        assertEquals(1, r.getInt("farol_baixo"))
+    }
+
+    /**
+     * Sinal de luz alta = sim: só conta a luz que acende depois da pergunta; responde uma vez só (voz e luz juntas
+     * não acionam duas vezes); depois de um "não" não vale; uma fala qualquer não apaga o sinal de luz.
+     */
+    @Test
+    fun sinalDeLuzRespondeSim() {
+        assertFalse(FlashYes.rising(null, 1)) // primeira leitura: só o ponto de partida
+        assertFalse(FlashYes.rising(1, 1)) // já estava acesa
+        assertFalse(FlashYes.rising(1, 0))
+        assertFalse(FlashYes.rising(0, 0))
+        assertTrue(FlashYes.rising(0, 1))
+
+        Brain.reload(app)
+        Brain.cfg.gateFlashYes = false // o teste não lê o carro: chama a resposta direto
+        var ran = 0
+        Brain.askConfirm("Quer que eu abra o portão?", close = false) { ran++; "Abrindo o portão." }
+        assertTrue(Brain.hasQuestion())
+        val id = Brain.questionId()
+        Brain.confirmByFlash(app, id)
+        Brain.confirmByFlash(app, id)
+        assertEquals(1, ran)
+        assertFalse(Brain.hasQuestion())
+        Brain.answer("sim") // um "sim" atrasado por voz não aciona de novo
+        assertEquals(1, ran)
+
+        Brain.askConfirm("Quer que eu feche o portão?", close = true) { ran++; "Fechando." }
+        val id2 = Brain.questionId()
+        assertEquals("Tudo bem.", Brain.answer("não").text)
+        Brain.confirmByFlash(app, id2)
+        assertEquals(1, ran)
+
+        Brain.askConfirm("Quer que eu abra o portão?", close = false) { ran++; "Abrindo o portão." }
+        val id3 = Brain.questionId()
+        Brain.answer("como está o tempo")
+        assertTrue(Brain.hasQuestion())
+        Brain.confirmByFlash(app, id3)
+        assertEquals(2, ran)
+        Brain.cfg.gateFlashYes = true
+    }
+
     /** Anda o vigia de casa por uma lista de distâncias (1 s entre elas) e conta as perguntas. */
     private fun casa(ds: List<Float>, arrive: Float = 70f, start: Long = 50_000_000L, gapMs: Long = 1000L, accuracy: Float = 5f): List<HomeWatch.Event> {
         var w = HomeWatch.Watch()

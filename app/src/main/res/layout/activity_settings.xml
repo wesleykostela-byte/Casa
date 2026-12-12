@@ -297,6 +297,10 @@
             android:id="@+id/cbGateAskDrive"
             style="@style/Check"
             android:text="Depois da ré, ao engatar o D, perguntar se fecho o portão" />
+        <CheckBox
+            android:id="@+id/cbGateFlashYes"
+            style="@style/Check"
+            android:text="Responder sim com um sinal de luz alta (bom quando o sensor de estacionamento apita)" />
         <TextView
             style="@style/Label"
             android:text="PIN para liberar o portão de longe (4 a 8 números). Ele é pedido no Liberar de longe da tela principal; sem PIN, não dá para liberar." />

@@ -14,6 +14,14 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 59
+
+- **Sinal de luz alta responde "sim".** Quando o Jarvis pergunta algo (ré em casa, D depois da ré, chegando ou saindo de casa), um sinal de luz alta, ou ligar a luz alta, vale como "sim" por 1 minuto. Só conta a luz que acende depois da pergunta: andar com ela já acesa não responde nada. Na ré, com o portão perto do carro, o sensor de estacionamento apita alto e o reconhecimento de voz não entendia (registro de 11/12, 21:31). Os diagnósticos de 11/12 confirmaram a leitura: luz alta acesa vem 1, apagada vem 0. A opção fica em Configurações > Portão (já ligada).
+- **A janelinha insiste na resposta.** Numa pergunta do app, se não entender, ela mostra "Diga sim ou não, ou dê um sinal de luz alta" e continua ouvindo por até 30 s, em vez de fechar na primeira falha.
+- **D logo depois de abrir agora pergunta se fecha.** Até a 58, nos 30 s depois de o Jarvis acionar o portão, o D não perguntava nada (registro de 11/12, 21:33: D 18 s depois de abrir). Agora pergunta e, com sim, fecha quando o portão terminar de abrir.
+- **Ré logo depois de ligar o carro:** a pergunta sai sem precisar desengatar e engatar de novo. O vigia do carro começa em 1 s com uma leitura curta, a ré vista antes da posição do GPS não se perde, e a pergunta de abrir não espera mais a leitura do portão na internet (uns 3 s).
+- **Volante ao ligar o carro, sem atrapalhar o portão:** quando a central abre o Jarvis ao ligar o carro, o volante agora vai direto ao "fechar e reabrir", que destrava em uns 10 s. Em 11/12, às 21:33, ele foi pelo caminho lento e só voltou 1min40 depois. Esse destravar fecha e reabre o app, então espera a janelinha, uma pergunta, a ré e o fechamento marcado do portão terminarem, e confere de novo a cada 10 s.
+
 ## Novidades da versão 58
 
 - **Portão basculante na tela.** Em Configurações > Portão, "Tipo do portão": escolha **Basculante (sobe inclinando)** e o desenho da tela principal passa a ser o de uma folha que sobe inclinando, sempre dentro do vão (o mesmo do GIF aprovado). "De correr" continua sendo o padrão.

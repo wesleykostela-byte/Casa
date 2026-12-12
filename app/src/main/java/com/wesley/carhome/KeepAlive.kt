@@ -256,9 +256,15 @@ object KeepAlive {
                 // a central acordando (porta aberta, carro ligado): o serviço volta sempre "ligado mas parado" e religar
                 // não adianta (registro de 11/12: 15:02, 15:18, 20:02 e 20:24, ~30 s até o volante funcionar). Espera só
                 // 1,5 s e já destrava fechando e reabrindo o app (~10 s no total).
-                val wake = reason == "carro ligado" && !justBooted
-                if (waitRunning(if (wake) 1_500L else if (justBooted) 12_000L else 5_000L)) return@Thread
-                log(app, "$reason: serviço do volante parado, " + if (wake) "destravando direto" else "religando")
+                // O mesmo vale para o app recém-aberto pela central ao ligar o carro (sem o aviso de "carro ligado"):
+                // em 11/12, 21:33, ele foi pelo caminho lento e o volante só voltou 1min40 depois.
+                val fresh = freshStart(app, reason)
+                val wake = ((reason == "carro ligado" || fresh) && !justBooted) || reason == AFTER_HOLD
+                if (waitRunning(if (fresh) 4_000L else if (wake) 1_500L else if (justBooted) 12_000L else 5_000L)) {
+                    holdLogged = null
+                    return@Thread
+                }
+                if (reason != AFTER_HOLD) log(app, "$reason: serviço do volante parado, " + if (wake) "destravando direto" else "religando")
                 if (!wake) {
                     val viaAdb = !canWriteSecure(app)
                     if (!viaAdb) {
@@ -272,10 +278,24 @@ object KeepAlive {
                         return@Thread
                     }
                 }
-                if (!allowHardReset || OverlayService.running) {
+                if (!allowHardReset) {
                     log(app, "continua parado; tento destravar na próxima conferência (1 minuto)")
                     return@Thread
                 }
+                // destravar fecha e reabre o app: nunca no meio de uma conversa, de uma pergunta (a ré em casa logo
+                // depois de ligar o carro) ou com o portão para fechar daqui a pouco. Confere de novo em 10 s.
+                val hold = when {
+                    OverlayService.running -> "a janelinha está aberta"
+                    Brain.hasQuestion() -> "esperando a resposta de uma pergunta"
+                    else -> GateAuto.holdWheelReset()
+                }
+                if (hold != null) {
+                    if (hold != holdLogged) log(app, "continua parado; destravo quando terminar ($hold)")
+                    holdLogged = hold
+                    retryAfterHold(app)
+                    return@Thread
+                }
+                holdLogged = null
                 if (!LocalAdb.isOpen()) {
                     log(app, "continua parado; o ADB da central ainda está fechado, tento de novo em 1 minuto")
                     return@Thread
@@ -301,6 +321,35 @@ object KeepAlive {
                 busy = false
             }
         }.start()
+    }
+
+    /** Motivo da conferência que volta depois de esperar a conversa ou a manobra terminar. */
+    private const val AFTER_HOLD = "depois da espera"
+    @Volatile private var holdLogged: String? = null
+    @Volatile private var holdRetry = false
+
+    private fun retryAfterHold(app: Context) {
+        if (holdRetry) return
+        holdRetry = true
+        Handler(Looper.getMainLooper()).postDelayed({
+            holdRetry = false
+            ensureWheelService(app, AFTER_HOLD)
+        }, 10_000L)
+    }
+
+    /**
+     * O app acabou de abrir (há menos de 30 s), não por atualização nem logo depois de um destravar: é a central
+     * abrindo o Jarvis ao ligar o carro, e o serviço do volante volta travado como no "carro ligado".
+     */
+    private fun freshStart(app: Context, reason: String): Boolean {
+        if (reason != "app aberto" && reason != "início") return false
+        if (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime() > 30_000L) return false
+        val now = System.currentTimeMillis()
+        // logo depois de destravar, o serviço leva uns 10 s para voltar sozinho (registro de 11/12, 21:34)
+        if (now - Config(app).hardResetAt < 3 * 60_000L) return false
+        // depois de atualizar, o sistema religa o serviço sozinho em uns 3 s
+        val updated = try { app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime } catch (e: Exception) { 0L }
+        return now - updated > 2 * 60_000L
     }
 
     /**

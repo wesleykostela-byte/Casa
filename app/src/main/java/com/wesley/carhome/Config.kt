@@ -141,6 +141,11 @@ class Config(ctx: Context) {
         get() = flag("gate_ask_drive", true)
         set(v) = putFlag("gate_ask_drive", v)
 
+    /** Um sinal de luz alta responde "sim" às perguntas do app (veja [FlashYes]). */
+    var gateFlashYes: Boolean
+        get() = flag("gate_flash_yes", true)
+        set(v) = putFlag("gate_flash_yes", v)
+
     /** Desenho do portão na tela: "correr" (para o lado) ou "basculante" (sobe inclinando). */
     var gateStyle: String
         get() = s("gate_style", "correr").ifBlank { "correr" }

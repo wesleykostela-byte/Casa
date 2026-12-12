@@ -34,6 +34,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbGateLeave: CheckBox
     private lateinit var cbGateAskReverse: CheckBox
     private lateinit var cbGateAskDrive: CheckBox
+    private lateinit var cbGateFlashYes: CheckBox
     private lateinit var etGateArrive: EditText
     private lateinit var cbCarEnabled: CheckBox
     private lateinit var etGatePin: EditText
@@ -88,6 +89,7 @@ class SettingsActivity : AppCompatActivity() {
         cbGateLeave = findViewById(R.id.cbGateLeave)
         cbGateAskReverse = findViewById(R.id.cbGateAskReverse)
         cbGateAskDrive = findViewById(R.id.cbGateAskDrive)
+        cbGateFlashYes = findViewById(R.id.cbGateFlashYes)
         etGateArrive = findViewById(R.id.etGateArrive)
         findViewById<TextView>(R.id.tvVersion).text = versionLine()
         cbCarEnabled = findViewById(R.id.cbCarEnabled)
@@ -574,6 +576,7 @@ class SettingsActivity : AppCompatActivity() {
         cbGateLeave.isChecked = cfg.gateWarnOnLeave
         cbGateAskReverse.isChecked = cfg.gateAskReverse
         cbGateAskDrive.isChecked = cfg.gateAskDrive
+        cbGateFlashYes.isChecked = cfg.gateFlashYes
         etGateArrive.setText(cfg.gateArriveM.toString())
         cbCarEnabled.isChecked = cfg.carEnabled
         etGatePin.setText("")
@@ -621,6 +624,7 @@ class SettingsActivity : AppCompatActivity() {
         cfg.gateWarnOnLeave = cbGateLeave.isChecked
         cfg.gateAskReverse = cbGateAskReverse.isChecked
         cfg.gateAskDrive = cbGateAskDrive.isChecked
+        cfg.gateFlashYes = cbGateFlashYes.isChecked
         etGateArrive.text.toString().filter { it.isDigit() }.toIntOrNull()?.let { cfg.gateArriveM = it }
         savePin()
         cfg.carEnabled = cbCarEnabled.isChecked

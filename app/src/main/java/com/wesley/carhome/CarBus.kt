@@ -299,8 +299,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             o.put("pneus_estado", nullable(tyreAreas().map { int("tyre", "getTyrePressureState", it)?.takeIf { s -> s in 0..2 } }))
             o.put("pneus_vazamento", nullable(tyreAreas().map { int("tyre", "getTyreAirLeakState", it)?.takeIf { s -> s in 0..2 } }))
             o.put("travas", nullable(lockAreas().map { int("doorlock", "getDoorLockStatus", it)?.takeIf { s -> s == 1 || s == 2 } }))
-            // faróis, em teste (ideia: dois sinais de luz alta abrem o Jarvis): o valor cru, para ver no diagnóstico
-            // se esta central informa a luz alta
+            // faróis: 1 = aceso, 0 = apagado (conferido no carro em 11/12, com e sem a luz alta)
             val high = const("light", "LIGHT_HIGH_BEAM", Int.MIN_VALUE)
             if (high != Int.MIN_VALUE) o.putOpt("farol_alto", int("light", "getLightStatus", high))
             val low = const("light", "LIGHT_LOW_BEAM", Int.MIN_VALUE)
@@ -556,7 +555,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     /**
      * Executa um pedido: "ler", "resumo", "janelas 0,1 fechar", "janelas 0 pct 30", "ar liga",
      * "ar temp 22", "ar temp 22 1", "ar vento 3", "ar auto", "ar recircula sim", "portamalas abre",
-     * "catalogo". Devolve sempre um JSON com "ok".
+     * "catalogo", "farol" (só a luz alta). Devolve sempre um JSON com "ok".
      */
     fun handle(parts: List<String>): JSONObject {
         val cmd = parts.firstOrNull().orEmpty()
@@ -566,6 +565,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
                 "ler" -> read(full = true).put("ok", true)
                 "resumo" -> read(full = false).put("ok", true)
                 "catalogo" -> JSONObject().put("ok", true).put("texto", catalog())
+                "farol" -> highBeam()
                 "janelas" -> {
                     val which = a.getOrNull(0).orEmpty().split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..3 }.distinct()
                     if (which.isEmpty()) return bad("quais janelas?")
@@ -594,6 +594,17 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     }
 
     private fun bad(why: String) = JSONObject().put("ok", false).put("erro", "pedido").put("problema", why)
+
+    /**
+     * Só a luz alta (1 = acesa, 0 = apagada; conferido no carro em 11/12), lida várias vezes por segundo
+     * enquanto o app espera uma resposta: um sinal de luz alta responde "sim".
+     */
+    private fun highBeam(): JSONObject {
+        val high = const("light", "LIGHT_HIGH_BEAM", Int.MIN_VALUE)
+        if (high == Int.MIN_VALUE) return JSONObject().put("ok", false).put("erro", "sem_farol")
+        val v = int("light", "getLightStatus", high) ?: return JSONObject().put("ok", false).put("erro", "sem_leitura")
+        return JSONObject().put("ok", true).put("farol_alto", v)
+    }
 
     companion object {
         const val BASE = "android.hardware.bydauto."

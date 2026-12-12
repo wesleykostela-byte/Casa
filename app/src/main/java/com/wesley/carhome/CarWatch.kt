@@ -31,9 +31,11 @@ object CarWatch {
         thread = t
         handler = Handler(t.looper).also { h ->
             // central recém-ligada: deixa ela terminar de ligar antes de abrir o ajudante; acordando (ou o app reaberto
-            // para destravar o volante), começa logo, para a ré em casa já ser vista
+            // para destravar o volante), começa em 1 s e com a leitura curta, para a ré em casa já ser vista (registro
+            // de 11/12, 21:33: ligou o carro e já engatou a ré). A leitura completa fica para uns 10 s depois.
             val justBooted = android.os.SystemClock.elapsedRealtime() < 3 * 60_000L
-            h.postDelayed({ tick(app) }, if (justBooted) 20_000L else 3_000L)
+            lastFullAt = System.currentTimeMillis() - SLOW_MS + 10_000L
+            h.postDelayed({ tick(app) }, if (justBooted) 20_000L else 1_000L)
         }
     }
 
@@ -51,7 +53,8 @@ object CarWatch {
                 }
             } else {
                 val now = System.currentTimeMillis()
-                val full = now - lastFullAt >= SLOW_MS
+                // lendo a luz alta (sinal de luz = sim): a leitura completa, mais demorada, espera
+                val full = now - lastFullAt >= SLOW_MS && !FlashYes.active
                 val r = CarLink.request(app, if (full) "ler" else "resumo", 15_000)
                 if (full) lastFullAt = now
                 val s = CarState(r)

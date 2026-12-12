@@ -56,6 +56,8 @@ class OverlayService : Service() {
     private var lastSpoken = ""
     private var closeAfterSpeech = false
     private var retries = 0
+    /** Até quando ela insiste em ouvir a resposta de uma pergunta do app (o apito do sensor atrapalha). */
+    private var questionUntil = 0L
     private var focus: android.media.AudioFocusRequest? = null
     private val hide = Runnable { finish() }
 
@@ -74,7 +76,23 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val question = intent?.getStringExtra(EXTRA_ASK)
+        val result = intent?.getStringExtra(EXTRA_SAY)
+        if (result != null) {
+            // resultado de uma resposta que não foi por voz (ex.: sinal de luz alta): fala e fecha
+            if (busy) { sayResult(result); return START_NOT_STICKY }
+            if (!showCard()) {
+                Registro.w("janelinha", "não pude aparecer por cima para dizer: $result")
+                finish()
+                return START_NOT_STICKY
+            }
+            busy = true
+            holdAudio()
+            sayResult(result)
+            main.postDelayed(hide, 60_000L)
+            return START_NOT_STICKY
+        }
         if (busy && question != null) {
+            questionUntil = System.currentTimeMillis() + QUESTION_MS
             sayExternal("Jarvis", question)
             return START_NOT_STICKY
         }
@@ -106,6 +124,7 @@ class OverlayService : Service() {
         Brain.reload(this)
         if (question != null) {
             // o app pergunta (ex.: chegando em casa): fala a pergunta e depois ouve a resposta
+            questionUntil = System.currentTimeMillis() + QUESTION_MS
             external.addLast("Jarvis" to question)
             speakExternal()
         } else {
@@ -156,7 +175,7 @@ class OverlayService : Service() {
         if (!busy) return
         // chegou resposta do Jarvis do trabalho enquanto ela falava ou pensava: fala antes de ouvir
         if (external.isNotEmpty()) { speakExternal(); return }
-        show("🎤  Pode falar", if (live) "Toque aqui para encerrar." else "")
+        show("🎤  Pode falar", if (askingNow()) answerHint() else if (live) "Toque aqui para encerrar." else "")
         voice?.stop()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             show("Sem reconhecimento de voz", "Esta central não tem reconhecimento de voz.")
@@ -216,10 +235,23 @@ class OverlayService : Service() {
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    /** Ninguém falou: no modo live continua ouvindo até dar o tempo de silêncio; senão fecha. */
+    /** Uma pergunta do app ainda espera resposta (e ainda está no tempo de insistir)? */
+    private fun askingNow(): Boolean = System.currentTimeMillis() < questionUntil && Brain.hasQuestion()
+
+    private fun answerHint(): String =
+        if (Config(this).gateFlashYes) "Diga sim ou não, ou dê um sinal de luz alta para sim." else "Diga sim ou não."
+
+    /**
+     * Ninguém falou (ou não deu para entender): numa pergunta do app, continua ouvindo por até 30 s (na ré o
+     * sensor de estacionamento apita alto: registro de 11/12, 21:31, a janelinha fechou na primeira falha);
+     * no modo live, até dar o tempo de silêncio; senão fecha.
+     */
     private fun keepListeningOrClose() {
         val limit = Config(this).liveSilenceSeconds * 1000L
-        if (live && System.currentTimeMillis() - lastActivity < limit) {
+        if (askingNow()) {
+            show("Não entendi", answerHint())
+            main.postDelayed({ if (busy && !speakingNow) listen() }, 400)
+        } else if (live && System.currentTimeMillis() - lastActivity < limit) {
             main.postDelayed({ listen() }, 250)
         } else {
             show("Até mais", "")
@@ -359,6 +391,22 @@ class OverlayService : Service() {
         lastActivity = System.currentTimeMillis()
         if (voice?.speak(line, UTT, flush = true) == true) speakingNow = true
         else main.postDelayed({ onSpeechDone() }, (2000 + line.length * 50L).coerceAtMost(12_000))
+    }
+
+    /** Para o que estiver fazendo (ouvindo, falando a pergunta), fala [text] e fecha. */
+    private fun sayResult(text: String) {
+        questionUntil = 0L
+        turn++
+        thinkingNow = false
+        external.clear()
+        if (listeningNow) {
+            listeningNow = false
+            try { recognizer?.cancel() } catch (e: Exception) { }
+        }
+        gate?.stop()
+        main.removeCallbacks(hide)
+        main.postDelayed(hide, 60_000L)
+        sayAndClose(text)
     }
 
     private fun sayAndClose(text: String) {
@@ -508,6 +556,9 @@ class OverlayService : Service() {
         private const val NOTIFICATION_ID = 41
         private const val UTT = "janelinha"
         private const val EXTRA_ASK = "pergunta"
+        private const val EXTRA_SAY = "dizer"
+        /** Quanto tempo ela insiste em ouvir a resposta de uma pergunta do app. */
+        private const val QUESTION_MS = 30_000L
 
         private val GOODBYE = Regex(
             "^(?:(?:ok|tá|ta|beleza|certo)\\s+)?(?:tchau(?:\\s+tchau)?|at[eé]\\s+(?:mais|logo)|valeu|" +
@@ -534,7 +585,10 @@ class OverlayService : Service() {
         fun ask(ctx: Context, question: String) {
             val s = instance
             if (s != null && s.busy) {
-                s.main.post { s.sayExternal("Jarvis", question) }
+                s.main.post {
+                    s.questionUntil = System.currentTimeMillis() + QUESTION_MS
+                    s.sayExternal("Jarvis", question)
+                }
                 return
             }
             val intent = Intent(ctx, OverlayService::class.java).putExtra(EXTRA_ASK, question)
@@ -542,6 +596,24 @@ class OverlayService : Service() {
                 if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
             } catch (e: Exception) {
                 Registro.w("janelinha", "não abriu para perguntar: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+
+        /**
+         * Fala um resultado e fecha (ex.: "Abrindo o portão." depois do sinal de luz alta). Com a janelinha
+         * aberta, ela para de ouvir ou de falar a pergunta e diz o resultado. Chame na thread da tela.
+         */
+        fun say(ctx: Context, text: String) {
+            val s = instance
+            if (s != null && s.busy) {
+                s.main.post { s.sayResult(text) }
+                return
+            }
+            val intent = Intent(ctx, OverlayService::class.java).putExtra(EXTRA_SAY, text)
+            try {
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
+            } catch (e: Exception) {
+                Registro.w("janelinha", "não abriu para dizer o resultado: ${e.javaClass.simpleName}: ${e.message}")
             }
         }
 
