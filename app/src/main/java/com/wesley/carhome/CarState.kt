@@ -1,5 +1,6 @@
 package com.wesley.carhome
 
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.NumberFormat
@@ -13,6 +14,11 @@ import kotlin.math.roundToInt
  */
 class CarState(val json: JSONObject) {
     val at: Long = json.optLong("lido_em", System.currentTimeMillis())
+    /**
+     * Quando a leitura chegou ao app, pelo relógio da central desde que ligou: não pula quando o horário do carro
+     * muda (em 12/12 ele voltou uma hora sozinho). É por ele que a tela sabe se o número está velho.
+     */
+    val gotAt: Long = SystemClock.elapsedRealtime()
     val power: Int? = int("energia")
     val speed: Double? = dbl("velocidade")
     val gear: String? = json.optString("marcha").ifBlank { null }

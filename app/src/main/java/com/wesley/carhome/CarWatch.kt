@@ -7,7 +7,8 @@ import android.os.Looper
 
 /**
  * Vigia do carro, rodando junto com o serviço fixo do app:
- * - a cada 5 s lê o básico (ligado, janelas, portas) e a cada minuto lê tudo (para a barra de cima);
+ * - a cada 5 s lê o básico (ligado, janelas, portas) e a cada minuto lê tudo (para a barra de cima); velocidade,
+ *   rotação, bateria e tanque para a tela vêm do [CarLive], a cada meio segundo;
  * - quando o carro é desligado com janela aberta, avisa e oferece fechar; com o porta-malas ou o capô
  *   aberto, avisa. Nada é acionado sem você dizer sim.
  * Sem o ajudante do carro (ADB desligado), tenta de novo a cada minuto.
@@ -23,6 +24,7 @@ object CarWatch {
     @Volatile private var lastFullAt = 0L
     @Volatile private var lastWarnAt = 0L
     @Volatile private var noPowerLogged = false
+    @Volatile private var fails = 0
 
     fun start(ctx: Context) {
         if (thread != null) return
@@ -34,31 +36,33 @@ object CarWatch {
             // para destravar o volante), começa em 1 s e com a leitura curta, para a ré em casa já ser vista (registro
             // de 11/12, 21:33: ligou o carro e já engatou a ré). A leitura completa fica para uns 10 s depois.
             val justBooted = android.os.SystemClock.elapsedRealtime() < 3 * 60_000L
-            lastFullAt = System.currentTimeMillis() - SLOW_MS + 10_000L
+            lastFullAt = android.os.SystemClock.elapsedRealtime() - SLOW_MS + 10_000L
             h.postDelayed({ tick(app) }, if (justBooted) 20_000L else 1_000L)
         }
     }
 
     private fun tick(app: Context) {
-        // com a tela do Jarvis aberta, a velocidade e a marcha do painel são atualizadas a cada 2 s
-        // com a janelinha do carro aberta também: o motor muda de cor logo que liga ou desliga
-        var next = if (KeepAlive.screenVisible || CarBubble.showing) 2_000L else FAST_MS
+        // a velocidade, a rotação, a bateria e o tanque da tela e da janelinha vêm do CarLive (a cada meio segundo)
+        var next = FAST_MS
         try {
             val cfg = Config(app)
             if (!cfg.carEnabled) {
                 next = SLOW_MS
                 // funções do carro desligadas: fecha o ajudante, se ele estiver aberto
                 FlashWatch.carOn = false
+                CarLive.carOn = false
                 CarBubble.car(app, false)
                 if (wasOn != null) {
                     wasOn = null
                     CarLink.stop(app)
                 }
             } else {
-                val now = System.currentTimeMillis()
+                // pelo relógio desde que a central ligou: o horário do carro pode pular (em 12/12 voltou uma hora)
+                val now = android.os.SystemClock.elapsedRealtime()
                 // lendo a luz alta (sinal de luz = sim): a leitura completa, mais demorada, espera
                 val full = now - lastFullAt >= SLOW_MS && !FlashYes.active
                 val r = CarLink.request(app, if (full) "ler" else "resumo", 15_000)
+                fails = 0
                 if (full) lastFullAt = now
                 val s = CarState(r)
                 if (!s.hasData) next = SLOW_MS
@@ -71,8 +75,16 @@ object CarWatch {
                 }
             }
         } catch (e: Exception) {
-            next = SLOW_MS
+            if (wasOn == true) {
+                // carro ligado: tenta de novo logo e, na segunda falha seguida, reabre o ajudante (antes esperava um
+                // minuto e não reabria; em 12/12 a velocidade ficou presa em 84 km/h)
+                next = FAST_MS
+                if (++fails >= 2) CarLink.restart(app, "o vigia do carro ficou sem resposta (${e.message})")
+            } else {
+                next = SLOW_MS
+            }
         }
+        CarLive.poke(app)
         handler?.postDelayed({ tick(app) }, next)
     }
 
@@ -88,6 +100,7 @@ object CarWatch {
         val was = wasOn
         wasOn = on
         FlashWatch.carOn = on
+        CarLive.carOn = on
         CarBubble.car(app, on)
         if (was == true && !on) {
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")

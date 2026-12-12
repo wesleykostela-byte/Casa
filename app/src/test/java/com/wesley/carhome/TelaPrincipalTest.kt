@@ -45,6 +45,30 @@ class TelaPrincipalTest {
         ui.showGate(GateInfo(GateInfo.State.OPEN, since = now - 3 * minute), "A 40 m de casa.", far = false, armed = null, now = now)
     }
 
+    /**
+     * A leitura do carro parou há alguns segundos (em 12/12 a velocidade ficou presa em 84 km/h): a velocidade fica
+     * apagada e o motor aparece "sem leitura", em vez de parecerem atuais. Bateria e tanque vêm da leitura do painel.
+     */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun deitadaLeituraParada() = render("17-deitada-leitura-parada") { ui ->
+        ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
+        ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
+        ui.showExchange(null, "Boa tarde.", muted = false, greeting = true)
+        val live = CarState(
+            org.json.JSONObject().put("lido_em", now).put("energia", 3).put("velocidade", 84.0).put("marcha", "D")
+                .put("motor_rpm", 2100).put("bateria", 31.0).put("tanque", 58),
+        )
+        ui.showDash("Sábado, 12 de dezembro, 16:20", fakeCar(alert = false), null, live = live, stale = true)
+        ui.showWork(null, now)
+        ui.showGate(GateInfo(GateInfo.State.CLOSED, since = now - 90 * minute), "A 712 km de casa.", far = true, armed = null, now = now)
+        val speed = ui.root.findViewById<android.widget.TextView>(R.id.tvDashSpeed)
+        check(speed.text.toString() == "84") { "velocidade: ${speed.text}" }
+        check(speed.currentTextColor != ui.root.context.getColor(R.color.text)) { "a velocidade parada devia estar apagada" }
+        val battery = ui.root.findViewById<android.widget.TextView>(R.id.tvDashBattery).text.toString()
+        check(battery == "31%") { "bateria do painel: $battery" }
+    }
+
     /** Portão basculante marcado à mão como fechado (o sensor não tinha avisado). */
     @Test
     @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")

@@ -33,6 +33,9 @@ object CarLink {
         private set
     @Volatile var quick: CarState? = null
         private set
+    /** A última do painel ([CarLive], a cada meio segundo com a tela ou a janelinha aparecendo). */
+    @Volatile var live: CarState? = null
+        private set
 
     /** Por onde a última resposta veio: "ajudante" ou "app". */
     @Volatile var route: String = ""
@@ -44,6 +47,9 @@ object CarLink {
     @Volatile private var startFails = 0
     @Volatile private var startFailAt = 0L
     @Volatile private var slow = 0
+    @Volatile private var lastRestartAt = 0L
+    /** Reaberturas seguidas sem nenhuma leitura boa no meio. */
+    @Volatile private var restarts = 0
 
     /** Quando avisar: chamado (fora da tela) a cada leitura nova. */
     @Volatile var listener: ((CarState) -> Unit)? = null
@@ -56,19 +62,28 @@ object CarLink {
         val app = ctx.applicationContext
         val token = Config(app).carToken()
         val version = versionCode(app)
-        if (slow < 2) {
+        // demorou duas vezes seguidas: em vez de esperar de novo, reabre o ajudante (se já puder; ver restartAllowed)
+        val reopen = slow >= 2 && restartAllowed()
+        if (!reopen) {
             val first = send(token, cmd, timeoutMs)
             if (good(first, version)) return remember(cmd, first!!, "ajudante")
         }
         var old: JSONObject? = null
         synchronized(startLock) {
             // outra linha pode ter acabado de abrir o ajudante
-            if (slow < 2) {
+            if (!reopen) {
                 val again = send(token, cmd, timeoutMs)
                 if (good(again, version)) return remember(cmd, again!!, "ajudante")
                 if (again != null && again.optString("erro") != "senha") old = again
             }
+            // já reabriu e nenhuma leitura boa veio depois: espera o prazo antes de abrir outro (com a central toda
+            // engasgada, abrir ajudante atrás de ajudante só pesaria mais)
+            if (restarts > 0 && !restartAllowed()) {
+                old?.let { return remember(cmd, it, "ajudante") }
+                throw CarException("O carro não está respondendo. Tento de novo daqui a pouco.")
+            }
             try {
+                if (reopen || restarts > 0) noteRestart(if (reopen) "o carro demorou demais duas vezes seguidas" else "o ajudante não respondeu")
                 start(app, token, version)
             } catch (e: Exception) {
                 // o ajudante de antes (outra versão do app) ainda responde: melhor que nada
@@ -85,13 +100,60 @@ object CarLink {
 
     private fun remember(cmd: String, r: JSONObject, via: String): JSONObject {
         route = via
-        slow = if (r.optString("erro") == "demorou") slow + 1 else 0
-        if (r.optBoolean("ok") && (cmd == "ler" || cmd == "resumo")) {
+        // a espera do sinal de luz responde numa linha própria do ajudante, mesmo com o carro engasgado: não serve
+        // para dizer que o carro voltou a responder (antes zerava a conta e o ajudante nunca era reaberto)
+        if (!cmd.startsWith("farol_espera")) slow = if (r.optString("erro") == "demorou") slow + 1 else 0
+        if (r.optBoolean("ok") && (cmd == "ler" || cmd == "resumo" || cmd == "painel")) {
             val s = CarState(r)
-            if (cmd == "ler") full = s else quick = s
+            // o carro voltou a responder: a próxima reabertura, se precisar, pode ser na hora
+            if (s.hasData && via == "ajudante") restarts = 0
+            when (cmd) {
+                "ler" -> full = s
+                "resumo" -> quick = s
+                else -> live = s
+            }
             try { listener?.invoke(s) } catch (e: Exception) { }
         }
         return r
+    }
+
+    /**
+     * Fecha o ajudante e abre outro: o carro parou de responder (a central engasgou) e um processo novo volta a
+     * falar com ele. Devolve se abriu; quando ainda não pode (ver [restartAllowed]), não faz nada.
+     */
+    fun restart(ctx: Context, why: String): Boolean {
+        val app = ctx.applicationContext
+        synchronized(startLock) {
+            if (!restartAllowed()) return false
+            noteRestart(why)
+            return try {
+                start(app, Config(app).carToken(), versionCode(app))
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+    }
+
+    /**
+     * Pode reabrir o ajudante agora? A primeira vez, na hora. Se o carro continuar sem responder depois de reabrir,
+     * espera 30 s, depois 2 minutos e depois 10 minutos entre uma tentativa e outra; uma leitura boa zera a conta.
+     */
+    private fun restartAllowed(): Boolean =
+        lastRestartAt == 0L || SystemClock.elapsedRealtime() - lastRestartAt >= restartWaitMs(restarts)
+
+    /** Quanto esperar desde a última reabertura, conforme quantas seguidas já foram sem nenhuma leitura boa. */
+    internal fun restartWaitMs(restarts: Int): Long = when (restarts) {
+        0 -> 0L
+        1 -> 30_000L
+        2 -> 2 * 60_000L
+        else -> 10 * 60_000L
+    }
+
+    private fun noteRestart(why: String) {
+        lastRestartAt = SystemClock.elapsedRealtime()
+        restarts++
+        Registro.w("carro", "reabrindo o ajudante do carro: $why")
     }
 
     /** Fecha o ajudante (ele volta sozinho no próximo pedido). */
@@ -138,7 +200,8 @@ object CarLink {
             if (!LocalAdb.isOpen()) {
                 throw CarException("O ADB da central está desligado (porta 5555); sem ele o Jarvis não fala com o carro.")
             }
-            send(token, "sair", 2000)
+            // o de antes pode estar travado e nem responder: o pkill logo abaixo fecha do mesmo jeito
+            try { send(token, "sair", 2000) } catch (e: Exception) { }
             val apk = app.applicationInfo.sourceDir
             LocalAdb.run(app, 40) { adb ->
                 // o nome do processo é jarvis_carro; se a central não aceitar o nome, acha pela classe

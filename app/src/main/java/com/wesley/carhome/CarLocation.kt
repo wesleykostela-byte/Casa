@@ -55,19 +55,50 @@ object CarLocation {
     const val FAR_MS = 5_000L
 
     /**
+     * Viagem (pedido do Wesley, 12/12): a 50 km de casa ou mais, uma posição a cada 10 minutos; a 200 km ou mais, a
+     * cada hora. A hora só começa em 200 km para a chegada nunca ser pulada: a 130 km/h, em uma hora o carro anda
+     * 130 km e ainda fica a mais de 60 km de casa, onde já vale o ritmo de 10 minutos (e, em 10 minutos, uns 22 km).
+     * Na volta, com 2 km e 5 km de folga para não ficar trocando na divisa.
+     */
+    const val TRIP_M = 50_000f
+    const val TRIP_BACK_M = 48_000f
+    const val LONG_TRIP_M = 200_000f
+    const val LONG_TRIP_BACK_M = 195_000f
+    const val TRIP_MS = 10 * 60_000L
+    const val LONG_TRIP_MS = 60 * 60_000L
+
+    /**
      * A tela se inscreve aqui para atualizar a distância de casa assim que chega posição nova
      * (antes ela só relia a cada 30 s, e a distância pulava de 400 em 400 m).
      */
     @Volatile var onMove: (() -> Unit)? = null
 
-    /** O ritmo do GPS para esta distância de casa: a cada segundo até 1,5 km; a cada 5 s a partir de 1,8 km; no meio, mantém. */
+    /**
+     * O ritmo do GPS para esta distância de casa: a cada segundo até 1,5 km; a cada 5 s a partir de 1,8 km; a cada
+     * 10 minutos a partir de 50 km; a cada hora a partir de 200 km. Nas folgas (1,5 a 1,8 km, 48 a 50 km, 195 a
+     * 200 km) mantém o ritmo de antes.
+     */
     internal fun rateFor(distanceM: Float?, current: Long): Long = when {
         distanceM == null -> FAR_MS
         distanceM <= NEAR_HOME_M -> NEAR_MS
+        distanceM >= LONG_TRIP_M -> LONG_TRIP_MS
+        distanceM >= LONG_TRIP_BACK_M && current == LONG_TRIP_MS -> LONG_TRIP_MS
+        distanceM >= TRIP_M -> TRIP_MS
+        distanceM >= TRIP_BACK_M && current >= TRIP_MS -> TRIP_MS
         distanceM >= FAR_AGAIN_M -> FAR_MS
         current == NEAR_MS -> NEAR_MS
         else -> FAR_MS
     }
+
+    /** Quando a última posição foi usada para as contas (relógio desde que a central ligou). */
+    @Volatile private var lastUsedAt = 0L
+
+    /**
+     * Esta posição entra nas contas (portão, distância na tela, nome da cidade)? Sempre, até 50 km de casa. Mais longe,
+     * só uma a cada 10 minutos (ou a cada hora): as do Waze continuam chegando de graça a cada segundo, e só ficam
+     * guardadas como a mais nova, para o "onde estou" e o portão.
+     */
+    internal fun useNow(rateMs: Long, sinceLastUseMs: Long): Boolean = rateMs < TRIP_MS || sinceLastUseMs >= rateMs - 5_000L
 
     /** Distância de casa desta posição (null = casa não salva). */
     private fun homeDistance(l: Location): Float? {
@@ -93,16 +124,20 @@ object CarLocation {
         (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
 
     private fun offer(l: Location) {
-        lastOfferAt = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        lastOfferAt = now
         misses = 0
         val cur = latest
         if (cur == null || ageMs(l) <= ageMs(cur) || (ageMs(l) - ageMs(cur) < 5_000 && l.accuracy < cur.accuracy)) latest = l
+        // viagem (50 km ou mais de casa): as contas só a cada 10 minutos ou a cada hora
+        if (lastUsedAt != 0L && !useNow(gpsMs, now - lastUsedAt)) return
+        lastUsedAt = now
         // chegando ou saindo de casa: o vigia decide se pergunta algo sobre o portão
         appCtx?.let { c ->
             try {
                 HomeWatch.onLocation(c, l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 100f)
             } catch (e: Exception) { }
-            // perto de casa, GPS a cada segundo; longe, a cada 5 s
+            // perto de casa, GPS a cada segundo; longe, a cada 5 s; em viagem, a cada 10 minutos ou a cada hora
             try {
                 val want = rateFor(homeDistance(l), gpsMs)
                 if (tracking && gpsMs != 0L && want != gpsMs) setGpsRate(c, want)
@@ -169,11 +204,19 @@ object CarLocation {
             if (!tracking || gpsMs != ms) return@post
             try {
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, tracker, Looper.getMainLooper())
-                Registro.i("localização", if (ms == NEAR_MS) "perto de casa: GPS a cada segundo" else "longe de casa: GPS a cada ${ms / 1000} s")
+                Registro.i("localização", rateText(ms))
             } catch (e: Exception) {
                 Registro.w("localização", "não consegui trocar o ritmo do GPS: ${e.message}")
             }
         }
+    }
+
+    /** A frase do registro para cada ritmo. */
+    internal fun rateText(ms: Long): String = when {
+        ms == NEAR_MS -> "perto de casa: GPS a cada segundo"
+        ms >= LONG_TRIP_MS -> "a 200 km de casa ou mais: posição a cada hora"
+        ms >= TRIP_MS -> "a 50 km de casa ou mais: posição a cada 10 minutos"
+        else -> "longe de casa: GPS a cada ${ms / 1000} s"
     }
 
     /**
@@ -188,7 +231,9 @@ object CarLocation {
         appCtx = app
         if (!hasPermission(app) || freshening) return
         val now = SystemClock.elapsedRealtime()
-        if (lastOfferAt != 0L && now - lastOfferAt < 90_000L) return
+        // em viagem a posição vem a cada 10 minutos ou a cada hora: só estranha depois desse tempo
+        val expected = if (gpsMs >= TRIP_MS) gpsMs + 90_000L else 90_000L
+        if (lastOfferAt != 0L && now - lastOfferAt < expected) return
         if (!tracking) startTracking(app)
         freshening = true
         val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -243,8 +288,11 @@ object CarLocation {
             when (KeepAliveService.foreground) { true -> "sim"; false -> "NÃO"; null -> "?" }
     }
 
-    /** A última posição já conhecida (sem esperar nada), se tiver até 10 minutos. Para buscas de lugar. */
-    fun recent(): Here? = lastHere?.takeIf { System.currentTimeMillis() - lastHereAt < 10 * 60_000L }
+    /**
+     * O último lugar com nome (sem esperar nada), se tiver até 10 minutos; em viagem, até o ritmo da posição mais 5
+     * minutos (lá o nome só é atualizado a cada 10 minutos ou a cada hora). Para buscas de lugar e a barra de cima.
+     */
+    fun recent(): Here? = lastHere?.takeIf { System.currentTimeMillis() - lastHereAt < maxOf(10 * 60_000L, gpsMs + 5 * 60_000L) }
 
     /** Posição com precisão (metros), idade e provedor: para decidir se o portão pode ser acionado. */
     data class Fix(val lat: Double, val lon: Double, val accuracy: Float, val ageMs: Long, val provider: String)

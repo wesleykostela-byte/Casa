@@ -142,7 +142,7 @@ object CarHelper {
                         quit = true
                         JSONObject().put("ok", true)
                     }
-                    else -> onCarThread(car) { bus.handle(parts.drop(1)) }
+                    else -> onCarThread(car, parts.getOrNull(1).orEmpty()) { bus.handle(parts.drop(1)) }
                 }
                 out.put("v", version)
                 s.getOutputStream().write((out.toString() + "\n").toByteArray(Charsets.UTF_8))
@@ -163,8 +163,12 @@ object CarHelper {
         }
     }
 
-    /** Roda na linha do carro e espera a resposta (no máximo 25 s). */
-    private fun onCarThread(car: Handler, work: () -> JSONObject): JSONObject {
+    /**
+     * Roda na linha do carro e espera a resposta (no máximo 25 s). O que demorar mais de 2 s vai para o registro do
+     * ajudante, com o nome do pedido ([label]): é o sinal de que a central está engasgando.
+     */
+    private fun onCarThread(car: Handler, label: String = "farol", work: () -> JSONObject): JSONObject {
+        val t0 = android.os.SystemClock.elapsedRealtime()
         val result = AtomicReference<JSONObject>()
         val done = CountDownLatch(1)
         car.post {
@@ -177,8 +181,11 @@ object CarHelper {
             }
         }
         if (!done.await(25, TimeUnit.SECONDS)) {
+            log("$label: o carro não respondeu em 25 s")
             return JSONObject().put("ok", false).put("erro", "demorou")
         }
+        val ms = android.os.SystemClock.elapsedRealtime() - t0
+        if (ms > 2_000L) log("$label: o carro levou $ms ms")
         return result.get()
     }
 

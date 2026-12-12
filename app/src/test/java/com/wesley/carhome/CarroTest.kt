@@ -334,6 +334,88 @@ class CarroTest {
         assertEquals(far, CarLocation.rateFor(25_000f, near))
     }
 
+    /**
+     * Em viagem (pedido de 12/12): posição a cada 10 minutos a partir de 50 km de casa e a cada hora a partir de
+     * 200 km, com folga na volta. A hora começa longe o bastante para a chegada nunca ser pulada.
+     */
+    @Test
+    fun ritmoDoGpsEmViagem() {
+        val far = CarLocation.FAR_MS
+        val trip = CarLocation.TRIP_MS
+        val long = CarLocation.LONG_TRIP_MS
+        assertEquals(10 * 60_000L, trip)
+        assertEquals(60 * 60_000L, long)
+        assertEquals(far, CarLocation.rateFor(49_000f, far)) // saindo: ainda a cada 5 s
+        assertEquals(trip, CarLocation.rateFor(50_000f, far))
+        assertEquals(trip, CarLocation.rateFor(49_000f, trip)) // voltando, na folga
+        assertEquals(far, CarLocation.rateFor(47_000f, trip))
+        assertEquals(trip, CarLocation.rateFor(199_000f, trip))
+        assertEquals(long, CarLocation.rateFor(200_000f, trip))
+        assertEquals(long, CarLocation.rateFor(712_000f, far))
+        assertEquals(long, CarLocation.rateFor(196_000f, long)) // voltando, na folga
+        assertEquals(trip, CarLocation.rateFor(194_000f, long))
+        assertEquals(CarLocation.NEAR_MS, CarLocation.rateFor(300f, long)) // perto de casa, sempre a cada segundo
+        // uma hora a 130 km/h a partir da folga ainda termina antes dos 50 km (onde vale o ritmo de 10 minutos)
+        assertTrue(CarLocation.LONG_TRIP_BACK_M - 130_000f > CarLocation.TRIP_M)
+        // e 10 minutos a 130 km/h (uns 22 km) a partir da folga de 48 km ainda termina longe do portão
+        assertTrue(CarLocation.TRIP_BACK_M - 22_000f > CarLocation.FAR_AGAIN_M)
+        // as contas: até 50 km, todas as posições; em viagem, uma por intervalo
+        assertTrue(CarLocation.useNow(far, 1_000L))
+        assertFalse(CarLocation.useNow(trip, 60_000L))
+        assertTrue(CarLocation.useNow(trip, trip))
+        assertFalse(CarLocation.useNow(long, 30 * 60_000L))
+        assertTrue(CarLocation.useNow(long, long - 1_000L))
+        assertEquals("a 200 km de casa ou mais: posição a cada hora", CarLocation.rateText(long))
+        assertEquals("a 50 km de casa ou mais: posição a cada 10 minutos", CarLocation.rateText(trip))
+        assertEquals("longe de casa: GPS a cada 5 s", CarLocation.rateText(far))
+    }
+
+    /** O painel a cada meio segundo: só ligado, velocidade, marcha, rotação, bateria e tanque, e quanto o carro levou. */
+    @Test
+    fun painelRapido() {
+        FakeCar.speed = 84.0
+        FakeCar.engineRpm = 1800
+        val r = bus().handle(listOf("painel"))
+        assertTrue(r.toString(), r.getBoolean("ok"))
+        val s = CarState(r)
+        assertEquals(84.0, s.speed!!, 0.01)
+        assertEquals("P", s.gear)
+        assertEquals(1800, s.engineRpm)
+        assertEquals(80.4, s.battery!!, 0.01)
+        assertEquals(62, s.fuel)
+        assertEquals(true, s.on)
+        assertTrue(s.hasData)
+        assertTrue(r.toString(), r.getLong("ms_carro") >= 0)
+        assertFalse("o painel não lê janelas", r.has("janelas"))
+        assertFalse("nem pneus", r.has("pneus"))
+    }
+
+    /** O ritmo da leitura do painel (meio segundo, sem acumular), a conta do registro e o prazo para reabrir o ajudante. */
+    @Test
+    fun ritmoDaLeituraDoPainel() {
+        assertEquals(480L, CarLive.delayAfter(true, 20L))
+        assertEquals(800L, CarLive.delayAfter(true, 800L)) // carro lento: espera o mesmo tanto, o ritmo cai
+        assertEquals(5_000L, CarLive.delayAfter(true, 9_000L))
+        assertEquals(1_000L, CarLive.delayAfter(false, 2_500L))
+
+        val t = 1_000_000L
+        CarLive.Stats.add(t, 10L, 6L, true)
+        assertNull(CarLive.Stats.lineIfDue(t + 60_000L))
+        CarLive.Stats.add(t + 1_000L, 30L, 20L, true)
+        CarLive.Stats.add(t + 2_000L, 2_500L, -1L, false)
+        assertEquals(
+            "leitura do painel nos últimos 10 min: 2 leituras, média de 20 ms (13 ms no carro), máxima de 30 ms, 1 falhou",
+            CarLive.Stats.lineIfDue(t + 10 * 60_000L),
+        )
+        assertNull("zerou depois de registrar", CarLive.Stats.lineIfDue(t + 30 * 60_000L))
+
+        // reabrir o ajudante: na hora; se o carro continuar sem responder, 30 s, 2 min e depois 10 min
+        assertEquals(0L, CarLink.restartWaitMs(0))
+        assertEquals(30_000L, CarLink.restartWaitMs(1))
+        assertEquals(120_000L, CarLink.restartWaitMs(2))
+        assertEquals(600_000L, CarLink.restartWaitMs(5))
+    }
+
     /** Anda um passo do portão na ré e devolve o que ele perguntaria. */
     private class Saida(var t: Long) {
         var m = GateAuto.Mem()

@@ -416,9 +416,14 @@ object CarBubble {
     private var wm: WindowManager? = null
     private var carOn = false
 
-    /** A janelinha está aberta (o vigia do carro lê a cada 2 s, para o motor mudar de cor logo). */
+    /** A janelinha está aberta (aí o [CarLive] lê o painel a cada meio segundo, e o motor muda de cor na hora). */
     @Volatile var showing = false
         private set
+
+    /** Leitura nova do painel (do [CarLive], fora da tela): redesenha já, sem esperar o próximo passo de 2 s. */
+    fun onReading() {
+        if (showing) main.post { refresh() }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -513,6 +518,7 @@ object CarBubble {
         wm = manager
         showing = true
         refresh()
+        CarLive.poke(app)
         main.removeCallbacks(tick)
         main.postDelayed(tick, 2_000L)
         Registro.i("carro", "janelinha do carro aberta (pneus e motor)")
@@ -532,11 +538,13 @@ object CarBubble {
         // na tela do Jarvis os pneus já aparecem no painel
         v.visibility = if (KeepAlive.screenVisible) View.GONE else View.VISIBLE
         val full = CarLink.full
-        val quick = CarLink.quick
         val tyres = full?.tyres ?: List(4) { null }
         val alerts = (0..3).map { full?.tyreAlert(it) == true }
         // o motor muda a toda hora no modo HEV: vale a leitura mais nova que trouxe a rotação
-        val latest = listOfNotNull(quick, full).filter { it.engineRpm != null }.maxByOrNull { it.at }
-        v.show(tyres, alerts, latest?.engineOn, latest?.engineRpm)
+        val latest = listOfNotNull(CarLink.live, CarLink.quick, full).filter { it.engineRpm != null }.maxByOrNull { it.gotAt }
+        // sem leitura nova há uns segundos: o motor aparece apagado, "sem leitura", em vez de uma cor que pode estar velha
+        val limit = if (CarLive.active) CarLive.STALE_MS else CarLive.STALE_SLOW_MS
+        val fresh = latest?.takeIf { android.os.SystemClock.elapsedRealtime() - it.gotAt <= limit }
+        v.show(tyres, alerts, fresh?.engineOn, fresh?.engineRpm)
     }
 }

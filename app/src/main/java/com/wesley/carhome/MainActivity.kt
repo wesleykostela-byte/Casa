@@ -63,15 +63,21 @@ class MainActivity : AppCompatActivity() {
     private var carPanel: CarPanel? = null
     private var carLoading = false
 
-    /** Leitura nova do carro (vem do vigia, fora da tela): atualiza a barra de cima e a janela do carro. */
+    /**
+     * Leitura nova do carro (vem do vigia ou do painel, fora da tela): atualiza a barra de cima e a janela do carro.
+     * A do painel chega a cada meio segundo: essa só redesenha o painel do meio.
+     */
     private val carListener: (CarState) -> Unit = { s ->
         handler.post {
             if (resumed) {
-                refreshChips()
+                if (s === CarLink.live) renderDash() else refreshChips()
                 if (s.hasData && carDialog?.isShowing == true && s === CarLink.full) carPanel?.fill(s)
             }
         }
     }
+
+    /** Sem leitura nova no prazo: redesenha o painel para apagar o número velho. */
+    private val staleCheck = Runnable { if (resumed) renderDash() }
 
     private val handler = Handler(Looper.getMainLooper())
     private val disarm = Runnable { armed = null; renderGate() }
@@ -196,6 +202,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         resumed = true
         KeepAlive.screenVisible = true
+        CarLive.poke(this)
         Brain.reload(this)
         KeepAlive.start(this, "app aberto")
         Brain.gateListener = gateListener
@@ -217,6 +224,7 @@ class MainActivity : AppCompatActivity() {
         resumed = false
         KeepAlive.screenVisible = false
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(staleCheck)
         if (Brain.gateListener === gateListener) Brain.gateListener = null
         if (CarLink.listener === carListener) CarLink.listener = null
         if (CarLocation.onMove === moveListener) CarLocation.onMove = null
@@ -318,7 +326,7 @@ class MainActivity : AppCompatActivity() {
         val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         ui.setChip(ui.chipPlace, if (portrait) null else CarLocation.recent()?.city, null)
         // bateria e tanque (ou um alerta), da última leitura do carro de até 5 minutos atrás
-        val car = CarLink.full?.takeIf { cfg.carEnabled && System.currentTimeMillis() - it.at < 5 * 60_000L }
+        val car = CarLink.full?.takeIf { cfg.carEnabled && android.os.SystemClock.elapsedRealtime() - it.gotAt < 5 * 60_000L }
         val carChip = car?.chip()
         ui.setCarChip(carChip?.first, carChip?.second == true)
         renderDash()
@@ -380,10 +388,19 @@ class MainActivity : AppCompatActivity() {
     private fun renderDash() {
         val now = System.currentTimeMillis()
         val cfg = Brain.cfg
-        val full = CarLink.full?.takeIf { cfg.carEnabled && it.hasData && now - it.at < 5 * 60_000L }
-        val quick = CarLink.quick?.takeIf { cfg.carEnabled && it.hasData && now - it.at < 60_000L }
+        // a idade das leituras vai pelo relógio desde que a central ligou: o horário do carro pode pular
+        val mono = android.os.SystemClock.elapsedRealtime()
+        val full = CarLink.full?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 5 * 60_000L }
+        val quick = CarLink.quick?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 60_000L }
+        val live = CarLink.live?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 60_000L }
+        // com o carro ligado e nenhuma leitura nova no prazo, o número fica apagado (em 12/12 ficou preso em 84 km/h)
+        val limit = if (CarLive.active) CarLive.STALE_MS else CarLive.STALE_SLOW_MS
+        val age = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxOfOrNull { it.gotAt }?.let { mono - it }
+        val stale = CarLive.carOn && age != null && age > limit
+        handler.removeCallbacks(staleCheck)
+        if (age != null && !stale) handler.postDelayed(staleCheck, limit - age + 200)
         val date = dateFormat.format(java.util.Date(now)).replaceFirstChar { it.uppercase() }
-        ui.showDash(date, full, quick)
+        ui.showDash(date, full, quick, live, stale)
     }
 
     /** Toque em bateria e tanque: abre os dados do carro e pede uma leitura nova. */

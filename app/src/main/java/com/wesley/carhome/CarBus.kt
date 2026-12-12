@@ -318,6 +318,26 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         return o
     }
 
+    /**
+     * Só o que o painel mostra quase na hora, a cada meio segundo ([CarLive]): ligado, velocidade, marcha, rotação,
+     * bateria e tanque, umas seis perguntas ao carro. "ms_carro" é quanto elas levaram, para o registro.
+     */
+    fun panel(): JSONObject {
+        val t0 = SystemClock.elapsedRealtime()
+        val o = JSONObject().put("lido_em", System.currentTimeMillis())
+        o.putOpt("energia", int("bodywork", "getPowerLevel")?.takeIf { it in 0..10 })
+        o.putOpt("velocidade", dbl("speed", "getCurrentSpeed")?.takeIf { it in 0.0..300.0 })
+        int("gearbox", "getGearboxAutoModeType")?.let { g ->
+            o.put("marcha_cod", g)
+            o.putOpt("marcha", gearName(g))
+        }
+        o.putOpt("motor_rpm", int("engine", "getEngineSpeed")?.takeIf { it in 0..10_000 })
+        o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
+        o.putOpt("tanque", int("statistic", "getFuelPercentageValue")?.takeIf { it in 0..100 })
+        o.put("ms_carro", SystemClock.elapsedRealtime() - t0)
+        return o
+    }
+
     private fun nullable(values: List<Any?>): JSONArray = JSONArray().apply { values.forEach { put(it ?: JSONObject.NULL) } }
 
     // ---------- comandos ----------
@@ -562,9 +582,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     // ---------- pedidos (o mesmo texto vem do app para o ajudante) ----------
 
     /**
-     * Executa um pedido: "ler", "resumo", "janelas 0,1 fechar", "janelas 0 pct 30", "ar liga",
-     * "ar temp 22", "ar temp 22 1", "ar vento 3", "ar auto", "ar recircula sim", "portamalas abre",
-     * "catalogo", "farol" (só a luz alta). Devolve sempre um JSON com "ok".
+     * Executa um pedido: "ler", "resumo", "painel" (o que a tela mostra a cada meio segundo), "janelas 0,1 fechar",
+     * "janelas 0 pct 30", "ar liga", "ar temp 22", "ar temp 22 1", "ar vento 3", "ar auto", "ar recircula sim",
+     * "portamalas abre", "catalogo", "farol" (só a luz alta). Devolve sempre um JSON com "ok".
      */
     fun handle(parts: List<String>): JSONObject {
         val cmd = parts.firstOrNull().orEmpty()
@@ -573,6 +593,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             when (cmd) {
                 "ler" -> read(full = true).put("ok", true)
                 "resumo" -> read(full = false).put("ok", true)
+                "painel" -> panel().put("ok", true)
                 "catalogo" -> JSONObject().put("ok", true).put("texto", catalog())
                 "farol" -> highBeam()
                 "janelas" -> {

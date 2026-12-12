@@ -14,6 +14,13 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 67
+
+- **Velocidade, rotação, bateria e tanque quase na hora.** Com o carro ligado e a tela do Jarvis ou a janelinha aparecendo, o Jarvis lê só esses números (e a marcha) a cada meio segundo, e a tela muda assim que eles mudam. Antes eram 2 s para a velocidade e 1 minuto para bateria e tanque. Uma leitura por vez: se o carro demorar, o ritmo cai sozinho. Com o carro desligado ou nada na tela, para. A cada 10 minutos de uso, o registro mostra quanto as leituras levaram, para conferir no carro que não pesa.
+- **Número preso não parece mais atual.** Em 12/12 a velocidade ficou presa em 84 km/h até o app ser reaberto. Agora, se nenhuma leitura chegar por uns 5 s com o carro ligado, a velocidade fica apagada e o motor aparece "sem leitura". Com 6 s sem leitura, o Jarvis reabre sozinho o ajudante que lê o carro, e isso vai para o registro. Se o carro continuar sem responder, ele espera 30 s, depois 2 e depois 10 minutos entre uma tentativa e outra, para não pesar na central. Também foram corrigidos dois motivos de o ajudante não ser reaberto: a resposta do sinal de luz zerava a conta de falhas, e um ajudante travado impedia a reabertura.
+- **Localização em viagem.** Até 50 km de casa, tudo como antes. De 50 a 200 km, a posição entra nas contas a cada 10 minutos; acima de 200 km, a cada hora. O nome da cidade também deixa de ser buscado a cada quilômetro. A hora só começa em 200 km para a chegada em casa nunca ser pulada. "Onde estou" e a previsão do tempo continuam pegando a posição atual na hora.
+- **Relógio do carro.** As idades das leituras passam a ser contadas pelo relógio da central desde que ela ligou. Assim, quando o horário do carro pula (em 12/12 ele voltou uma hora sozinho), nada fica parecendo novo ou velho por engano.
+
 ## Novidades da versão 66
 
 - **Motor em 3D.** O motor a combustão virou um desenho em 3D, visto de cima e de lado: cárter, bloco com as nervuras dos cilindros, cabeçote, tampa de válvulas com a tampa de óleo, polia e alternador. É um desenho nosso, não o do painel do carro. Ligado, fica laranja com um brilho em volta; desligado, cinza; sem leitura, apagado. O motor elétrico fica de fora, como o Wesley pediu (12/12). O mesmo desenho aparece na janelinha e no painel da tela do Jarvis.

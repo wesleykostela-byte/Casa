@@ -117,27 +117,31 @@ class MainScreen(val root: View) {
 
     /**
      * A data, a marcha (no canto) e o painel do carro: velocidade, bateria, tanque e os quatro pneus.
-     * `full` = a leitura completa (a cada minuto); `quick` = a rápida (a cada poucos segundos), que
-     * traz velocidade e marcha mais novas. Sem dados do carro, só a data aparece.
+     * `full` = a leitura completa (a cada minuto); `quick` = a rápida do vigia (a cada 5 s); `live` = a do painel
+     * (a cada meio segundo, [CarLive]). Vale a mais nova de cada número. Com [stale], a leitura parou há alguns
+     * segundos: a velocidade fica apagada e o motor aparece "sem leitura", em vez de parecerem atuais.
+     * Sem dados do carro, só a data aparece.
      */
-    fun showDash(date: String, full: CarState?, quick: CarState?) {
+    fun showDash(date: String, full: CarState?, quick: CarState?, live: CarState? = null, stale: Boolean = false) {
         tvDate.text = date
-        val live = listOfNotNull(quick, full).maxByOrNull { it.at }
-        val gear = live?.gear ?: full?.gear
+        val newest = listOfNotNull(live, quick, full).maxByOrNull { it.gotAt }
+        val gear = newest?.gear ?: full?.gear
         tvGear.visibility = if (gear != null) View.VISIBLE else View.GONE
         tvGear.text = gear?.let { gearText(it) } ?: ""
         tvGear.contentDescription = gear?.let { "Marcha $it" }
 
-        val speed = live?.speed
+        val speed = newest?.speed
         dashSpeed.visibility = if (speed != null) View.VISIBLE else View.GONE
         tvDashSpeed.text = speed?.let { Math.round(it).toString() }.orEmpty()
+        tvDashSpeed.setTextColor(if (stale) apagado else texto)
 
-        val battery = full?.battery
+        // bateria e tanque: a leitura do painel traz os dois a cada meio segundo; as autonomias vêm da completa
+        val battery = listOfNotNull(live, full).filter { it.battery != null }.maxByOrNull { it.gotAt }?.battery
         dashBattery.visibility = if (battery != null) View.VISIBLE else View.GONE
         tvDashBattery.text = battery?.let { "${Math.round(it)}%" }.orEmpty()
         tvDashBatteryNote.text = "bateria" + (full?.evRange?.let { ", ${CarState.num(it)} km" } ?: "")
 
-        val fuel = full?.fuel
+        val fuel = listOfNotNull(live, full).filter { it.fuel != null }.maxByOrNull { it.gotAt }?.fuel
         dashFuel.visibility = if (fuel != null) View.VISIBLE else View.GONE
         tvDashFuel.text = fuel?.let { CarState.fuelText(it, suave) } ?: ""
         tvDashFuelNote.text = "tanque" + (full?.fuelRange?.let { ", ${CarState.num(it)} km" } ?: "")
@@ -145,13 +149,13 @@ class MainScreen(val root: View) {
         val tyres = full?.tyres.orEmpty()
         val hasTyres = tyres.any { it != null }
         // o motor muda a toda hora no modo HEV: vale a leitura mais nova que trouxe a rotação
-        val engine = listOfNotNull(quick, full).filter { it.engineRpm != null }.maxByOrNull { it.at }
+        val engine = listOfNotNull(live, quick, full).filter { it.engineRpm != null }.maxByOrNull { it.gotAt }
         dashTyres.visibility = if (hasTyres || engine != null) View.VISIBLE else View.GONE
         carFigure.show(
             List(4) { tyres.getOrNull(it) },
             (0..3).map { full?.tyreAlert(it) == true },
-            engine?.engineOn,
-            engine?.engineRpm,
+            if (stale) null else engine?.engineOn,
+            if (stale) null else engine?.engineRpm,
             hasEngine = engine != null,
         )
         var warn: String? = null
