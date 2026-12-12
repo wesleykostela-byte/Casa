@@ -33,6 +33,10 @@ class CarState(val json: JSONObject) {
     val acAuto: Boolean? = bool("ar_auto")
     val recirculate: Boolean? = bool("ar_recircula")
     val tyres: List<Int?> = list("pneus", 4)
+    /** Rotação do motor a combustão (rpm); 0 = desligado. */
+    val engineRpm: Int? = int("motor_rpm")
+    /** Motor a combustão ligado? null = a central não informou. */
+    val engineOn: Boolean? get() = engineRpm?.let { it > 0 }
     val tyreStates: List<Int?> = list("pneus_estado", 4)
     val leaks: List<Int?> = list("pneus_vazamento", 4)
     val locks: List<Int?> = list("travas", 4)
@@ -112,6 +116,7 @@ class CarState(val json: JSONObject) {
             on?.let { if (it) "ligado" else "desligado" },
         )
         if (move.isNotEmpty()) s += move.joinToString(", ").cap() + "."
+        engineRpm?.let { s += if (it > 0) "Motor a combustão ligado (${num(it)} rpm)." else "Motor a combustão desligado." }
         odometer?.let { s += "Hodômetro ${num(it)} km." }
         val use = listOfNotNull(
             elecUse?.let { "${dec(it)} kWh/100 km" },
@@ -158,6 +163,13 @@ class CarState(val json: JSONObject) {
             unlocked.size == 4 -> "Portas destravadas."
             else -> "Destravadas: " + joinPt(unlocked.map { DOOR[it] }) + "."
         }
+    }
+
+    /** O pneu [i] tem alerta (vazamento, pressão alta ou baixa)? */
+    fun tyreAlert(i: Int): Boolean {
+        val leak = leaks.getOrNull(i)
+        val st = tyreStates.getOrNull(i)
+        return leak == 1 || leak == 2 || st == 1 || st == 2
     }
 
     fun tyresPhrase(): String? {

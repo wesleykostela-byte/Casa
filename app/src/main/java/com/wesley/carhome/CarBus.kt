@@ -275,6 +275,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         o.put("janelas", nullable(windowPercents()))
         o.put("janelas_estado", nullable(windowAreas().map { int("bodywork", "getWindowState", it)?.takeIf { s -> s in 0..10 } }))
         o.put("portas", nullable(doorAreas().map { int("bodywork", "getDoorState", it)?.takeIf { s -> s == 0 || s == 1 } }))
+        // motor a combustão: a rotação (0 = desligado). Lida também na leitura rápida, para a janelinha do carro
+        // mostrar o motor laranja quando ele liga (no modo HEV ele liga e desliga sozinho).
+        o.putOpt("motor_rpm", int("engine", "getEngineSpeed")?.takeIf { it in 0..10_000 })
         if (full) {
             o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
             o.putOpt("tanque", int("statistic", "getFuelPercentageValue")?.takeIf { it in 0..100 })
@@ -304,6 +307,12 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             if (high != Int.MIN_VALUE) o.putOpt("farol_alto", int("light", "getLightStatus", high))
             val low = const("light", "LIGHT_LOW_BEAM", Int.MIN_VALUE)
             if (low != Int.MIN_VALUE) o.putOpt("farol_baixo", int("light", "getLightStatus", low))
+            // o resto do motor e da energia, cru, para o diagnóstico mostrar o que a central informa (12/12)
+            o.putOpt("motor_estado", int("engine", "getEngineState"))
+            o.putOpt("motor_potencia", int("engine", "getEnginePower"))
+            o.putOpt("gerando", int("energy", "getPowerGenerationState"))
+            o.putOpt("modo_energia", int("energy", "getEnergyMode"))
+            o.putOpt("modo_operacao", int("energy", "getOperationMode"))
         }
         if (problems.isNotEmpty()) o.put("problemas", JSONObject(HashMap<String, String>(problems) as Map<*, *>))
         return o
@@ -637,6 +646,8 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             "doorlock" to "doorlock.BYDAutoDoorLockDevice",
             "setting" to "setting.BYDAutoSettingDevice",
             "light" to "light.BYDAutoLightDevice",
+            "engine" to "engine.BYDAutoEngineDevice",
+            "energy" to "energy.BYDAutoEnergyDevice",
         )
 
         /** Valores que o carro devolve para "sem leitura", "não tem" ou "falhou". */

@@ -483,6 +483,19 @@ class CarroTest {
         assertFalse(d.feed(0, 1100L))
     }
 
+    /** O motor a combustão vem na leitura rápida (rotação; 0 = desligado), para a janelinha do carro. */
+    @Test
+    fun motorPelaRotacao() {
+        val b = bus()
+        val off = CarState(b.read(full = false))
+        assertEquals(false, off.engineOn)
+        FakeCar.engineRpm = 1500
+        val on = CarState(b.read(full = false))
+        assertEquals(true, on.engineOn)
+        assertTrue(on.summary(), on.summary().contains("Motor a combustão ligado (1.500 rpm)."))
+        assertNull(CarState(org.json.JSONObject()).engineOn)
+    }
+
     /** Litros no tanque de 48 L do King, pela porcentagem que a central informa. */
     @Test
     fun litrosNoTanque() {

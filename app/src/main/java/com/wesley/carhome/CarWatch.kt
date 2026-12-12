@@ -41,13 +41,15 @@ object CarWatch {
 
     private fun tick(app: Context) {
         // com a tela do Jarvis aberta, a velocidade e a marcha do painel são atualizadas a cada 2 s
-        var next = if (KeepAlive.screenVisible) 2_000L else FAST_MS
+        // com a janelinha do carro aberta também: o motor muda de cor logo que liga ou desliga
+        var next = if (KeepAlive.screenVisible || CarBubble.showing) 2_000L else FAST_MS
         try {
             val cfg = Config(app)
             if (!cfg.carEnabled) {
                 next = SLOW_MS
                 // funções do carro desligadas: fecha o ajudante, se ele estiver aberto
                 FlashWatch.carOn = false
+                CarBubble.car(app, false)
                 if (wasOn != null) {
                     wasOn = null
                     CarLink.stop(app)
@@ -85,6 +87,7 @@ object CarWatch {
         val was = wasOn
         wasOn = on
         FlashWatch.carOn = on
+        CarBubble.car(app, on)
         if (was == true && !on) {
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
             if (cfg.carWarnOff) warn(app, s)

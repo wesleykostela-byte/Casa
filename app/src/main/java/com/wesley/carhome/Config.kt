@@ -146,6 +146,20 @@ class Config(ctx: Context) {
         get() = flag("gate_flash_yes", true)
         set(v) = putFlag("gate_flash_yes", v)
 
+    /** Janelinha flutuante do carro (pneus e motor), por cima de qualquer tela com o carro ligado (veja [CarBubble]). */
+    var carBubble: Boolean
+        get() = flag("car_bubble", true)
+        set(v) = putFlag("car_bubble", v)
+
+    /** Onde a janelinha do carro ficou (arrastada); -1 = o lugar de sempre. */
+    var carBubbleX: Int
+        get() = s("car_bubble_x").toIntOrNull() ?: -1
+        set(v) = put("car_bubble_x", v.toString())
+
+    var carBubbleY: Int
+        get() = s("car_bubble_y").toIntOrNull() ?: -1
+        set(v) = put("car_bubble_y", v.toString())
+
     /** Dois sinais de luz alta seguidos chamam o Jarvis, como os dois toques no volante (veja [FlashWatch]). */
     var flashOpens: Boolean
         get() = flag("flash_opens", true)

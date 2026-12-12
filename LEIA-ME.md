@@ -14,6 +14,11 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 64
+
+- **Janelinha do carro por cima de qualquer tela.** Funciona como os avisos de um app de radar: com o carro ligado, uma janelinha mostra a pressão dos quatro pneus em volta de um carrinho visto de cima, em psi. Pneu com alerta aparece em âmbar. Embaixo fica o motor a combustão, laranja quando está ligado e cinza quando está desligado, como no painel do King. Dá para arrastar a janelinha, e o lugar fica guardado. Ela some na tela do próprio Jarvis, onde os pneus já aparecem. A opção fica em Configurações > Carro, já ligada.
+- **Leitura do motor.** O ajudante passa a ler a rotação do motor a combustão a cada leitura rápida: 0 é desligado. Com a janelinha aberta, a leitura rápida acontece a cada 2 s. O Jarvis também responde se o motor está ligado. O diagnóstico do carro traz ainda, cru, o estado e a potência do motor, se está gerando energia e o modo de energia, para conferir o que a central informa.
+
 ## Novidades da versão 63
 
 - **Dois sinais de luz alta chamam o Jarvis.** Com o carro ligado, dois sinais seguidos de luz alta abrem a janelinha ouvindo, igual aos dois toques no botão de mudo do volante. Cada sinal pode durar até 1,2 s, e o segundo tem que vir até 1,5 s depois do primeiro. Ligar a luz alta para dirigir não conta. Quem lê a luz alta, a cada 120 ms, é o ajudante do carro; o app só espera o aviso, sem ficar perguntando. Um sinal que acabou de responder "sim" a uma pergunta não chama a janelinha. A opção fica em Configurações > Voz, já ligada.

@@ -18,6 +18,8 @@ object FakeCar {
     /** Luz alta e farol baixo: 1 = aceso, 0 = apagado (como a central do King). */
     var highBeam = 0
     var lowBeam = 0
+    /** Rotação do motor a combustão (0 = desligado). */
+    var engineRpm = 0
     var acOn = 0
     var acTemp = 22
     var acTempPassenger = 22
@@ -33,7 +35,7 @@ object FakeCar {
     val calls = mutableListOf<String>()
 
     fun reset() {
-        windows = IntArray(4); doors = IntArray(6); power = 3; speed = 0.0; gear = 1; highBeam = 0; lowBeam = 0
+        windows = IntArray(4); doors = IntArray(6); power = 3; speed = 0.0; gear = 1; highBeam = 0; lowBeam = 0; engineRpm = 0
         acOn = 0; acTemp = 22; acTempPassenger = 22; fan = 3; mode = 1; cycle = 0; outside = 31; separate = 0
         tempOnlyFromVoice = false; windowsStuck = false
         calls.clear()

@@ -280,6 +280,38 @@ class TelaPrincipalTest {
         File(dir, "12-portao.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** A janelinha do carro: motor ligado (com um pneu baixo), desligado e sem leitura. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun janelinhaDoCarro() {
+        val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
+        val kpa = listOf(248, 255, 241, 207)
+        val cases = listOf(
+            Triple(kpa, listOf(false, false, false, true), true as Boolean?),
+            Triple(kpa, listOf(false, false, false, false), false as Boolean?),
+            Triple(List<Int?>(4) { null }, listOf(false, false, false, false), null as Boolean?),
+        )
+        val probe = CarBubbleView(ctx)
+        probe.measure(0, 0)
+        val cw = probe.measuredWidth + 40
+        val ch = probe.measuredHeight + 40
+        val sheet = Bitmap.createBitmap(cw * cases.size, ch, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        canvas.drawColor(0xFF6E7F73.toInt()) // um "mapa" atrás, para ver a borda
+        for ((i, c) in cases.withIndex()) {
+            val v = CarBubbleView(ctx)
+            v.show(c.first, c.second, c.third)
+            v.measure(0, 0)
+            v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+            canvas.save()
+            canvas.translate((i * cw + 20).toFloat(), 20f)
+            v.draw(canvas)
+            canvas.restore()
+        }
+        val dir = File("build/telas").apply { mkdirs() }
+        File(dir, "15-janelinha-carro.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     /**
      * A tela de Configurações de verdade: abre (todos os ids ligados ao código), não mostra mais o que
      * saiu na limpeza da v53 e vira uma imagem inteira, de cima a baixo.

@@ -40,6 +40,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbCarEnabled: CheckBox
     private lateinit var etGatePin: EditText
     private lateinit var cbCarWarnOff: CheckBox
+    private lateinit var cbCarBubble: CheckBox
     private lateinit var etHomeRadius: EditText
     private lateinit var etLights: EditText
     private lateinit var spNav: Spinner
@@ -97,6 +98,7 @@ class SettingsActivity : AppCompatActivity() {
         cbCarEnabled = findViewById(R.id.cbCarEnabled)
         etGatePin = findViewById(R.id.etGatePin)
         cbCarWarnOff = findViewById(R.id.cbCarWarnOff)
+        cbCarBubble = findViewById(R.id.cbCarBubble)
         etHomeRadius = findViewById(R.id.etHomeRadius)
         etLights = findViewById(R.id.etLights)
         spNav = findViewById(R.id.spNav)
@@ -585,6 +587,7 @@ class SettingsActivity : AppCompatActivity() {
         etGatePin.setText("")
         etGatePin.hint = if (cfg.hasGatePin()) "PIN cadastrado. Digite outro para trocar." else "Nenhum PIN cadastrado"
         cbCarWarnOff.isChecked = cfg.carWarnOff
+        cbCarBubble.isChecked = cfg.carBubble
         etLights.setText(cfg.lightsText)
         val nav = Config.NAV_APPS.indexOfFirst { it.second == cfg.navApp }
         spNav.setSelection(if (nav >= 0) nav else 0)
@@ -633,6 +636,9 @@ class SettingsActivity : AppCompatActivity() {
         savePin()
         cfg.carEnabled = cbCarEnabled.isChecked
         cfg.carWarnOff = cbCarWarnOff.isChecked
+        val bubbleBefore = cfg.carBubble
+        cfg.carBubble = cbCarBubble.isChecked
+        if (bubbleBefore != cfg.carBubble) CarBubble.apply(this)
         cfg.lightsText = etLights.text.toString()
         cfg.navApp = Config.NAV_APPS[spNav.selectedItemPosition.coerceAtLeast(0)].second
         cfg.jarvisNumber = etJarvisNumber.text.toString()

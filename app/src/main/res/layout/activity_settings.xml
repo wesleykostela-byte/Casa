@@ -327,6 +327,10 @@
             android:id="@+id/cbCarWarnOff"
             style="@style/Check"
             android:text="Ao desligar o carro, avisar janela, porta-malas ou capô aberto (e oferecer fechar as janelas)" />
+        <CheckBox
+            android:id="@+id/cbCarBubble"
+            style="@style/Check"
+            android:text="Janelinha flutuante com os pneus e o motor, por cima de qualquer tela, com o carro ligado (arraste para mudar de lugar)" />
 
         <TextView style="@style/Section" android:text="Luzes" />
         <TextView
