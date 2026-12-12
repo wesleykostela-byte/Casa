@@ -14,12 +14,17 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 68
+
+- **A causa do motor "ligado" no EV.** O diagnóstico do carro de 12/12, 19:04, feito no modo EV, mostrou a rotação 8191. É o maior número que esse sinal comporta e quer dizer "o motor não está mandando a rotação", o que acontece com ele parado. O Jarvis aceitava até 10.000 e mostrava "8.191 rpm", em laranja. Agora 8191 vale como motor desligado, e qualquer outro número acima de 7.000 fica "sem leitura" (o motor do King não chega lá). O registro anota quando o motor fica sem sinal.
+- **Uso da central no registro.** O mesmo diagnóstico mostrou a central com carga 16, o dobro dos 8 núcleos dela. O registro agora traz quem está usando o processador e quanta memória sobra, para descobrir o que pesa na multimídia.
+
 ## Novidades da versão 67
 
 - **Velocidade, rotação, bateria e tanque quase na hora.** Com o carro ligado e a tela do Jarvis ou a janelinha aparecendo, o Jarvis lê só esses números (e a marcha) a cada meio segundo, e a tela muda assim que eles mudam. Antes eram 2 s para a velocidade e 1 minuto para bateria e tanque. Uma leitura por vez: se o carro demorar, o ritmo cai sozinho. Com o carro desligado ou nada na tela, para. A cada 10 minutos de uso, o registro mostra quanto as leituras levaram, para conferir no carro que não pesa.
 - **Número preso não parece mais atual.** Em 12/12 a velocidade ficou presa em 84 km/h até o app ser reaberto. Agora, se nenhuma leitura chegar por uns 5 s com o carro ligado, a velocidade fica apagada e o motor aparece "sem leitura". Com 6 s sem leitura, o Jarvis reabre sozinho o ajudante que lê o carro, e isso vai para o registro. Se o carro continuar sem responder, ele espera 30 s, depois 2 e depois 10 minutos entre uma tentativa e outra, para não pesar na central. Também foram corrigidos dois motivos de o ajudante não ser reaberto: a resposta do sinal de luz zerava a conta de falhas, e um ajudante travado impedia a reabertura.
 - **Localização em viagem.** Até 50 km de casa, tudo como antes. De 50 a 200 km, a posição entra nas contas a cada 10 minutos; acima de 200 km, a cada hora. O nome da cidade também deixa de ser buscado a cada quilômetro. A hora só começa em 200 km para a chegada em casa nunca ser pulada. "Onde estou" e a previsão do tempo continuam pegando a posição atual na hora.
-- **Motor desligado no modo EV.** No EV o motor a combustão fica parado, mas a central continua dando a última rotação que viu, e a janelinha mostrava o motor ligado (Wesley, 12/12). Agora o ajudante lê também o modo de energia e descobre qual número é o EV pelos nomes das constantes da própria central; no EV, o motor aparece desligado. Se a central não tiver essas constantes, nada muda, mas o registro passa a anotar o modo de energia e o motor sempre que eles mudam, e o diagnóstico do carro lista as constantes de energia e motor, para acertar na próxima versão.
+- **Motor desligado no modo EV.** No EV o motor a combustão fica parado, mas a janelinha mostrava o motor ligado (Wesley, 12/12). Agora o ajudante lê também o modo de energia e descobre qual número é o EV pelos nomes das constantes da própria central; no EV, o motor aparece desligado. Se a central não tiver essas constantes, nada muda, mas o registro passa a anotar o modo de energia e o motor sempre que eles mudam, e o diagnóstico do carro lista as constantes de energia e motor, para acertar na próxima versão.
 - **Relógio do carro.** As idades das leituras passam a ser contadas pelo relógio da central desde que ela ligou. Assim, quando o horário do carro pula (em 12/12 ele voltou uma hora sozinho), nada fica parecendo novo ou velho por engano.
 
 ## Novidades da versão 66

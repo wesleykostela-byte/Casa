@@ -44,8 +44,8 @@ class CarState(val json: JSONObject) {
     /** No modo EV (pelas constantes da central)? null = não deu para saber. */
     val evMode: Boolean? = bool("modo_ev")
     /**
-     * Motor a combustão ligado? No modo EV, sempre desligado: lá o motor fica parado, mas a central continua dando a
-     * última rotação que viu (12/12). null = a central não informou.
+     * Motor a combustão ligado? No modo EV, sempre desligado: lá o motor fica parado (em 12/12 a central dava 8191 de
+     * rotação, que agora o ajudante já entrega como 0). null = a central não informou.
      */
     val engineOn: Boolean? get() = if (evMode == true) false else engineRpm?.let { it > 0 }
     val tyreStates: List<Int?> = list("pneus_estado", 4)

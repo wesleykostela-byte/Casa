@@ -277,7 +277,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         o.put("portas", nullable(doorAreas().map { int("bodywork", "getDoorState", it)?.takeIf { s -> s == 0 || s == 1 } }))
         // motor a combustão: a rotação (0 = desligado). Lida também na leitura rápida, para a janelinha do carro
         // mostrar o motor laranja quando ele liga (no modo HEV ele liga e desliga sozinho).
-        o.putOpt("motor_rpm", int("engine", "getEngineSpeed")?.takeIf { it in 0..10_000 })
+        engineRpm(o)
         energyMode(o)
         if (full) {
             o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
@@ -332,7 +332,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             o.put("marcha_cod", g)
             o.putOpt("marcha", gearName(g))
         }
-        o.putOpt("motor_rpm", int("engine", "getEngineSpeed")?.takeIf { it in 0..10_000 })
+        engineRpm(o)
         energyMode(o)
         o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
         o.putOpt("tanque", int("statistic", "getFuelPercentageValue")?.takeIf { it in 0..100 })
@@ -341,9 +341,26 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     }
 
     /**
-     * O modo de energia (EV ou HEV) e se ele é o EV. No EV o motor a combustão fica parado, mas a central continua
-     * dando a última rotação que viu (12/12: no EV o motor aparecia ligado na janelinha). Qual número é o EV vem dos
-     * nomes das constantes da própria central (ENERGY_MODE_EV...); sem elas, vai só o número, para o registro.
+     * A rotação do motor a combustão (0 = desligado). 8191, o maior número que o sinal comporta, quer dizer "o motor
+     * não está mandando a rotação": é o que a central dá com o motor parado no modo EV (diagnóstico de 12/12, 19:04,
+     * no EV: 8191, e a janelinha mostrava "8.191 rpm", ligado). Vale como desligado. Acima de 7.000, fora isso, não
+     * é rotação de verdade: fica sem leitura.
+     */
+    private fun engineRpm(o: JSONObject) {
+        val raw = int("engine", "getEngineSpeed") ?: return
+        when {
+            raw in 0..ENGINE_RPM_MAX -> o.put("motor_rpm", raw)
+            raw == ENGINE_NO_SIGNAL -> {
+                o.put("motor_rpm", 0)
+                o.put("motor_sem_sinal", true)
+            }
+        }
+    }
+
+    /**
+     * O modo de energia (EV ou HEV) e se ele é o EV: no EV o motor a combustão fica parado, então aparece desligado
+     * mesmo se a rotação vier estranha. Qual número é o EV vem dos nomes das constantes da própria central
+     * (ENERGY_MODE_EV...); sem elas, vai só o número, para o registro.
      */
     private fun energyMode(o: JSONObject) {
         val mode = int("energy", "getEnergyMode") ?: return
@@ -712,6 +729,12 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             return n.contains("ENERGY") && n.contains("MODE") && Regex("(^|_)EV(_|$)").containsMatchIn(n) &&
                 !Regex("HEV|FUEL|HYBRID|SAVE|HOLD").containsMatchIn(n)
         }
+
+        /** Rotação mais alta que vale (o motor do King não passa de uns 6.500 rpm). */
+        const val ENGINE_RPM_MAX = 7_000
+
+        /** "O motor não está mandando a rotação" (13 bits cheios): parado, como no modo EV. */
+        const val ENGINE_NO_SIGNAL = 8191
 
         /** Valores que o carro devolve para "sem leitura", "não tem" ou "falhou". */
         val INVALID = setOf(-10011, 65535, -2147482645, -2147482646, -2147482647, -2147482648, Int.MIN_VALUE)

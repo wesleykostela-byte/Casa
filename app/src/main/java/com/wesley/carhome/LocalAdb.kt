@@ -144,6 +144,9 @@ object LocalAdb {
             section("App", "dumpsys package $pkg | grep -iE 'versionName|stopped=|enabled=|WRITE_SECURE_SETTINGS|BOOT_COMPLETED' | head -20")
             section("WhatsApp instalados", "pm list packages | grep -i whatsapp")
             section("Processo", "dumpsys activity processes $pkg | grep -iE 'ProcessRecord|adj|state' | head -12")
+            // quem está usando o processador e quanta memória sobra: para ver se a central está sobrecarregada e por quem
+            // (em 12/12, 19:04, a carga estava em 16, o dobro dos 8 núcleos)
+            section("Uso da central", "dumpsys cpuinfo | head -28; echo; grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo", 4000)
             section(
                 "Registro do sistema",
                 "logcat -d -b main,system,crash -v time 2>/dev/null | grep -iE '$pkg|AccessibilityManager|AccessibilityService|force.?stop|forceStop' | tail -160",

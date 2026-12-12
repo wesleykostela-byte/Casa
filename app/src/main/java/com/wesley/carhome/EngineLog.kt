@@ -22,7 +22,7 @@ internal object EngineLog {
         fun v(k: String): String = if (j.has(k) && !j.isNull(k)) j.opt(k).toString() else "?"
         if (!j.has("modo_energia") && s.engineRpm == null) return null
         val turning = (s.engineRpm ?: 0) > 0
-        val short = "${v("modo_energia")}|${s.evMode}|$turning"
+        val short = "${v("modo_energia")}|${s.evMode}|$turning|${j.optBoolean("motor_sem_sinal")}"
         val fullKey = if (full) "$short|${v("motor_estado")}|${v("gerando")}|${v("estado_energia")}" else null
         val changed = short != lastShort || (fullKey != null && fullKey != lastFull)
         lastShort = short
@@ -33,7 +33,10 @@ internal object EngineLog {
             false -> " (não é EV)"
             null -> ""
         }
-        val rpm = s.engineRpm?.let { if (it > 0) "rotação ${CarState.num(it)} rpm" else "rotação 0" } ?: "rotação ?"
+        val rpm = when {
+            j.optBoolean("motor_sem_sinal") -> "rotação sem sinal do motor (8191, vale como parado)"
+            else -> s.engineRpm?.let { if (it > 0) "rotação ${CarState.num(it)} rpm" else "rotação 0" } ?: "rotação ?"
+        }
         val shown = when (s.engineOn) {
             true -> "na tela: ligado"
             false -> "na tela: desligado"

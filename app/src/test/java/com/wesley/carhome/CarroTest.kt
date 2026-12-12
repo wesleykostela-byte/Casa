@@ -427,6 +427,31 @@ class CarroTest {
         assertTrue(back.toString(), back!!.contains("modo de energia 2 (não é EV)") && back.contains("na tela: ligado"))
     }
 
+    /**
+     * 8191 de rotação é "o motor não manda sinal": era o que a central dava no modo EV (diagnóstico de 12/12, 19:04), e a
+     * janelinha mostrava "8.191 rpm", ligado. Agora vale como desligado; outro número alto demais fica sem leitura.
+     */
+    @Test
+    fun rotacao8191EMotorParado() {
+        val b = bus()
+        FakeCar.engineRpm = 8191
+        val r = b.handle(listOf("painel"))
+        val s = CarState(r)
+        assertEquals(0, s.engineRpm)
+        assertEquals(false, s.engineOn)
+        assertTrue(r.toString(), r.optBoolean("motor_sem_sinal"))
+        assertEquals("desligado", CarArt(app).engineText(s.engineOn, s.engineRpm))
+        FakeCar.engineRpm = 7500 // nem rotação de verdade, nem o "sem sinal"
+        assertNull(CarState(b.read(full = false)).engineOn)
+        FakeCar.engineRpm = 1500
+        val running = CarState(b.read(full = false))
+        assertEquals(true, running.engineOn)
+        EngineLog.line(running, full = false)
+        FakeCar.engineRpm = 8191
+        val line = EngineLog.line(CarState(b.read(full = false)), full = false)
+        assertTrue(line.toString(), line!!.contains("sem sinal do motor") && line.contains("na tela: desligado"))
+    }
+
     /** O ritmo da leitura do painel (meio segundo, sem acumular), a conta do registro e o prazo para reabrir o ajudante. */
     @Test
     fun ritmoDaLeituraDoPainel() {
