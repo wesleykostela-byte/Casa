@@ -266,6 +266,9 @@ class WhatsAppSender : AccessibilityService() {
             instance?.let { s -> s.handler.post { s.pollSend(t) } }
         }
 
+        /** O último envio armado já terminou (apertou Enviar ou o prazo acabou)? */
+        fun armedDone(): Boolean = armed?.let { it.clicked || System.currentTimeMillis() > it.deadline } ?: true
+
         /**
          * Espera o "Enviar" ser apertado por até [timeoutMs]. Se o tempo acabar, o serviço continua
          * tentando até o prazo do [arm] e, se conseguir depois, avisa na tela.

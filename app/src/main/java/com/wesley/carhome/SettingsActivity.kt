@@ -32,8 +32,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etHome: EditText
     private lateinit var cbGateArrival: CheckBox
     private lateinit var cbGateLeave: CheckBox
-    private lateinit var cbGateAutoReverse: CheckBox
-    private lateinit var cbGateAutoClose: CheckBox
+    private lateinit var cbGateAskReverse: CheckBox
+    private lateinit var cbGateAskDrive: CheckBox
+    private lateinit var etGateArrive: EditText
     private lateinit var cbCarEnabled: CheckBox
     private lateinit var etGatePin: EditText
     private lateinit var cbCarWarnOff: CheckBox
@@ -85,8 +86,9 @@ class SettingsActivity : AppCompatActivity() {
         etHome = findViewById(R.id.etHome)
         cbGateArrival = findViewById(R.id.cbGateArrival)
         cbGateLeave = findViewById(R.id.cbGateLeave)
-        cbGateAutoReverse = findViewById(R.id.cbGateAutoReverse)
-        cbGateAutoClose = findViewById(R.id.cbGateAutoClose)
+        cbGateAskReverse = findViewById(R.id.cbGateAskReverse)
+        cbGateAskDrive = findViewById(R.id.cbGateAskDrive)
+        etGateArrive = findViewById(R.id.etGateArrive)
         findViewById<TextView>(R.id.tvVersion).text = versionLine()
         cbCarEnabled = findViewById(R.id.cbCarEnabled)
         etGatePin = findViewById(R.id.etGatePin)
@@ -444,6 +446,11 @@ class SettingsActivity : AppCompatActivity() {
      */
     private fun sendLog() {
         saveLogContact()
+        if (LogShare.configured(this) && LogShare.busy()) {
+            // montar outro arquivo agora apagaria o que ainda está indo
+            tvResult.text = LogShare.BUSY_TEXT
+            return
+        }
         tvResult.text = "Montando o registro (até 1 minuto)..."
         lifecycleScope.launch {
             val sys = withContext(Dispatchers.IO) {
@@ -559,8 +566,9 @@ class SettingsActivity : AppCompatActivity() {
         etHomeRadius.setText(cfg.homeRadius.toString())
         cbGateArrival.isChecked = cfg.gateAskOnArrival
         cbGateLeave.isChecked = cfg.gateWarnOnLeave
-        cbGateAutoReverse.isChecked = cfg.gateAutoReverse
-        cbGateAutoClose.isChecked = cfg.gateAutoClose
+        cbGateAskReverse.isChecked = cfg.gateAskReverse
+        cbGateAskDrive.isChecked = cfg.gateAskDrive
+        etGateArrive.setText(cfg.gateArriveM.toString())
         cbCarEnabled.isChecked = cfg.carEnabled
         etGatePin.setText("")
         etGatePin.hint = if (cfg.hasGatePin()) "PIN cadastrado. Digite outro para trocar." else "Nenhum PIN cadastrado"
@@ -605,8 +613,9 @@ class SettingsActivity : AppCompatActivity() {
         saveHome()
         cfg.gateAskOnArrival = cbGateArrival.isChecked
         cfg.gateWarnOnLeave = cbGateLeave.isChecked
-        cfg.gateAutoReverse = cbGateAutoReverse.isChecked
-        cfg.gateAutoClose = cbGateAutoClose.isChecked
+        cfg.gateAskReverse = cbGateAskReverse.isChecked
+        cfg.gateAskDrive = cbGateAskDrive.isChecked
+        etGateArrive.text.toString().filter { it.isDigit() }.toIntOrNull()?.let { cfg.gateArriveM = it }
         savePin()
         cfg.carEnabled = cbCarEnabled.isChecked
         cfg.carWarnOff = cbCarWarnOff.isChecked

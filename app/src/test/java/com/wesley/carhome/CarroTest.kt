@@ -334,60 +334,97 @@ class CarroTest {
         assertEquals(far, CarLocation.rateFor(25_000f, near))
     }
 
-    /** Anda um passo do portão automático e devolve o que ele faria. */
+    /** Anda um passo do portão na ré e devolve o que ele perguntaria. */
     private class Saida(var t: Long) {
         var m = GateAuto.Mem()
-        fun step(gear: String?, speed: Double?, d: Float?, open: Boolean = true, close: Boolean = true): GateAuto.Act {
-            val (n, a) = GateAuto.decide(m, t, gear, speed, d, 100f, open, close)
+        fun step(gear: String?, d: Float?, open: Boolean = true, close: Boolean = true): GateAuto.Act {
+            val (n, a) = GateAuto.decide(m, t, gear, d, 100f, open, close)
             m = n
             t += 1000
             return a
         }
     }
 
-    /** Ré em casa abre; no D pergunta; sem resposta e indo embora, fecha uma vez só. */
+    /** Ré em casa pergunta se abre; o D depois da ré pergunta se fecha; nada é acionado sozinho. */
     @Test
-    fun portaoAutomaticoNaRe() {
+    fun portaoNaRePergunta() {
         val s = Saida(1_000_000L)
-        assertEquals(GateAuto.Act.NONE, s.step("P", 0.0, 10f))
-        assertEquals(GateAuto.Act.OPEN, s.step("R", 0.0, 10f))
-        assertEquals(GateAuto.Act.NONE, s.step("R", 3.0, 15f)) // continua de ré: não abre de novo
-        assertEquals(GateAuto.Act.ASK, s.step("D", 0.0, 25f))
-        assertEquals(GateAuto.Act.NONE, s.step("D", 8.0, 30f)) // devagar e perto: nada
-        assertEquals(GateAuto.Act.NONE, s.step("D", 20.0, 30f)) // rápido, mas ainda perto do portão: nada
-        assertEquals(GateAuto.Act.CLOSE, s.step("D", 18.0, 60f))
-        assertEquals(GateAuto.Act.NONE, s.step("D", 30.0, 120f))
+        assertEquals(GateAuto.Act.NONE, s.step("P", 10f))
+        assertEquals(GateAuto.Act.ASK_OPEN, s.step("R", 10f))
+        assertEquals(GateAuto.Act.NONE, s.step("R", 15f)) // continua de ré: não pergunta de novo
+        assertEquals(GateAuto.Act.ASK_CLOSE, s.step("D", 25f))
+        assertEquals(GateAuto.Act.NONE, s.step("D", 60f)) // indo embora: não pergunta de novo nem fecha sozinho
+        assertEquals(GateAuto.Act.NONE, s.step("D", 300f))
+        // não existe mais ação de abrir ou fechar sozinho
+        assertTrue(GateAuto.Act.values().none { it.name == "OPEN" || it.name == "CLOSE" })
     }
 
-    /** "Não" na pergunta: não fecha nem indo embora. Longe de casa ou sem posição, a ré não abre nada. */
+    /** Longe de casa ou sem posição, a ré não pergunta; com a pergunta da ré desligada, o D ainda pergunta. */
     @Test
-    fun portaoAutomaticoRespeitaONao() {
-        val s = Saida(5_000_000L)
-        s.step("P", 0.0, 5f)
-        assertEquals(GateAuto.Act.OPEN, s.step("R", 0.0, 5f))
-        assertEquals(GateAuto.Act.ASK, s.step("D", 0.0, 20f))
-        s.m = s.m.copy(declined = true)
-        assertEquals(GateAuto.Act.NONE, s.step("D", 20.0, 80f))
-        assertEquals(GateAuto.Act.NONE, GateAuto.decide(GateAuto.Mem(lastGear = "D"), 0L, "R", 0.0, 800f, 100f, true, true).second)
-        assertEquals(GateAuto.Act.NONE, GateAuto.decide(GateAuto.Mem(lastGear = "P"), 0L, "R", 0.0, null, 100f, true, true).second)
-        // com a opção de abrir desligada, a ré não abre, mas o D ainda pergunta
+    fun portaoNaReSoEmCasa() {
+        assertEquals(GateAuto.Act.NONE, GateAuto.decide(GateAuto.Mem(lastGear = "D"), 0L, "R", 800f, 100f, true, true).second)
+        assertEquals(GateAuto.Act.NONE, GateAuto.decide(GateAuto.Mem(lastGear = "P"), 0L, "R", null, 100f, true, true).second)
         val off = Saida(7_000_000L)
-        off.step("P", 0.0, 5f)
-        assertEquals(GateAuto.Act.NONE, off.step("R", 0.0, 5f, open = false))
-        assertEquals(GateAuto.Act.ASK, off.step("D", 0.0, 20f, open = false))
+        off.step("P", 5f)
+        assertEquals(GateAuto.Act.NONE, off.step("R", 5f, open = false))
+        assertEquals(GateAuto.Act.ASK_CLOSE, off.step("D", 20f, open = false))
+        val none = Saida(8_000_000L)
+        none.step("P", 5f)
+        none.step("R", 5f, close = false)
+        assertEquals(GateAuto.Act.NONE, none.step("D", 20f, close = false))
     }
 
-    /** Manobra na garagem: outra ré logo depois não abre de novo; a saída vale 5 minutos. */
+    /** Manobra na garagem: outra ré logo depois não pergunta de novo; a saída vale 5 minutos. */
     @Test
-    fun portaoAutomaticoManobraEPrazo() {
+    fun portaoNaReManobraEPrazo() {
         val s = Saida(9_000_000L)
-        s.step("P", 0.0, 5f)
-        assertEquals(GateAuto.Act.OPEN, s.step("R", 0.0, 5f))
-        assertEquals(GateAuto.Act.ASK, s.step("D", 0.0, 8f))
+        s.step("P", 5f)
+        assertEquals(GateAuto.Act.ASK_OPEN, s.step("R", 5f))
+        assertEquals(GateAuto.Act.ASK_CLOSE, s.step("D", 8f))
         s.t += 60_000L
-        assertEquals(GateAuto.Act.NONE, s.step("R", 0.0, 6f))
+        assertEquals(GateAuto.Act.NONE, s.step("R", 6f))
         s.t += GateAuto.SESSION_MS + 1
-        assertEquals(GateAuto.Act.NONE, s.step("D", 0.0, 6f))
-        assertEquals(GateAuto.Act.NONE, s.step("D", 25.0, 90f))
+        assertEquals(GateAuto.Act.NONE, s.step("D", 6f))
+    }
+
+    /** Anda o vigia de casa por uma lista de distâncias (1 s entre elas) e conta as perguntas. */
+    private fun casa(ds: List<Float>, arrive: Float = 70f, start: Long = 50_000_000L, gapMs: Long = 1000L, accuracy: Float = 5f): List<HomeWatch.Event> {
+        var w = HomeWatch.Watch()
+        var t = start
+        val out = mutableListOf<HomeWatch.Event>()
+        for (d in ds) {
+            val (n, e) = HomeWatch.step(w, d, accuracy, t, arrive)
+            w = n
+            if (e != HomeWatch.Event.NONE) out += e
+            t += gapMs
+        }
+        return out
+    }
+
+    /** Chegando de longe, a pergunta sai uma vez, a 70 m (na v56, passar dos 100 m apagava a chegada). */
+    @Test
+    fun chegadaPergunta70m() {
+        val chegada = listOf(1200f, 800f, 600f, 400f, 250f, 140f, 100f, 90f, 80f, 72f, 65f, 40f, 10f, 5f)
+        assertEquals(listOf(HomeWatch.Event.ARRIVING), casa(chegada))
+        // com a pergunta a 300 m, também uma vez só
+        assertEquals(listOf(HomeWatch.Event.ARRIVING), casa(chegada, arrive = 300f))
+        // ligou o carro em casa: nada de "chegando"
+        assertEquals(emptyList<HomeWatch.Event>(), casa(listOf(5f, 6f, 4f, 8f)))
+    }
+
+    /** Casa salva um pouco longe da vaga: parado a 80 m, o GPS pulando para 65 m depois de 3 min não pergunta. */
+    @Test
+    fun chegadaParadoPertoNaoPerguntaDepois() {
+        val ds = listOf(900f, 600f, 300f, 140f, 90f, 82f) + List(200) { 80f } + listOf(65f, 64f)
+        assertEquals(emptyList<HomeWatch.Event>(), casa(ds))
+    }
+
+    /** Saindo de casa com GPS bom: avisa uma vez ao passar de 150 m. */
+    @Test
+    fun saidaAvisaUmaVez() {
+        val ds = listOf(5f, 20f, 60f, 120f, 155f, 300f, 700f, 1500f)
+        assertEquals(listOf(HomeWatch.Event.LEAVING), casa(ds))
+        // GPS ruim (garagem): não "sai"
+        assertEquals(emptyList<HomeWatch.Event>(), casa(listOf(5f, 160f, 5f), accuracy = 80f))
     }
 }

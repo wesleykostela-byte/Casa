@@ -14,6 +14,19 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 57
+
+- **Portão na ré agora só pergunta.** O registro de 11/12 mostrou que o módulo do portão não avisa quando o portão é mexido pelo controle: o Jarvis abriu às 19h19, você fechou pelo controle e o sensor seguiu "fora do fechado" até as 20h19. Como o botão é o mesmo para abrir e fechar, um comando automático podia fazer o contrário: fechar o portão com o carro saindo de ré, ou abrir um portão já fechado. Então:
+  - **Ré em casa:** a janelinha pergunta "Quer que eu abra o portão?". Não precisa do volante, ela já ouve a resposta.
+  - **D depois da ré:** pergunta "Quer que eu feche o portão?". Com sim, fecha (esperando ele terminar de abrir).
+  - Nada mais é acionado sozinho, nem pela velocidade. As duas perguntas estão em Configurações > Portão (opções novas, já ligadas).
+- **Pergunta da chegada a 70 m e ajustável:** em Configurações > Portão, "A quantos metros de casa a pergunta da chegada aparece" (padrão 70, separado do limite do portão). Ela aparece mesmo quando o sensor diz "aberto", porque essa leitura pode estar errada depois do controle. A pergunta da saída agora diz "O portão pode ter ficado aberto".
+- **"Abre o portão" não é mais recusado** por "já está aberto" só porque o sensor de fechado está desligado. Só recusa se o próprio Jarvis abriu há menos de 10 minutos.
+- **Volante destravado mais rápido ao ligar o carro:** o registro mostrou que, ao ligar, o "religar" nunca funcionava e só o "fechar e reabrir" destravava (uns 30 s no total). Agora ele vai direto ao "fechar e reabrir" em 1,5 s (uns 10 s no total). O vigia do carro também começa a ler a marcha 3 s depois, e não 20.
+- **Registro pelo WhatsApp sem arquivo duplicado:** com o WhatsApp demorando, um segundo toque mandava outro arquivo, e o primeiro só saía depois. Agora um segundo toque não monta outro arquivo: ele avisa que o anterior ainda está a caminho. O envio automático espera até 2 minutos pelo botão.
+- **Segurança do registro:** a resposta da Tuya ia para o registro com a chave local do módulo, o IP de casa e a posição. Agora esses campos saem como ***.
+- **Luz alta (em teste):** o diagnóstico do carro passa a ler os faróis (alto e baixo), para ver se esta central informa a luz alta antes de fazer os dois sinais abrirem o Jarvis.
+
 ## Novidades da versão 56
 
 - **Portão automático na ré** (Configurações > Portão, as duas opções já vêm ligadas):
@@ -87,7 +100,7 @@ Os botões grandes na tela continuam lá como reserva.
 ## Novidades da versão 45
 
 - **Tempo na tela e por voz.** A temperatura e o céu de agora aparecem na barra de cima (ex.: "27°, nublado"), para onde o carro está. Tocando nela, abre a previsão das próximas horas (de 2 em 2) e dos próximos dias, com a chance de chuva (40% ou mais aparece em azul). Por voz: "vai chover hoje?", "como está o tempo amanhã?", "e em Porto Velho no sábado?". Vem do Open-Meteo, grátis e sem chave; atualiza a cada 15 minutos com a tela aberta.
-- **Portão na chegada e na saída** (com a casa salva). Chegando de longe, a uns 300 m de casa, a janelinha pergunta "Quer que eu abra o portão?"; é só dizer sim ou não. Saindo de casa com o portão aberto, ela avisa e oferece fechar enquanto você ainda está perto (dentro dos 500 m). Nada é acionado sem você dizer sim. Dá para desligar cada um em Configurações, na parte do portão.
+- **Portão na chegada e na saída** (com a casa salva). Chegando de longe, perto de casa (70 m por padrão, desde a v57), a janelinha pergunta "Quer que eu abra o portão?"; é só dizer sim ou não. Saindo de casa com o portão aberto, ela avisa e oferece fechar enquanto você ainda está perto (dentro dos 500 m). Nada é acionado sem você dizer sim. Dá para desligar cada um em Configurações, na parte do portão.
 - **Diagnóstico do carro** (Configurações > "Diagnóstico do carro"). Só lê informações da central (versão, o assistente de voz da BYD, os serviços e as funções do carro que o sistema oferece) e guarda no registro, para planejarmos os comandos do carro por voz (vidros, ar) e os dados do carro na tela. Não aciona nada no carro.
 
 ## Novidades da versão 44

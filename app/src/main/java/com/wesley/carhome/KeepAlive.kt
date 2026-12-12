@@ -253,18 +253,24 @@ object KeepAlive {
         Thread {
             try {
                 val justBooted = SystemClock.elapsedRealtime() < 3 * 60_000L
-                if (waitRunning(if (justBooted) 12_000L else 5_000L)) return@Thread
-                log(app, "$reason: serviço do volante parado, religando")
-                val viaAdb = !canWriteSecure(app)
-                if (!viaAdb) {
-                    toggleDirect(app)
-                } else {
-                    val out = try { LocalAdb.grantJarvisAccess(app) } catch (e: Throwable) { "falhou: ${e.message}" }
-                    log(app, "ADB: " + (out.lines().firstOrNull { it.startsWith("Acessibilidade") } ?: out.take(120)))
-                }
-                if (waitRunning(8_000L)) {
-                    log(app, "religado " + if (viaAdb) "pelo ADB" else "pelo próprio app")
-                    return@Thread
+                // a central acordando (porta aberta, carro ligado): o serviço volta sempre "ligado mas parado" e religar
+                // não adianta (registro de 11/12: 15:02, 15:18, 20:02 e 20:24, ~30 s até o volante funcionar). Espera só
+                // 1,5 s e já destrava fechando e reabrindo o app (~10 s no total).
+                val wake = reason == "carro ligado" && !justBooted
+                if (waitRunning(if (wake) 1_500L else if (justBooted) 12_000L else 5_000L)) return@Thread
+                log(app, "$reason: serviço do volante parado, " + if (wake) "destravando direto" else "religando")
+                if (!wake) {
+                    val viaAdb = !canWriteSecure(app)
+                    if (!viaAdb) {
+                        toggleDirect(app)
+                    } else {
+                        val out = try { LocalAdb.grantJarvisAccess(app) } catch (e: Throwable) { "falhou: ${e.message}" }
+                        log(app, "ADB: " + (out.lines().firstOrNull { it.startsWith("Acessibilidade") } ?: out.take(120)))
+                    }
+                    if (waitRunning(8_000L)) {
+                        log(app, "religado " + if (viaAdb) "pelo ADB" else "pelo próprio app")
+                        return@Thread
+                    }
                 }
                 if (!allowHardReset || OverlayService.running) {
                     log(app, "continua parado; tento destravar na próxima conferência (1 minuto)")

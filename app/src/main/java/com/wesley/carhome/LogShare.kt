@@ -61,20 +61,36 @@ object LogShare {
         return open(app, cfg) { pkg -> Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
     }
 
+    /** Até quando o envio anterior ainda pode estar a caminho (um segundo toque não manda outro arquivo). */
+    @Volatile private var busyUntil = 0L
+
+    /** Um envio ainda está a caminho? (quem chama não deve nem montar outro arquivo: isso apagaria o que está indo) */
+    fun busy(): Boolean = System.currentTimeMillis() < busyUntil && !WhatsAppSender.armedDone()
+
+    const val BUSY_TEXT = "Ainda estou mandando o anterior: o WhatsApp está abrindo. Não precisa tocar de novo; eu aperto enviar quando o botão aparecer."
+
     private fun open(app: Context, cfg: Config, intentFor: (String) -> Intent): String {
+        // registro de 11/12: o WhatsApp demorou, o botão foi tocado de novo e saíram dois arquivos (um só depois do outro)
+        if (busy()) {
+            Registro.i("whatsapp", "pedido de envio repetido enquanto o anterior ainda estava a caminho: ignorado")
+            return BUSY_TEXT
+        }
         val auto = WhatsAppSender.isEnabled(app) && WhatsAppSender.ensureRunning(app)
         WhatsAppSender.returnToApp = true
         val to = who(cfg)
         for (pkg in order(cfg)) {
             try {
-                if (auto) WhatsAppSender.arm(60_000)
+                // arquivo no WhatsApp Business da central pode levar mais de um minuto para ficar pronto
+                busyUntil = System.currentTimeMillis() + 120_000L
+                if (auto) WhatsAppSender.arm(120_000)
                 app.startActivity(intentFor(pkg))
                 Registro.i("whatsapp", "registro aberto no ${WhatsAppSender.label(pkg)} para $to")
                 if (!auto) return "Abri o WhatsApp com o registro para $to. O envio automático está parado agora: toque em enviar."
                 return if (WhatsAppSender.awaitSent(25_000)) {
+                    busyUntil = 0L
                     "Registro enviado para $to pelo WhatsApp."
                 } else {
-                    "O WhatsApp está demorando. O registro já está lá e eu aperto enviar assim que o botão aparecer."
+                    "O WhatsApp está demorando. O registro já está lá e eu aperto enviar assim que o botão aparecer (até 2 minutos). Não precisa tocar de novo."
                 }
             } catch (e: ActivityNotFoundException) {
                 // não está instalado: tenta o outro

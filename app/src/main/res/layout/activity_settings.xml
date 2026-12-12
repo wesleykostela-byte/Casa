@@ -263,19 +263,26 @@
         <CheckBox
             android:id="@+id/cbGateArrival"
             style="@style/Check"
-            android:text="Chegando em casa (a uns 300 m), perguntar se quer abrir o portão" />
+            android:text="Chegando em casa, perguntar se quer abrir o portão" />
+        <TextView
+            style="@style/Label"
+            android:text="A quantos metros de casa a pergunta da chegada aparece (padrão 70; nunca além do limite acima)" />
+        <EditText
+            android:id="@+id/etGateArrive"
+            style="@style/Field"
+            android:inputType="number" />
         <CheckBox
             android:id="@+id/cbGateLeave"
             style="@style/Check"
             android:text="Saindo de casa com o portão aberto, avisar e oferecer fechar" />
         <CheckBox
-            android:id="@+id/cbGateAutoReverse"
+            android:id="@+id/cbGateAskReverse"
             style="@style/Check"
-            android:text="Ao engatar a ré em casa, abrir o portão sozinho (só se ele estiver fechado)" />
+            android:text="Ao engatar a ré em casa, perguntar se abro o portão" />
         <CheckBox
-            android:id="@+id/cbGateAutoClose"
+            android:id="@+id/cbGateAskDrive"
             style="@style/Check"
-            android:text="Depois da ré, ao engatar o D: perguntar se fecho; sem resposta, fechar quando o carro passar de 15 km/h" />
+            android:text="Depois da ré, ao engatar o D, perguntar se fecho o portão" />
         <TextView
             style="@style/Label"
             android:text="PIN para liberar o portão de longe (4 a 8 números). Ele é pedido no Liberar de longe da tela principal; sem PIN, não dá para liberar." />

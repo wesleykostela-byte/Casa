@@ -299,6 +299,12 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             o.put("pneus_estado", nullable(tyreAreas().map { int("tyre", "getTyrePressureState", it)?.takeIf { s -> s in 0..2 } }))
             o.put("pneus_vazamento", nullable(tyreAreas().map { int("tyre", "getTyreAirLeakState", it)?.takeIf { s -> s in 0..2 } }))
             o.put("travas", nullable(lockAreas().map { int("doorlock", "getDoorLockStatus", it)?.takeIf { s -> s == 1 || s == 2 } }))
+            // faróis, em teste (ideia: dois sinais de luz alta abrem o Jarvis): o valor cru, para ver no diagnóstico
+            // se esta central informa a luz alta
+            val high = const("light", "LIGHT_HIGH_BEAM", Int.MIN_VALUE)
+            if (high != Int.MIN_VALUE) o.putOpt("farol_alto", int("light", "getLightStatus", high))
+            val low = const("light", "LIGHT_LOW_BEAM", Int.MIN_VALUE)
+            if (low != Int.MIN_VALUE) o.putOpt("farol_baixo", int("light", "getLightStatus", low))
         }
         if (problems.isNotEmpty()) o.put("problemas", JSONObject(HashMap<String, String>(problems) as Map<*, *>))
         return o
@@ -614,6 +620,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             "instrument" to "instrument.BYDAutoInstrumentDevice",
             "doorlock" to "doorlock.BYDAutoDoorLockDevice",
             "setting" to "setting.BYDAutoSettingDevice",
+            "light" to "light.BYDAutoLightDevice",
         )
 
         /** Valores que o carro devolve para "sem leitura", "não tem" ou "falhou". */
