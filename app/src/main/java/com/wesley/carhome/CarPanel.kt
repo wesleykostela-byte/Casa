@@ -49,7 +49,7 @@ class CarPanel(val root: View) {
         boxBattery.visibility = if (s.battery != null) View.VISIBLE else View.GONE
         boxFuel.visibility = if (s.fuel != null) View.VISIBLE else View.GONE
         tvBattery.text = s.battery?.let { "${it.roundToInt()}%" }.orEmpty()
-        tvFuel.text = s.fuel?.let { "$it%" }.orEmpty()
+        tvFuel.text = s.fuel?.let { CarState.fuelText(it) } ?: ""
         tvRead.text = (waiting?.let { "$it\n" } ?: "") + "lido às " + Fmt.clock(s.at)
 
         val range = listOfNotNull(

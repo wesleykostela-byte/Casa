@@ -91,7 +91,7 @@ class CarState(val json: JSONObject) {
         }
         if (fuel != null || fuelRange != null) {
             s += listOfNotNull(
-                fuel?.let { "tanque $it%" },
+                fuel?.let { "tanque $it% (uns ${liters(it).removeSuffix(" L")} litros, de ${TANK_L.roundToInt()})" },
                 fuelRange?.let { "autonomia a combustível ${num(it)} km" },
             ).joinToString(", ").cap() + "."
         }
@@ -211,6 +211,34 @@ class CarState(val json: JSONObject) {
         fun num(n: Int): String = NumberFormat.getIntegerInstance(BR).format(n)
 
         fun dec(d: Double): String = String.format(BR, "%.1f", d)
+
+        /** Tanque do BYD King vendido no Brasil: 48 litros (ficha técnica da BYD Brasil e Webmotors, 12/12/2026). */
+        const val TANK_L = 48.0
+
+        /** Litros no tanque pela porcentagem: "30 L"; abaixo de 10 L, com uma casa ("2,4 L"). */
+        fun liters(pct: Int): String {
+            val l = TANK_L * pct.coerceIn(0, 100) / 100.0
+            return when {
+                l < 0.05 -> "0 L"
+                l >= 9.95 -> "${l.roundToInt()} L"
+                else -> String.format(BR, "%.1f L", l)
+            }
+        }
+
+        /**
+         * "62%" no tamanho do número e " (30 L)" com metade do tamanho ao lado (pedido do Wesley, 12/12): os
+         * litros que sobram no tanque, pela porcentagem. [color] pinta os litros (null = a mesma cor).
+         */
+        fun fuelText(pct: Int, color: Int? = null): CharSequence {
+            val main = "$pct%"
+            val extra = " (" + liters(pct) + ")"
+            return android.text.SpannableString(main + extra).apply {
+                val a = main.length
+                val b = main.length + extra.length
+                setSpan(android.text.style.RelativeSizeSpan(0.5f), a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (color != null) setSpan(android.text.style.ForegroundColorSpan(color), a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
 
         /** "a, b e c" */
         fun joinPt(items: List<String>): String = when (items.size) {

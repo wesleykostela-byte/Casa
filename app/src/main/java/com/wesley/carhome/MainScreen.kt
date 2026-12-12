@@ -139,7 +139,7 @@ class MainScreen(val root: View) {
 
         val fuel = full?.fuel
         dashFuel.visibility = if (fuel != null) View.VISIBLE else View.GONE
-        tvDashFuel.text = fuel?.let { "$it%" }.orEmpty()
+        tvDashFuel.text = fuel?.let { CarState.fuelText(it, suave) } ?: ""
         tvDashFuelNote.text = "tanque" + (full?.fuelRange?.let { ", ${CarState.num(it)} km" } ?: "")
 
         val tyres = full?.tyres.orEmpty()

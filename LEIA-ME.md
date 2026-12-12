@@ -14,6 +14,10 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 62
+
+- **Litros no tanque.** Ao lado da porcentagem do tanque, em cima da autonomia, aparecem entre parênteses os litros que sobram, por exemplo "62% (30 L)". A conta usa o tanque de 48 litros do BYD King vendido no Brasil (ficha técnica da BYD). Também aparece na janela do carro, e o Jarvis sabe responder quantos litros tem.
+
 ## Novidades da versão 61
 
 - **Portão basculante é o desenho padrão.** Quem não escolheu nada em Configurações > Portão > Tipo do portão já vê o portão subindo. O de correr continua lá para quem quiser.

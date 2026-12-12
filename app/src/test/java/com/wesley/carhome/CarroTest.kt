@@ -456,6 +456,17 @@ class CarroTest {
         Brain.cfg.gateFlashYes = true
     }
 
+    /** Litros no tanque de 48 L do King, pela porcentagem que a central informa. */
+    @Test
+    fun litrosNoTanque() {
+        assertEquals("30 L", CarState.liters(62)) // 29,76
+        assertEquals("48 L", CarState.liters(100))
+        assertEquals("10 L", CarState.liters(21)) // 10,08
+        assertEquals("2,4 L", CarState.liters(5))
+        assertEquals("0 L", CarState.liters(0))
+        assertEquals("62% (30 L)", CarState.fuelText(62).toString())
+    }
+
     /**
      * Portão marcado à mão na tela: vale até o sensor de fechado mudar; sem marcação, vale o sensor. E o desenho
      * basculante é o padrão (o portão de casa sobe).
