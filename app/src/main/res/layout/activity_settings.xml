@@ -331,6 +331,21 @@
             android:id="@+id/cbCarBubble"
             style="@style/Check"
             android:text="Janelinha flutuante com os pneus e o motor, por cima de qualquer tela, com o carro ligado (arraste para mudar de lugar)" />
+        <TextView
+            style="@style/Label"
+            android:text="App que abre sozinho quando o carro começa a andar (ex.: o de radar, que só mostra o aviso depois de aberto). Ele fica 5 segundos na tela e o Jarvis volta para a tela de antes; o aviso flutuante dele continua." />
+        <Button
+            android:id="@+id/btnAutoApp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Escolher o app"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnAutoAppTest"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Testar: abrir agora e voltar"
+            android:textAllCaps="false" />
 
         <TextView style="@style/Section" android:text="Luzes" />
         <TextView

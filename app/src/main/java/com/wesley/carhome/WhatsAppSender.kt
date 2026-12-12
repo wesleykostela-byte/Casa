@@ -45,11 +45,35 @@ class WhatsAppSender : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) noteFront(event)
         val t = task ?: return
         if (System.currentTimeMillis() > t.deadline) { task = null; return }
         val pkg = event?.packageName?.toString() ?: return
         if (pkg !in t.packages) return
         step(t)
+    }
+
+    private val activityCache = HashMap<String, Boolean>()
+
+    /**
+     * Guarda o app que está na tela (só telas de verdade, não janelinhas por cima): ao abrir o app de radar junto
+     * com o carro, o Jarvis volta para ele ([AutoApp]).
+     */
+    private fun noteFront(e: AccessibilityEvent) {
+        val pkg = e.packageName?.toString() ?: return
+        val cls = e.className?.toString() ?: return
+        if (pkg == "com.android.systemui") return
+        val isActivity = activityCache.getOrPut("$pkg/$cls") {
+            try {
+                packageManager.getActivityInfo(android.content.ComponentName(pkg, cls), 0)
+                true
+            } catch (x: Exception) {
+                false
+            }
+        }
+        if (!isActivity) return
+        front = pkg
+        frontAt = System.currentTimeMillis()
     }
 
     /** Procura o botão da vez na tela e aperta. Chamado a cada mudança de tela e também por um relógio. */
@@ -248,6 +272,12 @@ class WhatsAppSender : AccessibilityService() {
 
         @Volatile private var instance: WhatsAppSender? = null
         @Volatile private var task: Task? = null
+
+        /** O app na tela (pacote) e quando o serviço viu; null = ainda não viu nenhum. */
+        @Volatile var front: String? = null
+            private set
+        @Volatile var frontAt = 0L
+            private set
 
         /** true = depois do clique, volta para a tela do Casa no Carro; false = só fecha o app aberto. */
         @Volatile var returnToApp = true

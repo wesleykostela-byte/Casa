@@ -86,6 +86,15 @@
         <package android:name="com.whatsapp.w4b" />
         <package android:name="com.waze" />
         <package android:name="com.google.android.apps.maps" />
+        <!-- apps com ícone e a tela inicial: para escolher o app que abre junto com o carro (ex.: o de radar) -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

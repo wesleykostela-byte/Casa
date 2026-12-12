@@ -41,6 +41,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etGatePin: EditText
     private lateinit var cbCarWarnOff: CheckBox
     private lateinit var cbCarBubble: CheckBox
+    private lateinit var btnAutoApp: Button
     private lateinit var etHomeRadius: EditText
     private lateinit var etLights: EditText
     private lateinit var spNav: Spinner
@@ -99,6 +100,16 @@ class SettingsActivity : AppCompatActivity() {
         etGatePin = findViewById(R.id.etGatePin)
         cbCarWarnOff = findViewById(R.id.cbCarWarnOff)
         cbCarBubble = findViewById(R.id.cbCarBubble)
+        btnAutoApp = findViewById(R.id.btnAutoApp)
+        btnAutoApp.setOnClickListener { pickAutoApp() }
+        findViewById<Button>(R.id.btnAutoAppTest).setOnClickListener {
+            if (cfg.autoApp.isBlank()) {
+                Toast.makeText(this, "Escolha o app primeiro.", Toast.LENGTH_SHORT).show()
+            } else {
+                AutoApp.launch(applicationContext, cfg.autoApp, cfg.autoAppName.ifBlank { cfg.autoApp }, test = true)
+            }
+        }
+        showAutoApp()
         etHomeRadius = findViewById(R.id.etHomeRadius)
         etLights = findViewById(R.id.etLights)
         spNav = findViewById(R.id.spNav)
@@ -303,6 +314,33 @@ class SettingsActivity : AppCompatActivity() {
         // atualiza a cada segundo: assim a "última tecla vista" muda na hora em que você aperta o volante
         tvJarvisStatus.removeCallbacks(refresher)
         refresher.run()
+    }
+
+    /** "Escolher o app (agora: Radarbot)". */
+    private fun showAutoApp() {
+        btnAutoApp.text = "Escolher o app (agora: " + (cfg.autoAppName.ifBlank { cfg.autoApp }.ifBlank { "nenhum" }) + ")"
+    }
+
+    /** Lista os apps com ícone; o primeiro item tira o app escolhido. */
+    private fun pickAutoApp() {
+        val apps = try { AutoApp.launchable(this) } catch (e: Exception) { emptyList() }
+        val names = listOf("Nenhum") + apps.map { it.first }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("App que abre quando o carro começa a andar")
+            .setItems(names.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    cfg.autoApp = ""
+                    cfg.autoAppName = ""
+                } else {
+                    val (name, pkg) = apps[which - 1]
+                    cfg.autoApp = pkg
+                    cfg.autoAppName = name
+                    Registro.i("configurações", "app que abre com o carro: $name")
+                }
+                showAutoApp()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     override fun onPause() {

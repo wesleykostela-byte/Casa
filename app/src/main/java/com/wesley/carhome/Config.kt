@@ -151,6 +151,20 @@ class Config(ctx: Context) {
         get() = flag("car_bubble", true)
         set(v) = putFlag("car_bubble", v)
 
+    /** App que abre quando o carro começa a andar (ex.: o de radar); "" = nenhum. Veja [AutoApp]. */
+    var autoApp: String
+        get() = s("auto_app")
+        set(v) = put("auto_app", v)
+
+    var autoAppName: String
+        get() = s("auto_app_name")
+        set(v) = put("auto_app_name", v)
+
+    /** Quando abriu nesta partida do carro (0 = ainda não; zera ao desligar o carro). */
+    var autoAppLaunchedAt: Long
+        get() = s("auto_app_at").toLongOrNull() ?: 0L
+        set(v) = put("auto_app_at", v.toString())
+
     /** Onde a janelinha do carro ficou (arrastada); -1 = o lugar de sempre. */
     var carBubbleX: Int
         get() = s("car_bubble_x").toIntOrNull() ?: -1

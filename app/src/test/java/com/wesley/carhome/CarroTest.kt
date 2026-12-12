@@ -483,6 +483,18 @@ class CarroTest {
         assertFalse(d.feed(0, 1100L))
     }
 
+    /** O app de radar abre uma vez por partida, andando para a frente, nunca na ré nem com conversa aberta. */
+    @Test
+    fun appQueAbreComOCarro() {
+        assertTrue(AutoApp.ready("radar", true, "D", 20.0, 0L, talking = false))
+        assertFalse(AutoApp.ready("", true, "D", 20.0, 0L, talking = false)) // nenhum app escolhido
+        assertFalse(AutoApp.ready("radar", true, "R", 20.0, 0L, talking = false)) // de ré: a câmera não some
+        assertFalse(AutoApp.ready("radar", true, "D", 3.0, 0L, talking = false)) // ainda parado
+        assertFalse(AutoApp.ready("radar", true, "D", 20.0, 123L, talking = false)) // já abriu nesta partida
+        assertFalse(AutoApp.ready("radar", true, "D", 20.0, 0L, talking = true)) // janelinha ou pergunta aberta
+        assertFalse(AutoApp.ready("radar", false, "D", 20.0, 0L, talking = false)) // carro desligado
+    }
+
     /** O motor a combustão vem na leitura rápida (rotação; 0 = desligado), para a janelinha do carro. */
     @Test
     fun motorPelaRotacao() {

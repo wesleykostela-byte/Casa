@@ -14,6 +14,10 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 65
+
+- **App de radar abrindo sozinho.** Em Configurações > Carro, "Escolher o app" define um app que abre quando o carro começa a andar. Serve para o de radar, que só mostra o aviso flutuante depois de aberto. Ele fica 5 s na tela e o Jarvis volta para a tela de antes: o app que estava na frente (Waze, por exemplo), o próprio Jarvis ou a tela inicial. Abre uma vez por partida, só andando para a frente a 8 km/h ou mais, nunca na ré (a câmera não some) e nunca com a janelinha ou uma pergunta abertas. "Testar: abrir agora e voltar" faz o mesmo na hora. Para saber a tela de antes, o serviço do volante passa a anotar qual app está na frente.
+
 ## Novidades da versão 64
 
 - **Janelinha do carro por cima de qualquer tela.** Funciona como os avisos de um app de radar: com o carro ligado, uma janelinha mostra a pressão dos quatro pneus em volta de um carrinho visto de cima, em psi. Pneu com alerta aparece em âmbar. Embaixo fica o motor a combustão, laranja quando está ligado e cinza quando está desligado, como no painel do King. Dá para arrastar a janelinha, e o lugar fica guardado. Ela some na tela do próprio Jarvis, onde os pneus já aparecem. A opção fica em Configurações > Carro, já ligada.
