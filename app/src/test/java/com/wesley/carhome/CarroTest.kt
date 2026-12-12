@@ -456,6 +456,23 @@ class CarroTest {
         Brain.cfg.gateFlashYes = true
     }
 
+    /** As perguntas do portão ficam gravadas no aparelho (tocam na hora); frase que não é fixa não é gravada. */
+    @Test
+    fun perguntasDoPortaoGravadas() {
+        assertTrue(GateAuto.ASK_OPEN in LocalTts.FIXED)
+        assertTrue(GateAuto.ASK_CLOSE in LocalTts.FIXED)
+        assertNull(LocalTts.cached(app, "Qualquer outra resposta do Claude."))
+        val samples = floatArrayOf(0.1f, -0.2f, 0.3f, 0f)
+        LocalTts.save(app, GateAuto.ASK_OPEN, LocalTts.Clip(22050, samples))
+        val back = LocalTts.cached(app, GateAuto.ASK_OPEN)!!
+        assertEquals(22050, back.rate)
+        assertEquals(samples.toList(), back.samples.toList())
+        val files = File(app.filesDir, "voz-frases").listFiles().orEmpty()
+        assertEquals(1, files.count { it.name.endsWith(".pcm") })
+        // o nome do arquivo não carrega o texto
+        assertTrue(files.none { it.name.contains("portão") })
+    }
+
     /** Anda o vigia de casa por uma lista de distâncias (1 s entre elas) e conta as perguntas. */
     private fun casa(ds: List<Float>, arrive: Float = 70f, start: Long = 50_000_000L, gapMs: Long = 1000L, accuracy: Float = 5f): List<HomeWatch.Event> {
         var w = HomeWatch.Watch()

@@ -33,14 +33,16 @@ object LocalTts {
     @Volatile var state = "Voz embutida: ainda não carregada."
         private set
 
-    /** Carrega a voz em segundo plano (na primeira vez copia os arquivos; leva alguns segundos). */
+    /**
+     * Carrega a voz em segundo plano (na primeira vez copia os arquivos; leva alguns segundos). Carrega na linha
+     * que gera o som: a que toca fica livre para as frases já gravadas (veja [FIXED]) enquanto a voz carrega.
+     */
     fun prepare(ctx: Context) {
         val app = ctx.applicationContext
-        exec.execute { ensure(app) }
+        genExec.execute { ensure(app) }
     }
 
     private val genExec = Executors.newSingleThreadExecutor()
-    private val END = FloatArray(0)
 
     private const val END_TEXT = "\u0000fim"
 
@@ -51,10 +53,45 @@ object LocalTts {
         fun end() { texts.put(END_TEXT) }
     }
 
+    /** Um pedaço de fala pronto para tocar. */
+    internal class Clip(val rate: Int, val samples: FloatArray)
+
+    private val END_CLIP = Clip(0, FloatArray(0))
+
+    /**
+     * Frases fixas do app (as perguntas do portão e as respostas curtas): geradas uma vez, guardadas no aparelho e
+     * tocadas na hora, sem gerar de novo e sem esperar a voz carregar (ao ligar o carro, a voz leva uns 3 s para
+     * carregar e cada frase mais 1 a 2 s para ser gerada).
+     */
+    val FIXED: Set<String> = setOf(
+        GateAuto.ASK_OPEN,
+        GateAuto.ASK_CLOSE,
+        "Chegando em casa.",
+        "O portão pode ter ficado aberto.",
+        "Quer que eu feche?",
+        "Abrindo o portão.",
+        "Fechando o portão.",
+        "Fecho assim que ele terminar de abrir.",
+        "Tudo bem.",
+    )
+
     /** Fala o texto inteiro sem pausas entre as frases. */
     fun speak(ctx: Context, text: String, flush: Boolean, onDone: () -> Unit) {
-        val st = stream(ctx, flush, onDone)
-        for (part in split(text)) st.add(part)
+        val app = ctx.applicationContext
+        val parts = split(text)
+        // tudo gravado: toca direto, sem passar pela voz
+        val recorded = parts.map { cached(app, it) }
+        if (recorded.isNotEmpty() && recorded.all { it != null }) {
+            if (flush) stop()
+            val mine = epoch.get()
+            val queue = java.util.concurrent.LinkedBlockingQueue<Clip>()
+            recorded.forEach { queue.put(it!!) }
+            queue.put(END_CLIP)
+            exec.execute { play(app, mine, queue, onDone, recorded = true) }
+            return
+        }
+        val st = stream(app, flush, onDone)
+        for (part in parts) st.add(part)
         st.end()
     }
 
@@ -67,80 +104,197 @@ object LocalTts {
         if (flush) stop()
         val mine = epoch.get()
         val st = Stream()
-        exec.execute {
-            if (!ensure(app)) { onDone(); return@execute }
-            val queue = java.util.concurrent.LinkedBlockingQueue<FloatArray>()
-            var rate = 0
-            val firstReady = java.util.concurrent.CountDownLatch(1)
-            genExec.execute {
-                try {
-                    var waited = 0
-                    loop@ while (epoch.get() == mine) {
-                        val text = st.texts.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
-                        if (text == null) {
-                            waited += 200
-                            if (waited > 120_000) break@loop
-                            continue@loop
-                        }
-                        waited = 0
-                        if (text == END_TEXT) break@loop
-                        for (part in split(text)) {
-                            if (epoch.get() != mine) break@loop
-                            val audio = engine!!.generate(text = part, sid = 0, speed = SPEED)
-                            if (rate == 0) { rate = audio.sampleRate; firstReady.countDown() }
-                            queue.put(audio.samples)
-                        }
-                    }
-                } catch (e: Throwable) {
-                    state = "A voz embutida falhou ao gerar: ${e.javaClass.simpleName}: ${e.message}"
-                } finally {
-                    firstReady.countDown()
-                    queue.put(END)
-                }
-            }
-            val snd = sound(app)
-            val focus = requestFocus(app, snd)
-            var t: AudioTrack? = null
+        val queue = java.util.concurrent.LinkedBlockingQueue<Clip>()
+        genExec.execute {
             try {
-                firstReady.await()
-                if (rate <= 0 || epoch.get() != mine) return@execute
-                t = newTrack(rate, snd.usage)
-                track = t
-                t.play()
-                var total = 0
-                val started = System.currentTimeMillis()
-                while (epoch.get() == mine) {
-                    val samples = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
-                    if (samples === END) break
-                    val g = snd.gain
-                    val pcm = ShortArray(samples.size) { i -> (limit(samples[i] * g) * Short.MAX_VALUE).toInt().toShort() }
-                    var off = 0
-                    while (off < pcm.size && epoch.get() == mine) {
-                        val n = t.write(pcm, off, minOf(rate / 5, pcm.size - off))
-                        if (n <= 0) break
-                        off += n
+                var waited = 0
+                loop@ while (epoch.get() == mine) {
+                    val text = st.texts.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if (text == null) {
+                        waited += 200
+                        if (waited > 120_000) break@loop
+                        continue@loop
                     }
-                    total += off
-                }
-                if (epoch.get() == mine) {
-                    t.stop()
-                    var waited = 0
-                    while (t.playbackHeadPosition < total && waited < 4000 && epoch.get() == mine) {
-                        Thread.sleep(20); waited += 20
+                    waited = 0
+                    if (text == END_TEXT) break@loop
+                    for (part in split(text)) {
+                        if (epoch.get() != mine) break@loop
+                        var clip = cached(app, part)
+                        if (clip == null) {
+                            if (!ensure(app)) break@loop
+                            val audio = engine!!.generate(text = part, sid = 0, speed = SPEED)
+                            clip = Clip(audio.sampleRate, audio.samples)
+                            if (part in FIXED) save(app, part, clip)
+                        }
+                        queue.put(clip)
                     }
-                    val took = (System.currentTimeMillis() - started) / 1000f
-                    state = "Voz embutida: falou %.1f s de áudio (levou %.1f s).".format(total.toFloat() / rate, took)
                 }
             } catch (e: Throwable) {
-                state = "A voz embutida falhou ao falar: ${e.javaClass.simpleName}: ${e.message}"
+                state = "A voz embutida falhou ao gerar: ${e.javaClass.simpleName}: ${e.message}"
             } finally {
-                track = null
-                try { t?.release() } catch (e: Exception) { }
-                focus?.let { abandonFocus(app, it) }
+                queue.put(END_CLIP)
             }
-            if (epoch.get() == mine) onDone()
         }
+        exec.execute { play(app, mine, queue, onDone, recorded = false) }
         return st
+    }
+
+    /** Toca o que chegar em [queue] até o fim e chama [onDone] (também quando não houve som). */
+    private fun play(app: Context, mine: Int, queue: java.util.concurrent.LinkedBlockingQueue<Clip>, onDone: () -> Unit, recorded: Boolean) {
+        val snd = sound(app)
+        val focus = requestFocus(app, snd)
+        var t: AudioTrack? = null
+        val asked = System.currentTimeMillis()
+        try {
+            var first: Clip? = null
+            while (first == null && epoch.get() == mine) first = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (first != null && first !== END_CLIP && epoch.get() == mine) {
+                val rate = first.rate
+                val track0 = newTrack(rate, snd.usage)
+                t = track0
+                track = track0
+                track0.play()
+                val firstSoundMs = System.currentTimeMillis() - asked
+                var total = 0L
+                var next: Clip? = first
+                while (epoch.get() == mine) {
+                    val c = next ?: queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    next = null
+                    if (c == null) continue
+                    if (c === END_CLIP) break
+                    total += write(track0, c, snd.gain, mine)
+                }
+                if (epoch.get() == mine) {
+                    // o que ainda falta tocar no buffer, medido ANTES do stop(): o stop() zera a posição. Até a v59 a
+                    // conta era depois do stop() e a espera ia sempre até o limite de 4 s: a janelinha só começava a
+                    // ouvir uns 4 s depois de a pergunta acabar (registro de 11/12: "Quer que eu abra o portão?"
+                    // ocupava o som por 6 a 7 s).
+                    val played = track0.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                    val leftMs = ((total - played).coerceAtLeast(0L) * 1000L / rate) + 150L
+                    track0.stop()
+                    var waited = 0L
+                    while (waited < leftMs.coerceAtMost(4_000L) && epoch.get() == mine) {
+                        Thread.sleep(20)
+                        waited += 20
+                    }
+                    val took = (System.currentTimeMillis() - asked) / 1000f
+                    state = "Voz embutida: falou %.1f s de áudio (levou %.1f s).".format(total.toFloat() / rate, took)
+                    Registro.i(
+                        "voz",
+                        "falou %.1f s em %.1f s (primeiro som em %.1f s%s)".format(
+                            total.toFloat() / rate, took, firstSoundMs / 1000f, if (recorded) ", frase gravada" else "",
+                        ),
+                    )
+                }
+            }
+        } catch (e: Throwable) {
+            state = "A voz embutida falhou ao falar: ${e.javaClass.simpleName}: ${e.message}"
+        } finally {
+            track = null
+            try { t?.release() } catch (e: Exception) { }
+            focus?.let { abandonFocus(app, it) }
+        }
+        if (epoch.get() == mine) onDone()
+    }
+
+    private fun write(t: AudioTrack, c: Clip, gain: Float, mine: Int): Int {
+        val pcm = ShortArray(c.samples.size) { i -> (limit(c.samples[i] * gain) * Short.MAX_VALUE).toInt().toShort() }
+        val chunk = maxOf(1, c.rate / 5)
+        var off = 0
+        while (off < pcm.size && epoch.get() == mine) {
+            val n = t.write(pcm, off, minOf(chunk, pcm.size - off))
+            if (n <= 0) break
+            off += n
+        }
+        return off
+    }
+
+    // ---------- frases gravadas ----------
+
+    private val clips = java.util.concurrent.ConcurrentHashMap<String, Clip>()
+    @Volatile private var prewarmStarted = false
+
+    private fun cacheFile(app: Context, text: String): File {
+        val md = java.security.MessageDigest.getInstance("SHA-1")
+        val hex = md.digest("$VERSION|$SPEED|$text".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        return File(File(app.filesDir, "voz-frases"), "$hex.pcm")
+    }
+
+    /** A frase fixa já gravada, ou null (frase que não é fixa, ou ainda não gravada). */
+    internal fun cached(app: Context, text: String): Clip? {
+        if (text !in FIXED) return null
+        clips[text]?.let { return it }
+        val f = cacheFile(app, text)
+        if (!f.exists()) return null
+        return try {
+            java.io.DataInputStream(f.inputStream().buffered()).use { inp ->
+                val rate = inp.readInt()
+                val n = inp.readInt()
+                if (rate <= 0 || n <= 0 || n > 30 * rate) return null
+                val bytes = ByteArray(n * 4)
+                inp.readFully(bytes)
+                val samples = FloatArray(n)
+                java.nio.ByteBuffer.wrap(bytes).asFloatBuffer().get(samples)
+                Clip(rate, samples).also { clips[text] = it }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    internal fun save(app: Context, text: String, clip: Clip) {
+        try {
+            val f = cacheFile(app, text)
+            f.parentFile?.mkdirs()
+            val tmp = File(f.path + ".tmp")
+            java.io.DataOutputStream(tmp.outputStream().buffered()).use { out ->
+                out.writeInt(clip.rate)
+                out.writeInt(clip.samples.size)
+                val bb = java.nio.ByteBuffer.allocate(clip.samples.size * 4)
+                bb.asFloatBuffer().put(clip.samples)
+                out.write(bb.array())
+            }
+            if (tmp.renameTo(f)) clips[text] = clip
+        } catch (e: Exception) { }
+    }
+
+    /**
+     * Grava as frases fixas que faltam, uma por vez, 1 minuto depois de a voz carregar e só sem estar falando
+     * (para não atrasar uma fala de verdade). Fica guardado: só refaz se a voz ou a velocidade mudarem.
+     */
+    private fun prewarmLater(app: Context) {
+        if (prewarmStarted) return
+        prewarmStarted = true
+        Thread({
+            try {
+                Thread.sleep(60_000L)
+                var made = 0
+                for (text in FIXED) {
+                    if (cached(app, text) != null) continue
+                    var w = 0
+                    while (track != null && w < 60_000) { Thread.sleep(500); w += 500 }
+                    val done = java.util.concurrent.CountDownLatch(1)
+                    genExec.execute {
+                        try {
+                            if (ensure(app)) {
+                                val a = engine!!.generate(text = text, sid = 0, speed = SPEED)
+                                save(app, text, Clip(a.sampleRate, a.samples))
+                                made++
+                            }
+                        } catch (e: Throwable) {
+                        } finally {
+                            done.countDown()
+                        }
+                    }
+                    done.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    Thread.sleep(1_500L)
+                }
+                if (made > 0) Registro.i("voz", "frases fixas gravadas: $made (tocam na hora daqui em diante)")
+            } catch (e: Throwable) { }
+        }, "voz-frases").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }.start()
     }
 
     /** Velocidade da fala (1.0 = normal). Um pouco mais rápida soa mais natural no carro. */
@@ -273,6 +427,7 @@ object LocalTts {
                         ready = true
                         state = "Voz embutida pronta (modo $name, ${probe.sampleRate} Hz)."
                         Registro.i("voz", state)
+                        prewarmLater(ctx.applicationContext)
                         return true
                     }
                     notes.append("modo $name: carregou mas não gerou áudio; ")

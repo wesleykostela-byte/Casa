@@ -14,6 +14,12 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 60
+
+- **A janelinha começa a ouvir logo depois da pergunta.** A voz embutida esperava sempre 4 s a mais no fim de cada fala, porque media o fim do som depois de parar a faixa, e a parada zera a medida. No registro de 11/12, "Quer que eu abra o portão?" ocupava o som por 6 a 7 s. Agora o fim é medido antes, e toda fala do Jarvis termina uns 4 s mais cedo, não só as perguntas.
+- **Perguntas do portão gravadas no aparelho.** As perguntas e respostas fixas do portão ("Quer que eu abra o portão?", "Abrindo o portão." e outras) são geradas uma vez e tocam na hora, sem esperar a voz carregar ao ligar o carro (uns 3 s) nem gerar a frase (1 a 2 s). A gravação acontece sozinha, 1 minuto depois de a voz carregar pela primeira vez.
+- O registro passa a anotar quanto tempo cada fala levou ("falou 1,6 s em 1,9 s"), para conferir.
+
 ## Novidades da versão 59
 
 - **Sinal de luz alta responde "sim".** Quando o Jarvis pergunta algo (ré em casa, D depois da ré, chegando ou saindo de casa), um sinal de luz alta, ou ligar a luz alta, vale como "sim" por 1 minuto. Só conta a luz que acende depois da pergunta: andar com ela já acesa não responde nada. Na ré, com o portão perto do carro, o sensor de estacionamento apita alto e o reconhecimento de voz não entendia (registro de 11/12, 21:31). Os diagnósticos de 11/12 confirmaram a leitura: luz alta acesa vem 1, apagada vem 0. A opção fica em Configurações > Portão (já ligada).
