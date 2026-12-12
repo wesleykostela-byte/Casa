@@ -17,7 +17,8 @@
 
     <LinearLayout
         android:id="@+id/dashSpeed"
-        style="@style/Tela.Painel.Bloco">
+        style="@style/Tela.Painel.Bloco"
+        android:layout_weight="0.8">
 
         <TextView
             android:id="@+id/tvDashSpeed"
@@ -44,7 +45,8 @@
 
     <LinearLayout
         android:id="@+id/dashFuel"
-        style="@style/Tela.Painel.Bloco">
+        style="@style/Tela.Painel.Bloco"
+        android:layout_weight="1.2">
 
         <TextView
             android:id="@+id/tvDashFuel"
