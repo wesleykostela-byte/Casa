@@ -600,10 +600,15 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
      * enquanto o app espera uma resposta: um sinal de luz alta responde "sim".
      */
     private fun highBeam(): JSONObject {
-        val high = const("light", "LIGHT_HIGH_BEAM", Int.MIN_VALUE)
-        if (high == Int.MIN_VALUE) return JSONObject().put("ok", false).put("erro", "sem_farol")
-        val v = int("light", "getLightStatus", high) ?: return JSONObject().put("ok", false).put("erro", "sem_leitura")
+        val v = highBeamNow() ?: return JSONObject().put("ok", false).put("erro", "sem_farol")
         return JSONObject().put("ok", true).put("farol_alto", v)
+    }
+
+    /** A luz alta agora (1 acesa, 0 apagada), ou null se a central não informa. Chame na linha do carro. */
+    internal fun highBeamNow(): Int? {
+        val high = const("light", "LIGHT_HIGH_BEAM", Int.MIN_VALUE)
+        if (high == Int.MIN_VALUE) return null
+        return int("light", "getLightStatus", high)
     }
 
     companion object {

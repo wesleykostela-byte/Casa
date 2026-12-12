@@ -500,6 +500,13 @@ object Brain {
     @Volatile var lastCommandAt = 0L
         private set
     @Volatile private var lastCommandClose = false
+    /**
+     * Hora de um "fechar" do Jarvis que o sensor de fechado não confirmou em 60 s (0 = nenhum). O módulo às vezes
+     * não avisa o fim de curso (12/12, 05:11): a tela diz isso, em vez de só "Aberto". Como o comando é um pulso
+     * (o mesmo botão abre e fecha), o app não pode supor que fechou.
+     */
+    @Volatile private var unconfirmedClose = 0L
+    @Volatile private var unconfirmedFca: Boolean? = null
     @Volatile private var lastEnd: GateInfo.State? = null
     @Volatile private var onlineAt = 0L
     @Volatile private var online = true
@@ -552,6 +559,7 @@ object Brain {
         cfg.gateManualAt = now
         cfg.gateManualFca = fca?.toString() ?: ""
         lastRefusal = null
+        unconfirmedClose = 0L
         Registro.i(
             "portão",
             "marcado à mão na tela: ${if (closed) "fechado" else "aberto"} (não acionei o portão; sensor de fechado: ${fca ?: "sem leitura"})",
@@ -566,6 +574,7 @@ object Brain {
     private fun markCommand(close: Boolean) {
         lastCommandAt = System.currentTimeMillis()
         lastCommandClose = close
+        unconfirmedClose = 0L
         clearManual("o Jarvis acionou o portão")
         if (farCommand) {
             farCommand = false
@@ -588,6 +597,9 @@ object Brain {
         Thread {
             var last = ""
             var from = learnFrom
+            var closedSeen = false
+            var lastFca: Boolean? = null
+            var lastSt: Map<String, TuyaClient.Reading>? = null
             val end = System.currentTimeMillis() + 60_000
             try {
                 while (System.currentTimeMillis() < end && watchSeq == mine) {
@@ -597,6 +609,9 @@ object Brain {
                         if (now != last) { Registro.i("portão", "acompanhando: $now"); last = now }
                         val fca = st["${trigger}_fca"]?.value as? Boolean
                         val fcf = st["${trigger}_fcf"]?.value as? Boolean
+                        lastSt = st
+                        if (fca != null) lastFca = fca
+                        if (gatePos(fca, fcf) == Pos.CLOSED) closedSeen = true
                         val f = from
                         if (f != null && fca != null && fcf != null && (fca != f.first || fcf != f.second) &&
                             sensorMapping().isEmpty() && cfg.gateSensor == "auto"
@@ -616,6 +631,12 @@ object Brain {
                         Registro.w("portão", "acompanhando: ${e.message}")
                     }
                     try { Thread.sleep(2500) } catch (e: InterruptedException) { break }
+                }
+                if (close && watchSeq == mine && !closedSeen && sensorMapping().isNotEmpty()) {
+                    unconfirmedClose = lastCommandAt
+                    unconfirmedFca = lastFca
+                    Registro.i("portão", "o sensor de fechado não avisou em 60 s depois de fechar: a tela avisa que não confirmou (toque no estado para marcar fechado)")
+                    lastSt?.let { st -> try { gateListener?.invoke(infoFrom(st, trigger)) } catch (e: Exception) { } }
                 }
             } finally {
                 if (watchSeq == mine) watching = false
@@ -664,6 +685,16 @@ object Brain {
             else -> GateInfo.State.PARTLY
         }
         if (state == GateInfo.State.OPEN) lastEnd = GateInfo.State.OPEN
+        val uc = unconfirmedClose
+        if (uc > 0L && (state == GateInfo.State.OPEN || state == GateInfo.State.PARTLY)) {
+            val fca = fcaR?.value as? Boolean
+            // o sensor mudou depois: vale ele de novo
+            if (fca != null && unconfirmedFca != null && fca != unconfirmedFca) {
+                unconfirmedClose = 0L
+            } else {
+                return GateInfo(state, since, note = "Fechei às ${Fmt.clock(uc)}, mas o sensor não confirmou. Se fechou, toque aqui.")
+            }
+        }
         return GateInfo(state, if (recentCommand) lastCommandAt else since)
     }
 

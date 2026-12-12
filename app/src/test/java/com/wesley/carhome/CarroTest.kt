@@ -456,6 +456,33 @@ class CarroTest {
         Brain.cfg.gateFlashYes = true
     }
 
+    /**
+     * Dois sinais de luz alta seguidos chamam o Jarvis: cada sinal curto (até 1,2 s acesa), o segundo começando até
+     * 1,5 s depois do primeiro. Luz alta de verdade (acesa por muito tempo), um sinal só ou sinais espaçados não contam.
+     */
+    @Test
+    fun doisSinaisDeLuzAlta() {
+        fun run(vararg steps: Pair<Long, Int>): Int {
+            val d = DoubleFlash()
+            var hits = 0
+            d.feed(0, 0L)
+            for ((t, v) in steps) if (d.feed(v, t)) hits++
+            return hits
+        }
+        assertEquals(1, run(1000L to 1, 1300L to 0, 1800L to 1, 2100L to 0)) // dois sinais
+        assertEquals(0, run(1000L to 1, 1300L to 0)) // um sinal só
+        assertEquals(0, run(1000L to 1, 1300L to 0, 3500L to 1, 3800L to 0)) // espaçados demais
+        assertEquals(0, run(1000L to 1, 9000L to 0, 9500L to 1, 9800L to 0)) // luz alta acesa de verdade, depois um sinal
+        assertEquals(0, run(1000L to 1, 1300L to 0, 1800L to 1, 6000L to 0)) // sinal e depois liga a luz alta
+        assertEquals(1, run(1000L to 1, 1300L to 0, 1800L to 1, 2100L to 0, 2600L to 1, 2900L to 0)) // três: conta uma vez
+        // a primeira leitura já com a luz acesa não vale como sinal
+        val d = DoubleFlash()
+        assertFalse(d.feed(1, 0L))
+        assertFalse(d.feed(0, 300L))
+        assertFalse(d.feed(1, 800L))
+        assertFalse(d.feed(0, 1100L))
+    }
+
     /** Litros no tanque de 48 L do King, pela porcentagem que a central informa. */
     @Test
     fun litrosNoTanque() {

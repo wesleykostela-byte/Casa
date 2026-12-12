@@ -47,6 +47,7 @@ object CarWatch {
             if (!cfg.carEnabled) {
                 next = SLOW_MS
                 // funções do carro desligadas: fecha o ajudante, se ele estiver aberto
+                FlashWatch.carOn = false
                 if (wasOn != null) {
                     wasOn = null
                     CarLink.stop(app)
@@ -83,6 +84,7 @@ object CarWatch {
         }
         val was = wasOn
         wasOn = on
+        FlashWatch.carOn = on
         if (was == true && !on) {
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
             if (cfg.carWarnOff) warn(app, s)

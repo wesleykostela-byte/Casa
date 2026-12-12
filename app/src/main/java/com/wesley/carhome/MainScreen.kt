@@ -235,12 +235,12 @@ class MainScreen(val root: View) {
         tvGateState.text = word
         tvGateState.setTextColor(color)
         tvGateSince.text = when (info.state) {
-            GateInfo.State.OPEN, GateInfo.State.CLOSED -> if (info.manual) {
-                "marcado à mão" + (info.since?.let { " (" + Fmt.day(it, now) + ")" } ?: "")
-            } else {
-                info.since?.let { "desde " + Fmt.day(it, now) } ?: ("lido às " + Fmt.clock(info.readAt))
+            GateInfo.State.OPEN, GateInfo.State.CLOSED, GateInfo.State.PARTLY -> when {
+                info.manual -> "marcado à mão" + (info.since?.let { " (" + Fmt.day(it, now) + ")" } ?: "")
+                // "Fechei às 05:11, mas o sensor não confirmou. Se fechou, toque aqui."
+                info.note != null -> info.note
+                else -> info.since?.let { "desde " + Fmt.day(it, now) } ?: ("lido às " + Fmt.clock(info.readAt))
             }
-            GateInfo.State.PARTLY -> info.since?.let { "desde " + Fmt.day(it, now) } ?: ("lido às " + Fmt.clock(info.readAt))
             GateInfo.State.OPENING, GateInfo.State.CLOSING -> info.since?.let { "em movimento desde " + Fmt.clock(it) } ?: "em movimento"
             else -> info.note.orEmpty()
         }

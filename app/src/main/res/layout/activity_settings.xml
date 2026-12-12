@@ -145,6 +145,10 @@
             android:id="@+id/etWakeKeys"
             style="@style/Field"
             android:inputType="text" />
+        <CheckBox
+            android:id="@+id/cbFlashOpens"
+            style="@style/Check"
+            android:text="Dois sinais de luz alta seguidos também ativam a voz (com o carro ligado)" />
         <TextView style="@style/Section" android:text="Modo live" />
         <CheckBox
             android:id="@+id/cbLive"

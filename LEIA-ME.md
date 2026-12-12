@@ -14,6 +14,11 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 63
+
+- **Dois sinais de luz alta chamam o Jarvis.** Com o carro ligado, dois sinais seguidos de luz alta abrem a janelinha ouvindo, igual aos dois toques no botão de mudo do volante. Cada sinal pode durar até 1,2 s, e o segundo tem que vir até 1,5 s depois do primeiro. Ligar a luz alta para dirigir não conta. Quem lê a luz alta, a cada 120 ms, é o ajudante do carro; o app só espera o aviso, sem ficar perguntando. Um sinal que acabou de responder "sim" a uma pergunta não chama a janelinha. A opção fica em Configurações > Voz, já ligada.
+- **Quando o sensor não confirma o fechamento, a tela diz.** Em 12/12 às 05:11, o Jarvis fechou o portão e o sensor de fechado não avisou nada em 60 s, por isso a tela ficou "Aberto". Agora, nesse caso, aparece "Fechei às 05:11, mas o sensor não confirmou. Se fechou, toque aqui." O toque marca fechado à mão. O app não supõe sozinho que fechou porque o comando é um pulso: o mesmo botão abre e fecha.
+
 ## Novidades da versão 62
 
 - **Litros no tanque.** Ao lado da porcentagem do tanque, em cima da autonomia, aparecem entre parênteses os litros que sobram, por exemplo "62% (30 L)". A conta usa o tanque de 48 litros do BYD King vendido no Brasil (ficha técnica da BYD). Também aparece na janela do carro, e o Jarvis sabe responder quantos litros tem.

@@ -29,6 +29,11 @@ object FlashYes {
     /** true enquanto lê a luz alta (o vigia do carro deixa a leitura completa para depois). */
     val active: Boolean get() = running
 
+    @Volatile private var lastYesAt = 0L
+
+    /** Um sinal de luz respondeu "sim" há menos de [ms]? (os dois sinais não chamam o Jarvis logo depois) */
+    fun answeredWithin(ms: Long): Boolean = System.currentTimeMillis() - lastYesAt < ms
+
     /** Começa a ler a luz alta para a pergunta [id] (se a opção estiver ligada). */
     fun watch(ctx: Context, id: Long) {
         val app = ctx.applicationContext
@@ -82,6 +87,7 @@ object FlashYes {
                     misses = 0
                     reads++
                     if (rising(prev, v)) {
+                        lastYesAt = System.currentTimeMillis()
                         Registro.i(TAG, "luz alta acendeu depois da pergunta (${reads} leituras)")
                         Brain.confirmByFlash(app, id)
                     }

@@ -146,6 +146,11 @@ class Config(ctx: Context) {
         get() = flag("gate_flash_yes", true)
         set(v) = putFlag("gate_flash_yes", v)
 
+    /** Dois sinais de luz alta seguidos chamam o Jarvis, como os dois toques no volante (veja [FlashWatch]). */
+    var flashOpens: Boolean
+        get() = flag("flash_opens", true)
+        set(v) = putFlag("flash_opens", v)
+
     /** Desenho do portão na tela: "basculante" (sobe inclinando; o padrão, como o portão de casa) ou "correr". */
     var gateStyle: String
         get() = s("gate_style", "basculante").ifBlank { "basculante" }

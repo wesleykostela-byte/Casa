@@ -72,6 +72,7 @@ class KeepAliveService : Service() {
         CarLocation.startTracking(this)
         // dados do carro para a tela e o aviso de "desligou com janela aberta"
         CarWatch.start(this)
+        FlashWatch.start(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

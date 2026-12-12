@@ -59,6 +59,20 @@ class TelaPrincipalTest {
         check(since == "marcado à mão (08:28)") { "linha do portão: $since" }
     }
 
+    /** Fechou pelo Jarvis e o sensor de fechado não avisou: a tela diz isso, em vez de só "Aberto". */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun deitadaFechamentoSemConfirmacao() = render("14-deitada-sem-confirmacao") { ui ->
+        ui.setGateStyle(true)
+        ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
+        ui.showExchange(null, "Fechando o portão.", muted = true)
+        ui.showWork(null, now)
+        val note = "Fechei às 08:11, mas o sensor não confirmou. Se fechou, toque aqui."
+        ui.showGate(GateInfo(GateInfo.State.OPEN, since = now - 20 * minute, note = note), "A 2 km de casa.", far = true, armed = null, now = now)
+        val since = ui.root.findViewById<android.widget.TextView>(R.id.tvGateSince).text.toString()
+        check(since == note) { "linha do portão: $since" }
+    }
+
     @Test
     @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
     fun deitadaLongeDeCasa() = render("2-deitada-longe") { ui ->

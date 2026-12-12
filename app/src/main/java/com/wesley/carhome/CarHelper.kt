@@ -84,6 +84,35 @@ object CarHelper {
         }
     }
 
+    /** Os dois sinais de luz alta (veja [FlashWatch]): lidos aqui, na linha do carro, a cada 120 ms enquanto o app espera. */
+    @Volatile private var flashes: FlashDetector? = null
+
+    /**
+     * "farol_espera <ms> <visto>": segura a conexão até sair um sinal duplo de luz alta novo (ou o tempo acabar),
+     * numa linha própria, para os outros pedidos continuarem sendo atendidos.
+     */
+    private fun answerFlashWait(s: Socket, parts: List<String>, version: Long, car: Handler, bus: CarBus) {
+        val ms = parts.getOrNull(2)?.toLongOrNull()?.coerceIn(1_000L, 30_000L) ?: 25_000L
+        val since = parts.getOrNull(3)?.toLongOrNull() ?: -1L
+        val det = flashes ?: FlashDetector {
+            onCarThread(car) { JSONObject().putOpt("v", bus.highBeamNow()) }.let { if (it.has("v")) it.optInt("v") else null }
+        }.also { flashes = it }
+        Thread({
+            try {
+                val (events, readable) = det.await(ms, since)
+                val out = if (readable) JSONObject().put("ok", true).put("eventos", events)
+                else JSONObject().put("ok", false).put("erro", "sem_farol").put("eventos", events)
+                out.put("v", version)
+                s.getOutputStream().write((out.toString() + "\n").toByteArray(Charsets.UTF_8))
+                s.getOutputStream().flush()
+            } catch (e: Throwable) {
+                log("farol_espera: ${CarBus.describe(e)}")
+            } finally {
+                try { s.close() } catch (e: Throwable) { }
+            }
+        }, "farol-espera").apply { isDaemon = true }.start()
+    }
+
     /** Atende os pedidos, um por conexão, até o servidor ser fechado. (Os testes usam isto direto.) */
     internal fun serve(server: ServerSocket, token: String, version: Long, bus: CarBus, car: Handler, exitOnQuit: Boolean = true) {
         while (!server.isClosed) {
@@ -96,10 +125,16 @@ object CarHelper {
                 continue
             }
             var quit = false
+            var handedOff = false
             try {
                 s.soTimeout = 10_000
                 val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
                 val parts = line?.trim()?.split(Regex("\\s+")).orEmpty()
+                if (parts.getOrNull(0) == token && parts.getOrNull(1) == "farol_espera") {
+                    handedOff = true
+                    answerFlashWait(s, parts, version, car, bus)
+                    continue
+                }
                 val out: JSONObject = when {
                     parts.isEmpty() || parts[0] != token -> JSONObject().put("ok", false).put("erro", "senha")
                     parts.getOrNull(1) == "ping" -> JSONObject().put("ok", true).put("uid", android.os.Process.myUid())
@@ -119,7 +154,7 @@ object CarHelper {
             } catch (e: Throwable) {
                 log("pedido: ${CarBus.describe(e)}")
             } finally {
-                try { s.close() } catch (e: Throwable) { }
+                if (!handedOff) try { s.close() } catch (e: Throwable) { }
             }
             if (quit) {
                 log("saindo a pedido do app")
