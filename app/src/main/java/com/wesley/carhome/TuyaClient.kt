@@ -81,7 +81,7 @@ class TuyaClient(
                     throw TuyaException(code, "Tuya: ${json.optString("msg")} (código $code)")
                 }
                 if (path.startsWith("/v1.0/token")) Registro.i("tuya", "$what -> ok, token novo (${ms} ms)")
-                else if (log) Registro.i("tuya", "$what -> ok (${ms} ms) " + json.opt("result")?.toString().orEmpty().take(700))
+                else if (log) Registro.i("tuya", "$what -> ok (${ms} ms) " + safeForLog(json.opt("result")?.toString().orEmpty()).take(700))
                 return json
             }
         } catch (e: TuyaException) {
@@ -377,5 +377,10 @@ class TuyaClient(
     companion object {
         fun isBool(type: String) = type.equals("Boolean", true) || type.equals("bool", true)
         fun isEnum(type: String) = type.equals("Enum", true)
+
+        private val SECRET_FIELDS = Regex("\"(local_key|ip|lat|lon|uuid|owner_id|uid)\"\\s*:\\s*\"[^\"]*\"")
+
+        /** O registro nunca leva a chave local do módulo, o IP de casa, a posição nem os ids da conta. */
+        fun safeForLog(text: String): String = SECRET_FIELDS.replace(text) { m -> "\"${m.groupValues[1]}\":\"***\"" }
     }
 }

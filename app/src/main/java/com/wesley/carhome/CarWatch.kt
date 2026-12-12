@@ -30,8 +30,10 @@ object CarWatch {
         val t = HandlerThread("vigia-carro").also { it.start() }
         thread = t
         handler = Handler(t.looper).also { h ->
-            // deixa a central terminar de ligar antes de abrir o ajudante
-            h.postDelayed({ tick(app) }, 20_000)
+            // central recém-ligada: deixa ela terminar de ligar antes de abrir o ajudante; acordando (ou o app reaberto
+            // para destravar o volante), começa logo, para a ré em casa já ser vista
+            val justBooted = android.os.SystemClock.elapsedRealtime() < 3 * 60_000L
+            h.postDelayed({ tick(app) }, if (justBooted) 20_000L else 3_000L)
         }
     }
 

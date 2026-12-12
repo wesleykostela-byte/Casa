@@ -247,7 +247,11 @@ object Brain {
         // o mesmo pedido há pouco e o portão ainda indo: acionar de novo faria ele parar no meio
         val sameRecently = lastCommandClose == close && now - lastCommandAt < TRAVEL_MS
         val goingThatWay = (sameRecently && now - lastCommandAt < 6_000L) || (sameRecently && pos != null && pos != Pos.CLOSED)
-        val already = goingThatWay || (if (close) pos == Pos.CLOSED else pos == Pos.OPEN)
+        // "aberto" aqui vem dos dois sensores desligados (o de aberto deste módulo nunca avisou), e o módulo não avisa
+        // quando o portão é fechado pelo controle (registro de 11/12, 19h19 a 20h19): só recusa "abrir" se o sensor de
+        // aberto confirmar ou se o próprio Jarvis abriu há menos de 10 minutos.
+        val looksOpen = pos == Pos.OPEN && (openSensorWorks(sensorMapping()) || openedByMeWithin(10 * 60_000L))
+        val already = goingThatWay || (if (close) pos == Pos.CLOSED else looksOpen)
         if (already) {
             val r = lastRefusal
             if (r != null && r.close == close && r.fca == fca && r.fcf == fcf && now - r.at < 3 * 60_000L) {
@@ -496,6 +500,10 @@ object Brain {
     @Volatile private var lastEnd: GateInfo.State? = null
     @Volatile private var onlineAt = 0L
     @Volatile private var online = true
+
+    /** O próprio Jarvis mandou abrir há menos de [ms] (e não mandou fechar depois)? */
+    fun openedByMeWithin(ms: Long): Boolean =
+        !lastCommandClose && lastCommandAt > 0L && System.currentTimeMillis() - lastCommandAt < ms
 
     private fun markCommand(close: Boolean) {
         lastCommandAt = System.currentTimeMillis()
