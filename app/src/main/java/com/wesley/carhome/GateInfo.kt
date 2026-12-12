@@ -9,6 +9,8 @@ data class GateInfo(
     val readAt: Long = System.currentTimeMillis(),
     /** Explicação curta quando não dá para mostrar a posição. */
     val note: String? = null,
+    /** Marcado à mão na tela (o sensor não tinha avisado): [since] é a hora da marcação. */
+    val manual: Boolean = false,
 ) {
     enum class State {
         OPEN, CLOSED, OPENING, CLOSING,
@@ -23,6 +25,25 @@ data class GateInfo(
     }
 
     val moving: Boolean get() = state == State.OPENING || state == State.CLOSING
+}
+
+/**
+ * Marcação à mão do portão: você toca no estado (ou no desenho) e corrige o que a tela mostra, sem acionar nada.
+ * Vale até o próximo comando do Jarvis ou até o sensor de fechado mudar.
+ */
+object GateManual {
+    enum class Result { NONE, CLOSED, OPEN, CLEAR }
+
+    /**
+     * [state] "fechado", "aberto" ou "" (sem marcação); [base] o sensor de fechado na hora da marcação ("true",
+     * "false" ou "" se não deu para ler); [fca] o sensor agora (null = sem leitura).
+     */
+    fun check(state: String, base: String, fca: Boolean?): Result = when {
+        state != "fechado" && state != "aberto" -> Result.NONE
+        fca != null && base.isNotEmpty() && fca.toString() != base -> Result.CLEAR
+        state == "fechado" -> Result.CLOSED
+        else -> Result.OPEN
+    }
 }
 
 /** Distâncias e horas escritas do jeito que a tela mostra e a voz fala. */

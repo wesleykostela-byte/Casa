@@ -165,6 +165,7 @@ class MainActivity : AppCompatActivity() {
         ui.chipWheel.setOnClickListener { onWheelChipTap() }
         ui.chipWeather.setOnClickListener { showWeather() }
         ui.chipCar.setOnClickListener { showCar() }
+        ui.onGateStateTap { onGateStateTap() }
         ui.showExchange(said, answer, answerMuted, greetingShown)
         ui.setOrb(orbMode, orbHint())
         renderWork()
@@ -537,6 +538,33 @@ class MainActivity : AppCompatActivity() {
             gate = info
             renderGate()
             refreshChips()
+        }
+    }
+
+    /**
+     * Toque no estado ou no desenho do portão: troca à mão entre aberto e fechado, sem acionar o portão. O módulo nem
+     * sempre avisa o fim de curso (em 12/12 de manhã a tela ficou "Aberto" com o portão já fechado). Vale até o
+     * próximo comando do Jarvis ou até o sensor mudar.
+     */
+    private fun onGateStateTap() {
+        val info = gate ?: return
+        val closed = when (info.state) {
+            GateInfo.State.CLOSED -> false
+            GateInfo.State.OPEN, GateInfo.State.PARTLY, GateInfo.State.OPENING, GateInfo.State.CLOSING, GateInfo.State.UNKNOWN -> true
+            else -> return
+        }
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                try { Brain.markGateByHand(closed) } catch (e: Throwable) { null }
+            }
+            if (r == null) return@launch
+            gate = r
+            renderGate()
+            showExchange(
+                null,
+                "Marquei o portão como ${if (closed) "fechado" else "aberto"}. Só corrigi a tela: o portão não foi acionado.",
+                muted = true,
+            )
         }
     }
 

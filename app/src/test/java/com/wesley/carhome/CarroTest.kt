@@ -456,6 +456,27 @@ class CarroTest {
         Brain.cfg.gateFlashYes = true
     }
 
+    /**
+     * Portão marcado à mão na tela: vale até o sensor de fechado mudar; sem marcação, vale o sensor. E o desenho
+     * basculante é o padrão (o portão de casa sobe).
+     */
+    @Test
+    fun portaoMarcadoAMao() {
+        assertEquals(GateManual.Result.NONE, GateManual.check("", "false", false))
+        assertEquals(GateManual.Result.CLOSED, GateManual.check("fechado", "false", false))
+        assertEquals(GateManual.Result.CLOSED, GateManual.check("fechado", "false", null)) // sem leitura agora
+        assertEquals(GateManual.Result.CLEAR, GateManual.check("fechado", "false", true)) // o sensor mudou
+        assertEquals(GateManual.Result.OPEN, GateManual.check("aberto", "", true)) // sem referência ainda
+        assertEquals(GateManual.Result.CLEAR, GateManual.check("aberto", "true", false))
+
+        assertEquals("basculante", Config(app).gateStyle)
+        Brain.reload(app)
+        val info = Brain.markGateByHand(closed = true)
+        assertEquals(GateInfo.State.CLOSED, info.state)
+        assertTrue(info.manual)
+        assertEquals("fechado", Config(app).gateManualState)
+    }
+
     /** As perguntas do portão ficam gravadas no aparelho (tocam na hora); frase que não é fixa não é gravada. */
     @Test
     fun perguntasDoPortaoGravadas() {

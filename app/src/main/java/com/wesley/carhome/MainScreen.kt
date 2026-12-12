@@ -38,6 +38,12 @@ class MainScreen(val root: View) {
     fun setGateStyle(basculante: Boolean) {
         gateView.basculante = basculante
     }
+
+    /** Toque no estado ("Aberto"/"Fechado") ou no desenho: corrige à mão o que a tela mostra. */
+    fun onGateStateTap(action: () -> Unit) {
+        tvGateState.setOnClickListener { action() }
+        gateView.setOnClickListener { action() }
+    }
     val btnOpen: TextView = root.findViewById(R.id.btnOpen)
     val btnClose: TextView = root.findViewById(R.id.btnClose)
     val btnRemote: TextView = root.findViewById(R.id.btnRemote)
@@ -229,7 +235,12 @@ class MainScreen(val root: View) {
         tvGateState.text = word
         tvGateState.setTextColor(color)
         tvGateSince.text = when (info.state) {
-            GateInfo.State.OPEN, GateInfo.State.CLOSED, GateInfo.State.PARTLY -> info.since?.let { "desde " + Fmt.day(it, now) } ?: ("lido às " + Fmt.clock(info.readAt))
+            GateInfo.State.OPEN, GateInfo.State.CLOSED -> if (info.manual) {
+                "marcado à mão" + (info.since?.let { " (" + Fmt.day(it, now) + ")" } ?: "")
+            } else {
+                info.since?.let { "desde " + Fmt.day(it, now) } ?: ("lido às " + Fmt.clock(info.readAt))
+            }
+            GateInfo.State.PARTLY -> info.since?.let { "desde " + Fmt.day(it, now) } ?: ("lido às " + Fmt.clock(info.readAt))
             GateInfo.State.OPENING, GateInfo.State.CLOSING -> info.since?.let { "em movimento desde " + Fmt.clock(it) } ?: "em movimento"
             else -> info.note.orEmpty()
         }

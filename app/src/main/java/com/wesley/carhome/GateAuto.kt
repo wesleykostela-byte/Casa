@@ -151,7 +151,7 @@ object GateAuto {
                 // abrir logo depois de o Jarvis mandar: ele ainda está andando
                 !close && now - Brain.lastCommandAt < TRAVEL_MS -> "o Jarvis acabou de acionar o portão"
                 !close && Brain.openedByMeWithin(2 * 60_000L) -> "o Jarvis abriu há menos de 2 minutos"
-                close && st == GateInfo.State.CLOSED -> "o sensor diz fechado"
+                close && st == GateInfo.State.CLOSED -> "o portão está fechado (pelo sensor ou marcado à mão)"
                 close && st == GateInfo.State.CLOSING -> "o portão já está fechando"
                 else -> null
             }

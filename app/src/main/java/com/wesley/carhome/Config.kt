@@ -146,10 +146,27 @@ class Config(ctx: Context) {
         get() = flag("gate_flash_yes", true)
         set(v) = putFlag("gate_flash_yes", v)
 
-    /** Desenho do portão na tela: "correr" (para o lado) ou "basculante" (sobe inclinando). */
+    /** Desenho do portão na tela: "basculante" (sobe inclinando; o padrão, como o portão de casa) ou "correr". */
     var gateStyle: String
-        get() = s("gate_style", "correr").ifBlank { "correr" }
+        get() = s("gate_style", "basculante").ifBlank { "basculante" }
         set(v) = put("gate_style", v)
+
+    /**
+     * Portão marcado à mão na tela ("fechado", "aberto" ou "" = vale o sensor): o módulo nem sempre avisa o fim de
+     * curso. Vale até o próximo comando do Jarvis ou até o sensor de fechado mudar ([gateManualFca] = o valor dele
+     * na hora da marcação, "true", "false" ou "" se não deu para ler).
+     */
+    var gateManualState: String
+        get() = s("gate_manual_state")
+        set(v) = put("gate_manual_state", v)
+
+    var gateManualAt: Long
+        get() = s("gate_manual_at").toLongOrNull() ?: 0L
+        set(v) = put("gate_manual_at", v.toString())
+
+    var gateManualFca: String
+        get() = s("gate_manual_fca")
+        set(v) = put("gate_manual_fca", v)
 
     /** A quantos metros de casa a pergunta da chegada aparece (separado do limite do portão). */
     var gateArriveM: Int

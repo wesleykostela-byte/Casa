@@ -242,7 +242,9 @@ object Brain {
     private fun garenGate(t: TuyaClient, id: String, trigger: String, state: Map<String, Any?>, close: Boolean, done: String): String {
         val fca = state["${trigger}_fca"] as? Boolean
         val fcf = state["${trigger}_fcf"] as? Boolean
-        val pos = gatePos(fca, fcf)
+        // marcado à mão na tela vale mais que o sensor (o módulo nem sempre avisa o fim de curso)
+        val manual = manualPos(fca)
+        val pos = manual ?: gatePos(fca, fcf)
         val now = System.currentTimeMillis()
         // o mesmo pedido há pouco e o portão ainda indo: acionar de novo faria ele parar no meio
         val sameRecently = lastCommandClose == close && now - lastCommandAt < TRAVEL_MS
@@ -250,14 +252,15 @@ object Brain {
         // "aberto" aqui vem dos dois sensores desligados (o de aberto deste módulo nunca avisou), e o módulo não avisa
         // quando o portão é fechado pelo controle (registro de 11/12, 19h19 a 20h19): só recusa "abrir" se o sensor de
         // aberto confirmar ou se o próprio Jarvis abriu há menos de 10 minutos.
-        val looksOpen = pos == Pos.OPEN && (openSensorWorks(sensorMapping()) || openedByMeWithin(10 * 60_000L))
+        val looksOpen = pos == Pos.OPEN && (manual == Pos.OPEN || openSensorWorks(sensorMapping()) || openedByMeWithin(10 * 60_000L))
         val already = goingThatWay || (if (close) pos == Pos.CLOSED else looksOpen)
         if (already) {
             val r = lastRefusal
             if (r != null && r.close == close && r.fca == fca && r.fcf == fcf && now - r.at < 3 * 60_000L) {
                 lastRefusal = null
-                // pediu de novo: acredita em você. Se um fim de curso estava marcado, a leitura estava ao contrário.
-                val wrongReading = fca != null && fcf != null && fca != fcf
+                // pediu de novo: acredita em você. Se um fim de curso estava marcado, a leitura estava ao contrário
+                // (mas não quando a recusa veio da marcação à mão: aí o sensor não tem culpa).
+                val wrongReading = manual == null && fca != null && fcf != null && fca != fcf
                 if (fca != null && fcf != null && wrongReading) {
                     learnMapping(fca, fcf, isClosed = !close, why = "você pediu de novo depois de eu dizer que já estava ${if (close) "fechado" else "aberto"}")
                 } else {
@@ -504,6 +507,58 @@ object Brain {
     /** Há portão configurado (Tuya e o id do aparelho)? Não usa a internet. */
     fun gateConfigured(): Boolean = tuya != null && cfg.gateDeviceId.isNotBlank()
 
+    /**
+     * A marcação à mão ainda vale? (veja [GateManual]). Sem leitura do sensor na hora da marcação, a primeira
+     * leitura depois vira a referência.
+     */
+    private fun manualPos(fca: Boolean?): Pos? {
+        val state = cfg.gateManualState
+        if (state.isEmpty()) return null
+        if (fca != null && cfg.gateManualFca.isEmpty()) cfg.gateManualFca = fca.toString()
+        return when (GateManual.check(state, cfg.gateManualFca, fca)) {
+            GateManual.Result.CLOSED -> Pos.CLOSED
+            GateManual.Result.OPEN -> Pos.OPEN
+            GateManual.Result.CLEAR -> {
+                clearManual("o sensor de fechado mudou (agora ${fca})")
+                null
+            }
+            GateManual.Result.NONE -> null
+        }
+    }
+
+    private fun clearManual(why: String) {
+        if (cfg.gateManualState.isEmpty()) return
+        cfg.gateManualState = ""
+        cfg.gateManualFca = ""
+        Registro.i("portão", "marcação à mão desfeita: $why")
+    }
+
+    /**
+     * Você tocou no estado (ou no desenho) na tela: marca o portão como [closed] sem acionar nada. Lê o sensor de
+     * fechado para saber quando ele mudar. Bloqueia (lê a Tuya): chame fora da thread da tela.
+     */
+    fun markGateByHand(closed: Boolean): GateInfo {
+        var fca: Boolean? = null
+        val t = tuya
+        val id = cfg.gateDeviceId
+        if (t != null && id.isNotBlank()) {
+            try {
+                val trigger = garenTrigger(t.profile(id))
+                if (trigger != null) fca = t.readStateTimed(id, log = false)["${trigger}_fca"]?.value as? Boolean
+            } catch (e: Exception) { }
+        }
+        val now = System.currentTimeMillis()
+        cfg.gateManualState = if (closed) "fechado" else "aberto"
+        cfg.gateManualAt = now
+        cfg.gateManualFca = fca?.toString() ?: ""
+        lastRefusal = null
+        Registro.i(
+            "portão",
+            "marcado à mão na tela: ${if (closed) "fechado" else "aberto"} (não acionei o portão; sensor de fechado: ${fca ?: "sem leitura"})",
+        )
+        return GateInfo(if (closed) GateInfo.State.CLOSED else GateInfo.State.OPEN, now, manual = true)
+    }
+
     /** O próprio Jarvis mandou abrir há menos de [ms] (e não mandou fechar depois)? */
     fun openedByMeWithin(ms: Long): Boolean =
         !lastCommandClose && lastCommandAt > 0L && System.currentTimeMillis() - lastCommandAt < ms
@@ -511,6 +566,7 @@ object Brain {
     private fun markCommand(close: Boolean) {
         lastCommandAt = System.currentTimeMillis()
         lastCommandClose = close
+        clearManual("o Jarvis acionou o portão")
         if (farCommand) {
             farCommand = false
             val left = (cfg.gateRemoteLeft - 1).coerceAtLeast(0)
@@ -571,6 +627,11 @@ object Brain {
     private fun infoFrom(st: Map<String, TuyaClient.Reading>, trigger: String): GateInfo {
         val fcaR = st["${trigger}_fca"]
         val fcfR = st["${trigger}_fcf"]
+        when (manualPos(fcaR?.value as? Boolean)) {
+            Pos.CLOSED -> return GateInfo(GateInfo.State.CLOSED, cfg.gateManualAt, manual = true)
+            Pos.OPEN -> return GateInfo(GateInfo.State.OPEN, cfg.gateManualAt, manual = true)
+            else -> {}
+        }
         val pos = gatePos(fcaR?.value as? Boolean, fcfR?.value as? Boolean)
         if (pos == null) {
             return GateInfo(

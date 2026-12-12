@@ -45,6 +45,20 @@ class TelaPrincipalTest {
         ui.showGate(GateInfo(GateInfo.State.OPEN, since = now - 3 * minute), "A 40 m de casa.", far = false, armed = null, now = now)
     }
 
+    /** Portão basculante marcado à mão como fechado (o sensor não tinha avisado). */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    fun deitadaPortaoMarcadoAMao() = render("13-deitada-marcado-a-mao") { ui ->
+        ui.setGateStyle(true)
+        ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
+        ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
+        ui.showExchange(null, "Marquei o portão como fechado. Só corrigi a tela: o portão não foi acionado.", muted = true)
+        ui.showWork(null, now)
+        ui.showGate(GateInfo(GateInfo.State.CLOSED, since = now - 2 * minute, manual = true), "A 1,2 km de casa.", far = false, armed = null, now = now)
+        val since = ui.root.findViewById<android.widget.TextView>(R.id.tvGateSince).text.toString()
+        check(since == "marcado à mão (08:28)") { "linha do portão: $since" }
+    }
+
     @Test
     @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
     fun deitadaLongeDeCasa() = render("2-deitada-longe") { ui ->

@@ -14,6 +14,11 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 61
+
+- **Portão basculante é o desenho padrão.** Quem não escolheu nada em Configurações > Portão > Tipo do portão já vê o portão subindo. O de correr continua lá para quem quiser.
+- **Corrigir o estado do portão com um toque.** Tocar em "Aberto"/"Fechado" ou no desenho do portão troca o que a tela mostra, sem acionar o portão. O módulo nem sempre avisa o fim de curso: em 12/12 de manhã, a tela ficou "Aberto" com o portão já fechado. A marcação aparece como "marcado à mão" e vale até o próximo comando do Jarvis ou até o sensor de fechado mudar. As perguntas e recusas do portão também seguem a marcação ("O portão já está fechado. Se não estiver, peça de novo que eu fecho.").
+
 ## Novidades da versão 60
 
 - **A janelinha começa a ouvir logo depois da pergunta.** A voz embutida esperava sempre 4 s a mais no fim de cada fala, porque media o fim do som depois de parar a faixa, e a parada zera a medida. No registro de 11/12, "Quer que eu abra o portão?" ocupava o som por 6 a 7 s. Agora o fim é medido antes, e toda fala do Jarvis termina uns 4 s mais cedo, não só as perguntas.
