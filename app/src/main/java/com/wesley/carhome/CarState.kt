@@ -41,8 +41,13 @@ class CarState(val json: JSONObject) {
     val tyres: List<Int?> = list("pneus", 4)
     /** Rotação do motor a combustão (rpm); 0 = desligado. */
     val engineRpm: Int? = int("motor_rpm")
-    /** Motor a combustão ligado? null = a central não informou. */
-    val engineOn: Boolean? get() = engineRpm?.let { it > 0 }
+    /** No modo EV (pelas constantes da central)? null = não deu para saber. */
+    val evMode: Boolean? = bool("modo_ev")
+    /**
+     * Motor a combustão ligado? No modo EV, sempre desligado: lá o motor fica parado, mas a central continua dando a
+     * última rotação que viu (12/12). null = a central não informou.
+     */
+    val engineOn: Boolean? get() = if (evMode == true) false else engineRpm?.let { it > 0 }
     val tyreStates: List<Int?> = list("pneus_estado", 4)
     val leaks: List<Int?> = list("pneus_vazamento", 4)
     val locks: List<Int?> = list("travas", 4)
@@ -122,7 +127,9 @@ class CarState(val json: JSONObject) {
             on?.let { if (it) "ligado" else "desligado" },
         )
         if (move.isNotEmpty()) s += move.joinToString(", ").cap() + "."
-        engineRpm?.let { s += if (it > 0) "Motor a combustão ligado (${num(it)} rpm)." else "Motor a combustão desligado." }
+        engineOn?.let { on ->
+            s += if (on) "Motor a combustão ligado (${num(engineRpm ?: 0)} rpm)." else "Motor a combustão desligado" + (if (evMode == true) " (modo EV)." else ".")
+        }
         odometer?.let { s += "Hodômetro ${num(it)} km." }
         val use = listOfNotNull(
             elecUse?.let { "${dec(it)} kWh/100 km" },

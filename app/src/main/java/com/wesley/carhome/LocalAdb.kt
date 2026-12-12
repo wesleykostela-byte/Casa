@@ -264,6 +264,15 @@ object LocalAdb {
             sb.append("- ").append(name.removePrefix("android.hardware.bydauto.")).append(": ${methods.size} métodos get/set: ")
                 .append(methods.take(80).joinToString(" ")).append('\n')
         }
+        // energia e motor: todas as constantes com o valor (qual número é o modo EV, por exemplo; ler não aciona nada)
+        for (dev in listOf("energy.BYDAutoEnergyDevice", "engine.BYDAutoEngineDevice")) {
+            try {
+                val c = Class.forName("android.hardware.bydauto.$dev")
+                val consts = c.fields.filter { java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType }
+                    .mapNotNull { f -> try { "${f.name}=${f.getInt(null)}" } catch (e: Throwable) { null } }.sorted()
+                sb.append(dev.substringBefore('.')).append(": ${consts.size} constantes: ").append(consts.joinToString(" ").take(4000)).append('\n')
+            } catch (e: Throwable) { }
+        }
         // nomes e valores das funções do carro (constantes; ler não aciona nada)
         try {
             val ids = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds")

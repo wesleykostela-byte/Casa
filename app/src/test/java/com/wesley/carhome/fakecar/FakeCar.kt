@@ -20,6 +20,8 @@ object FakeCar {
     var lowBeam = 0
     /** Rotação do motor a combustão (0 = desligado). */
     var engineRpm = 0
+    /** Modo de energia: 1 = EV, 2 = HEV (as constantes da classe de energia dizem qual é qual). */
+    var energyMode = 2
     var acOn = 0
     var acTemp = 22
     var acTempPassenger = 22
@@ -35,7 +37,7 @@ object FakeCar {
     val calls = mutableListOf<String>()
 
     fun reset() {
-        windows = IntArray(4); doors = IntArray(6); power = 3; speed = 0.0; gear = 1; highBeam = 0; lowBeam = 0; engineRpm = 0
+        windows = IntArray(4); doors = IntArray(6); power = 3; speed = 0.0; gear = 1; highBeam = 0; lowBeam = 0; engineRpm = 0; energyMode = 2
         acOn = 0; acTemp = 22; acTempPassenger = 22; fan = 3; mode = 1; cycle = 0; outside = 31; separate = 0
         tempOnlyFromVoice = false; windowsStuck = false
         calls.clear()

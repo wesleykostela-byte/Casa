@@ -278,6 +278,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         // motor a combustão: a rotação (0 = desligado). Lida também na leitura rápida, para a janelinha do carro
         // mostrar o motor laranja quando ele liga (no modo HEV ele liga e desliga sozinho).
         o.putOpt("motor_rpm", int("engine", "getEngineSpeed")?.takeIf { it in 0..10_000 })
+        energyMode(o)
         if (full) {
             o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
             o.putOpt("tanque", int("statistic", "getFuelPercentageValue")?.takeIf { it in 0..100 })
@@ -311,7 +312,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             o.putOpt("motor_estado", int("engine", "getEngineState"))
             o.putOpt("motor_potencia", int("engine", "getEnginePower"))
             o.putOpt("gerando", int("energy", "getPowerGenerationState"))
-            o.putOpt("modo_energia", int("energy", "getEnergyMode"))
+            o.putOpt("estado_energia", int("energy", "getEnergyState"))
             o.putOpt("modo_operacao", int("energy", "getOperationMode"))
         }
         if (problems.isNotEmpty()) o.put("problemas", JSONObject(HashMap<String, String>(problems) as Map<*, *>))
@@ -332,10 +333,41 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             o.putOpt("marcha", gearName(g))
         }
         o.putOpt("motor_rpm", int("engine", "getEngineSpeed")?.takeIf { it in 0..10_000 })
+        energyMode(o)
         o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
         o.putOpt("tanque", int("statistic", "getFuelPercentageValue")?.takeIf { it in 0..100 })
         o.put("ms_carro", SystemClock.elapsedRealtime() - t0)
         return o
+    }
+
+    /**
+     * O modo de energia (EV ou HEV) e se ele é o EV. No EV o motor a combustão fica parado, mas a central continua
+     * dando a última rotação que viu (12/12: no EV o motor aparecia ligado na janelinha). Qual número é o EV vem dos
+     * nomes das constantes da própria central (ENERGY_MODE_EV...); sem elas, vai só o número, para o registro.
+     */
+    private fun energyMode(o: JSONObject) {
+        val mode = int("energy", "getEnergyMode") ?: return
+        o.put("modo_energia", mode)
+        val ev = evModeCodes()
+        if (ev.isNotEmpty()) o.put("modo_ev", mode in ev)
+    }
+
+    private var evCodes: Set<Int>? = null
+
+    /** Os números do modo EV em getEnergyMode, pelas constantes da classe de energia da central (lidas uma vez). */
+    internal fun evModeCodes(): Set<Int> {
+        evCodes?.let { return it }
+        val found = try {
+            Class.forName(base + DEVICES.getValue("energy")).fields
+                .filter { f -> Modifier.isStatic(f.modifiers) && f.type == Int::class.javaPrimitiveType && isEvModeName(f.name) }
+                .mapNotNull { f -> try { f.getInt(null) } catch (e: Throwable) { null } }
+                .filter { it !in INVALID }
+                .toSet()
+        } catch (e: Throwable) {
+            emptySet()
+        }
+        evCodes = found
+        return found
     }
 
     private fun nullable(values: List<Any?>): JSONArray = JSONArray().apply { values.forEach { put(it ?: JSONObject.NULL) } }
@@ -670,6 +702,16 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             "engine" to "engine.BYDAutoEngineDevice",
             "energy" to "energy.BYDAutoEnergyDevice",
         )
+
+        /**
+         * Nome de constante do modo EV de energia: ENERGY_MODE_EV, ENERGY_MODE_FORCE_EV... (tem ENERGY, MODE e EV
+         * sozinho, e não é HEV, combustível, híbrido ou de guardar bateria).
+         */
+        internal fun isEvModeName(name: String): Boolean {
+            val n = name.uppercase()
+            return n.contains("ENERGY") && n.contains("MODE") && Regex("(^|_)EV(_|$)").containsMatchIn(n) &&
+                !Regex("HEV|FUEL|HYBRID|SAVE|HOLD").containsMatchIn(n)
+        }
 
         /** Valores que o carro devolve para "sem leitura", "não tem" ou "falhou". */
         val INVALID = setOf(-10011, 65535, -2147482645, -2147482646, -2147482647, -2147482648, Int.MIN_VALUE)

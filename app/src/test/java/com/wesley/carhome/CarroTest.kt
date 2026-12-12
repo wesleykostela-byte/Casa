@@ -390,6 +390,43 @@ class CarroTest {
         assertFalse("nem pneus", r.has("pneus"))
     }
 
+    /**
+     * No modo EV o motor fica desligado na tela, mesmo com a central repetindo a última rotação (12/12). Qual número é
+     * o EV vem das constantes da central; outro grupo com "EV" no nome não conta. O registro anota só quando muda.
+     */
+    @Test
+    fun motorDesligadoNoModoEv() {
+        assertTrue(CarBus.isEvModeName("ENERGY_MODE_EV"))
+        assertTrue(CarBus.isEvModeName("ENERGY_MODE_FORCE_EV"))
+        assertFalse(CarBus.isEvModeName("ENERGY_MODE_HEV"))
+        assertFalse(CarBus.isEvModeName("OPERATION_MODE_EV_PRIORITY"))
+        assertFalse(CarBus.isEvModeName("ENERGY_MODE_SAVE_EV"))
+        val b = bus()
+        assertEquals(setOf(1), b.evModeCodes())
+
+        FakeCar.engineRpm = 1350
+        val hev = CarState(b.read(full = false))
+        assertEquals(false, hev.evMode)
+        assertEquals(true, hev.engineOn)
+
+        FakeCar.energyMode = 1 // EV: o motor parou, mas a central continua dando 1350 rpm
+        val ev = CarState(b.handle(listOf("painel")))
+        assertEquals(true, ev.evMode)
+        assertEquals(false, ev.engineOn)
+        assertTrue(ev.summary(), ev.summary().contains("Motor a combustão desligado (modo EV)."))
+        assertEquals("desligado", CarArt(app).engineText(ev.engineOn, ev.engineRpm))
+
+        // sem as constantes do EV na central: vale a rotação, como antes
+        assertEquals(true, CarState(org.json.JSONObject().put("motor_rpm", 1350).put("modo_energia", 1)).engineOn)
+
+        EngineLog.line(hev, full = false)
+        val toEv = EngineLog.line(ev, full = false)
+        assertTrue(toEv.toString(), toEv!!.contains("modo de energia 1 (EV)") && toEv.contains("na tela: desligado"))
+        assertNull("nada mudou", EngineLog.line(ev, full = false))
+        val back = EngineLog.line(hev, full = false)
+        assertTrue(back.toString(), back!!.contains("modo de energia 2 (não é EV)") && back.contains("na tela: ligado"))
+    }
+
     /** O ritmo da leitura do painel (meio segundo, sem acumular), a conta do registro e o prazo para reabrir o ajudante. */
     @Test
     fun ritmoDaLeituraDoPainel() {
