@@ -6,7 +6,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
@@ -16,12 +18,15 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Os desenhos do carro, iguais na janelinha e na tela do Jarvis: o carrinho visto de cima com a pressão de cada pneu
- * na altura da roda, e o motor a combustão (laranja ligado, cinza desligado, só o contorno sem leitura) com a
- * rotação embaixo.
+ * na altura da roda, e o motor a combustão em 3D (laranja com brilho ligado, cinza desligado, apagado sem leitura)
+ * com a rotação embaixo.
  */
 internal class CarArt(private val ctx: Context) {
     private val density = ctx.resources.displayMetrics.density
@@ -52,8 +57,7 @@ internal class CarArt(private val ctx: Context) {
         typeface = font(R.font.fira_sans_medium)
         textAlign = Paint.Align.CENTER
     }
-    private val engine = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val slit = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val engine = Engine3D()
 
     /**
      * O carrinho no meio de [box] (altura = altura de [box]) e as pressões dos lados, na altura das rodas.
@@ -90,45 +94,10 @@ internal class CarArt(private val ctx: Context) {
     }
 
     /**
-     * O motor, centrado em [box] (proporção 24 x 17): bloco com três cilindros vazados, tampa de válvulas e bocal em
-     * cima, correia à esquerda, escape à direita e cárter embaixo. [cutColor] = a cor do fundo, para os cilindros.
+     * O motor em 3D, centrado em [box] e do maior tamanho que couber nele. [on] true = laranja com brilho em volta,
+     * false = cinza, null = apagado (sem leitura). [glowMax] limita o raio do brilho (para não passar da borda).
      */
-    fun drawEngine(c: Canvas, box: RectF, on: Boolean?, cutColor: Int) {
-        val unitW = minOf(box.width() / 24f, box.height() / 17f)
-        val w = unitW * 24f
-        val h = unitW * 17f
-        val ox = box.centerX() - w / 2
-        val oy = box.centerY() - h / 2
-        fun rect(l: Float, t: Float, r: Float, b: Float, round: Float = 0.7f) = Path().apply {
-            addRoundRect(ox + l * unitW, oy + t * unitW, ox + r * unitW, oy + b * unitW, round * unitW, round * unitW, Path.Direction.CW)
-        }
-        val shape = rect(5.5f, 5f, 19f, 14.5f, 1.2f)
-        listOf(
-            rect(7.5f, 2.6f, 17f, 5.6f), // tampa de válvulas
-            rect(10.8f, 0.6f, 13.8f, 3f, 0.5f), // bocal de óleo
-            rect(2.6f, 7.2f, 6f, 12.2f), // polia e correia
-            rect(0.4f, 5.8f, 2.9f, 13.6f, 0.6f),
-            rect(18.5f, 7.6f, 21.2f, 10.2f), // escape
-            rect(20.8f, 5.6f, 23.6f, 12.4f, 0.6f),
-            rect(8f, 14f, 16.5f, 16.4f, 0.8f), // cárter
-        ).forEach { shape.op(it, Path.Op.UNION) }
-        val color = if (on == true) ENGINE_ON else ENGINE_OFF
-        engine.color = color
-        if (on == null) {
-            engine.style = Paint.Style.STROKE
-            engine.strokeWidth = dp(1.5f)
-            c.drawPath(shape, engine)
-            return
-        }
-        engine.style = Paint.Style.FILL
-        c.drawPath(shape, engine)
-        // três cilindros vazados no bloco
-        slit.color = cutColor
-        slit.strokeWidth = unitW * 1.1f
-        for (x in listOf(9.2f, 12.25f, 15.3f)) {
-            c.drawLine(ox + x * unitW, oy + 7.4f * unitW, ox + x * unitW, oy + 12f * unitW, slit)
-        }
-    }
+    fun drawEngine(c: Canvas, box: RectF, on: Boolean?, glowMax: Float = Float.MAX_VALUE) = engine.draw(c, box, on, glowMax)
 
     /** "1.520 rpm" ligado, "desligado", ou "sem leitura". */
     fun engineText(on: Boolean?, rpm: Int?): String = when {
@@ -145,6 +114,196 @@ internal class CarArt(private val ctx: Context) {
         const val ENGINE_ON = 0xFFFF8A3D.toInt()
         const val ENGINE_OFF = 0xFF5D6F87.toInt()
         const val CAR_LINE = 0xFF4A6386.toInt()
+    }
+}
+
+/**
+ * O motor a combustão em 3D, visto de cima e de lado (vista isométrica). Desenho nosso, não o do painel do carro:
+ * cárter, bloco com as nervuras dos cilindros, cabeçote, tampa de válvulas com a tampa de óleo e, na frente, a polia
+ * e o alternador. Em cima mais claro, à direita mais escuro, como luz de cima. Pedido do Wesley (12/12): "um
+ * motorzinho 3D", só o a combustão (o elétrico, azul no painel, não entra).
+ */
+internal class Engine3D {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val ridge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    private var glowKey: Triple<Float, Float, Float>? = null
+
+    fun draw(c: Canvas, box: RectF, on: Boolean?, glowMax: Float) {
+        val sc = minOf(box.width() / (maxX - minX), box.height() / (maxY - minY))
+        if (sc <= 0f) return
+        val w = (maxX - minX) * sc
+        val h = (maxY - minY) * sc
+        val cx = box.centerX()
+        val cy = box.centerY()
+        val ox = cx - w / 2 - minX * sc
+        val oy = cy - h / 2 - minY * sc
+        val base = if (on == true) CarArt.ENGINE_ON else CarArt.ENGINE_OFF
+        val col = intArrayOf(shade(base, 1.35f), base, shade(base, 0.72f))
+        val size = maxOf(w, h)
+        edge.color = shade(base, 0.45f)
+        edge.strokeWidth = maxOf(1f, size * 0.016f)
+
+        if (on == true) {
+            val r = minOf(size * 0.66f, glowMax)
+            if (r > 1f) {
+                val key = Triple(cx, cy, r)
+                if (key != glowKey) {
+                    glow.shader = RadialGradient(
+                        cx, cy, r,
+                        intArrayOf(alpha(CarArt.ENGINE_ON, 0.45f), alpha(CarArt.ENGINE_ON, 0.16f), alpha(CarArt.ENGINE_ON, 0f)),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                    glowKey = key
+                }
+                c.drawCircle(cx, cy, r, glow)
+            }
+        }
+        // sem leitura: o desenho inteiro fica transparente de uma vez (sem as sobreposições mais fortes)
+        val m = size * 0.05f
+        val layer = if (on == null) c.saveLayerAlpha(cx - w / 2 - m, cy - h / 2 - m, cx + w / 2 + m, cy + h / 2 + m, FADED) else -1
+
+        fun poly(f: Face) {
+            val p = f.pts
+            path.rewind()
+            path.moveTo(ox + p[0] * sc, oy + p[1] * sc)
+            var i = 2
+            while (i < p.size) {
+                path.lineTo(ox + p[i] * sc, oy + p[i + 1] * sc)
+                i += 2
+            }
+            path.close()
+            fill.color = shade(col[f.kind], f.f)
+            c.drawPath(path, fill)
+            c.drawPath(path, edge)
+        }
+        for (f in FACES) poly(f)
+        ridge.color = shade(col[TOP], 0.85f)
+        ridge.strokeWidth = maxOf(1f, size * 0.022f)
+        for (r in RIDGES) c.drawLine(ox + r[0] * sc, oy + r[1] * sc, ox + r[2] * sc, oy + r[3] * sc, ridge)
+        for (f in LATE) poly(f)
+        if (layer >= 0) c.restoreToCount(layer)
+    }
+
+    /** Uma face já vista de frente: pontos (x, y) em unidades do desenho, o lado ([TOP], [LEFT], [RIGHT]) e o tom. */
+    private class Face(val pts: FloatArray, val kind: Int, val f: Float)
+
+    private companion object {
+        const val TOP = 0
+        const val LEFT = 1
+        const val RIGHT = 2
+        /** Sem leitura: 35% de opacidade. */
+        const val FADED = 89
+
+        val C30 = cos(PI / 6).toFloat()
+
+        /** De 3D (x para a direita, y para a esquerda, z para cima) para a tela. */
+        fun proj(vararg xyz: Float): FloatArray {
+            val out = FloatArray(xyz.size / 3 * 2)
+            var j = 0
+            var i = 0
+            while (i < xyz.size) {
+                val x = xyz[i]
+                val y = xyz[i + 1]
+                val z = xyz[i + 2]
+                out[j++] = (x - y) * C30
+                out[j++] = (x + y) * 0.5f - z
+                i += 3
+            }
+            return out
+        }
+
+        /** Uma caixa: as três faces que aparecem (frente esquerda, frente direita e em cima). */
+        fun box3(x0: Float, x1: Float, y0: Float, y1: Float, z0: Float, z1: Float, f: Float = 1f) = listOf(
+            Face(proj(x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1), LEFT, f),
+            Face(proj(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1), RIGHT, f),
+            Face(proj(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1), TOP, f),
+        )
+
+        /** Círculo deitado, visto de cima (a tampa de óleo). */
+        fun circleZ(xc: Float, yc: Float, z: Float, r: Float, n: Int = 24): FloatArray {
+            val p = FloatArray(n * 3)
+            for (i in 0 until n) {
+                val a = 2 * PI * i / n
+                p[i * 3] = xc + r * cos(a).toFloat()
+                p[i * 3 + 1] = yc + r * sin(a).toFloat()
+                p[i * 3 + 2] = z
+            }
+            return proj(*p)
+        }
+
+        /** Círculo em pé na frente do motor (polia e alternador). */
+        fun circleX(x: Float, yc: Float, zc: Float, r: Float, n: Int = 32): FloatArray {
+            val p = FloatArray(n * 3)
+            for (i in 0 until n) {
+                val a = 2 * PI * i / n
+                p[i * 3] = x
+                p[i * 3 + 1] = yc + r * cos(a).toFloat()
+                p[i * 3 + 2] = zc + r * sin(a).toFloat()
+            }
+            return proj(*p)
+        }
+
+        /** As peças, de trás para a frente (cada uma cobre a anterior). */
+        val FACES: List<Face> = buildList {
+            addAll(box3(1.2f, 9.2f, 1f, 5f, -1.6f, 0f, 0.9f)) // cárter
+            addAll(box3(0f, 10f, 0f, 6f, 0f, 4.8f)) // bloco
+            for (x in floatArrayOf(1.8f, 4.1f, 6.4f, 8.7f)) { // nervuras dos cilindros
+                add(Face(proj(x - 0.45f, 6f, 0.9f, x + 0.45f, 6f, 0.9f, x + 0.45f, 6f, 4f, x - 0.45f, 6f, 4f), LEFT, 0.78f))
+            }
+            addAll(box3(0.4f, 9.6f, 0.6f, 5.4f, 4.8f, 6.3f, 1.02f)) // cabeçote
+            addAll(box3(0.9f, 9.1f, 1.2f, 4.8f, 6.3f, 7.3f, 1.08f)) // tampa de válvulas
+        }
+
+        /** Os dois frisos em cima da tampa de válvulas. */
+        val RIDGES: List<FloatArray> = listOf(2.2f, 3.8f).map { y -> proj(1.4f, y, 7.3f, 7f, y, 7.3f) }
+
+        /** Por cima de tudo: tampa de óleo, polia (com o miolo) e alternador. */
+        val LATE: List<Face> = listOf(
+            Face(circleZ(8f, 3f, 7.3f, 0.7f), LEFT, 0.9f),
+            Face(circleZ(8f, 3f, 7.9f, 0.7f), TOP, 1.1f),
+            Face(circleX(10.05f, 3.3f, 2.2f, 1.55f), RIGHT, 0.8f),
+            Face(circleX(10.08f, 3.3f, 2.2f, 0.55f), RIGHT, 1.15f),
+            Face(circleX(10.05f, 1.3f, 4.4f, 0.8f), RIGHT, 0.8f),
+        )
+
+        val minX: Float
+        val maxX: Float
+        val minY: Float
+        val maxY: Float
+
+        init {
+            var x0 = Float.MAX_VALUE
+            var x1 = -Float.MAX_VALUE
+            var y0 = Float.MAX_VALUE
+            var y1 = -Float.MAX_VALUE
+            for (f in FACES + LATE) {
+                var i = 0
+                while (i < f.pts.size) {
+                    x0 = minOf(x0, f.pts[i]); x1 = maxOf(x1, f.pts[i])
+                    y0 = minOf(y0, f.pts[i + 1]); y1 = maxOf(y1, f.pts[i + 1])
+                    i += 2
+                }
+            }
+            minX = x0; maxX = x1; minY = y0; maxY = y1
+        }
+
+        /** Clareia (f > 1, na direção do branco) ou escurece (f < 1) uma cor. */
+        fun shade(c: Int, f: Float): Int {
+            fun ch(v: Int) = (if (f >= 1f) v + (255 - v) * (f - 1f) else v * f).toInt().coerceIn(0, 255)
+            return (c and 0xFF000000.toInt()) or (ch((c shr 16) and 0xFF) shl 16) or (ch((c shr 8) and 0xFF) shl 8) or ch(c and 0xFF)
+        }
+
+        fun alpha(c: Int, a: Float): Int = (c and 0x00FFFFFF) or ((a * 255).toInt().coerceIn(0, 255) shl 24)
     }
 }
 
@@ -180,26 +339,25 @@ class CarBubbleView(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val r = art.dp(18f)
+        val r = art.dp(16f)
         c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, panel)
         c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, border)
-        val top = art.dp(16f)
-        art.drawTyres(c, RectF(art.dp(6f), top, w - art.dp(6f), top + art.dp(86f)), tyres, alerts, numberSp = 27f)
-        art.small.textSize = art.dp(11f)
-        c.drawText("psi", w / 2, top + art.dp(101f), art.small)
-        val div = top + art.dp(111f)
-        c.drawLine(art.dp(16f), div, w - art.dp(16f), div, border)
-        art.drawEngine(c, RectF(w / 2 - art.dp(32f), div + art.dp(12f), w / 2 + art.dp(32f), div + art.dp(57f)), engine, PANEL_SOLID)
-        art.label.textSize = art.dp(17f)
+        art.drawTyres(c, RectF(art.dp(4f), art.dp(10f), w - art.dp(4f), art.dp(80f)), tyres, alerts, numberSp = 22f)
+        art.small.textSize = art.dp(10f)
+        c.drawText("psi", w / 2, art.dp(91f), art.small)
+        val div = art.dp(99f)
+        c.drawLine(art.dp(14f), div, w - art.dp(14f), div, border)
+        art.drawEngine(c, RectF(w / 2 - art.dp(34f), art.dp(105f), w / 2 + art.dp(34f), art.dp(153f)), engine, glowMax = art.dp(34f))
+        art.label.textSize = art.dp(15f)
         art.label.color = art.engineTextColor(engine)
-        c.drawText(art.engineText(engine, rpm), w / 2, div + art.dp(81f), art.label)
+        c.drawText(art.engineText(engine, rpm), w / 2, art.dp(172f), art.label)
     }
 
     companion object {
-        const val WIDTH_DP = 168f
-        const val HEIGHT_DP = 232f
+        /** 124 x 184 dp: na tela do King (1920 x 1080, 240 dpi) dá 186 x 276 pixels, 2,5% da tela (pedido de 12/12: menor). */
+        const val WIDTH_DP = 124f
+        const val HEIGHT_DP = 184f
         private const val PANEL = 0xF0152538.toInt()
-        private const val PANEL_SOLID = 0xFF152538.toInt()
     }
 }
 
@@ -209,7 +367,6 @@ class CarBubbleView(ctx: Context) : View(ctx) {
  */
 class CarDashView(ctx: Context, attrs: android.util.AttributeSet? = null) : View(ctx, attrs) {
     private val art = CarArt(ctx)
-    private val bg = ctx.getColor(R.color.bg)
     private var tyres: List<Int?> = List(4) { null }
     private var alerts: List<Boolean> = List(4) { false }
     private var engine: Boolean? = null
@@ -230,19 +387,20 @@ class CarDashView(ctx: Context, attrs: android.util.AttributeSet? = null) : View
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = art.dp(if (hasEngine) 214f else 128f).toInt()
-        setMeasuredDimension(resolveSize(w, widthMeasureSpec), art.dp(68f).toInt())
+        val w = art.dp(if (hasEngine) 220f else 128f).toInt()
+        setMeasuredDimension(resolveSize(w, widthMeasureSpec), art.dp(74f).toInt())
     }
 
     override fun onDraw(c: Canvas) {
         val h = height.toFloat()
         art.drawTyres(c, RectF(0f, art.dp(4f), art.dp(128f), h - art.dp(4f)), tyres, alerts, numberSp = 21f)
         if (!hasEngine) return
-        val ex = art.dp(171f)
-        art.drawEngine(c, RectF(ex - art.dp(26f), art.dp(6f), ex + art.dp(26f), art.dp(42f)), engine, bg)
+        val ex = art.dp(176f)
+        // o brilho vai até a borda de cima da vista, sem ser cortado
+        art.drawEngine(c, RectF(ex - art.dp(34f), art.dp(4f), ex + art.dp(34f), art.dp(52f)), engine, glowMax = art.dp(28f))
         art.label.textSize = art.dp(14f)
         art.label.color = art.engineTextColor(engine)
-        c.drawText(art.engineText(engine, rpm), ex, h - art.dp(6f), art.label)
+        c.drawText(art.engineText(engine, rpm), ex, h - art.dp(5f), art.label)
     }
 }
 

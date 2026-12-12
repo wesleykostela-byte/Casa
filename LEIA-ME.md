@@ -14,6 +14,11 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 66
+
+- **Motor em 3D.** O motor a combustão virou um desenho em 3D, visto de cima e de lado: cárter, bloco com as nervuras dos cilindros, cabeçote, tampa de válvulas com a tampa de óleo, polia e alternador. É um desenho nosso, não o do painel do carro. Ligado, fica laranja com um brilho em volta; desligado, cinza; sem leitura, apagado. O motor elétrico fica de fora, como o Wesley pediu (12/12). O mesmo desenho aparece na janelinha e no painel da tela do Jarvis.
+- **Janelinha menor.** A tela do King tem 12,8 polegadas e 1920 x 1080 pixels (240 dpi). A janelinha tinha 252 x 348 pixels: 4% da área, mas um terço da altura. Agora tem 186 x 276 pixels (uns 2,7 x 4 cm): 2,5% da área e um quarto da altura. Os números dos pneus continuam grandes. Se ela tinha sido arrastada, o canto de cima à esquerda fica onde estava.
+
 ## Novidades da versão 65
 
 - **Motor com desenho e rotação.** Na janelinha do carro, o motor virou um desenho maior: bloco com três cilindros, correia, escape e cárter, laranja ligado e cinza desligado. Embaixo aparece a rotação, por exemplo "1.520 rpm", ou "desligado". O Wesley confirmou no carro em 12/12 que o "ligado" acompanha o motor de verdade, com 1 a 2 s de atraso.

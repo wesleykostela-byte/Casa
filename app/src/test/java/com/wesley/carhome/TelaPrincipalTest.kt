@@ -316,6 +316,52 @@ class TelaPrincipalTest {
     }
 
     /**
+     * A janelinha no tamanho de verdade na tela do King (1920 x 1080 pixels, 240 dpi), no lugar de sempre (direita,
+     * meio da altura), com o contorno do tamanho antigo (168 x 232 dp, até a v65) para comparar.
+     */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h720dp-land-hdpi")
+    fun janelinhaNaTela() {
+        val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
+        val d = ctx.resources.displayMetrics.density
+        val v = CarBubbleView(ctx)
+        v.show(listOf(248, 255, 241, 248), listOf(false, false, false, false), true, 1520)
+        v.measure(0, 0)
+        v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+        check(v.measuredWidth == 186 && v.measuredHeight == 276) { "janelinha: ${v.measuredWidth} x ${v.measuredHeight}" }
+        val sheet = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        canvas.drawColor(0xFF6E7F73.toInt()) // um "mapa"
+        paint.color = 0xFF8C9A8F.toInt()
+        paint.strokeWidth = 46f
+        canvas.drawLine(300f, 1080f, 1250f, 84f, paint) // uma "estrada"
+        paint.color = 0xFF0B1320.toInt()
+        canvas.drawRect(0f, 0f, 1920f, 84f, paint) // barra de cima do carro
+        canvas.drawRect(0f, 990f, 1920f, 1080f, paint) // barra de baixo do carro
+        val right = 1920f - 16 * d
+        // o tamanho antigo, tracejado
+        val oldW = 168 * d
+        val oldH = 232 * d
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.color = 0xFFEAF1F8.toInt()
+        paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(14f, 10f), 0f)
+        canvas.drawRoundRect(right - oldW, (1080 - oldH) / 2, right, (1080 + oldH) / 2, 18 * d, 18 * d, paint)
+        paint.pathEffect = null
+        paint.style = android.graphics.Paint.Style.FILL
+        canvas.save()
+        canvas.translate(right - v.measuredWidth, ((1080 - v.measuredHeight) / 2).toFloat())
+        v.draw(canvas)
+        canvas.restore()
+        paint.textSize = 15 * d
+        paint.textAlign = android.graphics.Paint.Align.RIGHT
+        canvas.drawText("tracejado: tamanho de antes", right, (1080 + oldH) / 2 + 26 * d, paint)
+        val dir = File("build/telas").apply { mkdirs() }
+        File(dir, "16-janelinha-na-tela.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /**
      * A tela de Configurações de verdade: abre (todos os ids ligados ao código), não mostra mais o que
      * saiu na limpeza da v53 e vira uma imagem inteira, de cima a baixo.
      */
