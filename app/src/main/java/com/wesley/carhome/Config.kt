@@ -474,6 +474,11 @@ class Config(ctx: Context) {
         get() = s("wheel_snapshot_at", "0").toLongOrNull() ?: 0L
         set(v) = putNow("wheel_snapshot_at", v.toString())
 
+    /** Quando o volante foi destravado com o carro desligado pela última vez (no máximo uma vez a cada 10 minutos). */
+    var wheelCarOffAt: Long
+        get() = s("wheel_car_off_at", "0").toLongOrNull() ?: 0L
+        set(v) = putNow("wheel_car_off_at", v.toString())
+
     /** A chave do Jarvis em "Desativar inicialização automática" da BYD: versão do app já conferida (veja [InicioAutomatico]). */
     var autoStartVersion: String
         get() = s("auto_start_version")

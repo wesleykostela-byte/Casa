@@ -272,22 +272,25 @@ object KeepAlive {
                 // depois de esperar uma conversa terminar, vale o motivo de antes (com o carro desligado, não abre a tela)
                 val offCar = reason == CAR_OFF || (reason == AFTER_HOLD && holdOrigin == CAR_OFF)
                 val wake = ((reason == "carro ligado" || fresh) && !justBooted) || reason == AFTER_HOLD || offCar
-                if (waitRunning(if (fresh) 4_000L else if (offCar) 3_000L else if (wake) 1_500L else if (justBooted) 12_000L else 5_000L)) {
+                val firstWait = if (fresh) 4_000L else if (offCar) 3_000L else if (wake) 1_500L else if (justBooted) 12_000L else 5_000L
+                // v74: o retrato do sistema na hora em que o volante está parado (o que o Android diz do serviço), para achar
+                // a causa. Leva uns 2 s e ocupa a espera de cima (no máximo um a cada 30 minutos).
+                val snap = if (wake && reason != AFTER_HOLD) snapshotIfDue(app, reason) else null
+                if (waitRunning((firstWait - (snap ?: 0L)).coerceAtLeast(0L))) {
+                    if (snap != null) log(app, "$reason: o serviço do volante voltou sozinho (retrato do sistema guardado)")
                     holdLogged = null
                     return@Thread
                 }
                 if (reason != AFTER_HOLD) {
-                    log(app, "$reason: serviço do volante parado, " + if (wake) "destravando direto" else "religando")
-                    // v74: o retrato do sistema nessa hora (o que o Android diz do serviço), para achar a causa
-                    if (wake) snapshotIfDue(app, reason)
-                    if (WhatsAppSender.isRunning()) {
-                        log(app, "o serviço do volante voltou sozinho enquanto eu lia o sistema")
-                        return@Thread
-                    }
+                    log(
+                        app,
+                        "$reason: serviço do volante parado, " + (if (wake) "destravando direto" else "religando") +
+                            (snap?.let { " (retrato do sistema guardado em ${seconds(it)} s; vai no próximo registro)" } ?: ""),
+                    )
                 }
                 // v74: antes de fechar e reabrir o app, tenta religar só o serviço do volante (uma vez: depois de esperar uma
-                // conversa terminar, vai direto)
-                if (reason != AFTER_HOLD && softRestart(app)) {
+                // conversa terminar, vai direto). Na partida espera 3 s; nos outros casos, 5 s.
+                if (reason != AFTER_HOLD && softRestart(app, if (wake && !offCar) 3_000L else 5_000L)) {
                     holdLogged = null
                     return@Thread
                 }
@@ -333,8 +336,10 @@ object KeepAlive {
                     if (blocked.startsWith("já tentei")) nextPeriodicTry = System.currentTimeMillis() + 10 * 60_000L
                     return@Thread
                 }
-                log(app, "travado: fechando e reabrindo o Jarvis para destravar" + if (offCar) " (carro desligado: sem abrir a tela)" else "")
-                val reopen = screenVisible && !offCar
+                // o carro pode ter ligado enquanto isso: aí a tela do Jarvis volta, como na partida
+                val stillOff = offCar && SystemClock.elapsedRealtime() - lastCarOnAt > 90_000L
+                log(app, "travado: fechando e reabrindo o Jarvis para destravar" + if (stillOff) " (carro desligado: sem abrir a tela)" else "")
+                val reopen = screenVisible && !stillOff
                 if (reopen) Handler(Looper.getMainLooper()).post {
                     try {
                         android.widget.Toast.makeText(app, "Destravando o botão do volante: o Jarvis vai fechar e abrir de novo.", android.widget.Toast.LENGTH_LONG).show()
@@ -364,26 +369,41 @@ object KeepAlive {
      * já está pronto. Primeiro tenta sem fechar o app; os limites de sempre continuam (3 por partida, 1 a cada 3 minutos).
      */
     fun carOff(ctx: Context) {
-        if (WhatsAppSender.isRunning()) return
+        if (WhatsAppSender.isRunning() || busy) return
+        // o carro acabou de ligar (a central acordando ainda lê "desligado" por uns segundos): quem cuida é a partida
+        if (SystemClock.elapsedRealtime() - lastCarOnAt < 90_000L) return
+        // uma tentativa a cada 10 minutos, mesmo se a central reabrir o app de novo
+        val cfg = Config(ctx)
+        val now = System.currentTimeMillis()
+        if (now - cfg.wheelCarOffAt in 0 until 10 * 60_000L) return
+        cfg.wheelCarOffAt = now
         ensureWheelService(ctx, CAR_OFF)
     }
 
+    /** Quando chegou o último aviso de carro ligado (relógio desde que a central ligou; 0 = nenhum neste processo). */
+    @Volatile var lastCarOnAt = 0L
+        private set
+
     /**
      * O retrato do sistema com o volante parado (v74), no máximo um a cada 30 minutos: vai no próximo registro. Só lê
-     * (o que o Android diz dos serviços do app, a acessibilidade e o registro do sistema sobre o app).
+     * (o que o Android diz dos serviços do app, a acessibilidade e o registro do sistema sobre o app). Devolve quanto
+     * levou, ou null se não tirou.
      */
-    private fun snapshotIfDue(app: Context, reason: String) {
-        try {
+    private fun snapshotIfDue(app: Context, reason: String): Long? {
+        if (WhatsAppSender.isRunning()) return null
+        return try {
             val cfg = Config(app)
             val now = System.currentTimeMillis()
-            if (now - cfg.wheelSnapshotAt in 0 until 30 * 60_000L) return
-            if (!LocalAdb.isOpen()) return
+            if (now - cfg.wheelSnapshotAt in 0 until 30 * 60_000L) return null
+            if (!LocalAdb.isOpen()) return null
             cfg.wheelSnapshotAt = now
             val t0 = SystemClock.elapsedRealtime()
             val text = try { LocalAdb.wheelSnapshot(app) } catch (e: Throwable) { "não consegui ler o sistema: ${e.message}" }
             Registro.saveWheelSnapshot(app, reason, text)
-            log(app, "retrato do sistema guardado em ${seconds(SystemClock.elapsedRealtime() - t0)} s (vai no próximo registro)")
-        } catch (e: Throwable) { }
+            SystemClock.elapsedRealtime() - t0
+        } catch (e: Throwable) {
+            null
+        }
     }
 
     /** "2,4" (segundos com uma casa, como se fala). */
@@ -392,10 +412,10 @@ object KeepAlive {
     /**
      * Religa só o serviço do volante, sem fechar o app (v74). Com ele marcado nas configurações, pede ao Android para
      * subir o serviço agora: depois de a central fechar o app, o Android deixa o serviço esperando a vez de voltar, e
-     * esse pedido do próprio app passa na frente. Sem ele marcado, marca de novo. Espera até 5 s; se não voltar, quem
-     * chamou segue para o fechar e reabrir de sempre.
+     * esse pedido do próprio app passa na frente. Sem ele marcado, marca de novo. Espera até [waitMs]; se não voltar,
+     * quem chamou segue para o fechar e reabrir de sempre.
      */
-    private fun softRestart(app: Context): Boolean {
+    private fun softRestart(app: Context, waitMs: Long): Boolean {
         val t0 = SystemClock.elapsedRealtime()
         val intent = Intent(app, WhatsAppSender::class.java)
         val how = try {
@@ -414,13 +434,13 @@ object KeepAlive {
             log(app, "religar sem fechar o app não deu: ${e.javaClass.simpleName}: ${e.message}")
             return false
         }
-        val ok = waitRunning(5_000L)
+        val ok = waitRunning(waitMs)
         // o serviço fica pelo vínculo da acessibilidade; o pedido de "subir" não precisa ficar valendo
         try { app.stopService(intent) } catch (e: Throwable) { }
         log(
             app,
             if (ok) "religado sem fechar o app em ${seconds(SystemClock.elapsedRealtime() - t0)} s ($how)"
-            else "religar sem fechar o app não adiantou em 5 s ($how)",
+            else "religar sem fechar o app não adiantou em ${waitMs / 1000} s ($how)",
         )
         return ok
     }
@@ -459,12 +479,15 @@ object KeepAlive {
     }
 
     /**
-     * O app acabou de abrir (há menos de 30 s), não por atualização nem logo depois de um destravar: é a central
-     * abrindo o Jarvis ao ligar o carro, e o serviço do volante volta travado como no "carro ligado".
+     * O app acabou de abrir (há menos de 30 s acordado), não por atualização nem logo depois de um destravar: é a central
+     * abrindo o Jarvis ao ligar o carro (ou logo depois de desligar), e o serviço do volante volta travado como no
+     * "carro ligado".
      */
     private fun freshStart(app: Context, reason: String): Boolean {
         if (reason != "app aberto" && reason != "início") return false
-        if (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime() > 30_000L) return false
+        // pelo tempo acordado (v74): se a central dormiu logo depois de o app abrir (13/12, 08:35, depois de desligar o
+        // carro), a conta continua de onde parou quando ela acorda na partida
+        if (SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis() > 30_000L) return false
         val now = System.currentTimeMillis()
         // logo depois de destravar, o serviço leva uns 10 s para voltar sozinho (registro de 11/12, 21:34)
         if (now - Config(app).hardResetAt < 3 * 60_000L) return false
@@ -497,6 +520,7 @@ object KeepAlive {
 
     /** O carro ligou de novo (a central só estava dormindo): zera as tentativas de destravar o volante. */
     fun newTrip(ctx: Context) {
+        lastCarOnAt = SystemClock.elapsedRealtime()
         try {
             val cfg = Config(ctx)
             cfg.hardResetCount = 0
