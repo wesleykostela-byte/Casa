@@ -72,6 +72,8 @@ class V78Test {
         val t = Viagem.Trip(
             startedAt = now - hour, lastOnAt = now - 60_000L, startOdo = 1000, odo = 1050, startFuel = 80, fuel = 76,
             segStartFuel = 80, onMs = hour, evKm = 20.0, otherKm = 30.0, hevKm = 30.0,
+            // v81: 20 km pagos pela bateria (20 pontos a 1 km por ponto), 30 pela gasolina
+            batUsedPct = 20.0, kmPerPct = 1.0,
         )
         val w = Semana.week(emptyList(), t, now - 7 * day, now + 1)
         assertEquals(1, w.trips)
@@ -110,7 +112,11 @@ class V78Test {
         val before = Semana.saved().size
         val now = System.currentTimeMillis()
         Semana.onTripEnd(
-            Viagem.Trip(startedAt = now - 2 * hour, lastOnAt = now - hour, startOdo = 2000, odo = 2080, onMs = hour, evKm = 30.0, otherKm = 50.0, hevKm = 50.0),
+            Viagem.Trip(
+                startedAt = now - 2 * hour, lastOnAt = now - hour, startOdo = 2000, odo = 2080, onMs = hour, evKm = 30.0, otherKm = 50.0, hevKm = 50.0,
+                // v81: 30 km pagos pela bateria (30 pontos a 1 km por ponto)
+                batUsedPct = 30.0, kmPerPct = 1.0,
+            ),
         )
         // parada sem andar (menos de 1 minuto ligado e sem km): não guarda
         Semana.onTripEnd(Viagem.Trip(startedAt = now, lastOnAt = now, onMs = 10_000L))

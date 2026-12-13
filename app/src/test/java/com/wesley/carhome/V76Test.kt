@@ -84,7 +84,8 @@ class V76Test {
         Consumo.forgetMemory()
         val before = Consumo.real(null)
         Consumo.onTripEnd(trip())
-        Consumo.onTripEnd(Viagem.Trip(startedAt = 0L, lastOnAt = 1L, startOdo = 1080, odo = 1380, startFuel = 76, fuel = 46, segStartFuel = 76, evKm = 60.0, otherKm = 240.0, hevKm = 240.0))
+        // v81: 300 km com 60 pontos de bateria gastos a 1 km por ponto: 240 km da gasolina
+        Consumo.onTripEnd(Viagem.Trip(startedAt = 0L, lastOnAt = 1L, startOdo = 1080, odo = 1380, startFuel = 76, fuel = 46, segStartFuel = 76, evKm = 60.0, otherKm = 240.0, hevKm = 240.0, batUsedPct = 60.0, kmPerPct = 1.0))
         // e continua depois de reabrir o app (guardado no aparelho)
         Consumo.forgetMemory()
         val r = Consumo.real(null)
