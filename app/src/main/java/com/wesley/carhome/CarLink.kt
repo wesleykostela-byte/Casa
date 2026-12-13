@@ -37,6 +37,13 @@ object CarLink {
     @Volatile var live: CarState? = null
         private set
 
+    /** Para os testes: sem leitura nenhuma (como o app recém-aberto). */
+    internal fun forgetReadings() {
+        full = null
+        quick = null
+        live = null
+    }
+
     /** Por onde a última resposta veio: "ajudante" ou "app". */
     @Volatile var route: String = ""
         private set

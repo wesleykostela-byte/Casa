@@ -178,7 +178,7 @@ class V78Test {
     fun manutencaoPelaVoz() {
         val app = RuntimeEnvironment.getApplication()
         val cfg = Config(app)
-        CarLink.full = null
+        CarLink.forgetReadings()
         cfg.lastOdo = -1
         assertTrue(Manutencao.status(app).contains("Ainda não li o hodômetro"))
         cfg.lastOdo = 41_956
