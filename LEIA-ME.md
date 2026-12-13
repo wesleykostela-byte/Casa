@@ -14,6 +14,14 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 75
+
+- **Pop-up da Estrada por cima do Waze.** Na aba Estrada, o botão **pop-up** (na linha de cima, à direita) abre o Waze em tela cheia e troca a janelinha pequena do carro por uma maior, com:
+  - a velocidade e a marcha (a ré em âmbar);
+  - o tanque e a bateria com as autonomias;
+  - os pneus no carrinho e o motor com a rotação (EV ou HEV).
+  Ela se arrasta para onde você quiser e guarda o lugar dela, separado do da pequena. Embaixo tem dois botões: **diminuir** volta para a janelinha pequena, e **Jarvis** abre o Jarvis na aba Estrada (com o Jarvis na tela, a janelinha some, como a pequena). A pequena continua sendo a de sempre: a maior só aparece pelo botão e fica até você tocar em diminuir ou até a viagem seguinte (6 horas com o carro desligado). Ela gasta o mesmo que a pequena: só redesenha quando chega leitura nova do carro. Se o navegador escolhido em Configurações for o Google Maps, o botão abre o Maps.
+
 ## Novidades da versão 74
 
 - **Volante pronto na partida, sem fechar o app (em teste).** Quando o carro desliga, a central fecha o Jarvis e o reabre logo depois com o botão do volante parado. Até a v73 ele só era destravado na partida seguinte, fechando e reabrindo o app na sua frente (uns 11 s). Agora:

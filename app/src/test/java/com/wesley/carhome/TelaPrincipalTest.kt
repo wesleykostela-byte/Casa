@@ -387,6 +387,101 @@ class TelaPrincipalTest {
         File(dir, "16-janelinha-na-tela.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private fun popupExemplo(speed: Int?, gear: String?, engineOn: Boolean?, ev: Boolean?, alerts: List<Boolean>, stale: Boolean = false) = EstradaData(
+        clock = "10:40", outside = 33, speed = speed, stale = stale, gear = gear, engineOn = engineOn,
+        rpm = if (engineOn == true) 1850 else 0, ev = ev, fuel = 72, fuelRange = 834, battery = 38, evRange = 22,
+        tyres = listOf(241, 234, 241, 207), tyreAlerts = alerts, homeKm = null, range = null,
+    )
+
+    /** O pop-up da Estrada (v75): HEV com o motor ligado, EV parado em P com um pneu em alerta, e sem leitura. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
+    fun popupDaEstrada() {
+        val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
+        val cases = listOf(
+            popupExemplo(104, "D", true, false, List(4) { false }),
+            popupExemplo(0, "P", false, true, listOf(false, false, false, true)),
+            EstradaData("", null, null, false, null, null, null, null, null, null, null, null, List(4) { null }, List(4) { false }, null, null),
+            popupExemplo(87, "R", false, true, List(4) { false }, stale = true),
+        )
+        val probe = EstradaPopupView(ctx)
+        probe.measure(0, 0)
+        val cw = probe.measuredWidth + 40
+        val ch = probe.measuredHeight + 40
+        val sheet = Bitmap.createBitmap(cw * cases.size, ch, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        canvas.drawColor(0xFF6E7F73.toInt()) // um "mapa" atrás, para ver a borda
+        for ((i, d) in cases.withIndex()) {
+            val v = EstradaPopupView(ctx)
+            v.show(d)
+            v.measure(0, 0)
+            v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+            canvas.save()
+            canvas.translate((i * cw + 20).toFloat(), 20f)
+            v.draw(canvas)
+            canvas.restore()
+        }
+        // os botões: diminuir na esquerda, Jarvis na direita, embaixo; no meio, arrastar
+        val d = ctx.resources.displayMetrics.density
+        val w = probe.measuredWidth.toFloat()
+        val h = probe.measuredHeight.toFloat()
+        check(probe.actionAt(40 * d, h - 30 * d) == EstradaPopupView.SHRINK) { "diminuir" }
+        check(probe.actionAt(w - 40 * d, h - 30 * d) == EstradaPopupView.OPEN_JARVIS) { "Jarvis" }
+        check(probe.actionAt(w / 2, h / 2) == EstradaPopupView.NONE) { "meio" }
+        check(probe.actionAt(w / 2, 30 * d) == EstradaPopupView.NONE) { "velocidade" }
+        val dir = File("build/telas").apply { mkdirs() }
+        File(dir, "28-popup-estrada.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /**
+     * O pop-up no tamanho de verdade na tela do King (1920 x 1080 pixels, 240 dpi), por cima de um "Waze", com a
+     * janelinha do radar embaixo (como o Wesley arrumou a pequena em 13/12).
+     */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h720dp-land-hdpi")
+    fun popupNaTela() {
+        val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
+        val d = ctx.resources.displayMetrics.density
+        val v = EstradaPopupView(ctx)
+        v.show(popupExemplo(104, "D", true, false, List(4) { false }))
+        v.measure(0, 0)
+        v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+        check(v.measuredWidth == 348 && v.measuredHeight == 510) { "pop-up: ${v.measuredWidth} x ${v.measuredHeight}" }
+        val sheet = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        canvas.drawColor(0xFF6E7F73.toInt()) // um "mapa"
+        paint.color = 0xFF8C9A8F.toInt()
+        paint.strokeWidth = 46f
+        paint.style = android.graphics.Paint.Style.STROKE
+        val road = android.graphics.Path().apply {
+            moveTo(700f, 1080f)
+            cubicTo(760f, 760f, 520f, 560f, 900f, 300f)
+            cubicTo(1100f, 170f, 1150f, 120f, 1180f, 84f)
+        }
+        canvas.drawPath(road, paint) // uma "estrada" com curvas
+        paint.style = android.graphics.Paint.Style.FILL
+        paint.color = 0xFF0B1320.toInt()
+        canvas.drawRect(0f, 0f, 1920f, 84f, paint) // barra de cima do carro
+        canvas.drawRect(0f, 990f, 1920f, 1080f, paint) // barra de baixo do carro
+        val right = 1920f - 16 * d
+        val top = 84f + 16 * d
+        canvas.save()
+        canvas.translate(right - v.measuredWidth, top)
+        v.draw(canvas)
+        canvas.restore()
+        // a janelinha do radar (comprida e estreita), embaixo
+        paint.color = 0xE0202020.toInt()
+        val radarTop = top + v.measuredHeight + 12 * d
+        canvas.drawRoundRect(right - v.measuredWidth, radarTop, right, radarTop + 90 * d, 12 * d, 12 * d, paint)
+        paint.color = 0xFFEAF1F8.toInt()
+        paint.textSize = 15 * d
+        paint.textAlign = android.graphics.Paint.Align.CENTER
+        canvas.drawText("(janelinha do radar)", right - v.measuredWidth / 2f, radarTop + 50 * d, paint)
+        val dir = File("build/telas").apply { mkdirs() }
+        File(dir, "29-popup-na-tela.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     /**
      * A tela de Configurações de verdade: abre (todos os ids ligados ao código), não mostra mais o que
      * saiu na limpeza da v53 e vira uma imagem inteira, de cima a baixo.

@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
 import kotlin.math.min
 
@@ -33,21 +35,90 @@ class EstradaData(
 )
 
 /**
+ * As leituras de agora para a aba Estrada e para o pop-up da Estrada por cima do Waze (v75: o pop-up monta os números
+ * fora da tela do Jarvis). [withHome] = calcular a distância até em casa (o pop-up não mostra).
+ */
+internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
+    val app = ctx.applicationContext
+    val cfg = Config(app)
+    val mono = SystemClock.elapsedRealtime()
+    val full = CarLink.full?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 5 * 60_000L }
+    val quick = CarLink.quick?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 60_000L }
+    val live = CarLink.live?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 60_000L }
+    val newest = listOfNotNull(live, quick, full).maxByOrNull { it.gotAt }
+    val limit = if (CarLive.active) CarLive.STALE_MS else CarLive.STALE_SLOW_MS
+    val age = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxOfOrNull { it.gotAt }?.let { mono - it }
+    val stale = CarLive.carOn && age != null && age > limit
+    val engine = listOfNotNull(live, quick, full).filter { it.engineRpm != null }.maxByOrNull { it.gotAt }
+    val battery = listOfNotNull(live, full).filter { it.battery != null }.maxByOrNull { it.gotAt }?.battery
+    val fuel = listOfNotNull(live, full).filter { it.fuel != null }.maxByOrNull { it.gotAt }?.fuel
+    val ev = listOfNotNull(live, quick, full).filter { it.evMode != null }.maxByOrNull { it.gotAt }?.evMode
+    val range = full?.let { f -> if (f.fuelRange == null && f.evRange == null) null else (f.fuelRange ?: 0) + (f.evRange ?: 0) }
+    val homeKm = if (!withHome) null else try {
+        val home = cfg.home()
+        val fix = if (home != null) CarLocation.lastFix(app) else null
+        if (home != null && fix != null) Viagem.roadKm(CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)) else null
+    } catch (e: Exception) {
+        null
+    }
+    return EstradaData(
+        clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date()),
+        outside = full?.outside,
+        speed = newest?.speed?.let { Math.round(it).toInt() },
+        stale = stale,
+        gear = newest?.gear ?: full?.gear,
+        engineOn = engine?.engineOn,
+        rpm = engine?.engineRpm,
+        ev = ev,
+        fuel = fuel,
+        fuelRange = full?.fuelRange,
+        battery = battery?.let { Math.round(it).toInt() },
+        evRange = full?.evRange,
+        tyres = List(4) { full?.tyres?.getOrNull(it) },
+        tyreAlerts = (0..3).map { full?.tyreAlert(it) == true },
+        homeKm = homeKm,
+        range = range,
+    )
+}
+
+/**
  * A aba Estrada (v71): os números grandes para olhar de relance na estrada, sem a conversa nem o portão. Velocidade,
  * os pneus no carrinho (cada número do lado da sua roda), o motor a combustão (o mesmo desenho 3D da janelinha) com a
  * rotação, tanque, bateria, marcha e quanto sobra de autonomia para chegar em casa. Deitada: velocidade, pneus e
  * motor em cima e os quatro cartões embaixo; em pé, um embaixo do outro. (v73: os pneus em linha não diziam qual era
- * qual; trocaram de lugar com a marcha, a pedido do Wesley.)
+ * qual; trocaram de lugar com a marcha, a pedido do Wesley.) v75: o botão "pop-up", na linha de cima, abre o Waze e
+ * troca a janelinha pequena do carro pela maior, com estes números ([CarBubble]).
  */
 class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val art = TelaArt(ctx)
     private val car = CarArt(ctx)
     private var data: EstradaData? = null
+    private val button = RectF()
+
+    /** Toque em "pop-up". */
+    var onPopup: (() -> Unit)? = null
 
     fun show(d: EstradaData) {
         data = d
         contentDescription = "Painel de estrada: " + (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade")
         invalidate()
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action == MotionEvent.ACTION_DOWN) return !button.isEmpty
+        if (e.action == MotionEvent.ACTION_UP) {
+            val slop = art.dp(12f)
+            if (e.x in button.left - slop..button.right + slop && e.y in button.top - slop..button.bottom + slop) {
+                performClick()
+                onPopup?.invoke()
+            }
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
 
     override fun onDraw(c: Canvas) {
@@ -56,11 +127,16 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val h = height.toFloat()
         val pad = art.dp(if (w > h) 24f else 20f)
         val gap = art.dp(14f)
-        // linha de cima: hora e temperatura lá fora
-        val head = art.dp(34f)
+        // linha de cima: hora e temperatura lá fora, e o botão pop-up na direita (o mesmo jeito do Nova viagem)
+        val headY = pad + art.dp(24f)
+        val bw = art.dp(124f)
+        val bh = art.dp(46f)
         val top = listOfNotNull(d.clock.ifBlank { null }, d.outside?.let { "$it° lá fora" }).joinToString(" · ")
-        art.text(c, top, pad, pad + art.dp(20f), art.dp(20f), art.muted, art.regular)
-        val area = RectF(pad, pad + head, w - pad, h - pad)
+        art.text(c, top, pad, headY, art.dp(20f), art.muted, art.regular, maxW = w - 2 * pad - bw - art.dp(24f))
+        button.set(w - pad - bw, headY - bh * 0.68f, w - pad, headY - bh * 0.68f + bh)
+        art.card(c, button, edge = art.ciano, background = art.bg)
+        art.text(c, "pop-up", button.centerX(), button.centerY() + art.dp(7f), art.dp(20f), art.text, art.medium, Paint.Align.CENTER, bw - art.dp(16f))
+        val area = RectF(pad, pad + art.dp(48f), w - pad, h - pad)
         if (w >= h) landscape(c, d, area, gap) else portrait(c, d, area, gap)
     }
 

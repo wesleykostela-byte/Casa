@@ -467,6 +467,27 @@ class Config(ctx: Context) {
         Registro.i("localização", logLine)
     }
 
+    // ---------- v75 ----------
+
+    /** O pop-up da Estrada está no lugar da janelinha pequena (o botão "pop-up" da aba Estrada; veja [CarBubble]). */
+    var carPopup: Boolean
+        get() = flag("car_popup", false)
+        set(v) = putFlag("car_popup", v)
+
+    /** Quando o pop-up foi ligado: ele vale até a próxima viagem. */
+    var carPopupSince: Long
+        get() = s("car_popup_since", "0").toLongOrNull() ?: 0L
+        set(v) = put("car_popup_since", v.toString())
+
+    /** Onde o pop-up ficou (arrastado); -1 = junto da janelinha pequena. */
+    var carPopupX: Int
+        get() = s("car_popup_x").toIntOrNull() ?: -1
+        set(v) = put("car_popup_x", v.toString())
+
+    var carPopupY: Int
+        get() = s("car_popup_y").toIntOrNull() ?: -1
+        set(v) = put("car_popup_y", v.toString())
+
     // ---------- v74 ----------
 
     /** Quando foi guardado o último retrato do sistema com o volante parado (no máximo um a cada 30 minutos). */

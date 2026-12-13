@@ -408,20 +408,37 @@ class CarDashView(ctx: Context, attrs: android.util.AttributeSet? = null) : View
  * A janelinha do carro por cima de qualquer tela, como os avisos de radar: pneus e motor, com o carro ligado.
  * Pedido do Wesley (12/12). Dá para arrastar, e o lugar fica guardado. Na tela do próprio Jarvis ela some (os pneus
  * já estão no painel). Lê o que o vigia do carro já leu ([CarLink.full] e [CarLink.quick]), sem perguntar ao carro.
+ *
+ * v75: o pop-up da Estrada. O botão "pop-up" da aba Estrada abre o Waze e troca esta janelinha pela maior
+ * ([EstradaPopupView]); nela, "diminuir" volta para a pequena e "Jarvis" abre a aba Estrada. A pequena continua sendo
+ * a de sempre: a maior só vem pelo botão e vale até você diminuir, ou até a próxima viagem (6 horas com o carro
+ * desligado). Cada uma guarda o seu lugar.
  */
 object CarBubble {
     private val main = Handler(Looper.getMainLooper())
-    private var view: CarBubbleView? = null
+    private var view: View? = null
     private var params: WindowManager.LayoutParams? = null
     private var wm: WindowManager? = null
-    private var carOn = false
+    private var appCtx: Context? = null
+    @Volatile private var carOn = false
+
+    /** A janelinha aberta agora é a maior (o pop-up da Estrada). */
+    private var big = false
 
     /** A janelinha está aberta (aí o [CarLive] lê o painel a cada meio segundo, e o motor muda de cor na hora). */
     @Volatile var showing = false
         private set
 
+    /** O carro está ligado (pelo vigia do carro). */
+    val carIsOn: Boolean get() = carOn
+
     /** Leitura nova do painel (do [CarLive], fora da tela): redesenha já, sem esperar o próximo passo de 2 s. */
     fun onReading() {
+        if (showing) main.post { refresh() }
+    }
+
+    /** A tela do Jarvis abriu ou fechou: mostra ou esconde a janelinha na hora (antes esperava o passo de 2 s). */
+    fun screenChanged() {
         if (showing) main.post { refresh() }
     }
 
@@ -441,21 +458,58 @@ object CarBubble {
         }
     }
 
-    /** Abre ou fecha conforme o carro e a opção em Configurações. Chame na thread da tela. */
+    /** Abre ou fecha (e escolhe a pequena ou a maior) conforme o carro e as opções. Chame na thread da tela. */
     fun apply(ctx: Context) {
         val app = ctx.applicationContext
-        val want = carOn && Config(app).carBubble && Settings.canDrawOverlays(app)
-        if (want) open(app) else close()
+        val cfg = Config(app)
+        val wantBig = popupWanted(app, cfg)
+        val want = carOn && (cfg.carBubble || wantBig) && Settings.canDrawOverlays(app)
+        if (!want) {
+            close()
+            return
+        }
+        if (view != null && big != wantBig) close()
+        open(app, wantBig)
+    }
+
+    /** O pop-up está ligado e ainda vale (até você diminuir, ou até a próxima viagem). */
+    private fun popupWanted(app: Context, cfg: Config): Boolean {
+        if (!cfg.carPopup) return false
+        val trip = try { Viagem.current(app) } catch (e: Exception) { null }
+        if (trip != null && trip.startedAt > cfg.carPopupSince) {
+            cfg.carPopup = false
+            Registro.i("carro", "pop-up da Estrada voltou para a janelinha pequena (viagem nova)")
+            return false
+        }
+        return true
+    }
+
+    /** Liga o pop-up da Estrada (o botão "pop-up" da aba Estrada; quem chama abre o Waze). */
+    fun popup(ctx: Context) {
+        val app = ctx.applicationContext
+        val cfg = Config(app)
+        cfg.carPopup = true
+        cfg.carPopupSince = System.currentTimeMillis()
+        Registro.i("carro", "pop-up da Estrada ligado")
+        main.post { apply(app) }
+    }
+
+    /** Volta para a janelinha pequena (o "diminuir" do pop-up). */
+    fun shrink(ctx: Context) {
+        val app = ctx.applicationContext
+        Config(app).carPopup = false
+        Registro.i("carro", "pop-up da Estrada: voltei para a janelinha pequena")
+        main.post { apply(app) }
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun open(app: Context) {
+    private fun open(app: Context, wantBig: Boolean) {
         if (view != null) return
         val manager = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val v = CarBubbleView(app)
+        val v: View = if (wantBig) EstradaPopupView(app) else CarBubbleView(app)
         val dm = app.resources.displayMetrics
-        val bw = (CarBubbleView.WIDTH_DP * dm.density).toInt()
-        val bh = (CarBubbleView.HEIGHT_DP * dm.density).toInt()
+        val bw = ((if (wantBig) EstradaPopupView.WIDTH_DP else CarBubbleView.WIDTH_DP) * dm.density).toInt()
+        val bh = ((if (wantBig) EstradaPopupView.HEIGHT_DP else CarBubbleView.HEIGHT_DP) * dm.density).toInt()
         val cfg = Config(app)
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
@@ -467,13 +521,22 @@ object CarBubble {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            // o lugar de sempre: na direita, no meio da altura
-            x = cfg.carBubbleX.takeIf { it >= 0 } ?: (dm.widthPixels - bw - (16 * dm.density).toInt())
-            y = cfg.carBubbleY.takeIf { it >= 0 } ?: ((dm.heightPixels - bh) / 2)
+            val margin = (16 * dm.density).toInt()
+            if (wantBig) {
+                // o lugar da maior: o que ficou guardado; senão, a mesma borda direita da pequena, na altura dela
+                val smallW = (CarBubbleView.WIDTH_DP * dm.density).toInt()
+                val smallRight = cfg.carBubbleX.takeIf { it >= 0 }?.let { it + smallW } ?: (dm.widthPixels - margin)
+                x = cfg.carPopupX.takeIf { it >= 0 } ?: (smallRight - bw)
+                y = cfg.carPopupY.takeIf { it >= 0 } ?: (cfg.carBubbleY.takeIf { it >= 0 } ?: ((dm.heightPixels - bh) / 2))
+            } else {
+                // o lugar de sempre: na direita, no meio da altura
+                x = cfg.carBubbleX.takeIf { it >= 0 } ?: (dm.widthPixels - bw - margin)
+                y = cfg.carBubbleY.takeIf { it >= 0 } ?: ((dm.heightPixels - bh) / 2)
+            }
             x = x.coerceIn(0, maxOf(0, dm.widthPixels - bw))
             y = y.coerceIn(0, maxOf(0, dm.heightPixels - bh))
         }
-        // arrastar: o lugar fica guardado
+        // arrastar: o lugar fica guardado (cada janelinha o seu); um toque sem arrastar nos botões da maior
         v.setOnTouchListener(object : View.OnTouchListener {
             var downX = 0f
             var downY = 0f
@@ -499,9 +562,28 @@ object CarBubble {
                             try { manager.updateViewLayout(view, p) } catch (x: Exception) { }
                         }
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (moved) {
-                        cfg.carBubbleX = p.x
-                        cfg.carBubbleY = p.y
+                    MotionEvent.ACTION_UP -> if (moved) {
+                        if (wantBig) {
+                            cfg.carPopupX = p.x
+                            cfg.carPopupY = p.y
+                        } else {
+                            cfg.carBubbleX = p.x
+                            cfg.carBubbleY = p.y
+                        }
+                    } else if (view is EstradaPopupView) {
+                        when (view.actionAt(e.x, e.y)) {
+                            EstradaPopupView.SHRINK -> shrink(app)
+                            EstradaPopupView.OPEN_JARVIS -> openJarvis(app)
+                        }
+                    }
+                    MotionEvent.ACTION_CANCEL -> if (moved) {
+                        if (wantBig) {
+                            cfg.carPopupX = p.x
+                            cfg.carPopupY = p.y
+                        } else {
+                            cfg.carBubbleX = p.x
+                            cfg.carBubbleY = p.y
+                        }
                     }
                 }
                 return true
@@ -516,12 +598,27 @@ object CarBubble {
         view = v
         params = p
         wm = manager
+        appCtx = app
+        big = wantBig
         showing = true
         refresh()
         CarLive.poke(app)
         main.removeCallbacks(tick)
         main.postDelayed(tick, 2_000L)
-        Registro.i("carro", "janelinha do carro aberta (pneus e motor)")
+        Registro.i("carro", if (wantBig) "pop-up da Estrada aberto (por cima do Waze)" else "janelinha do carro aberta (pneus e motor)")
+    }
+
+    /** O "Jarvis" do pop-up: abre o Jarvis na aba Estrada (o pop-up fica escondido enquanto o Jarvis está na tela). */
+    private fun openJarvis(app: Context) {
+        try {
+            app.startActivity(
+                android.content.Intent(app, MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(MainActivity.EXTRA_TAB, Abas.ESTRADA),
+            )
+        } catch (e: Exception) {
+            Registro.w("carro", "pop-up: não consegui abrir o Jarvis: ${e.javaClass.simpleName}")
+        }
     }
 
     private fun close() {
@@ -537,6 +634,12 @@ object CarBubble {
         val v = view ?: return
         // na tela do Jarvis os pneus já aparecem no painel
         v.visibility = if (KeepAlive.screenVisible) View.GONE else View.VISIBLE
+        if (v is EstradaPopupView) {
+            val app = appCtx ?: return
+            v.show(estradaNow(app, withHome = false))
+            return
+        }
+        if (v !is CarBubbleView) return
         val full = CarLink.full
         val tyres = full?.tyres ?: List(4) { null }
         val alerts = (0..3).map { full?.tyreAlert(it) == true }

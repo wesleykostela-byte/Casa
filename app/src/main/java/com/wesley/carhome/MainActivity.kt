@@ -162,6 +162,7 @@ class MainActivity : AppCompatActivity() {
             onState = { ready, info -> if (!ready) warnNoVoice(info) },
         )
         answer = greeting()
+        intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it in Abas.LABELS.indices }?.let { Abas.current = it }
         buildUi()
         if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) listenRequested = true
 
@@ -188,6 +189,7 @@ class MainActivity : AppCompatActivity() {
         ui.onGateStateTap { onGateStateTap() }
         ui.tabs.onSelect = { i -> openTab(i) }
         ui.viagem.onNewTrip = { confirmNewTrip() }
+        ui.estrada.onPopup = { onPopupTap() }
         ui.showTab(Abas.current)
         ui.tabs.post { logArea() }
         ui.showExchange(said, answer, answerMuted, greetingShown)
@@ -267,39 +269,39 @@ class MainActivity : AppCompatActivity() {
 
     private val clockFormat = java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR"))
 
-    private fun estradaData(): EstradaData {
-        val cfg = Brain.cfg
-        val mono = android.os.SystemClock.elapsedRealtime()
-        val full = CarLink.full?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 5 * 60_000L }
-        val quick = CarLink.quick?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 60_000L }
-        val live = CarLink.live?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 60_000L }
-        val newest = listOfNotNull(live, quick, full).maxByOrNull { it.gotAt }
-        val limit = if (CarLive.active) CarLive.STALE_MS else CarLive.STALE_SLOW_MS
-        val age = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxOfOrNull { it.gotAt }?.let { mono - it }
-        val stale = CarLive.carOn && age != null && age > limit
-        val engine = listOfNotNull(live, quick, full).filter { it.engineRpm != null }.maxByOrNull { it.gotAt }
-        val battery = listOfNotNull(live, full).filter { it.battery != null }.maxByOrNull { it.gotAt }?.battery
-        val fuel = listOfNotNull(live, full).filter { it.fuel != null }.maxByOrNull { it.gotAt }?.fuel
-        val ev = listOfNotNull(live, quick, full).filter { it.evMode != null }.maxByOrNull { it.gotAt }?.evMode
-        val range = full?.let { f -> if (f.fuelRange == null && f.evRange == null) null else (f.fuelRange ?: 0) + (f.evRange ?: 0) }
-        return EstradaData(
-            clock = clockFormat.format(java.util.Date()),
-            outside = full?.outside,
-            speed = newest?.speed?.let { Math.round(it).toInt() },
-            stale = stale,
-            gear = newest?.gear ?: full?.gear,
-            engineOn = engine?.engineOn,
-            rpm = engine?.engineRpm,
-            ev = ev,
-            fuel = fuel,
-            fuelRange = full?.fuelRange,
-            battery = battery?.let { Math.round(it).toInt() },
-            evRange = full?.evRange,
-            tyres = List(4) { full?.tyres?.getOrNull(it) },
-            tyreAlerts = (0..3).map { full?.tyreAlert(it) == true },
-            homeKm = homeRoadKm(),
-            range = range,
-        )
+    private fun estradaData(): EstradaData = estradaNow(this)
+
+    private fun showToast(text: String) {
+        try { Toast.makeText(this, text, Toast.LENGTH_LONG).show() } catch (e: Exception) { }
+    }
+
+    /**
+     * O botão "pop-up" da aba Estrada (v75): liga o pop-up da Estrada no lugar da janelinha pequena e abre o Waze (ou o
+     * navegador escolhido em Configurações), para olhar o mapa e os números ao mesmo tempo.
+     */
+    private fun onPopupTap() {
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            showToast("Falta liberar a janelinha por cima dos apps: Configurações > Liberar pelo ADB da central.")
+            return
+        }
+        if (!CarBubble.carIsOn) {
+            showToast("O pop-up aparece com o carro ligado.")
+            return
+        }
+        val maps = Brain.cfg.navApp.lowercase().contains("maps")
+        val order = if (maps) listOf("com.google.android.apps.maps", "com.waze") else listOf("com.waze", "com.google.android.apps.maps")
+        val pkg = order.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
+        CarBubble.popup(this)
+        if (pkg == null) {
+            showToast("Não achei o Waze nem o Google Maps. O pop-up aparece quando você sair do Jarvis.")
+            return
+        }
+        try {
+            startActivity(packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Registro.i("tela", "pop-up: abri o ${if (pkg == "com.waze") "Waze" else "Google Maps"} com a Estrada por cima")
+        } catch (e: Exception) {
+            Registro.w("tela", "pop-up: não consegui abrir o navegador: ${e.javaClass.simpleName}")
+        }
     }
 
     private val tripDay = java.text.SimpleDateFormat("EEEE, d 'de' MMMM", java.util.Locale("pt", "BR"))
@@ -360,6 +362,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        intent.getIntExtra(EXTRA_TAB, -1).takeIf { it in Abas.LABELS.indices }?.let { if (it != Abas.current) openTab(it) else ui.showTab(it) }
         if (intent.getBooleanExtra(EXTRA_LISTEN, false)) {
             listenRequested = true
             if (resumed) startRequestedListen()
@@ -376,6 +379,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         resumed = true
         KeepAlive.screenVisible = true
+        CarBubble.screenChanged()
         CarLive.poke(this)
         Brain.reload(this)
         KeepAlive.start(this, "app aberto")
@@ -398,6 +402,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         resumed = false
         KeepAlive.screenVisible = false
+        CarBubble.screenChanged()
         handler.removeCallbacks(tick)
         handler.removeCallbacks(staleCheck)
         if (Brain.gateListener === gateListener) Brain.gateListener = null
@@ -1052,6 +1057,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_LISTEN = "ouvir"
+        /** Abrir já numa aba (v75: o "Jarvis" do pop-up da Estrada abre a aba Estrada). */
+        const val EXTRA_TAB = "aba"
         private const val REQ_MIC = 7
         private const val UTT_ANSWER = "resposta"
         private const val UTT_PLAIN = "aviso"

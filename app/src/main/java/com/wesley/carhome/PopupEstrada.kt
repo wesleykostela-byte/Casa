@@ -1,0 +1,157 @@
+package com.wesley.carhome
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.View
+import kotlin.math.min
+
+/**
+ * O pop-up da Estrada (v75, pedido do Wesley em 13/12): a aba Estrada em janelinha, por cima do Waze, para olhar o mapa
+ * e os números ao mesmo tempo. Aparece pelo botão "pop-up" da aba Estrada, no lugar da janelinha pequena (que continua
+ * sendo a de sempre). De cima para baixo: a velocidade com a marcha, tanque e bateria com as autonomias, os pneus no
+ * carrinho e o motor, e dois botões: "diminuir" (volta para a janelinha pequena) e "Jarvis" (abre a aba Estrada).
+ * Desenhada como a pequena: só redesenha quando chega leitura nova, sem animação.
+ */
+class EstradaPopupView(ctx: Context) : View(ctx) {
+    private val art = TelaArt(ctx)
+    private val car = CarArt(ctx)
+    private var data: EstradaData? = null
+
+    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PANEL }
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = art.dp(1f)
+        color = ctx.getColor(R.color.contorno)
+    }
+    private val shrinkButton = RectF()
+    private val jarvisButton = RectF()
+
+    fun show(d: EstradaData) {
+        val old = data
+        if (old != null && same(old, d)) return
+        data = d
+        contentDescription = "Pop-up da estrada: " + (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade")
+        invalidate()
+    }
+
+    /** Só redesenha se algo que aparece mudou (a leitura chega a cada meio segundo). */
+    private fun same(a: EstradaData, b: EstradaData): Boolean =
+        a.speed == b.speed && a.stale == b.stale && a.gear == b.gear && a.engineOn == b.engineOn && a.rpm == b.rpm &&
+            a.ev == b.ev && a.fuel == b.fuel && a.fuelRange == b.fuelRange && a.battery == b.battery &&
+            a.evRange == b.evRange && a.tyres == b.tyres && a.tyreAlerts == b.tyreAlerts
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(art.dp(WIDTH_DP).toInt(), art.dp(HEIGHT_DP).toInt())
+        layoutButtons()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        layoutButtons()
+    }
+
+    private fun layoutButtons() {
+        val w = art.dp(WIDTH_DP)
+        val h = art.dp(HEIGHT_DP)
+        val pad = art.dp(PAD_DP)
+        val bh = art.dp(BUTTON_DP)
+        val gap = art.dp(8f)
+        val bw = (w - 2 * pad - gap) / 2
+        shrinkButton.set(pad, h - pad - bh, pad + bw, h - pad)
+        jarvisButton.set(w - pad - bw, h - pad - bh, w - pad, h - pad)
+    }
+
+    /** O que um toque em ([x], [y]) da janelinha faz: [SHRINK], [OPEN_JARVIS] ou [NONE] (arrastar). */
+    fun actionAt(x: Float, y: Float): Int {
+        val slop = art.dp(6f)
+        fun hit(r: RectF) = x in r.left - slop..r.right + slop && y in r.top - slop..r.bottom + slop
+        return when {
+            hit(shrinkButton) -> SHRINK
+            hit(jarvisButton) -> OPEN_JARVIS
+            else -> NONE
+        }
+    }
+
+    override fun onDraw(c: Canvas) {
+        val d = data ?: EMPTY
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val pad = art.dp(PAD_DP)
+        val r = art.dp(16f)
+        c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, panel)
+        c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, border)
+
+        // velocidade, com a marcha na direita (a ré em âmbar)
+        val speedTop = pad
+        val speedH = art.dp(82f)
+        val speedColor = if (d.speed == null || d.stale) art.dim else art.text
+        val speedSize = art.dp(58f)
+        val speedBase = speedTop + art.dp(58f)
+        art.text(c, d.speed?.toString() ?: "--", pad + art.dp(4f), speedBase, speedSize, speedColor, art.light, maxW = w * 0.62f)
+        art.text(c, if (d.stale && d.speed != null) "km/h · leitura parada" else "km/h", pad + art.dp(6f), speedTop + speedH - art.dp(4f), art.dp(14f), art.muted, art.regular, maxW = w - 2 * pad)
+        d.gear?.let { g ->
+            val color = if (g == "R") art.ambar else art.ciano
+            art.text(c, g, w - pad - art.dp(10f), speedBase - art.dp(4f), art.dp(44f), color, art.semibold, Paint.Align.RIGHT)
+        }
+        var y = speedTop + speedH + art.dp(8f)
+        c.drawLine(pad, y, w - pad, y, border)
+
+        // tanque e bateria, lado a lado
+        y += art.dp(10f)
+        val colW = (w - 2 * pad) / 2
+        stat(c, pad, y, colW, d.fuel?.let { "$it%" } ?: "--", art.text, "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" } ?: ""))
+        stat(c, pad + colW, y, colW, d.battery?.let { "$it%" } ?: "--", art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""))
+        y += art.dp(52f)
+        c.drawLine(pad, y, w - pad, y, border)
+
+        // os pneus no carrinho (esquerda) e o motor com a rotação (direita)
+        y += art.dp(8f)
+        val rowH = art.dp(104f)
+        val half = (w - 2 * pad) / 2
+        car.drawTyres(
+            c, RectF(pad, y + art.dp(4f), pad + half, y + rowH - art.dp(16f)),
+            List(4) { d.tyres.getOrNull(it) }, List(4) { d.tyreAlerts.getOrElse(it) { false } }, numberSp = 17f,
+        )
+        art.text(c, "psi", pad + half / 2, y + rowH - art.dp(2f), art.dp(11f), art.muted, art.regular, Paint.Align.CENTER)
+        val on = if (d.stale) null else d.engineOn
+        val rpm = if (d.stale) null else d.rpm
+        val ex = pad + half + half / 2
+        car.drawEngine(c, RectF(ex - art.dp(36f), y + art.dp(6f), ex + art.dp(36f), y + art.dp(58f)), on, glowMax = art.dp(32f))
+        art.text(c, car.engineText(on, rpm), ex, y + art.dp(80f), art.dp(15f), car.engineTextColor(on), art.medium, Paint.Align.CENTER, half - art.dp(6f))
+        val mode = when (d.ev) { true -> "EV"; false -> "HEV"; null -> null }
+        mode?.let { art.text(c, it, ex, y + rowH - art.dp(2f), art.dp(12f), art.muted, art.regular, Paint.Align.CENTER) }
+
+        // os dois botões embaixo
+        button(c, shrinkButton, "diminuir")
+        button(c, jarvisButton, "Jarvis")
+    }
+
+    /** Número grande em cima e a legenda embaixo, numa coluna. */
+    private fun stat(c: Canvas, x: Float, y: Float, colW: Float, big: String, color: Int, caption: String) {
+        val maxW = colW - art.dp(10f)
+        art.text(c, big, x + art.dp(4f), y + art.dp(26f), art.dp(28f), color, art.medium, maxW = maxW)
+        art.text(c, caption, x + art.dp(4f), y + art.dp(44f), art.dp(13f), art.muted, art.regular, maxW = maxW)
+    }
+
+    private fun button(c: Canvas, r: RectF, label: String) {
+        art.card(c, r, edge = art.line, background = art.bg)
+        art.text(c, label, r.centerX(), r.centerY() + art.dp(6f), art.dp(17f), art.text, art.medium, Paint.Align.CENTER, r.width() - art.dp(12f))
+    }
+
+    companion object {
+        /** 232 x 340 dp: na tela do King (1920 x 1080, 240 dpi) dá 348 x 510 pixels; a área do app tem 604 dp de altura. */
+        const val WIDTH_DP = 232f
+        const val HEIGHT_DP = 340f
+        private const val PAD_DP = 12f
+        private const val BUTTON_DP = 44f
+        private const val PANEL = 0xF0152538.toInt()
+
+        const val NONE = 0
+        const val SHRINK = 1
+        const val OPEN_JARVIS = 2
+
+        private val EMPTY = EstradaData("", null, null, false, null, null, null, null, null, null, null, null, List(4) { null }, List(4) { false }, null, null)
+    }
+}
