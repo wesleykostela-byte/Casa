@@ -33,6 +33,10 @@ object SaidaDeCasa {
     @Volatile private var running = false
     /** Quando o carro ligou (relógio desde que a central ligou; 0 = desligado). */
     @Volatile private var onAt = 0L
+    /** A partida ([onAt]) em que o carro não estava em casa: não confere de novo até a próxima partida. */
+    @Volatile private var notHomeFor = -1L
+    /** A partida em que já ficou anotado "sem posição" (anota uma vez só; continua tentando). */
+    @Volatile private var noFixLoggedFor = -1L
 
     /** Quando a última saída de casa começou (relógio desde que a central ligou; 0 = nenhuma neste processo). */
     @Volatile private var lastRunAt = 0L
@@ -102,6 +106,7 @@ object SaidaDeCasa {
         val since = onAt
         val el = SystemClock.elapsedRealtime() - since
         if (since == 0L || el < START_DELAY_MS - 2_000L || el > MAX_AFTER_ON_MS) return
+        if (since == notHomeFor) return
         if (OverlayService.running || Brain.hasQuestion()) return
         start(app, why, test = false)
     }
@@ -138,13 +143,16 @@ object SaidaDeCasa {
                 cfg.departDoneDay = today(now)
                 return
             }
+            val start = onAt
             if (fix == null) {
-                Registro.i(TAG, "não fiz ainda: sem posição para saber se o carro está em casa")
+                if (noFixLoggedFor != start) Registro.i(TAG, "não fiz ainda: sem posição para saber se o carro está em casa (tento de novo a cada minuto)")
+                noFixLoggedFor = start
                 return
             }
             val d = CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second)
             if (d > maxOf(cfg.homeRadius, 300)) {
                 Registro.i(TAG, "não fiz: o carro ligou a ${d.roundToInt()} m de casa")
+                notHomeFor = start
                 return
             }
             cfg.departDoneDay = today(now)
