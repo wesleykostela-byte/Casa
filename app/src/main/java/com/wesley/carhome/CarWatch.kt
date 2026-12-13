@@ -106,6 +106,76 @@ object CarWatch {
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
             if (cfg.carWarnOff) warn(app, s)
         }
+        // ligou (ou o app abriu com o carro ligado): confere os pneus na primeira leitura que trouxer os pneus
+        if (on && was != true) tyreCheckUntil = android.os.SystemClock.elapsedRealtime() + TYRE_CHECK_MS
+        if (!on) tyreCheckUntil = 0L
+        if (on) {
+            try { checkTyres(app, cfg, s) } catch (e: Exception) { }
+            try { checkFuel(app, cfg, s) } catch (e: Exception) { }
+        }
+    }
+
+    /** Até quando conferir os pneus depois de ligar (a leitura completa, com os pneus, vem uns 10 s depois). */
+    @Volatile private var tyreCheckUntil = 0L
+    private const val TYRE_CHECK_MS = 3 * 60_000L
+    /** Um aviso igual (tanque, pneu) no máximo a cada 3 horas, mesmo se a central reabrir o app. */
+    private const val SAME_WARN_MS = 3 * 60 * 60_000L
+
+    private fun checkTyres(app: Context, cfg: Config, s: CarState) {
+        if (tyreCheckUntil == 0L) return
+        if (android.os.SystemClock.elapsedRealtime() > tyreCheckUntil) { tyreCheckUntil = 0L; return }
+        // os pneus ainda não vieram nesta leitura (a curta não traz): espera a próxima
+        if (s.tyreStates.all { it == null } && s.leaks.all { it == null }) return
+        tyreCheckUntil = 0L
+        val text = tyreWarning(s) ?: return
+        Registro.i("carro", "pneus ao ligar: $text")
+        if (!cfg.warnTyres) return
+        val now = System.currentTimeMillis()
+        if (now - cfg.tyreWarnAt in 0 until SAME_WARN_MS) return
+        cfg.tyreWarnAt = now
+        Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
+    }
+
+    private fun checkFuel(app: Context, cfg: Config, s: CarState) {
+        val pct = s.fuel ?: return
+        if (pct >= FUEL_LOW_PCT || pct <= 0) return
+        val now = System.currentTimeMillis()
+        if (now - cfg.fuelWarnAt in 0 until SAME_WARN_MS) return
+        cfg.fuelWarnAt = now
+        val text = fuelWarning(pct, s.fuelRange)
+        Registro.i("carro", "tanque baixo: $text" + if (cfg.warnFuel) "" else " (aviso falado desligado)")
+        if (!cfg.warnFuel) return
+        Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
+    }
+
+    /** Abaixo disto o tanque é avisado (v70). */
+    const val FUEL_LOW_PCT = 15
+
+    /** "Atenção: o tanque está com 12%, cerca de 6 litros. Dá uns 70 km com o combustível." */
+    fun fuelWarning(pct: Int, rangeKm: Int?): String {
+        val liters = kotlin.math.round(CarState.TANK_L * pct.coerceIn(0, 100) / 100.0).toInt()
+        val amount = if (liters < 1) "menos de 1 litro" else "cerca de $liters ${if (liters == 1) "litro" else "litros"}"
+        return "Atenção: o tanque está com $pct%, $amount." +
+            (rangeKm?.takeIf { it > 0 }?.let { " Dá uns ${CarState.num(it)} km com o combustível." } ?: "")
+    }
+
+    /**
+     * O aviso de pneu pelo alerta do próprio carro (vazamento ou pressão baixa), ou null se está tudo certo.
+     * Pressão alta não é avisada (o carro mostra no painel).
+     */
+    fun tyreWarning(s: CarState): String? {
+        val parts = mutableListOf<String>()
+        for (i in 0 until 4) {
+            val psi = s.tyres.getOrNull(i)?.let { CarState.psi(it) }
+            val at = "no pneu ${CarState.TYRE[i]}" + (psi?.let { ", com $it psi" } ?: "")
+            when {
+                s.leaks.getOrNull(i) == 1 -> parts += "vazamento rápido $at"
+                s.leaks.getOrNull(i) == 2 -> parts += "vazamento lento $at"
+                s.tyreStates.getOrNull(i) == 2 -> parts += "pressão baixa $at"
+            }
+        }
+        if (parts.isEmpty()) return null
+        return "Atenção: " + CarState.joinPt(parts) + "."
     }
 
     /** Monta o aviso de "desligou com algo aberto" e pergunta se fecha as janelas. */

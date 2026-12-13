@@ -373,9 +373,14 @@ object CarLocation {
         lastHereAt = System.currentTimeMillis()
         val time = java.text.SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(java.util.Date())
         val age = ageMs(l) / 1000
-        cfg.lastLocation = "$time: " + "%.5f, %.5f".format(Locale.US, l.latitude, l.longitude) +
-            " (de ${if (age < 60) "$age s" else "${age / 60} min"} atrás, ${l.provider})" +
+        val tail = " (de ${if (age < 60) "$age s" else "${age / 60} min"} atrás, ${l.provider})" +
             (here.city?.let { " em $it" } ?: " (sem nome da cidade)")
+        // o registro de cada leitura leva a distância de casa, não as coordenadas (v70: mais curto e sem a posição)
+        val fromHome = cfg.home()?.let { h -> distanceM(h.first, h.second, l.latitude, l.longitude) }
+        cfg.saveLocation(
+            "$time: " + "%.5f, %.5f".format(Locale.US, l.latitude, l.longitude) + tail,
+            "posição$tail" + (fromHome?.let { " · ${Fmt.shortDistance(it)} de casa" } ?: ""),
+        )
         return here
     }
 

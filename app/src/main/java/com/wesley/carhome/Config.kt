@@ -453,10 +453,55 @@ class Config(ctx: Context) {
         get() = s("last_auto_grant")
         set(v) = put("last_auto_grant", v)
 
-    /** Diagnóstico: última leitura da localização do carro. */
+    /**
+     * Diagnóstico: última leitura da localização do carro (com as coordenadas; aparece só no cabeçalho do registro).
+     * Para o registro de cada leitura vai [lastLocationLog], sem as coordenadas.
+     */
     var lastLocation: String
         get() = s("last_location", "ainda não lida")
         set(v) { put("last_location", v); Registro.i("localização", v) }
+
+    /** Guarda a leitura com as coordenadas e anota no registro só [logLine] (sem elas). */
+    fun saveLocation(full: String, logLine: String) {
+        put("last_location", full)
+        Registro.i("localização", logLine)
+    }
+
+    // ---------- v70 ----------
+
+    /** Avisar por voz quando o tanque passar de 15% para baixo (no máximo a cada 3 horas). */
+    var warnFuel: Boolean
+        get() = flag("warn_fuel", true)
+        set(v) = putFlag("warn_fuel", v)
+    /** Avisar por voz, ao ligar o carro, pneu com pressão baixa ou vazando (pelo alerta do próprio carro). */
+    var warnTyres: Boolean
+        get() = flag("warn_tyres", true)
+        set(v) = putFlag("warn_tyres", v)
+    var fuelWarnAt: Long
+        get() = s("fuel_warn_at", "0").toLongOrNull() ?: 0L
+        set(v) = put("fuel_warn_at", v.toString())
+    var tyreWarnAt: Long
+        get() = s("tyre_warn_at", "0").toLongOrNull() ?: 0L
+        set(v) = put("tyre_warn_at", v.toString())
+    /** Um bipe curto quando a voz foi entendida e o pedido seguiu (antes da resposta). */
+    var beepOnHeard: Boolean
+        get() = flag("beep_on_heard", true)
+        set(v) = putFlag("beep_on_heard", v)
+    /** O registro enviado tira posição, endereço, números de telefone e ids dos aparelhos. */
+    var logPrivate: Boolean
+        get() = flag("log_private", false)
+        set(v) = putFlag("log_private", v)
+
+    /**
+     * Guarda o token e o jeito de falar com cada aparelho da Tuya entre uma abertura e outra do app (menos consultas
+     * à Tuya ao ligar o carro). Fica nas configurações do app, junto com a chave da Tuya; nunca vai para o registro.
+     */
+    fun tuyaKeep(): TuyaClient.Keep = object : TuyaClient.Keep {
+        override fun get(key: String): String? = s("tuyakeep_$key").ifBlank { null }
+        override fun put(key: String, value: String?) {
+            if (value == null) p.edit().remove("tuyakeep_$key").apply() else p.edit().putString("tuyakeep_$key", value).apply()
+        }
+    }
 
     fun lights(): List<Light> = parseLights(lightsText)
 

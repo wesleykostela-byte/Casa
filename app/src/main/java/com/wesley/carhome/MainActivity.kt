@@ -83,27 +83,39 @@ class MainActivity : AppCompatActivity() {
     private val disarm = Runnable { armed = null; renderGate() }
 
     /**
-     * Lê o portão a cada 30 s com a tela aberta (a cada 3 s enquanto ele anda; a cada 5 s perto de casa com ele fora
-     * do fechado, para um fechamento pelo controle aparecer logo) e o tempo a cada 15 min.
+     * Com a tela aberta, lê o portão conforme a distância de casa (v70; antes era a cada 30 s em qualquer lugar): a cada
+     * 3 s enquanto ele anda, 5 s perto de casa com ele fora do fechado (para um fechamento pelo controle aparecer logo),
+     * 30 s até 2 km, 2 min até 50 km e 30 min mais longe. O tempo, a cada 30 min ou 20 km.
      */
     private val tick = object : Runnable {
         override fun run() {
             if (!resumed) return
-            refreshGate()
+            val every = gateEveryMs()
+            val mono = android.os.SystemClock.elapsedRealtime()
+            if (gateReadAt == 0L || mono - gateReadAt >= every) refreshGate()
             refreshWeather()
             refreshChips()
-            val fast = gate?.moving == true || System.currentTimeMillis() - Brain.lastCommandAt < 60_000L
-            val near = !fast && gate?.state != GateInfo.State.CLOSED && nearHome(300f)
-            handler.postDelayed(this, if (fast) 3_000L else if (near) 5_000L else 30_000L)
+            handler.postDelayed(this, every.coerceAtMost(30_000L))
         }
     }
 
-    /** O carro está a até [m] metros de casa (pela posição mais nova que já se conhece)? */
-    private fun nearHome(m: Float): Boolean {
-        val home = Brain.cfg.home() ?: return false
-        val fix = CarLocation.lastFix(this) ?: return false
-        return CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon) <= m
+    /** Quando o portão foi lido pela última vez (relógio desde que a central ligou; 0 = ler já). */
+    private var gateReadAt = 0L
+
+    /** De quanto em quanto tempo ler o portão agora (veja [tick]). */
+    private fun gateEveryMs(): Long {
+        if (gate?.moving == true || System.currentTimeMillis() - Brain.lastCommandAt < 60_000L) return 3_000L
+        val d = homeDistanceM() ?: return 30_000L
+        return gateEveryMs(d, gate?.state == GateInfo.State.CLOSED)
     }
+
+    /** Distância de casa pela posição mais nova que já se conhece (null = sem casa ou sem posição). */
+    private fun homeDistanceM(): Float? {
+        val home = Brain.cfg.home() ?: return null
+        val fix = CarLocation.lastFix(this) ?: return null
+        return CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
+    }
+
 
     private var lastMoveRender = 0L
 
@@ -336,17 +348,19 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- tempo ----------
 
-    /** Busca o tempo de onde o carro está, no máximo a cada 15 minutos (e espera 5 se falhar). */
+    /**
+     * Busca o tempo de onde o carro está a cada 30 minutos, ou antes se o carro andou 20 km (e espera 5 se falhar). A
+     * previsão fica guardada no aparelho: reabrir o app não busca de novo.
+     */
     private fun refreshWeather(force: Boolean = false) {
         if (weatherLoading) return
         val now = System.currentTimeMillis()
-        val c = Weather.cached()
-        if (!force && c != null && now - c.at < 15 * 60_000L) return
         if (!force && now - weatherFailAt < 5 * 60_000L) return
         val here = CarLocation.recent()
         val fix = if (here == null) CarLocation.lastFix(this) else null
         val lat = here?.lat ?: fix?.lat ?: return
         val lon = here?.lon ?: fix?.lon ?: return
+        if (!force && Weather.stillGood(Weather.cached(), lat, lon, now)) return
         weatherLoading = true
         lifecycleScope.launch {
             val f = withContext(Dispatchers.IO) {
@@ -377,7 +391,7 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Registro.e("tela", "previsão do tempo não abriu", e)
         }
-        if (System.currentTimeMillis() - f.at > 15 * 60_000L) refreshWeather(force = true)
+        if (System.currentTimeMillis() - f.at > Weather.MAX_AGE_MS) refreshWeather(force = true)
     }
 
     // ---------- carro ----------
@@ -546,6 +560,7 @@ class MainActivity : AppCompatActivity() {
             renderGate()
             return
         }
+        gateReadAt = android.os.SystemClock.elapsedRealtime()
         gateLoading = true
         lifecycleScope.launch {
             val info = withContext(Dispatchers.IO) {
@@ -735,16 +750,23 @@ class MainActivity : AppCompatActivity() {
             listening = false
             setOrb(OrbView.Mode.IDLE)
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (text.isNullOrBlank()) showExchange(null, "Não entendi. Toque no círculo para tentar de novo.", muted = true)
-            else heard(text)
+            if (text.isNullOrBlank()) {
+                Registro.i("tela", "reconhecimento de voz: voltou sem texto")
+                showExchange(null, "Não entendi. Toque no círculo para tentar de novo.", muted = true)
+            } else {
+                Bipe.heard(this@MainActivity)
+                heard(text)
+            }
         }
 
         override fun onError(error: Int) {
             if (!listening) return   // fui eu que parei
             listening = false
             setOrb(OrbView.Mode.IDLE)
+            Registro.i("tela", "reconhecimento de voz: ${OverlayService.errorName(error)}")
             val msg = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Não ouvi nada. Toque no círculo quando quiser falar."
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Não ouvi nada. Toque no círculo quando quiser falar."
+                SpeechRecognizer.ERROR_NO_MATCH -> "Não entendi. Toque no círculo para tentar de novo."
                 else -> speechError(error)
             }
             showExchange(null, msg, muted = true)
@@ -875,6 +897,14 @@ class MainActivity : AppCompatActivity() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
             }
+
+        /** O ritmo de leitura do portão pela distância de casa, em metros (fora o portão andando: 3 s). */
+        fun gateEveryMs(homeM: Float, closed: Boolean): Long = when {
+            homeM <= 300f && !closed -> 5_000L
+            homeM <= 2_000f -> 30_000L
+            homeM <= 50_000f -> 2 * 60_000L
+            else -> 30 * 60_000L
+        }
 
         fun speechError(error: Int): String = when (error) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->

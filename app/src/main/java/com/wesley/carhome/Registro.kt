@@ -99,20 +99,52 @@ object Registro {
         }
     }
 
+    private const val CAR_REPORT = "diagnostico-do-carro.txt"
+
+    /**
+     * Guarda o diagnóstico do carro num arquivo à parte (só o último): ele tem centenas de linhas e, gravado no registro
+     * a cada vez, enchia o arquivo e empurrava o resto para fora (v70). Vai uma vez no fim do registro enviado.
+     */
+    fun saveCarReport(ctx: Context, text: String) {
+        val d = try { ctx.applicationContext.filesDir } catch (e: Throwable) { null } ?: return
+        try {
+            val stamp = SimpleDateFormat("dd/MM HH:mm:ss", Locale("pt", "BR")).format(Date())
+            File(d, CAR_REPORT).writeText("Feito em $stamp\n" + redact(text))
+        } catch (e: Throwable) { }
+        i("diagnóstico do carro", "feito (${text.lines().size} linhas); só o último fica guardado e vai no fim do registro enviado")
+    }
+
+    private val COORD = Regex("(?<![\\d.,])-?\\d{1,3}[.,]\\d{4,}(?![\\d])")
+    private val PHONE = Regex("(?<![\\d])(?:\\+?55[\\s-]?)?\\(?\\d{2}\\)?[\\s-]?9\\d{4}[\\s-]?\\d{4}(?![\\d])")
+    private val STREET = Regex("(?i)\\b(rua|avenida|av\\.|alameda|travessa|praça)\\s+[^,;\\n)\"]{2,60}")
+    private val DEVICE_ID = Regex("\\b[a-z0-9]{20,24}\\b")
+
+    /**
+     * Tira do texto o que é pessoal (v70, para o "registro sem dados pessoais"): coordenadas, números de telefone,
+     * nomes de rua e ids de aparelho da Tuya. Os números do carro, os horários e o resto ficam.
+     */
+    fun scrub(s: String): String = s
+        .replace(COORD, "(posição)")
+        .replace(PHONE, "(telefone)")
+        .replace(STREET, "(endereço)")
+        .replace(DEVICE_ID) { m -> if (m.value.any { it.isDigit() } && m.value.any { it.isLetter() }) "(id)" else m.value }
+
     /**
      * Monta o arquivo para mandar ao Claude: cabeçalho (versão, central, ajustes sem segredos),
-     * o registro do volante, o relatório do sistema (se vier) e o registro completo.
+     * o registro do volante, o relatório do sistema (se vier), o registro completo e o último diagnóstico do carro.
+     * Com "sem dados pessoais" em Configurações, tudo passa por [scrub].
      */
     fun export(ctx: Context, systemReport: String?): File {
         val app = ctx.applicationContext
         val cfg = Config(app)
+        val noPersonal = cfg.logPrivate
         val version = try { app.packageManager.getPackageInfo(app.packageName, 0).versionName } catch (e: Exception) { "?" }
         val outDir = File(app.filesDir, "compartilhar").apply { mkdirs() }
         outDir.listFiles()?.forEach { it.delete() }
         val name = "jarvis-registro-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".txt"
         val out = File(outDir, name)
         val sb = StringBuilder()
-        sb.append("REGISTRO DO JARVIS\n")
+        sb.append("REGISTRO DO JARVIS").append(if (noPersonal) " (sem dados pessoais)" else "").append('\n')
         sb.append("Gerado em: ").append(SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("pt", "BR")).format(Date())).append('\n')
         sb.append("App: ").append(version).append(" · Android ").append(Build.VERSION.RELEASE)
             .append(" (SDK ").append(Build.VERSION.SDK_INT).append(") · ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
@@ -136,21 +168,26 @@ object Registro {
         sb.append("Voz embutida: ").append(cfg.embeddedVoice).append(" · modo live: ").append(cfg.liveMode)
             .append(" · sensibilidade: ").append(cfg.sensitivity).append(" · teclas: ").append(cfg.wakeKeyCodes).append('\n')
         sb.append("Última tecla: ").append(cfg.lastKeySeen).append('\n')
-        sb.append("Localização: ").append(cfg.lastLocation).append('\n')
+        sb.append("Localização: ").append(if (noPersonal) "(omitida)" else cfg.lastLocation).append('\n')
         sb.append("Posição em segundo plano: ").append(try { CarLocation.status(app) } catch (e: Throwable) { "?" }).append('\n')
         sb.append("WhatsApp: ").append(cfg.whatsappApp).append(" · em uso: ").append(cfg.whatsappSeen.ifBlank { "ainda não visto" }).append('\n')
         sb.append("Jarvis do trabalho: ").append(cfg.lastJarvisEvent).append('\n')
         sb.append("\n== Registro do volante ==\n").append(cfg.guardLog.ifBlank { "(vazio)" }).append('\n')
         if (!systemReport.isNullOrBlank()) sb.append("\n== Sistema (pelo ADB) ==\n").append(systemReport.trim()).append('\n')
         sb.append("\n== Registro do app ==\n")
-        out.writeText(redact(sb.toString()))
+        val clean: (String) -> String = { t -> if (noPersonal) scrub(redact(t)) else redact(t) }
+        out.writeText(clean(sb.toString()))
         val d = dir
         if (d != null) synchronized(lock) {
             for (n in listOf(OLD, FILE)) {
                 val f = File(d, n)
-                if (f.exists()) try { out.appendText(f.readText()) } catch (e: Throwable) { }
+                if (f.exists()) try { out.appendText(if (noPersonal) scrub(f.readText()) else f.readText()) } catch (e: Throwable) { }
             }
         }
+        try {
+            val car = File(app.filesDir, CAR_REPORT)
+            if (car.exists()) out.appendText("\n== Último diagnóstico do carro ==\n" + clean(car.readText()) + "\n")
+        } catch (e: Throwable) { }
         return out
     }
 
@@ -171,6 +208,7 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Registro.init(this)
+        Weather.init(this)
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
         Registro.i("app", "processo iniciado (versão $version, Android ${Build.VERSION.RELEASE}/SDK ${Build.VERSION.SDK_INT})")
         val previous = Thread.getDefaultUncaughtExceptionHandler()

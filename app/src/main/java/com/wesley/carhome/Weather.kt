@@ -7,7 +7,8 @@ import java.util.Locale
 
 /**
  * Tempo agora e previsão das próximas horas e dias, pelo Open-Meteo (grátis e sem chave para uso
- * pessoal), na posição do carro ou numa cidade. A previsão do carro fica guardada por 15 minutos.
+ * pessoal), na posição do carro ou numa cidade. A previsão do carro vale 30 minutos (ou até o carro andar 20 km) e
+ * fica guardada no aparelho: a central reabre o app várias vezes por dia e cada abertura buscava de novo (v70).
  */
 object Weather {
 
@@ -26,22 +27,82 @@ object Weather {
 
     private val http = Net.client(10)
     @Volatile private var carCache: Forecast? = null
+    @Volatile private var dir: java.io.File? = null
+    @Volatile private var savedRead = false
 
-    /** A última previsão de onde o carro está, se houver (não busca nada). */
-    fun cached(): Forecast? = carCache
+    /** Quanto tempo a previsão do carro vale e quanto o carro pode andar antes de buscar outra. */
+    const val MAX_AGE_MS = 30 * 60_000L
+    const val MAX_MOVE_M = 20_000f
+    private const val FILE = "tempo-do-carro.json"
 
-    /** Previsão onde o carro está. Reaproveita a guardada se tiver menos de [maxAgeMs] e for a menos de 5 km. */
-    fun forCar(lat: Double, lon: Double, place: String?, maxAgeMs: Long = 15 * 60_000L): Forecast {
-        val c = carCache
+    /** Onde guardar a previsão (chamado quando o app abre). */
+    fun init(ctx: android.content.Context) {
+        dir = try { ctx.applicationContext.filesDir } catch (e: Throwable) { dir }
+    }
+
+    /** A última previsão de onde o carro está, se houver (não busca nada; a guardada no aparelho vale até 3 horas). */
+    fun cached(): Forecast? = carCache ?: loadSaved()?.also { carCache = it }
+
+    /** A previsão guardada ainda serve para [lat], [lon]? (até 30 minutos e 20 km) */
+    fun stillGood(c: Forecast?, lat: Double, lon: Double, now: Long = System.currentTimeMillis()): Boolean =
+        c != null && now - c.at in 0 until MAX_AGE_MS && CarLocation.distanceM(c.lat, c.lon, lat, lon) < MAX_MOVE_M
+
+    /** Previsão onde o carro está. Reaproveita a guardada se tiver menos de [maxAgeMs] e for a menos de 20 km. */
+    fun forCar(lat: Double, lon: Double, place: String?, maxAgeMs: Long = MAX_AGE_MS): Forecast {
+        val c = cached()
+        val now = System.currentTimeMillis()
+        if (c != null && stillGood(c, lat, lon, now) && now - c.at < maxAgeMs) return c
+        // o nome do lugar só é reaproveitado bem perto (a 20 km já pode ser outra cidade)
         val near = c != null && CarLocation.distanceM(c.lat, c.lon, lat, lon) < 5000f
-        if (c != null && near && System.currentTimeMillis() - c.at < maxAgeMs) return c
-        val f = fetch(lat, lon, place ?: (if (near) c?.place else null))
+        return keep(download(lat, lon), lat, lon, place ?: (if (near) c?.place else null))
+    }
+
+    /** Lê a resposta do serviço, passa a usar e guarda no aparelho. */
+    internal fun keep(raw: JSONObject, lat: Double, lon: Double, place: String?): Forecast {
+        val f = parse(raw, lat, lon, place)
         carCache = f
+        save(raw, f)
         return f
     }
 
+    /** Esquece a previsão da memória (como o app reaberto); a guardada no aparelho continua. Para os testes. */
+    internal fun dropMemory() {
+        carCache = null
+        savedRead = false
+    }
+
+    private fun save(raw: JSONObject, f: Forecast) {
+        val d = dir ?: return
+        try {
+            val o = JSONObject().put("at", f.at).put("lat", f.lat).put("lon", f.lon).put("place", f.place ?: "").put("body", raw)
+            val tmp = java.io.File(d, "$FILE.tmp")
+            tmp.writeText(o.toString())
+            tmp.renameTo(java.io.File(d, FILE))
+        } catch (e: Exception) { }
+    }
+
+    private fun loadSaved(): Forecast? {
+        if (savedRead) return null
+        savedRead = true
+        val d = dir ?: return null
+        return try {
+            val file = java.io.File(d, FILE)
+            if (!file.exists()) return null
+            val o = JSONObject(file.readText())
+            val at = o.getLong("at")
+            val now = System.currentTimeMillis()
+            if (now - at !in 0 until 3 * 60 * 60_000L) return null
+            val f = parse(o.getJSONObject("body"), o.getDouble("lat"), o.getDouble("lon"), o.optString("place").ifBlank { null }, now)
+            Forecast(f.lat, f.lon, f.place, at, f.now, f.hours, f.days)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** Busca a previsão para um ponto (sem guardar). */
-    fun fetch(lat: Double, lon: Double, place: String?): Forecast {
+    fun fetch(lat: Double, lon: Double, place: String?): Forecast = parse(download(lat, lon, place), lat, lon, place)
+
+    private fun download(lat: Double, lon: Double, place: String? = null): JSONObject {
         val url = String.format(
             Locale.US,
             "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f" +
@@ -56,9 +117,15 @@ object Weather {
         http.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw java.io.IOException("o serviço do tempo respondeu ${resp.code}")
-            val f = parse(JSONObject(body), lat, lon, place)
-            Registro.i("tempo", "previsão de ${place ?: "onde o carro está"}: ${temp(f.now.temp)}, ${describe(f.now.code)} (${System.currentTimeMillis() - started} ms)")
-            return f
+            val o = JSONObject(body)
+            val c = o.optJSONObject("current")
+            Registro.i(
+                "tempo",
+                "previsão de ${place ?: "onde o carro está"}: " +
+                    (if (c != null) "${temp(c.optDouble("temperature_2m"))}, ${describe(c.optInt("weather_code", -1))} " else "") +
+                    "(${System.currentTimeMillis() - started} ms)",
+            )
+            return o
         }
     }
 

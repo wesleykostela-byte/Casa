@@ -14,6 +14,27 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 70
+
+Melhorias por dentro, saídas da auditoria de 12/12:
+
+- **Portão fechado conferido de novo.** Em 12/12 o sensor de fechado não avisou nenhum dos 3 fechamentos no primeiro minuto, mas já marcava fechado antes da abertura seguinte. Quando o sensor não confirma em 60 s, o Jarvis confere de novo 2, 5 e 15 minutos depois. Se confirmar, o aviso "o sensor não confirmou" some sozinho.
+- **Avisos falados.** Ligam e desligam em Configurações > Carro:
+  - o tanque abaixo de 15%, com os litros e a autonomia (no máximo a cada 3 horas);
+  - ao ligar o carro, um pneu com pressão baixa ou vazando, pelo alerta do próprio carro.
+  O aviso de janela ou porta-malas aberto ao desligar já existia e continua igual.
+- **Menos consultas à Tuya.** Em 11 e 12/12 foram 373. O token e o jeito de falar com cada aparelho ficam guardados entre uma abertura e outra do app (o token até vencer; o resto por 24 horas). Com a tela aberta, o portão é lido conforme a distância de casa: a cada 5 s bem perto (com ele aberto), 30 s até 2 km, 2 minutos até 50 km e 30 minutos mais longe. As leituras que deram certo não vão mais para o registro.
+- **A voz não carrega duas vezes na partida.** Quando a central abre o Jarvis ao ligar o carro, ele precisa fechar e reabrir para destravar o botão do volante. A voz agora espera esse passo, no máximo 12 s, em vez de carregar, ser perdida e carregar de novo na hora em que a central está mais ocupada.
+- **Cache do Claude.** As regras e as ferramentas são iguais em todo pedido: mais de 5 mil dos cerca de 6 mil tokens de entrada de cada chamada. Agora a API guarda essa parte por 1 hora, e as chamadas seguintes pagam 10% dela e começam a responder antes. O registro mostra quanto veio do cache.
+- **Previsão do tempo a cada 30 minutos**, ou antes se o carro andar 20 km. Fica guardada no aparelho: reabrir o app não busca de novo.
+- **Mais frases gravadas** ("Até mais.", "Feito.", "Pronto.", "O portão já está fechado."...), que tocam na hora, sem gerar a voz.
+- **Bipe de "entendi".** Um bipe curto quando o reconhecimento devolve a frase, antes da resposta. Desliga em Configurações > Voz.
+- **"Não ouvi" e "não entendi" separados.** Na tela e no registro, ninguém falar é diferente de falar e não ser entendido.
+- **Registro mais enxuto, e sem dados pessoais se quiser.**
+  - O diagnóstico do carro fica num arquivo à parte, só o último, e vai uma vez no fim do registro enviado.
+  - Cada leitura da posição vai para o registro com a distância de casa, sem as coordenadas.
+  - Nova opção em Configurações, "Enviar o registro sem dados pessoais": tira coordenadas, telefones, nomes de rua e ids dos aparelhos.
+
 ## Novidades da versão 69
 
 - **Dois sinais de luz alta abrem o Jarvis.** Com o carro ligado, dois sinais seguidos abrem o app em tela cheia, como um toque no ícone. Antes abriam a janelinha de voz. Se o Jarvis já está na tela, nada acontece. Logo depois de um "sim" com sinal de luz para uma pergunta, também não.

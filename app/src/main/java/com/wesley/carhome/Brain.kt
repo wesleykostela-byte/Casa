@@ -50,7 +50,7 @@ object Brain {
         lights = cfg.lights()
         tuya = if (cfg.tuyaClientId.isBlank() || cfg.tuyaSecret.isBlank()) null
         else tuya?.takeIf { it.sameConfig(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret) }
-            ?: TuyaClient(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret)
+            ?: TuyaClient(cfg.tuyaBaseUrl, cfg.tuyaClientId, cfg.tuyaSecret, cfg.tuyaKeep())
         val key = cfg.anthropicKey
         claude = if (key.isBlank()) null
         else claude?.takeIf { it.sameConfig(key, cfg.model) } ?: ClaudeClient(key, cfg.model)
@@ -233,6 +233,8 @@ object Brain {
 
     /** Tempo para o portão ir de um fim ao outro, com folga (no registro de 11/12 ele levou uns 15 s). */
     private const val TRAVEL_MS = 30_000L
+    /** Minutos depois de um "fechar" não confirmado em que o sensor de fechado é conferido de novo. */
+    private val RECHECK_MIN = listOf(2, 5, 15)
 
     /**
      * Módulo Garen: confere os fins de curso (se já souber lê-los) e aperta o "botão" do portão.
@@ -633,15 +635,47 @@ object Brain {
                     try { Thread.sleep(2500) } catch (e: InterruptedException) { break }
                 }
                 if (close && watchSeq == mine && !closedSeen && sensorMapping().isNotEmpty()) {
-                    unconfirmedClose = lastCommandAt
+                    val closedAt = lastCommandAt
+                    unconfirmedClose = closedAt
                     unconfirmedFca = lastFca
-                    Registro.i("portão", "o sensor de fechado não avisou em 60 s depois de fechar: a tela avisa que não confirmou (toque no estado para marcar fechado)")
+                    Registro.i("portão", "o sensor de fechado não avisou em 60 s depois de fechar: a tela avisa que não confirmou (toque no estado para marcar fechado); confiro de novo 2, 5 e 15 min depois")
                     lastSt?.let { st -> try { gateListener?.invoke(infoFrom(st, trigger)) } catch (e: Exception) { } }
+                    // a tela volta a ler o portão sozinha enquanto esta conferência espera
+                    if (watchSeq == mine) watching = false
+                    recheckClosed(t, id, trigger, mine, closedAt)
                 }
             } finally {
                 if (watchSeq == mine) watching = false
             }
         }.start()
+    }
+
+    /**
+     * Confere de novo o sensor de fechado 2, 5 e 15 minutos depois de um "fechar" que ele não confirmou em 60 s. Em
+     * 12/12 o módulo não avisou nenhum dos 3 fechamentos no primeiro minuto, mas o sensor já marcava fechado antes da
+     * abertura seguinte: sem esta conferência, a tela (e a pergunta de portão aberto) ficavam com a dúvida.
+     * Para se o Jarvis acionar o portão de novo, se a marcação à mão ou o sensor já tirarem a dúvida.
+     */
+    private fun recheckClosed(t: TuyaClient, id: String, trigger: String, mine: Int, closedAt: Long) {
+        for (min in RECHECK_MIN) {
+            val wait = closedAt + min * 60_000L - System.currentTimeMillis()
+            if (wait > 0) try { Thread.sleep(wait) } catch (e: InterruptedException) { return }
+            if (watchSeq != mine || unconfirmedClose != closedAt) return
+            try {
+                val st = t.shadowTimed(id, log = false)
+                val fca = st["${trigger}_fca"]?.value as? Boolean
+                val fcf = st["${trigger}_fcf"]?.value as? Boolean
+                if (gatePos(fca, fcf) == Pos.CLOSED) {
+                    if (unconfirmedClose == closedAt) unconfirmedClose = 0L
+                    Registro.i("portão", "o sensor de fechado confirmou na conferência de $min min depois de fechar")
+                    try { gateListener?.invoke(infoFrom(st, trigger)) } catch (e: Exception) { }
+                    return
+                }
+                Registro.i("portão", "conferência de $min min depois de fechar: o sensor ainda não marca fechado (${trigger}_fca=$fca ${trigger}_fcf=$fcf)")
+            } catch (e: Exception) {
+                Registro.w("portão", "conferência de $min min depois de fechar: ${e.message}")
+            }
+        }
     }
 
     /** Posição do portão para a tela, pelos fins de curso e pela hora em que o módulo os informou. */
@@ -1251,7 +1285,11 @@ object Brain {
         )
     }
 
-    fun systemPrompt(here: CarLocation.Here? = null): String {
+    /**
+     * O texto de sistema do Claude em duas partes: a fixa (regras, ferramentas, luzes), que a API guarda no cache por
+     * 1 hora e cobra 10% nas chamadas seguintes, e a do momento (hora e onde o carro está), que muda a cada pedido.
+     */
+    fun systemPrompt(here: CarLocation.Here? = null): ClaudeClient.Prompt {
         val names = if (lights.isEmpty()) "nenhuma" else lights.joinToString { it.name }
         val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
         val zone = java.util.TimeZone.getDefault().id
@@ -1276,7 +1314,7 @@ object Brain {
         } else {
             "As funções do carro (janelas, ar, dados) estão desligadas nas Configurações do Jarvis; se pedirem, diga isso."
         }
-        return """
+        val fixed = """
             Você é o Jarvis, o assistente de voz na central multimídia do carro do usuário (um BYD King), e fala português do Brasil. Quando ele começa a frase com "Jarvis", está falando com você.
             Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
@@ -1286,9 +1324,7 @@ object Brain {
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.
             $carRules
-            Agora são $now (relógio da central, fuso $zone). Use isso para responder data e hora.
             $search
-            $place
             Pedidos de lugar perto (restaurante, pizzaria, lanchonete, posto, farmácia, "estou com fome"): use mostrar_no_mapa, que abre o Waze com os lugares no mapa. Fale até três nomes da lista que voltou e pergunte qual ele quer. Quando ele escolher ("o primeiro", "a segunda", o nome), use escolher_no_mapa com o número ou o nome. Se mostrar_no_mapa não funcionar, pesquise na internet perto de onde o carro está e, quando ele escolher, use navegar com o nome e a cidade. Se ele pedir para ir direto a um tipo de lugar sem escolher ("me leva num posto"), use navegar com perto_de_mim igual a true.
             Se a sua resposta terminar com uma pergunta, o carro volta a ouvir para a resposta do usuário.
             Quando houver opções ou detalhes (lugares, resultados, passos), responda em duas partes, exatamente assim:
@@ -1297,6 +1333,8 @@ object Brain {
             A FALA é lida em voz alta; a TELA só aparece escrita. Quando o usuário escolher pelo número ou pelo nome, entenda qual é. Para respostas simples, sem opções, não use FALA nem TELA.
             Luzes cadastradas: $names.
         """.trimIndent()
+        val live = "Agora são $now (relógio da central, fuso $zone). Use isso para responder data e hora.\n$place"
+        return ClaudeClient.Prompt(fixed, live)
     }
 
 

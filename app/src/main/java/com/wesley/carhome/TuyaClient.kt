@@ -25,7 +25,17 @@ class TuyaClient(
     private val baseUrl: String,
     private val clientId: String,
     private val secret: String,
+    private val keep: Keep? = null,
 ) {
+    /**
+     * Onde guardar o token e o jeito de falar com cada aparelho entre uma abertura e outra do app (a central fecha e
+     * reabre o Jarvis várias vezes por dia: em 11 e 12/12 foram 109 pedidos de token e 77 leituras do perfil).
+     */
+    interface Keep {
+        fun get(key: String): String?
+        fun put(key: String, value: String?)
+    }
+
     private val http = Net.client(20)
 
     @Volatile private var token: String? = null
@@ -77,11 +87,11 @@ class TuyaClient(
                     val code = json.optInt("code")
                     Registro.w("tuya", "$what -> ERRO $code ${json.optString("msg")} (${ms} ms)")
                     // token vencido: limpa para pedir outro na próxima chamada
-                    if (code == 1010) token = null
+                    if (code == 1010) dropToken()
                     throw TuyaException(code, "Tuya: ${json.optString("msg")} (código $code)")
                 }
                 if (path.startsWith("/v1.0/token")) Registro.i("tuya", "$what -> ok, token novo (${ms} ms)")
-                else if (log) Registro.i("tuya", "$what -> ok (${ms} ms) " + safeForLog(json.opt("result")?.toString().orEmpty()).take(700))
+                else if (log) Registro.i("tuya", "$what -> ok (${ms} ms) " + safeForLog(json.opt("result")?.toString().orEmpty()).take(if (method == "GET") 400 else 700))
                 return json
             }
         } catch (e: TuyaException) {
@@ -94,12 +104,39 @@ class TuyaClient(
 
     class TuyaException(val code: Int, message: String) : IOException(message)
 
+    /** Para quem é o token guardado: o mesmo endereço, Access ID e Secret (do Secret, só um resumo). */
+    internal fun tokenOwner(): String = baseUrl + "|" + clientId + "|" + sha256Hex(secret).take(12)
+
+    /** O token guardado que ainda serve (para os testes; nunca vai para o registro). */
+    internal fun savedToken(): String? = restoreToken()?.first
+
     @Synchronized
     private fun ensureToken() {
         if (token != null && System.currentTimeMillis() < tokenExpiresAt) return
+        if (token == null) restoreToken()?.let { (t, exp) ->
+            token = t
+            tokenExpiresAt = exp
+            return
+        }
         val r = request("GET", "/v1.0/token?grant_type=1", null, useToken = false).getJSONObject("result")
         token = r.getString("access_token")
         tokenExpiresAt = System.currentTimeMillis() + (r.optLong("expire_time", 3600) - 60) * 1000
+        try { keep?.put(KEEP_TOKEN, JSONObject().put("de", tokenOwner()).put("t", token).put("ate", tokenExpiresAt).toString()) } catch (e: Exception) { }
+    }
+
+    /** O token guardado, se for desta conta e ainda valer por mais de 2 minutos. Nunca vai para o registro. */
+    private fun restoreToken(): Pair<String, Long>? = try {
+        val o = JSONObject(keep?.get(KEEP_TOKEN) ?: "")
+        val t = o.optString("t")
+        val exp = o.optLong("ate")
+        if (o.optString("de") == tokenOwner() && t.isNotBlank() && exp - System.currentTimeMillis() > 2 * 60_000L) t to exp else null
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun dropToken() {
+        token = null
+        try { keep?.put(KEEP_TOKEN, null) } catch (e: Exception) { }
     }
 
     /** Chamada autenticada; se o token tiver vencido no meio do caminho, pega outro e tenta uma vez mais. */
@@ -118,7 +155,7 @@ class TuyaClient(
 
     /** Só testa se as credenciais estão certas. */
     fun testConnection() {
-        token = null
+        dropToken()
         ensureToken()
     }
 
@@ -127,8 +164,8 @@ class TuyaClient(
     data class Function(val code: String, val type: String, val values: String)
 
     /** Comandos que o dispositivo aceita (modo padrão). */
-    fun functions(deviceId: String): List<Function> {
-        val f = get("/v1.0/iot-03/devices/$deviceId/functions").getJSONObject("result").optJSONArray("functions") ?: JSONArray()
+    fun functions(deviceId: String, log: Boolean = true): List<Function> {
+        val f = get("/v1.0/iot-03/devices/$deviceId/functions", log).getJSONObject("result").optJSONArray("functions") ?: JSONArray()
         return (0 until f.length()).map { i ->
             val o = f.getJSONObject(i)
             Function(o.optString("code"), o.optString("type"), o.optString("values"))
@@ -179,8 +216,8 @@ class TuyaClient(
     data class Prop(val code: String, val dpId: Int, val type: String, val access: String, val values: String)
 
     /** Modelo do módulo pela API nova (lista de DPs). */
-    fun model(deviceId: String): List<Prop> {
-        val res = get("/v2.0/cloud/thing/$deviceId/model").getJSONObject("result")
+    fun model(deviceId: String, log: Boolean = true): List<Prop> {
+        val res = get("/v2.0/cloud/thing/$deviceId/model", log).getJSONObject("result")
         val model = JSONObject(res.optString("model").ifBlank { "{}" })
         val out = mutableListOf<Prop>()
         val services = model.optJSONArray("services") ?: JSONArray()
@@ -245,7 +282,8 @@ class TuyaClient(
 
     /**
      * Como falar com este aparelho: a lista de comandos (do modo padrão, ou os DPs graváveis quando o
-     * modo padrão vem vazio) e a categoria. Fica guardado 10 minutos para o portão responder rápido.
+     * modo padrão vem vazio) e a categoria. Fica guardado 24 horas (também entre uma abertura e outra do app) quando
+     * a Tuya respondeu tudo; com alguma falha, só 10 minutos e só na memória.
      */
     data class Profile(
         val byDp: Boolean,
@@ -253,27 +291,75 @@ class TuyaClient(
         val props: List<Prop>,
         val category: String,
         val at: Long,
-    )
+        val durable: Boolean = true,
+    ) {
+        fun toJson(): String {
+            val f = JSONArray()
+            for (x in funcs) f.put(JSONObject().put("code", x.code).put("type", x.type).put("values", x.values))
+            val p = JSONArray()
+            for (x in props) p.put(JSONObject().put("code", x.code).put("dp", x.dpId).put("type", x.type).put("access", x.access).put("values", x.values))
+            return JSONObject().put("byDp", byDp).put("category", category).put("at", at).put("funcs", f).put("props", p).toString()
+        }
+
+        companion object {
+            fun fromJson(text: String): Profile? = try {
+                val o = JSONObject(text)
+                val f = o.optJSONArray("funcs") ?: JSONArray()
+                val p = o.optJSONArray("props") ?: JSONArray()
+                Profile(
+                    byDp = o.getBoolean("byDp"),
+                    funcs = (0 until f.length()).map { i -> f.getJSONObject(i).let { Function(it.optString("code"), it.optString("type"), it.optString("values")) } },
+                    props = (0 until p.length()).map { i ->
+                        p.getJSONObject(i).let { Prop(it.optString("code"), it.optInt("dp"), it.optString("type"), it.optString("access"), it.optString("values")) }
+                    },
+                    category = o.optString("category"),
+                    at = o.getLong("at"),
+                )
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
 
     private val profiles = ConcurrentHashMap<String, Profile>()
 
+    private fun fresh(p: Profile, now: Long): Boolean =
+        now - p.at in 0 until (if (p.durable) PROFILE_KEEP_MS else PROFILE_SHORT_MS)
+
     fun profile(deviceId: String): Profile {
-        profiles[deviceId]?.let { if (System.currentTimeMillis() - it.at < 10 * 60_000L) return it }
+        val now = System.currentTimeMillis()
+        profiles[deviceId]?.let { if (fresh(it, now)) return it }
+        keep?.get(KEEP_PROFILE + deviceId)?.let(Profile::fromJson)?.let {
+            if (fresh(it, now)) {
+                profiles[deviceId] = it
+                return it
+            }
+        }
         var failures = 0
-        val std = try { functions(deviceId) } catch (e: Exception) { failures++; emptyList() }
-        val props = if (std.isEmpty()) (try { model(deviceId) } catch (e: Exception) { failures++; emptyList() }) else emptyList()
+        val std = try { functions(deviceId, log = false) } catch (e: Exception) { failures++; emptyList() }
+        val props = if (std.isEmpty()) (try { model(deviceId, log = false) } catch (e: Exception) { failures++; emptyList() }) else emptyList()
         val byDp = std.isEmpty() && props.isNotEmpty()
         val funcs = if (!byDp) std
             else props.filter { it.access.contains("w") }.map { Function(it.code, it.type, it.values) }
-        val category = try { details(deviceId).category } catch (e: Exception) { "" }
-        val p = Profile(byDp, funcs, props, category, System.currentTimeMillis())
+        val category = try { details(deviceId, log = false).category } catch (e: Exception) { failures++; "" }
+        val p = Profile(byDp, funcs, props, category, System.currentTimeMillis(), durable = failures == 0)
         // só guarda se a Tuya respondeu (um erro de rede não pode "decidir" o modo por 10 minutos)
         if (failures < 2) profiles[deviceId] = p
+        if (failures == 0) try { keep?.put(KEEP_PROFILE + deviceId, p.toJson()) } catch (e: Exception) { }
+        Registro.i(
+            "tuya",
+            "aparelho …${deviceId.takeLast(4)}: ${if (byDp) "por DP" else "modo padrão"}, comandos " +
+                funcs.joinToString(" ") { it.code }.take(240).ifBlank { "nenhum" } + ", categoria ${category.ifBlank { "?" }}" +
+                if (failures == 0) " (guardado por 24 h)" else " ($failures consultas falharam; vale só 10 min)",
+        )
         return p
     }
 
     /** Esquece o jeito guardado de falar com o aparelho (ex.: depois de mudar o modo na plataforma da Tuya). */
-    fun forget(deviceId: String) { profiles.remove(deviceId) }
+    fun forget(deviceId: String) {
+        profiles.remove(deviceId)
+        try { keep?.put(KEEP_PROFILE + deviceId, null) } catch (e: Exception) { }
+    }
 
     /** Estado atual pelo jeito certo para este aparelho. */
     fun readState(deviceId: String): Map<String, Any?> =
@@ -289,7 +375,9 @@ class TuyaClient(
             // 2008 = "comando ou valor não suportado" no modo padrão
             if (e.code != 2008) throw e
             issue(deviceId, code, value)
-            profiles[deviceId] = p.copy(byDp = true)
+            val dp = p.copy(byDp = true)
+            profiles[deviceId] = dp
+            if (dp.durable) try { keep?.put(KEEP_PROFILE + deviceId, dp.toJson()) } catch (e: Exception) { }
         }
     }
 
@@ -370,11 +458,16 @@ class TuyaClient(
         } catch (e: Exception) {
             sb.append("Valores agora: ").append(e.message).append('\n')
         }
-        profiles.remove(deviceId)
+        forget(deviceId)
         return sb.toString().trim()
     }
 
     companion object {
+        private const val KEEP_TOKEN = "token"
+        private const val KEEP_PROFILE = "perfil_"
+        private const val PROFILE_KEEP_MS = 24 * 60 * 60_000L
+        private const val PROFILE_SHORT_MS = 10 * 60_000L
+
         fun isBool(type: String) = type.equals("Boolean", true) || type.equals("bool", true)
         fun isEnum(type: String) = type.equals("Enum", true)
 

@@ -40,6 +40,10 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbCarEnabled: CheckBox
     private lateinit var etGatePin: EditText
     private lateinit var cbCarWarnOff: CheckBox
+    private lateinit var cbWarnFuel: CheckBox
+    private lateinit var cbWarnTyres: CheckBox
+    private lateinit var cbBeep: CheckBox
+    private lateinit var cbLogPrivate: CheckBox
     private lateinit var cbCarBubble: CheckBox
     private lateinit var btnAutoApp: Button
     private lateinit var etHomeRadius: EditText
@@ -99,6 +103,10 @@ class SettingsActivity : AppCompatActivity() {
         cbCarEnabled = findViewById(R.id.cbCarEnabled)
         etGatePin = findViewById(R.id.etGatePin)
         cbCarWarnOff = findViewById(R.id.cbCarWarnOff)
+        cbWarnFuel = findViewById(R.id.cbWarnFuel)
+        cbWarnTyres = findViewById(R.id.cbWarnTyres)
+        cbBeep = findViewById(R.id.cbBeep)
+        cbLogPrivate = findViewById(R.id.cbLogPrivate)
         cbCarBubble = findViewById(R.id.cbCarBubble)
         btnAutoApp = findViewById(R.id.btnAutoApp)
         btnAutoApp.setOnClickListener { pickAutoApp() }
@@ -409,7 +417,7 @@ class SettingsActivity : AppCompatActivity() {
             val out = withContext(Dispatchers.IO) {
                 try { LocalAdb.carReport(applicationContext) } catch (e: Throwable) { "Falhou: ${e.message}" }
             }
-            Registro.i("diagnóstico do carro", "\n" + out)
+            Registro.saveCarReport(applicationContext, out)
             tvResult.text = if (LogShare.configured(this@SettingsActivity)) {
                 "Diagnóstico pronto e guardado no registro. Toque em \"Enviar\" para mandar ao seu WhatsApp."
             } else {
@@ -559,6 +567,7 @@ class SettingsActivity : AppCompatActivity() {
         val cfg = Config(this)
         cfg.logNumber = etLogNumber.text.toString()
         cfg.logName = etLogName.text.toString()
+        cfg.logPrivate = cbLogPrivate.isChecked
     }
 
     /** Mostra as últimas linhas do registro aqui mesmo. */
@@ -625,6 +634,10 @@ class SettingsActivity : AppCompatActivity() {
         etGatePin.setText("")
         etGatePin.hint = if (cfg.hasGatePin()) "PIN cadastrado. Digite outro para trocar." else "Nenhum PIN cadastrado"
         cbCarWarnOff.isChecked = cfg.carWarnOff
+        cbWarnFuel.isChecked = cfg.warnFuel
+        cbWarnTyres.isChecked = cfg.warnTyres
+        cbBeep.isChecked = cfg.beepOnHeard
+        cbLogPrivate.isChecked = cfg.logPrivate
         cbCarBubble.isChecked = cfg.carBubble
         etLights.setText(cfg.lightsText)
         val nav = Config.NAV_APPS.indexOfFirst { it.second == cfg.navApp }
@@ -674,6 +687,10 @@ class SettingsActivity : AppCompatActivity() {
         savePin()
         cfg.carEnabled = cbCarEnabled.isChecked
         cfg.carWarnOff = cbCarWarnOff.isChecked
+        cfg.warnFuel = cbWarnFuel.isChecked
+        cfg.warnTyres = cbWarnTyres.isChecked
+        cfg.beepOnHeard = cbBeep.isChecked
+        cfg.logPrivate = cbLogPrivate.isChecked
         val bubbleBefore = cfg.carBubble
         cfg.carBubble = cbCarBubble.isChecked
         if (bubbleBefore != cfg.carBubble) CarBubble.apply(this)

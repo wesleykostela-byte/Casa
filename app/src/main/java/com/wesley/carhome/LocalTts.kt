@@ -54,8 +54,29 @@ object LocalTts {
      */
     fun prepare(ctx: Context) {
         val app = ctx.applicationContext
+        // central abrindo o app ao ligar o carro, com o volante travado: daqui a uns segundos o app é fechado e reaberto
+        // para destravar, e a voz carregada agora (uns 3 s de processador, na hora mais carregada) se perderia. Espera o
+        // volante voltar, no máximo 12 s; se alguém pedir uma fala antes, ela carrega na hora mesmo assim (v70).
+        if (engine == null && KeepAlive.resetLikely(app)) {
+            if (waiting) return
+            waiting = true
+            Thread({
+                try {
+                    val end = android.os.SystemClock.elapsedRealtime() + 12_000L
+                    while (android.os.SystemClock.elapsedRealtime() < end && !WhatsAppSender.isRunning()) Thread.sleep(500)
+                    Registro.i("voz", if (WhatsAppSender.isRunning()) "volante já funciona: carregando a voz" else "carregando a voz (o volante ainda não voltou)")
+                } catch (e: Throwable) {
+                } finally {
+                    waiting = false
+                    genExec.execute { ensure(app) }
+                }
+            }, "voz-espera").apply { isDaemon = true }.start()
+            return
+        }
         genExec.execute { ensure(app) }
     }
+
+    @Volatile private var waiting = false
 
     private val genExec = Executors.newSingleThreadExecutor(voiceThread("voz-gera", GEN_PRIORITY))
 
@@ -88,6 +109,14 @@ object LocalTts {
         "Fechando o portão.",
         "Fecho assim que ele terminar de abrir.",
         "Tudo bem.",
+        // v70: as falas curtas que o app diz sem passar pelo Claude
+        "Até mais.",
+        "Tudo bem, parei.",
+        "Feito.",
+        "Pronto.",
+        "Não consegui concluir o pedido.",
+        "O portão já está fechado.",
+        "O portão já está aberto.",
     )
 
     /** Fala o texto inteiro sem pausas entre as frases. */

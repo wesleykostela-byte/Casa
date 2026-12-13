@@ -201,23 +201,28 @@ class OverlayService : Service() {
             if (!busy || speakingNow) return
             retries = 0
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-            if (text.isNullOrBlank()) { keepListeningOrClose(); return }
+            if (text.isNullOrBlank()) {
+                Registro.i("janelinha", "reconhecimento de voz: voltou sem texto")
+                keepListeningOrClose(SpeechRecognizer.ERROR_NO_MATCH)
+                return
+            }
             lastActivity = System.currentTimeMillis()
             if (isGoodbye(text)) { Registro.i("janelinha", "despedida: \"$text\""); sayAndClose("Até mais."); return }
+            Bipe.heard(this@OverlayService)
             think(text)
         }
 
         override fun onError(error: Int) {
             listeningNow = false
-            Registro.i("janelinha", "reconhecimento de voz: ${recognizerError(error)}")
+            Registro.i("janelinha", "reconhecimento de voz: ${errorName(error)}")
             // cancelado para a voz falar (resposta do Jarvis do trabalho): não é erro
             if (!busy || speakingNow) return
             if (external.isNotEmpty()) { speakExternal(); return }
             when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> keepListeningOrClose()
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> keepListeningOrClose(error)
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
                     // o reconhecedor ainda estava fechando a vez anterior: tenta de novo daqui a pouco
-                    if (retries++ < 4) main.postDelayed({ listen() }, 500) else keepListeningOrClose()
+                    if (retries++ < 4) main.postDelayed({ listen() }, 500) else keepListeningOrClose(error)
                 }
                 else -> {
                     show("Microfone", MainActivity.speechError(error).replace("Toque no microfone quando quiser falar.", "Chame de novo quando quiser."))
@@ -244,12 +249,12 @@ class OverlayService : Service() {
     /**
      * Ninguém falou (ou não deu para entender): numa pergunta do app, continua ouvindo por até 30 s (na ré o
      * sensor de estacionamento apita alto: registro de 11/12, 21:31, a janelinha fechou na primeira falha);
-     * no modo live, até dar o tempo de silêncio; senão fecha.
+     * no modo live, até dar o tempo de silêncio; senão fecha. A tela diz qual dos dois foi (v70).
      */
-    private fun keepListeningOrClose() {
+    private fun keepListeningOrClose(error: Int = SpeechRecognizer.ERROR_NO_MATCH) {
         val limit = Config(this).liveSilenceSeconds * 1000L
         if (askingNow()) {
-            show("Não entendi", answerHint())
+            show(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada" else "Não entendi", answerHint())
             main.postDelayed({ if (busy && !speakingNow) listen() }, 400)
         } else if (live && System.currentTimeMillis() - lastActivity < limit) {
             main.postDelayed({ listen() }, 250)
@@ -259,17 +264,6 @@ class OverlayService : Service() {
         }
     }
 
-    private fun recognizerError(code: Int): String = when (code) {
-        SpeechRecognizer.ERROR_NO_MATCH -> "não entendeu nada (sem correspondência)"
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "ninguém falou (tempo esgotado)"
-        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "sem internet para reconhecer a voz (código $code)"
-        SpeechRecognizer.ERROR_AUDIO -> "erro no microfone"
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "reconhecedor ocupado"
-        SpeechRecognizer.ERROR_CLIENT -> "cancelado (cliente)"
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "sem permissão de microfone"
-        SpeechRecognizer.ERROR_SERVER -> "erro no servidor de reconhecimento"
-        else -> "erro $code"
-    }
 
     /** A frase inteira é uma despedida? ("fecha o portão" não é; "fecha" sozinho, "valeu Jarvis" e "tchau" são.) */
     private fun isGoodbye(text: String): Boolean {
@@ -566,6 +560,32 @@ class OverlayService : Service() {
                 "encerra(?:r)?(?:\\s+a\\s+conversa)?|s[oó]\\s+isso|[eé]\\s+s[oó]\\s+isso|por\\s+enquanto\\s+[eé]\\s+s[oó]|" +
                 "nada(?:\\s+n[aã]o)?|deixa(?:\\s+pra\\s+l[aá])?|cancela(?:r)?|para|pare|chega)$"
         )
+
+        /** O erro do reconhecimento de voz em palavras, para o registro ("ninguém falou" é diferente de "não entendeu"). */
+        fun errorName(code: Int): String = when (code) {
+            SpeechRecognizer.ERROR_NO_MATCH -> "não entendeu (falaram, mas sem correspondência)"
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "ninguém falou (tempo esgotado)"
+            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "sem internet para reconhecer a voz (código $code)"
+            SpeechRecognizer.ERROR_AUDIO -> "erro no microfone"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "reconhecedor ocupado"
+            SpeechRecognizer.ERROR_CLIENT -> "cancelado (cliente)"
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "sem permissão de microfone"
+            SpeechRecognizer.ERROR_SERVER -> "erro no servidor de reconhecimento"
+            else -> "erro $code"
+        }
+
+        /**
+         * Um aviso do próprio app (tanque, pneu): com uma conversa aberta, entra na vez certa sem cortar ninguém;
+         * senão a janelinha aparece, fala e fecha.
+         */
+        fun notice(ctx: Context, text: String) {
+            val s = instance
+            if (s != null && s.busy) {
+                s.main.post { s.sayExternal("Jarvis", text) }
+                return
+            }
+            say(ctx, text)
+        }
 
         /**
          * Entrega uma resposta do Jarvis do trabalho para a janelinha falar, se ela estiver numa conversa.

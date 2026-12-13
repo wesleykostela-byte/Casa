@@ -339,6 +339,16 @@ object KeepAlive {
     }
 
     /**
+     * Vem aí um "fechar e reabrir" para destravar o volante? (o app recém-aberto pela central, com o serviço parado: veja
+     * [freshStart]). A voz espera, para não carregar duas vezes na partida (v70).
+     */
+    fun resetLikely(ctx: Context): Boolean = try {
+        !WhatsAppSender.isRunning() && freshStart(ctx.applicationContext, "início")
+    } catch (e: Throwable) {
+        false
+    }
+
+    /**
      * O app acabou de abrir (há menos de 30 s), não por atualização nem logo depois de um destravar: é a central
      * abrindo o Jarvis ao ligar o carro, e o serviço do volante volta travado como no "carro ligado".
      */

@@ -13,7 +13,18 @@ import java.io.IOException
  */
 class ClaudeClient(val apiKey: String, val model: String) {
 
+    /**
+     * O texto de sistema em duas partes. A fixa vai para o cache da API (v70): as ferramentas e as regras são iguais em
+     * todo pedido (uns 6 mil tokens em 11 e 12/12) e, guardadas, a chamada seguinte paga 10% e começa a responder antes.
+     * A do momento (hora e lugar) vem depois e não entra no cache.
+     */
+    class Prompt(val fixed: String, val live: String)
+
     private val http = Net.client(callTimeoutSeconds = 120, readTimeoutSeconds = 60)
+
+    /** Vira true se a API recusar o cache (aí segue sem ele nesta sessão). */
+    @Volatile var cacheRefused = false
+        private set
 
     /** Pedido em andamento, para poder cancelar quando o usuário interrompe. */
     @Volatile private var currentCall: okhttp3.Call? = null
@@ -42,7 +53,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
     fun chat(
         userText: String,
         tools: JSONArray,
-        system: String,
+        system: Prompt,
         webSearch: Boolean,
         onText: ((String) -> Unit)? = null,
         exec: (String, JSONObject) -> String,
@@ -82,7 +93,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
     private fun runTurn(
         userText: String,
         tools: JSONArray,
-        system: String,
+        system: Prompt,
         webSearch: Boolean,
         onText: ((String) -> Unit)?,
         exec: (String, JSONObject) -> String,
@@ -186,9 +197,15 @@ class ClaudeClient(val apiKey: String, val model: String) {
     @Volatile var city: String? = null
     @Volatile var region: String? = null
 
-    private fun requestBody(system: String, tools: JSONArray, webSearch: Boolean, noTools: Boolean = false): JSONObject {
+    internal fun requestBody(system: Prompt, tools: JSONArray, webSearch: Boolean, noTools: Boolean = false): JSONObject {
+        val cache = !cacheRefused
         val all = JSONArray()
-        for (i in 0 until tools.length()) all.put(tools.get(i))
+        for (i in 0 until tools.length()) {
+            val t = tools.get(i)
+            // marca do cache na última ferramenta do app: a pesquisa na web vem depois e muda com a cidade
+            if (cache && i == tools.length() - 1 && t is JSONObject) all.put(JSONObject(t.toString()).put("cache_control", CACHE))
+            else all.put(t)
+        }
         if (webSearch) {
             all.put(
                 JSONObject()
@@ -210,11 +227,20 @@ class ClaudeClient(val apiKey: String, val model: String) {
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", 2048)
-            .put("system", system)
+            .put("system", systemBlocks(system, cache))
             .put("tools", all)
             .put("messages", JSONArray(history))
         if (noTools) body.put("tool_choice", JSONObject().put("type", "none"))
         return body
+    }
+
+    /** O sistema em blocos: o fixo com a marca do cache, o do momento sem ela. */
+    private fun systemBlocks(system: Prompt, cache: Boolean): JSONArray {
+        val fixed = JSONObject().put("type", "text").put("text", system.fixed)
+        if (cache) fixed.put("cache_control", CACHE)
+        val out = JSONArray().put(fixed)
+        if (system.live.isNotBlank()) out.put(JSONObject().put("type", "text").put("text", system.live))
+        return out
     }
 
     /** Mantém só as últimas trocas, sempre começando numa fala de texto do usuário. */
@@ -242,6 +268,19 @@ class ClaudeClient(val apiKey: String, val model: String) {
     }
 
     companion object {
+        /** Cache de 1 hora: entre um pedido e outro no carro costuma passar mais de 5 minutos. */
+        private val CACHE: JSONObject get() = JSONObject().put("type", "ephemeral").put("ttl", "1h")
+
+        /** O mesmo pedido sem as marcas de cache (se a API recusar). */
+        internal fun withoutCache(body: JSONObject): JSONObject {
+            val b = JSONObject(body.toString())
+            for (k in listOf("system", "tools")) {
+                val arr = b.optJSONArray(k) ?: continue
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.remove("cache_control")
+            }
+            return b
+        }
+
         const val SEARCH_MARK = "[pesquisa na web feita]"
         const val ACTIONS_MARK = "[ações executadas:"
     }
@@ -252,6 +291,19 @@ class ClaudeClient(val apiKey: String, val model: String) {
      * interrompeu.
      */
     private fun send(body: JSONObject, onText: ((String) -> Unit)?): JSONObject {
+        try {
+            return sendOnce(body, onText)
+        } catch (e: IOException) {
+            // a API recusou a marca do cache (ex.: formato mudou): segue sem cache nesta sessão, sem perder o pedido
+            val m = e.message.orEmpty()
+            if (cacheRefused || cancelled || !m.startsWith("API 400") || !m.contains("cache", ignoreCase = true)) throw e
+            cacheRefused = true
+            Registro.w("claude", "a API recusou o cache ($m); sigo sem ele")
+            return sendOnce(withoutCache(body), onText)
+        }
+    }
+
+    private fun sendOnce(body: JSONObject, onText: ((String) -> Unit)?): JSONObject {
         var attempt = 0
         while (true) {
             var emitted = false
@@ -302,11 +354,19 @@ class ClaudeClient(val apiKey: String, val model: String) {
     private fun logCall(body: JSONObject, started: Long, stop: String, usage: JSONObject?, stream: Boolean) {
         val inTok = usage?.optInt("input_tokens") ?: 0
         val outTok = usage?.optInt("output_tokens") ?: 0
+        val cacheRead = usage?.optInt("cache_read_input_tokens") ?: 0
+        val cacheWrite = usage?.optInt("cache_creation_input_tokens") ?: 0
+        val cacheText = when {
+            cacheRead > 0 && cacheWrite > 0 -> " (+$cacheRead do cache, $cacheWrite gravados)"
+            cacheRead > 0 -> " (+$cacheRead do cache)"
+            cacheWrite > 0 -> " (+$cacheWrite gravados no cache)"
+            else -> ""
+        }
         val searches = usage?.optJSONObject("server_tool_use")?.optInt("web_search_requests") ?: 0
         Registro.i(
             "claude",
             "${body.optString("model")} · ${body.optJSONArray("messages")?.length() ?: 0} mensagens" +
-                (if (stream) " · ao vivo" else "") + " -> parou por '$stop' · tokens $inTok entrada / $outTok saída" +
+                (if (stream) " · ao vivo" else "") + " -> parou por '$stop' · tokens $inTok entrada$cacheText / $outTok saída" +
                 (if (searches > 0) " · $searches pesquisas" else "") + " · ${System.currentTimeMillis() - started} ms",
         )
     }
