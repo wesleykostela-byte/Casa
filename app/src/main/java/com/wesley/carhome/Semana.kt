@@ -50,7 +50,8 @@ object Semana {
             fun of(t: Viagem.Trip): Rec {
                 val total = t.evKm + t.otherKm
                 val ev = if (total < 0.05) 0.0 else t.km * (t.evKm / total).coerceIn(0.0, 1.0)
-                return Rec(t.startedAt, t.lastOnAt, t.km, ev, t.hevOdoKm, t.liters, t.onMs, t.engineMs, t.refuels.size)
+                // v81: os km da gasolina (sem os da bateria), como no consumo real
+                return Rec(t.startedAt, t.lastOnAt, t.km, ev, t.fuelKm, t.liters, t.onMs, t.engineMs, t.refuels.size)
             }
         }
     }

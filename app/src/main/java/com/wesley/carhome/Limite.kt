@@ -130,6 +130,12 @@ object Limite {
 
     /** Folga para continuar na via de antes (não fica pulando entre duas vias quase à mesma distância). */
     private const val STICKY_M = 10.0
+    /**
+     * Quanto o custo pode passar da distância máxima (v81): uma via no sentido certo vale até a distância máxima mais
+     * 15 m; uma atravessada (rumo 60° a 100° diferente) só bem perto; a contramão de mão única, nunca. Antes, num
+     * cruzamento, a rua de lado podia dar o número dela por alguns segundos.
+     */
+    private const val ACCEPT_EXTRA_M = 15.0
 
     /**
      * A via em que o carro está: a mais perto (até [maxDistM]), com um custo a mais quando o rumo do carro ([heading];
@@ -190,8 +196,8 @@ object Limite {
                 curCost = cost
             }
         }
-        if (cur != null && curCost <= bestCost + STICKY_M) return cur
-        return best
+        if (cur != null && curCost <= bestCost + STICKY_M && curCost <= maxDistM + ACCEPT_EXTRA_M) return cur
+        return best?.takeIf { bestCost <= maxDistM + ACCEPT_EXTRA_M }
     }
 
     /** Um texto da tela do Waze, com os ids da view e dos pais ("speedometer/limit_value"). */
@@ -281,8 +287,11 @@ object Limite {
     private var positions = 0
     private var withLimit = 0
     private var wazeReads = 0
+    private var tilesBefore = 0
+    private var tileBytesBefore = 0L
     private var wazeFound = 0
     @Volatile private var wazeProbe: String? = null
+    @Volatile private var fetchError: String? = null
 
     /** A aba Estrada ou o pop-up está aparecendo, com o carro ligado (só aí vale o trabalho). */
     fun wanted(): Boolean = CarLive.carOn &&
@@ -297,7 +306,7 @@ object Limite {
     }
 
     /** Uma posição nova (do [CarLocation], a cada 1 ou 2 s com a plaquinha na tela). Chamado na thread da tela. */
-    fun onLocation(l: Location) {
+    fun onLocation(ctx: Context, l: Location) {
         if (!wanted()) return
         val now = SystemClock.elapsedRealtime()
         val lat = l.latitude
@@ -314,11 +323,31 @@ object Limite {
         }
         prevLat = lat
         prevLon = lon
-        val a = area
-        if (needsFetch(a, lat, lon, speedKmh) && !fetching && now >= nextFetchAt) fetch(lat, lon, radiusFor(speedKmh))
-        if (a == null || a.fromCenter(lat, lon) > a.radiusM + 100) return
+        // v81: o mapa guardado no carro primeiro; sem ele agora (sem internet na primeira passagem), o servidor de antes
+        val off = try { MapaLimites.area(ctx, lat, lon) } catch (e: Exception) { null }
+        val a: Area?
+        when (off?.status) {
+            MapaLimites.Status.READY -> {
+                a = off.area
+                if (a == null) {
+                    // nenhuma via do mapa por aqui
+                    currentWay = null
+                    mapKmh = null
+                    mapAt = now
+                    return
+                }
+            }
+            // o quadradinho está chegando (alguns segundos): a plaquinha de antes continua até ele chegar
+            MapaLimites.Status.LOADING -> return
+            else -> {
+                a = area
+                if (needsFetch(a, lat, lon, speedKmh) && !fetching && now >= nextFetchAt) fetch(lat, lon, radiusFor(speedKmh))
+                if (a == null || a.fromCenter(lat, lon) > a.radiusM + 100) return
+            }
+        }
+        val ready = a ?: return
         val acc = if (l.hasAccuracy()) l.accuracy.toDouble() else 20.0
-        val m = match(a, lat, lon, heading, (acc * 1.5).coerceIn(20.0, 45.0), currentWay)
+        val m = match(ready, lat, lon, heading, (acc * 1.5).coerceIn(20.0, 45.0), currentWay)
         currentWay = m?.way?.id
         mapKmh = m?.limit
         mapAt = now
@@ -371,6 +400,7 @@ object Limite {
                 }
             } catch (e: Exception) {
                 failures++
+                fetchError = e.message ?: e.javaClass.simpleName
                 // servidor ocupado ou sem internet: espera mais a cada falha (até 5 minutos)
                 nextFetchAt = SystemClock.elapsedRealtime() + min(300_000L, 30_000L * (1L shl min(failures - 1, 4)))
                 synchronized(this) { fetchErrors++ }
@@ -428,8 +458,15 @@ object Limite {
             }
             if (now - statsAt < STATS_MS) return null
             statsAt = now
-            val line = "últimos 10 min: mapa baixado $fetches vez(es) (${fetchBytes / 1024} KB, ${if (fetches > 0) fetchMs / fetches else 0} ms cada" +
-                (if (fetchErrors > 0) ", $fetchErrors falha(s)" else "") + "); via com limite em $withLimit de $positions posições; " +
+            val tiles = MapaLimites.downloadedTiles - tilesBefore
+            val tileKb = (MapaLimites.downloadedBytes - tileBytesBefore) / 1024
+            tilesBefore = MapaLimites.downloadedTiles
+            tileBytesBefore = MapaLimites.downloadedBytes
+            val line = "últimos 10 min: mapa guardado: $tiles quadradinho(s) baixado(s) ($tileKb KB)" +
+                (MapaLimites.lastError?.let { ", último erro $it" } ?: "") +
+                "; servidor do mapa: $fetches vez(es) (${fetchBytes / 1024} KB" +
+                (if (fetchErrors > 0) ", $fetchErrors falha(s)" + (fetchError?.let { ": $it" } ?: "") else "") +
+                "); via com limite em $withLimit de $positions posições; " +
                 "Waze lido $wazeReads vez(es), limite achado em $wazeFound" + (wazeProbe?.let { "; tela do Waze sem o limite: $it" } ?: "")
             fetches = 0
             fetchBytes = 0

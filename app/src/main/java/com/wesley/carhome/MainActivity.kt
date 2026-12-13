@@ -265,7 +265,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Distância de casa pela estrada (estimativa), da posição mais nova; null = sem casa salva ou sem posição. */
-    private fun homeRoadKm(): Int? = homeDistanceM()?.let { Viagem.roadKm(it) }
 
     private val clockFormat = java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR"))
 
@@ -313,16 +312,20 @@ class MainActivity : AppCompatActivity() {
         val subtitle = t?.let {
             tripDay.format(java.util.Date(it.startedAt)).replaceFirstChar { c -> c.uppercase() } + " · saída às " + clockFormat.format(java.util.Date(it.startedAt))
         } ?: "Começa quando o carro ligar"
+        // v81: o tanque pelo consumo só da gasolina (sem medição, o conservador de estrada) e a casa pela rota de verdade
+        val auto = Autonomia.calc(this, full?.fuel, full?.evRange, Consumo.real(t))
         return ViagemData(
             trip = t,
             subtitle = subtitle,
             title = title,
             price = Viagem.price(Brain.cfg.fuelPrice),
-            homeKm = homeRoadKm(),
-            // v76: o tanque pelo consumo real medido pelo Jarvis, quando já há litros medidos; antes, o que a BYD diz
-            fuelRange = Consumo.tankKm(full?.fuel, Consumo.real(t)) ?: full?.fuelRange,
+            homeKm = auto.home?.km,
+            fuelRange = auto.tank?.km,
             evRange = full?.evRange,
             refuelTimes = t?.refuels?.map { clockFormat.format(java.util.Date(it.at)) }.orEmpty(),
+            homeMeasured = auto.home?.measured == true,
+            fuelKmL = auto.tank?.kmL,
+            fuelMeasured = auto.tank?.measured == true,
         )
     }
 

@@ -467,6 +467,18 @@ class Config(ctx: Context) {
         Registro.i("localização", logLine)
     }
 
+    // ---------- v81 ----------
+
+    /** A última rota até em casa ([CasaRota]): "relação,lat,lon,quando" (posição a uns 1 km). */
+    var homeRoute: String
+        get() = s("home_route")
+        set(v) = putNow("home_route", v)
+
+    /** A última linha da autonomia no registro (a cada 30 minutos com o carro ligado). */
+    var autonomyLoggedAt: Long
+        get() = s("autonomy_logged_at", "0").toLongOrNull() ?: 0L
+        set(v) = putNow("autonomy_logged_at", v.toString())
+
     // ---------- v78 ----------
 
     /** Mandar o resumo da semana no WhatsApp do registro (domingo depois das 18h; veja [Semana]). */

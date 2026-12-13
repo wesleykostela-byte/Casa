@@ -20,6 +20,12 @@ object Viagem {
     const val RESET_MS = 6 * 60 * 60_000L
     /** O tanque subiu pelo menos isto (em pontos de %) de uma leitura para outra: foi abastecido. */
     const val REFUEL_PTS = 5
+    /** Km por ponto de % da bateria até medir (King DM-i com 18,3 kWh, uns 15 kWh a cada 100 km). */
+    const val DEFAULT_KM_PER_PCT = 1.2
+    /** A reserva da bateria que a autonomia elétrica da BYD não conta (o HEV segura a carga perto disso). */
+    const val BATTERY_RESERVE_PCT = 20.0
+    /** Sem leitura com o carro ligado por mais que isto, a bateria recomeça a contar (pode ter ido para a tomada). */
+    private const val BATTERY_GAP_MS = 5 * 60_000L
     /** Intervalo máximo entre duas leituras que ainda conta (sem leitura por mais tempo, o trecho não entra). */
     private const val MAX_GAP_MS = 30_000L
     private const val FILE = "viagem.json"
@@ -46,6 +52,15 @@ object Viagem {
         val refuels: MutableList<Refuel> = mutableListOf(),
         /** Distância no modo HEV (o carro informou que não era EV), pela velocidade; parte de [otherKm] (v76). */
         var hevKm: Double = 0.0,
+        /**
+         * Pontos de % da bateria gastos com o carro ligado (v81): a soma das quedas menos as subidas entre leituras com
+         * o carro ligado. O que a tomada põe com o carro desligado não entra. Negativo = o motor carregou a bateria.
+         */
+        var batUsedPct: Double = 0.0,
+        /** A última leitura da bateria com o carro ligado (null = começar a contar na próxima). */
+        var batPrev: Double? = null,
+        /** Quantos km cada ponto de % da bateria dá, medido pela autonomia elétrica da BYD (null = ainda não medido). */
+        var kmPerPct: Double? = null,
     ) {
         /** Quilômetros rodados: pelo hodômetro; sem ele, pela velocidade. */
         val km: Double get() {
@@ -75,6 +90,15 @@ object Viagem {
             return if (total < 0.05) 0.0 else km * (hevKm / total).coerceIn(0.0, 1.0)
         }
 
+        /** Os km que a bateria pagou (v81): os pontos gastos vezes os km por ponto. Negativo = o motor guardou na bateria. */
+        val batteryKm: Double get() = batUsedPct * (kmPerPct ?: DEFAULT_KM_PER_PCT)
+
+        /**
+         * Os km que a gasolina pagou (v81): todos menos os que a bateria pagou. É a base do consumo real: na viagem de
+         * 13/12 a bateria saiu da tomada com 82% e pagou uns 60 km, que antes entravam como se fossem da gasolina.
+         */
+        val fuelKm: Double get() = (km - batteryKm).coerceAtLeast(0.0)
+
         /** Parte do tempo ligado com o motor a combustão funcionando (0 a 1); null = o carro não informou. */
         val engineShare: Double? get() = if (engineKnownMs < 60_000L) null else engineMs.toDouble() / engineKnownMs
 
@@ -86,6 +110,7 @@ object Viagem {
             .putOpt("bateria_inicio", startBattery).putOpt("bateria", battery)
             .put("ligado_ms", onMs).put("motor_ms", engineMs).put("motor_conhecido_ms", engineKnownMs)
             .put("km_ev", evKm).put("km_outros", otherKm).put("km_hev", hevKm)
+            .put("bateria_gasta", batUsedPct).putOpt("bateria_anterior", batPrev).putOpt("km_por_ponto", kmPerPct)
             .put("abastecimentos", JSONArray().apply {
                 refuels.forEach { put(JSONObject().put("em", it.at).put("de", it.fromPct).put("para", it.toPct)) }
             })
@@ -110,6 +135,9 @@ object Viagem {
                     refuels = refuels,
                     // viagens de antes da v76: o que não era EV era quase todo HEV
                     hevKm = o.optDouble("km_hev", o.optDouble("km_outros", 0.0)),
+                    batUsedPct = o.optDouble("bateria_gasta", 0.0),
+                    batPrev = dbl("bateria_anterior"),
+                    kmPerPct = dbl("km_por_ponto"),
                 )
             }
         }
@@ -167,6 +195,8 @@ object Viagem {
         synchronized(lock) {
             ensureLoaded()
             if (!on) {
+                // desligado: o que a tomada puser na bateria até ligar de novo não entra na conta (v81)
+                trip?.let { if (it.batPrev != null) { it.batPrev = null; save(it, force = true) } }
                 if (prev != null) {
                     prev = null
                     trip?.let { save(it, force = true) }
@@ -188,6 +218,9 @@ object Viagem {
                 prev = null
                 Registro.i("viagem", "viagem nova (o carro ligou depois de mais de 6 horas desligado, ou a primeira)")
             }
+            // mais de 5 minutos sem leitura ligada (o app fechado no carro desligado): a bateria recomeça a contar daqui,
+            // para uma carga na tomada nesse meio tempo não entrar como gasto negativo
+            if (now - t.lastOnAt > BATTERY_GAP_MS) t.batPrev = null
             val p = prev
             if (p != null) {
                 val dt = s.gotAt - p.mono
@@ -215,15 +248,35 @@ object Viagem {
                     t.odo = o
                 }
                 s.fuel?.let { fuelStep(t, it, now) }
-                s.battery?.let { b ->
-                    if (t.startBattery == null) t.startBattery = b
-                    t.battery = b
-                }
+                s.battery?.let { b -> batteryStep(t, b, s.evRange) }
             }
             changed = true
             save(t, force = full)
         }
         if (changed) listener?.invoke()
+    }
+
+    /**
+     * A bateria numa leitura completa com o carro ligado (v81): soma o que ela caiu (ou subiu) desde a anterior e mede
+     * os km por ponto pela autonomia elétrica da BYD ([evRange]).
+     */
+    internal fun batteryStep(t: Trip, pct: Double, evRange: Int?) {
+        if (t.startBattery == null) t.startBattery = pct
+        t.batPrev?.let { t.batUsedPct += it - pct }
+        t.batPrev = pct
+        t.battery = pct
+        kmPerPct(pct, evRange)?.let { k -> t.kmPerPct = t.kmPerPct?.let { it * 0.8 + k * 0.2 } ?: k }
+    }
+
+    /**
+     * Km por ponto de % da bateria pela autonomia elétrica da BYD: ela conta só o que está acima da reserva (uns 20%).
+     * Nas leituras de 11 a 13/12: 80 km com 82%, 33 km com 46% e 10 km com 31% dão de 0,9 a 1,3 km por ponto. Null =
+     * bateria baixa demais (abaixo de 30%) ou número fora do razoável.
+     */
+    internal fun kmPerPct(pct: Double, evRange: Int?): Double? {
+        val r = evRange ?: return null
+        if (pct < 30.0 || r < 10) return null
+        return (r / (pct - BATTERY_RESERVE_PCT)).takeIf { it in 0.6..2.0 }
     }
 
     /** O tanque numa leitura completa: soma o gasto e reconhece um abastecimento (subiu [REFUEL_PTS] pontos ou mais). */

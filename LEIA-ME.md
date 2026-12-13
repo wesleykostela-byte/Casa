@@ -14,6 +14,23 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 81
+
+Correções da viagem de volta de Cuiabá (13/12). Na saída, a tela disse "280 km de sobra"; duas horas depois, "falta combustível".
+
+- **Autonomia para chegar em casa.** As três causas foram corrigidas:
+  - **A bateria da tomada contava como gasolina.** O consumo real agora é só o da gasolina: os km rodados menos os que a bateria pagou. Para isso, o Jarvis soma a queda da bateria com o carro ligado; o que a tomada põe com o carro desligado não entra. Em 13/12, a bateria saiu com 82% e pagou uns 60 km. A conta antiga deu 25 km/l, e a gasolina mesmo fez uns 19. Nas telas continua escrito "no HEV".
+  - **Antes de medir 5 litros, valia o número da BYD**, que era de 24 km/l. Agora vale o consumo das viagens anteriores. Sem nenhuma medição, vale 16 km/l, um consumo conservador de estrada; a tela mostra "(estimado)" e a autonomia da BYD não entra mais na conta.
+  - **A distância de casa era a linha reta vezes 1,3.** Agora o Jarvis pergunta a rota até em casa a um serviço gratuito de rotas do mapa aberto (OSRM), a cada 15 km andados ou 20 minutos. As pontas vão arredondadas a uns 100 m. Sem internet, volta a ser a estimativa, e a aba Viagem diz que é estimativa.
+
+  "Dá para chegar" agora só aparece com pelo menos 10% de folga, no mínimo 20 km. Abaixo disso, aparece "no limite: abasteça no caminho". A cada 30 minutos com o carro ligado, o registro ganha a conta inteira, sem posição. A voz também responde com essa conta.
+- **Mapa de velocidades guardado no carro.** Na volta de Cuiabá, o servidor gratuito do mapa respondeu uma vez em quatro horas. Os limites existiam: as 53 posições daquela vez tinham limite. O que não dava conta era o servidor.
+  - Agora o GitHub monta, uma vez por mês, os limites das vias do Brasil inteiro a partir do OpenStreetMap, em quadradinhos de uns 27 km, num arquivo só na release "mapa-limites" (`tools/limites.py`, workflow "Mapa de velocidades"). Essa release nunca vira a "latest", então o link do APK continua o mesmo.
+  - O Jarvis baixa só os quadradinhos por onde o carro passa e os vizinhos, guarda no aparelho e funciona sem internet depois disso. O servidor de antes fica só para quando o quadradinho ainda não veio.
+  - Entram todas as vias principais e as ruas que têm limite cadastrado. Uma rua atravessada não dá mais o limite dela num cruzamento.
+
+  Dados © colaboradores do OpenStreetMap (ODbL). Não há foto da tela do painel: com o Waze lá, quem dá o limite é o mapa.
+
 ## Novidades da versão 80
 
 Correções do teste de 13/12: o Wesley pediu "me leva ao Shopping Estação" num estacionamento coberto em Cuiabá.

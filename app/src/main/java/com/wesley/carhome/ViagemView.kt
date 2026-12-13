@@ -19,12 +19,17 @@ class ViagemData(
     val title: String,
     /** O preço do litro de Configurações (null = não preenchido: o custo não aparece). */
     val price: Double?,
-    /** Até em casa pela estrada (estimativa) e a autonomia do carro agora (tanque e bateria). */
+    /** Até em casa pela estrada e a autonomia do carro agora (tanque e bateria). */
     val homeKm: Int?,
     val fuelRange: Int?,
     val evRange: Int?,
     /** "13:40" de cada abastecimento. */
     val refuelTimes: List<String>,
+    /** v81: a distância veio da rota de verdade (false = linha reta vezes 1,3). */
+    val homeMeasured: Boolean = false,
+    /** v81: o km/l usado no tanque e se foi medido (false = o conservador de estrada, sem medição). */
+    val fuelKmL: Double? = null,
+    val fuelMeasured: Boolean = false,
 )
 
 /**
@@ -255,8 +260,10 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private fun homeCard(c: Canvas, d: ViagemData, r: RectF) {
         val home = d.homeKm
         val range = if (d.fuelRange == null && d.evRange == null) null else (d.fuelRange ?: 0) + (d.evRange ?: 0)
-        val ok = home != null && range != null && range >= home
-        val short = home != null && range != null && range < home
+        // v81: "sim" só com folga de 10% (no mínimo 20 km); abaixo disso, no limite
+        val state = if (home != null && range != null && home > 3) Autonomia.state(range, home) else null
+        val ok = state == Autonomia.State.OK
+        val short = state == Autonomia.State.SHORT || state == Autonomia.State.TIGHT
         art.card(c, r, edge = if (ok) art.green else if (short) art.ambar else art.line)
         val padX = art.dp(28f)
         val inner = r.width() - 2 * padX
@@ -267,6 +274,7 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
             range == null -> "Sem a autonomia do carro agora" to art.muted
             home <= 3 -> "Você já está em casa" to art.green
             ok -> "Sim, com ${CarState.num(range - home)} km de sobra" to art.green
+            state == Autonomia.State.TIGHT -> "No limite: sobram só ${CarState.num(range - home)} km" to art.ambar
             else -> "Não: faltam ${CarState.num(home - range)} km" to art.ambar
         }
         val bigY = r.top + unit * 1.2f + min(art.dp(64f), r.height() * 0.3f)
@@ -288,8 +296,13 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         c.drawRect(homeX - art.dp(1.5f), barR.top - art.dp(6f), homeX + art.dp(1.5f), barR.bottom + art.dp(6f), bar)
         val capY = barR.bottom + unit * 1.1f
         val cap = min(art.dp(20f), unit * 0.66f)
-        val homeText = "casa a ${CarState.num(home)} km (estimativa pela estrada)"
-        val parts = listOfNotNull(d.fuelRange?.let { "${CarState.num(it)} no tanque" }, d.evRange?.let { "${CarState.num(it)} na bateria" })
+        val homeText = "casa a ${CarState.num(home)} km " + if (d.homeMeasured) "pela estrada" else "(estimativa pela estrada)"
+        val parts = listOfNotNull(
+            d.fuelRange?.let { km ->
+                "${CarState.num(km)} no tanque" + (d.fuelKmL?.let { " (${CarState.dec(it)} km/l${if (d.fuelMeasured) "" else ", estimado"})" } ?: "")
+            },
+            d.evRange?.let { "${CarState.num(it)} na bateria" },
+        )
         val rangeText = "autonomia de ${CarState.num(range)} km: " + parts.joinToString(" e ")
         if (r.width() < art.dp(900f)) {
             // estreito (em pé): uma linha embaixo da outra

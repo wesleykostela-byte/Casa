@@ -157,7 +157,7 @@ object CarLocation {
         // a posição boa mais nova fica guardada com o hodômetro, para a trava do portão sem GPS (v77)
         if (ageMs(l) < 60_000L) remember(l)
         // v79: a plaquinha de velocidade usa toda posição (ela mesma não faz nada sem a tela aparecendo)
-        try { Limite.onLocation(l) } catch (e: Exception) { }
+        appCtx?.let { c -> try { Limite.onLocation(c, l) } catch (e: Exception) { } }
         // viagem (50 km ou mais de casa): as contas só a cada 10 minutos ou a cada hora
         if (lastUsedAt != 0L && !useNow(if (baseMs != 0L) baseMs else gpsMs, now - lastUsedAt)) return
         lastUsedAt = now

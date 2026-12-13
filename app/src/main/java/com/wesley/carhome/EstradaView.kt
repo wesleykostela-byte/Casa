@@ -45,6 +45,8 @@ class EstradaData(
     /** A velocidade máxima da via ([Limite], v79) e de onde veio ("Waze" ou "mapa"); null = sem limite conhecido. */
     val limit: Int? = null,
     val limitSource: String? = null,
+    /** A distância até em casa veio da rota de verdade (v81); false = linha reta vezes 1,3. */
+    val homeMeasured: Boolean = false,
 )
 
 /** A viagem e o consumo real mudam devagar: a aba e o pop-up leem no máximo a cada 5 s (a leitura do carro vem a cada meio segundo). */
@@ -81,18 +83,13 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
     }
     val trip = EstradaCache.trip
     val real = EstradaCache.real
-    // v76: o tanque pelo consumo real, quando já há litros medidos; antes disso, o que a BYD diz
-    val ourTank = Consumo.tankKm(fuel, real)
-    val fuelRange = ourTank ?: full?.fuelRange
-    val range = if (fuelRange == null && full?.evRange == null) null else (fuelRange ?: 0) + (full?.evRange ?: 0)
+    // v81: o tanque pelo consumo só da gasolina (sem medição, um consumo de estrada conservador, nunca o da BYD) e a
+    // casa pela rota de verdade ([Autonomia])
+    val auto = Autonomia.calc(app, fuel, full?.evRange, real, withHome)
+    val fuelRange = auto.tank?.km
+    val range = auto.range
     val sign = try { Limite.sign() } catch (e: Exception) { null }
-    val homeKm = if (!withHome) null else try {
-        val home = cfg.home()
-        val fix = if (home != null) CarLocation.lastFix(app) else null
-        if (home != null && fix != null) Viagem.roadKm(CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)) else null
-    } catch (e: Exception) {
-        null
-    }
+    val homeKm = auto.home?.km
     return EstradaData(
         clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date()),
         outside = full?.outside,
@@ -110,7 +107,8 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
         tyreAlerts = (0..3).map { full?.tyreAlert(it) == true },
         homeKm = homeKm,
         range = range,
-        fuelRangeReal = ourTank != null,
+        fuelRangeReal = auto.tank?.measured == true,
+        homeMeasured = auto.home?.measured == true,
         tripTime = trip?.takeIf { it.onMs >= 60_000L }?.let { Viagem.duration(it.onMs) },
         tripKm = trip?.km?.let { Math.round(it).toInt() },
         hevKmL = real?.hevKmL,
@@ -380,7 +378,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
 
     /** "tanque · 834 km" pelo consumo real; com a autonomia da BYD (ainda medindo), "tanque · 866 km (BYD)". */
     internal fun tankCaption(d: EstradaData): String =
-        "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" + if (d.fuelRangeReal) "" else " (BYD)" } ?: "")
+        "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" + if (d.fuelRangeReal) "" else " (estimado)" } ?: "")
 
     /**
      * Um cartão pequeno: o número grande em cima e a legenda embaixo. [extra] vai do lado do número, com metade do tamanho
@@ -406,8 +404,12 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             home == null -> stat(c, r, "--", art.muted, "casa não salva ou sem posição")
             range == null -> stat(c, r, "${CarState.num(home)} km", art.text, "até em casa (sem autonomia agora)")
             home <= 3 -> stat(c, r, "em casa", art.green, "a ${CarState.num(home)} km de casa")
-            range - home >= 0 -> stat(c, r, "${CarState.num(range - home)} km", art.green, "de sobra até em casa")
-            else -> stat(c, r, "faltam ${CarState.num(home - range)} km", art.ambar, "para chegar em casa: abasteça", art.ambar)
+            // v81: "de sobra" só com folga de 10% (no mínimo 20 km); abaixo disso, no limite
+            else -> when (Autonomia.state(range, home)) {
+                Autonomia.State.OK -> stat(c, r, "${CarState.num(range - home)} km", art.green, "de sobra até em casa")
+                Autonomia.State.TIGHT -> stat(c, r, "${CarState.num(range - home)} km", art.ambar, "no limite: abasteça no caminho", art.ambar)
+                Autonomia.State.SHORT -> stat(c, r, "faltam ${CarState.num(home - range)} km", art.ambar, "para chegar em casa: abasteça", art.ambar)
+            }
         }
     }
 

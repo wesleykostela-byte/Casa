@@ -1,0 +1,76 @@
+name: Mapa de velocidades
+
+# O mapa de velocidades guardado no carro (v81): os limites das vias do Brasil, do OpenStreetMap, em quadradinhos.
+# Roda uma vez por mês, quando o tools/limites.py muda, ou pelo botão. Publica na release "mapa-limites" (que nunca vira
+# a "latest": o link do APK continua o mesmo). Dados © colaboradores do OpenStreetMap (ODbL).
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 7 5 * *"
+  push:
+    paths:
+      - "tools/limites.py"
+      - ".github/workflows/mapa.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mapa-de-velocidades
+  cancel-in-progress: false
+
+jobs:
+  mapa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ferramentas
+        run: |
+          set -e
+          sudo apt-get update -q
+          sudo apt-get install -y -q osmium-tool
+          pip install --quiet osmium
+          osmium --version | head -1
+          python -c "import osmium.version as v; print('pyosmium', v.pyosmium_release)"
+
+      - name: Baixar o Brasil (Geofabrik)
+        run: |
+          set -e
+          curl -fsSL --retry 3 -o brasil.osm.pbf https://download.geofabrik.de/south-america/brazil-latest.osm.pbf
+          ls -la brasil.osm.pbf
+
+      - name: Só as vias
+        run: |
+          set -e
+          osmium tags-filter brasil.osm.pbf \
+            w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link \
+            w/maxspeed w/maxspeed:forward w/maxspeed:backward \
+            -o vias.osm.pbf --overwrite
+          ls -la vias.osm.pbf
+          rm brasil.osm.pbf
+
+      - name: Montar os quadradinhos
+        run: |
+          set -e
+          python tools/limites.py vias.osm.pbf limites-brasil.bin
+          ls -la limites-brasil.bin
+          head -c 4 limites-brasil.bin | grep -q JVL1
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if ! gh release view mapa-limites >/dev/null 2>&1; then
+            gh release create mapa-limites --title "Mapa de velocidades" --prerelease --latest=false \
+              --notes "Limites de velocidade das vias do Brasil para a plaquinha do Jarvis, em quadradinhos de 0,25°. Atualizado todo mês. Dados © colaboradores do OpenStreetMap, licença ODbL (https://www.openstreetmap.org/copyright)."
+          fi
+          gh release upload mapa-limites limites-brasil.bin --clobber
+          gh release view mapa-limites --json assets --jq '.assets[] | "\(.name) \(.size) \(.updatedAt)"'

@@ -2,6 +2,7 @@ package com.wesley.carhome
 
 import android.app.Application
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,22 +17,29 @@ import org.robolectric.annotation.Config as RoboConfig
 @RoboConfig(sdk = [34], application = Application::class)
 class V76Test {
 
-    /** Uma viagem de 80 km pelo hodômetro, 60 deles no HEV, com o tanque de 80% para 76% (1,92 L). */
+    /**
+     * Uma viagem de 80 km pelo hodômetro, com o tanque de 80% para 76% (1,92 L) e 20 pontos da bateria gastos a 1 km por
+     * ponto: 20 km da bateria e 60 da gasolina (v81: a conta é pela bateria, não mais pelo modo HEV).
+     */
     private fun trip() = Viagem.Trip(
         startedAt = 0L, lastOnAt = 0L, startOdo = 1000, odo = 1080, startFuel = 80, fuel = 76, segStartFuel = 80,
-        evKm = 20.0, otherKm = 60.0, hevKm = 60.0,
+        evKm = 20.0, otherKm = 60.0, hevKm = 60.0, batUsedPct = 20.0, kmPerPct = 1.0,
     )
 
     @Test
     fun consumoRealSoComLitrosSuficientes() {
         val t = trip()
         assertEquals(60.0, t.hevOdoKm, 0.001)
+        assertEquals(60.0, t.fuelKm, 0.001)
         // 1,92 L: pouco para a conta
         val r = Consumo.compute(emptyList(), t)
         assertNull(r.hevKmL)
         assertNull(r.overallKmL)
         assertEquals(1.92, r.liters, 0.001)
-        assertNull(Consumo.tankKm(75, r))
+        // sem medição: o consumo conservador de estrada (16 km/l), marcado como estimado
+        val est = Autonomia.tank(75, r)!!
+        assertFalse(est.measured)
+        assertEquals(576, est.km)
         assertTrue(Consumo.describe(r), Consumo.describe(r).contains("medindo"))
 
         // com uma viagem anterior (300 km, 240 no HEV, 14,4 L): HEV (240 + 60) / 16,32 L; geral 380 / 16,32 L
@@ -39,8 +47,9 @@ class V76Test {
         assertEquals(300.0 / 16.32, r2.hevKmL!!, 0.001)
         assertEquals(380.0 / 16.32, r2.overallKmL!!, 0.001)
         // o tanque com 75% (36 L) pelo consumo no HEV
-        assertEquals(Math.round(36.0 * 300.0 / 16.32).toInt(), Consumo.tankKm(75, r2))
-        assertNull(Consumo.tankKm(null, r2))
+        assertEquals(Math.round(36.0 * 300.0 / 16.32).toInt(), Autonomia.tank(75, r2)!!.km)
+        assertTrue(Autonomia.tank(75, r2)!!.measured)
+        assertNull(Autonomia.tank(null, r2))
         assertTrue(Consumo.describe(r2), Consumo.describe(r2).startsWith("consumo real: 18,4 km/l no HEV, 23,3 km/l no geral"))
     }
 
@@ -114,7 +123,7 @@ class V76Test {
             fuelRangeReal = real,
         )
         assertEquals("tanque · 619 km", v.tankCaption(data(619, true)))
-        assertEquals("tanque · 866 km (BYD)", v.tankCaption(data(866, false)))
+        assertEquals("tanque · 576 km (estimado)", v.tankCaption(data(576, false)))
         assertEquals("tanque", v.tankCaption(data(null, false)))
     }
 }

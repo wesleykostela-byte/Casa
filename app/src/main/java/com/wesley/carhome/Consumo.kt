@@ -8,30 +8,34 @@ import kotlin.math.roundToInt
 
 /**
  * O consumo real (v76, ideia do Wesley em 13/12): o número da BYD diverge muito do que o carro faz de verdade. Aqui a
- * conta é a dele: os quilômetros rodados no modo HEV divididos pelos litros que saíram do tanque. Com esse número, o
- * tanque dá ([tankKm]) e o "chega em casa?" deixam de usar a autonomia da BYD.
+ * conta é a dele: os quilômetros que a gasolina pagou divididos pelos litros que saíram do tanque. Com esse número, o
+ * tanque dá ([Autonomia.tank]) e o "chega em casa?" deixam de usar a autonomia da BYD.
  *
  * - Os litros vêm da porcentagem do tanque (48 L; cada 1% são 0,48 L, e os abastecimentos não contam). Por isso o
  *   número só aparece depois de [MIN_LITERS] litros medidos: em trecho curto a conta oscila demais.
- * - Os quilômetros no HEV são os do hodômetro vezes a parte medida no HEV pela velocidade ([Viagem.Trip.hevOdoKm]).
- *   No HEV o motor também carrega a bateria, e esses quilômetros ficam na conta: é o que o tanque rende de verdade.
+ * - Os quilômetros da gasolina (v81) são todos os do hodômetro menos os que a bateria pagou ([Viagem.Trip.fuelKm]).
+ *   Na v76 eram os do modo HEV, mas no HEV a bateria carregada na tomada também empurra o carro: em 13/12 ela saiu com
+ *   82%, pagou uns 60 km e a conta deu 25 km/l em vez de uns 19. Nas telas continua "no HEV".
  * - O geral é todos os quilômetros pelos litros (aí entra o EV, inclusive com a bateria carregada na tomada).
  * - Junta as últimas viagens, até uns 100 L, e a viagem de agora: o número acompanha o jeito de dirigir sem pular.
  */
 object Consumo {
     /** Litros medidos para o número aparecer (um pouco mais de 10% do tanque). */
     const val MIN_LITERS = 5.0
-    /** Quilômetros no HEV para o número do HEV aparecer. */
+    /** Quilômetros pagos pela gasolina para o número do HEV aparecer. */
     private const val MIN_HEV_KM = 30.0
     /** As viagens antigas saem quando as mais novas já somam isto de litros. */
     private const val WINDOW_LITERS = 100.0
     private const val MAX_TRIPS = 40
     private const val FILE = "consumo.json"
 
-    /** Uma viagem terminada: quando acabou, quilômetros, quilômetros no HEV e litros. */
+    /** Uma viagem terminada: quando acabou, quilômetros, quilômetros que a gasolina pagou e litros. */
     class Rec(val at: Long, val km: Double, val hevKm: Double, val liters: Double)
 
-    /** O consumo de agora. [hevKmL] e [overallKmL] são null até ter dados suficientes; [liters] = litros medidos. */
+    /**
+     * O consumo de agora. [hevKmL] = km por litro só da gasolina (sem os km da bateria) e [overallKmL] = todos os km
+     * pelos litros; null até ter dados suficientes. [liters] = litros medidos.
+     */
     class Real(val hevKmL: Double?, val overallKmL: Double?, val liters: Double, val km: Double, val hevKm: Double)
 
     private val lock = Any()
@@ -49,7 +53,7 @@ object Consumo {
     /** Uma viagem acabou (outra começou, ou o botão Nova viagem): entra na conta. */
     fun onTripEnd(t: Viagem.Trip) {
         if (t.km < 1.0 && t.liters <= 0.0) return
-        val r = Rec(t.lastOnAt, t.km, t.hevOdoKm, t.liters)
+        val r = Rec(t.lastOnAt, t.km, t.fuelKm, t.liters)
         synchronized(lock) {
             val list = load()
             list += r
@@ -59,7 +63,8 @@ object Consumo {
         val real = real(null)
         Registro.i(
             "consumo",
-            "viagem entrou na conta: ${t.km.roundToInt()} km (${r.hevKm.roundToInt()} no HEV), ${CarState.dec(t.liters)} L. " + describe(real),
+            "viagem entrou na conta: ${t.km.roundToInt()} km (${r.hevKm.roundToInt()} pagos pela gasolina, bateria ${CarState.dec(t.batUsedPct)} pontos), " +
+                "${CarState.dec(t.liters)} L. " + describe(real),
         )
     }
 
@@ -76,7 +81,7 @@ object Consumo {
         var liters = list.sumOf { it.liters }
         if (current != null) {
             km += current.km
-            hev += current.hevOdoKm
+            hev += current.fuelKm
             liters += current.liters
         }
         val enough = liters >= MIN_LITERS
@@ -86,12 +91,6 @@ object Consumo {
         return Real(hevKmL, overall, liters, km, hev)
     }
 
-    /** Quantos km o tanque dá com o consumo real no HEV; null = ainda sem consumo real ou sem a leitura do tanque. */
-    fun tankKm(fuelPct: Int?, real: Real?): Int? {
-        val kmL = real?.hevKmL ?: return null
-        val pct = fuelPct ?: return null
-        return (CarState.TANK_L * pct.coerceIn(0, 100) / 100.0 * kmL).roundToInt()
-    }
 
     /** Para o registro e a voz: "consumo real: 17,2 km/l no HEV, 21,4 km/l no geral, em 12,0 L medidos". */
     fun describe(r: Real): String = when {
@@ -117,7 +116,8 @@ object Consumo {
                 val a = JSONArray(f.readText())
                 for (i in 0 until a.length()) {
                     val o = a.optJSONObject(i) ?: continue
-                    out += Rec(o.optLong("em"), o.optDouble("km", 0.0), o.optDouble("km_hev", 0.0), o.optDouble("litros", 0.0))
+                    // v81: os km da gasolina; antes da v81, os km no modo HEV
+                    out += Rec(o.optLong("em"), o.optDouble("km", 0.0), o.optDouble("km_gasolina", o.optDouble("km_hev", 0.0)), o.optDouble("litros", 0.0))
                 }
             }
         } catch (e: Exception) { }
@@ -129,7 +129,7 @@ object Consumo {
         val d = dir ?: return
         try {
             val a = JSONArray()
-            list.forEach { a.put(JSONObject().put("em", it.at).put("km", it.km).put("km_hev", it.hevKm).put("litros", it.liters)) }
+            list.forEach { a.put(JSONObject().put("em", it.at).put("km", it.km).put("km_gasolina", it.hevKm).put("litros", it.liters)) }
             val tmp = File(d, "$FILE.tmp")
             tmp.writeText(a.toString())
             tmp.renameTo(File(d, FILE))

@@ -44,6 +44,8 @@ class KeepAliveService : Service() {
             try { SaidaDeCasa.maybeRun(this@KeepAliveService, "conferência") } catch (e: Exception) { }
             try { Semana.maybeSend(this@KeepAliveService) } catch (e: Exception) { }
             try { Manutencao.maybeWarn(this@KeepAliveService) } catch (e: Exception) { }
+            // v81: a conta da autonomia no registro a cada 30 minutos com o carro ligado
+            try { Autonomia.maybeLog(this@KeepAliveService) } catch (e: Exception) { }
             handler.postDelayed(this, 60_000)
         }
     }

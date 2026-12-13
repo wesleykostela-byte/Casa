@@ -39,13 +39,18 @@ object CarVoice {
             val why = r.optString("sem_ajudante").ifBlank { null } ?: s.problemsShort() ?: "o carro não respondeu"
             return "Não consegui ler o carro: $why"
         }
-        // v76: o consumo real medido pelo Jarvis (km no HEV pelos litros do tanque), e quanto o tanque dá com ele: a
-        // autonomia da BYD diverge muito
+        // v81: o consumo só da gasolina medido pelo Jarvis, quanto o tanque dá com ele e se chega em casa (pela rota de
+        // verdade): a autonomia da BYD diverge muito
         val real = try {
             val r2 = Consumo.real(Viagem.current(ctx))
-            val tank = Consumo.tankKm(s.fuel, r2)
+            val auto = Autonomia.calc(ctx, s.fuel, s.evRange, r2)
+            val tank = auto.tank
             " " + Consumo.describe(r2).replaceFirstChar { it.uppercase() } + "." +
-                (tank?.let { " Por esse consumo, o tanque dá uns ${CarState.num(it)} km (use este número, não o da BYD)." } ?: "")
+                (tank?.let {
+                    " Por esse consumo" + (if (it.measured) "" else " (ainda sem medição, estimativa de estrada de ${CarState.dec(it.kmL)} km/l)") +
+                        ", o tanque dá uns ${CarState.num(it.km)} km; com a bateria, ${CarState.num(auto.range ?: it.km)} km. Use estes números, não os da BYD."
+                } ?: "") +
+                (Autonomia.spoken(auto)?.let { " $it" } ?: "")
         } catch (e: Exception) {
             ""
         }

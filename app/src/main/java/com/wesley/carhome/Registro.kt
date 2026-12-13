@@ -228,6 +228,8 @@ object Registro {
             .append(" · última: ").append(cfg.departDoneDay.ifBlank { "nenhuma" }).append('\n')
         sb.append("Manutenção: ").append(Manutencao.ITEMS.joinToString(" · ") { i -> "${Manutencao.name(i)} ${cfg.maintKm(i)?.let { "$it km" } ?: "?"}" })
             .append(" · avisos: ").append(cfg.maintWarn).append('\n')
+        // v81
+        sb.append("Mapa de velocidades: ").append(try { MapaLimites.status(ctx) } catch (e: Exception) { "?" }).append('\n')
         sb.append("Voz embutida: ").append(cfg.embeddedVoice).append(" · modo live: ").append(cfg.liveMode)
             .append(" · sensibilidade: ").append(cfg.sensitivity).append(" · teclas: ").append(cfg.wakeKeyCodes).append('\n')
         sb.append("Última tecla: ").append(cfg.lastKeySeen).append('\n')
