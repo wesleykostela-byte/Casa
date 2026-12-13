@@ -145,11 +145,11 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         val cx = (x0 + x1) / 2
         if (d.hevKmL != null || d.overallKmL != null) {
             d.hevKmL?.let {
-                twoTone(c, CarState.dec(it), art.dp(18f), art.green, " km/l", art.dp(11f), cx, top + art.dp(30f), maxW)
-                art.text(c, "no HEV", cx, top + art.dp(44f), art.dp(11f), art.muted, art.regular, Paint.Align.CENTER, maxW)
+                twoTone(c, CarState.dec(it), art.dp(18f), art.green, " km/l", art.dp(11f), cx, top + art.dp(27f), maxW)
+                art.text(c, "no HEV", cx, top + art.dp(40f), art.dp(11f), art.muted, art.regular, Paint.Align.CENTER, maxW)
             }
             d.overallKmL?.let {
-                val y = if (d.hevKmL != null) top + art.dp(66f) else top + art.dp(36f)
+                val y = if (d.hevKmL != null) top + art.dp(60f) else top + art.dp(36f)
                 twoTone(c, CarState.dec(it), art.dp(14f), art.text, " geral", art.dp(11f), cx, y, maxW)
             }
         } else if (d.measuredL != null) {
