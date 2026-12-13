@@ -17,7 +17,10 @@ object Abas {
     const val JARVIS = 0
     const val ESTRADA = 1
     const val VIAGEM = 2
-    val LABELS = listOf("Jarvis", "Estrada", "Viagem")
+    const val ULTIMA_HORA = 3
+    const val PNEUS = 4
+    const val PORTAO = 5
+    val LABELS = listOf("Jarvis", "Estrada", "Viagem", "Última hora", "Pneus", "Portão")
 
     /** A aba aberta, guardada enquanto o app está aberto (girar a central recria a tela). */
     @Volatile var current = JARVIS

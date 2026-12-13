@@ -39,6 +39,9 @@ class MainScreen(val root: View) {
     private val jarvisTab: View = root.findViewById(R.id.jarvisTab)
     val estrada: EstradaView = root.findViewById(R.id.estradaView)
     val viagem: ViagemView = root.findViewById(R.id.viagemView)
+    val ultimaHora: UltimaHoraView = root.findViewById(R.id.ultimaHoraView)
+    val pneus: PneusView = root.findViewById(R.id.pneusView)
+    val portao: PortaoView = root.findViewById(R.id.portaoView)
 
     /** Mostra a aba [i] (veja [Abas]) e esconde as outras. */
     fun showTab(i: Int) {
@@ -46,6 +49,9 @@ class MainScreen(val root: View) {
         jarvisTab.visibility = if (i == Abas.JARVIS) View.VISIBLE else View.GONE
         estrada.visibility = if (i == Abas.ESTRADA) View.VISIBLE else View.GONE
         viagem.visibility = if (i == Abas.VIAGEM) View.VISIBLE else View.GONE
+        ultimaHora.visibility = if (i == Abas.ULTIMA_HORA) View.VISIBLE else View.GONE
+        pneus.visibility = if (i == Abas.PNEUS) View.VISIBLE else View.GONE
+        portao.visibility = if (i == Abas.PORTAO) View.VISIBLE else View.GONE
     }
 
     /** Desenho do portão na tela (Configurações > Portão > tipo do portão). */

@@ -349,6 +349,16 @@
             android:inputType="numberDecimal"
             android:digits="0123456789,."
             android:textColorHint="@color/muted" />
+        <TextView
+            style="@style/Label"
+            android:text="Pressão mínima dos pneus, em psi (a linha tracejada da aba Pneus; vazio = sem linha)" />
+        <EditText
+            android:id="@+id/etTyreMin"
+            style="@style/Field"
+            android:hint="ex.: 32"
+            android:inputType="number"
+            android:maxLength="2"
+            android:textColorHint="@color/muted" />
         <CheckBox
             android:id="@+id/cbCarBubble"
             style="@style/Check"

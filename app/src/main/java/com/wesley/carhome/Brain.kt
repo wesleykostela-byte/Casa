@@ -142,9 +142,13 @@ object Brain {
      * Aciona o portão pela Tuya (módulo do portão no Smart Life, ou um relé Wi-Fi).
      * Com a casa salva em Configurações, só aciona com o carro perto dela.
      */
-    fun doGate(close: Boolean): String {
+    fun doGate(close: Boolean, origin: String = "voz"): String {
         farCommand = false
-        homeCheck(close)?.let { return it }
+        cmdOrigin = origin
+        homeCheck(close)?.let { why ->
+            PortaoLog.refused(close, origin, if (why.contains("localização")) "sem a localização do carro" else "longe de casa")
+            return why
+        }
         val t = tuya ?: return "O portão não está configurado: preencha a Tuya em Configurações."
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
@@ -177,8 +181,8 @@ object Brain {
             val sensor = state.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
             if (sensor != null) {
                 val isOpen = sensor.value as Boolean
-                if (close && !isOpen) return "O portão já está fechado."
-                if (!close && isOpen) return "O portão já está aberto."
+                if (close && !isOpen) { PortaoLog.refused(close, origin, "o sensor dizia que já estava fechado"); return "O portão já está fechado." }
+                if (!close && isOpen) { PortaoLog.refused(close, origin, "o sensor dizia que já estava aberto"); return "O portão já está aberto." }
             }
             // Módulo com comando próprio de abrir/fechar (ex.: "control" = open/close): usa ele.
             val control = p.funcs.firstOrNull {
@@ -282,6 +286,14 @@ object Brain {
                 else -> "O portão já está aberto. Se não estiver, peça de novo que eu abro."
             }
             Registro.i("portão", "não acionei (fca=$fca fcf=$fcf, ${sensorDescription()}): $answer")
+            PortaoLog.refused(
+                close, cmdOrigin,
+                when {
+                    goingThatWay || (close && pos != Pos.CLOSED) -> "ele já estava indo para lá"
+                    manual != null -> "marcado à mão como já ${if (close) "fechado" else "aberto"}"
+                    else -> "o sensor dizia que já estava ${if (close) "fechado" else "aberto"}"
+                },
+            )
             return answer
         }
         lastRefusal = null
@@ -566,6 +578,7 @@ object Brain {
             "portão",
             "marcado à mão na tela: ${if (closed) "fechado" else "aberto"} (não acionei o portão; sensor de fechado: ${fca ?: "sem leitura"})",
         )
+        try { PortaoLog.manual(closed, now) } catch (e: Exception) { }
         return GateInfo(if (closed) GateInfo.State.CLOSED else GateInfo.State.OPEN, now, manual = true)
     }
 
@@ -573,9 +586,15 @@ object Brain {
     fun openedByMeWithin(ms: Long): Boolean =
         !lastCommandClose && lastCommandAt > 0L && System.currentTimeMillis() - lastCommandAt < ms
 
+    /** De onde veio o pedido em andamento (para o histórico do portão): voz, tela, pergunta ao chegar... */
+    @Volatile private var cmdOrigin = "voz"
+    /** A hora do último comando no histórico do portão (para anotar o que o sensor disse depois). */
+    @Volatile private var cmdLogAt = 0L
+
     private fun markCommand(close: Boolean) {
         lastCommandAt = System.currentTimeMillis()
         lastCommandClose = close
+        cmdLogAt = try { PortaoLog.command(close, cmdOrigin, lastCommandAt) } catch (e: Exception) { 0L }
         unconfirmedClose = 0L
         clearManual("o Jarvis acionou o portão")
         if (farCommand) {
@@ -596,10 +615,14 @@ object Brain {
         val keys = listOf(trigger, "${trigger}_fca", "${trigger}_fcf", "${trigger}_status")
         val mine = ++watchSeq
         watching = true
+        val logAt = cmdLogAt
+        val started = System.currentTimeMillis()
         Thread {
             var last = ""
             var from = learnFrom
             var closedSeen = false
+            var closedAfter: Long? = null
+            var leftClosedAfter: Long? = null
             var lastFca: Boolean? = null
             var lastSt: Map<String, TuyaClient.Reading>? = null
             val end = System.currentTimeMillis() + 60_000
@@ -613,7 +636,13 @@ object Brain {
                         val fcf = st["${trigger}_fcf"]?.value as? Boolean
                         lastSt = st
                         if (fca != null) lastFca = fca
-                        if (gatePos(fca, fcf) == Pos.CLOSED) closedSeen = true
+                        val pos = gatePos(fca, fcf)
+                        if (pos == Pos.CLOSED) {
+                            closedSeen = true
+                            if (closedAfter == null) closedAfter = System.currentTimeMillis() - started
+                        } else if (pos != null && leftClosedAfter == null) {
+                            leftClosedAfter = System.currentTimeMillis() - started
+                        }
                         val f = from
                         if (f != null && fca != null && fcf != null && (fca != f.first || fcf != f.second) &&
                             sensorMapping().isEmpty() && cfg.gateSensor == "auto"
@@ -634,6 +663,17 @@ object Brain {
                     }
                     try { Thread.sleep(2500) } catch (e: InterruptedException) { break }
                 }
+                // o histórico do portão: o que o sensor disse no primeiro minuto
+                if (watchSeq == mine && logAt > 0L && sensorMapping().isNotEmpty()) {
+                    val r = if (close) {
+                        closedAfter?.let { "o sensor de fechado confirmou em ${(it / 1000).coerceAtLeast(1)} s" to true }
+                            ?: ("o sensor de fechado não confirmou em 60 s; confiro de novo em 2, 5 e 15 min" to false)
+                    } else {
+                        leftClosedAfter?.let { "saiu do fechado em ${(it / 1000).coerceAtLeast(1)} s" to true }
+                            ?: ("o sensor continuou marcando fechado por 60 s" to false)
+                    }
+                    try { PortaoLog.result(logAt, r.first, r.second) } catch (e: Exception) { }
+                }
                 if (close && watchSeq == mine && !closedSeen && sensorMapping().isNotEmpty()) {
                     val closedAt = lastCommandAt
                     unconfirmedClose = closedAt
@@ -642,7 +682,7 @@ object Brain {
                     lastSt?.let { st -> try { gateListener?.invoke(infoFrom(st, trigger)) } catch (e: Exception) { } }
                     // a tela volta a ler o portão sozinha enquanto esta conferência espera
                     if (watchSeq == mine) watching = false
-                    recheckClosed(t, id, trigger, mine, closedAt)
+                    recheckClosed(t, id, trigger, mine, closedAt, logAt)
                 }
             } finally {
                 if (watchSeq == mine) watching = false
@@ -656,7 +696,7 @@ object Brain {
      * abertura seguinte: sem esta conferência, a tela (e a pergunta de portão aberto) ficavam com a dúvida.
      * Para se o Jarvis acionar o portão de novo, se a marcação à mão ou o sensor já tirarem a dúvida.
      */
-    private fun recheckClosed(t: TuyaClient, id: String, trigger: String, mine: Int, closedAt: Long) {
+    private fun recheckClosed(t: TuyaClient, id: String, trigger: String, mine: Int, closedAt: Long, logAt: Long) {
         for (min in RECHECK_MIN) {
             val wait = closedAt + min * 60_000L - System.currentTimeMillis()
             if (wait > 0) try { Thread.sleep(wait) } catch (e: InterruptedException) { return }
@@ -668,6 +708,7 @@ object Brain {
                 if (gatePos(fca, fcf) == Pos.CLOSED) {
                     if (unconfirmedClose == closedAt) unconfirmedClose = 0L
                     Registro.i("portão", "o sensor de fechado confirmou na conferência de $min min depois de fechar")
+                    if (logAt > 0L) try { PortaoLog.result(logAt, "o sensor de fechado confirmou $min min depois", true) } catch (e: Exception) { }
                     try { gateListener?.invoke(infoFrom(st, trigger)) } catch (e: Exception) { }
                     return
                 }
@@ -675,6 +716,9 @@ object Brain {
             } catch (e: Exception) {
                 Registro.w("portão", "conferência de $min min depois de fechar: ${e.message}")
             }
+        }
+        if (logAt > 0L && watchSeq == mine && unconfirmedClose == closedAt) {
+            try { PortaoLog.result(logAt, "o sensor de fechado não confirmou nem 15 min depois", false) } catch (e: Exception) { }
         }
     }
 

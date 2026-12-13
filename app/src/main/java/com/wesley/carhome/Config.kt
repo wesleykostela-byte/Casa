@@ -474,6 +474,11 @@ class Config(ctx: Context) {
         get() = s("fuel_price")
         set(v) = put("fuel_price", v)
 
+    /** Pressão mínima dos pneus, em psi (a linha tracejada da aba Pneus). Vazio = sem linha. */
+    var tyreMinPsi: String
+        get() = s("tyre_min_psi")
+        set(v) = put("tyre_min_psi", v)
+
     // ---------- v70 ----------
 
     /** Avisar por voz quando o tanque passar de 15% para baixo (no máximo a cada 3 horas). */

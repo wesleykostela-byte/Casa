@@ -1,0 +1,371 @@
+package com.wesley.carhome
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.abs
+
+/** Grava e lê os históricos (v72) no aparelho, sem travar quem chama: arquivo temporário e troca de nome. */
+internal object Guardar {
+    @Volatile var dir: File? = null
+
+    fun init(ctx: Context) {
+        dir = try { ctx.applicationContext.filesDir } catch (e: Throwable) { dir }
+    }
+
+    fun write(name: String, text: String) {
+        val d = dir ?: return
+        try {
+            val tmp = File(d, "$name.tmp")
+            tmp.writeText(text)
+            tmp.renameTo(File(d, name))
+        } catch (e: Exception) { }
+    }
+
+    fun read(name: String): String? {
+        val d = dir ?: return null
+        return try { File(d, name).takeIf { it.exists() }?.readText() } catch (e: Exception) { null }
+    }
+}
+
+/**
+ * A última hora do carro (aba Última hora, v72): uma amostra a cada 10 s com o carro ligado (velocidade, motor a
+ * combustão, modo EV, bateria e tanque), pelo vigia do carro. Um buraco entre amostras com o carro ligado é leitura
+ * parada (em 12/12 a velocidade ficou presa em 84 km/h): o gráfico mostra onde foi. Fica guardada no aparelho.
+ */
+object UltimaHora {
+    const val STEP_MS = 10_000L
+    const val SPAN_MS = 60 * 60_000L
+    /** Sem amostra por mais que isto, com o carro ligado: leitura parada. */
+    const val GAP_MS = 25_000L
+    private const val FILE = "ultima-hora.json"
+
+    /** [off] = o carro desligou aqui (o que vem depois é outra partida, não leitura parada). */
+    class Sample(
+        val at: Long,
+        val speed: Double?,
+        val engine: Boolean?,
+        val ev: Boolean?,
+        val battery: Double?,
+        val fuel: Int?,
+        val off: Boolean = false,
+    )
+
+    private val lock = Any()
+    private val samples = ArrayList<Sample>()
+    private var loaded = false
+    private var savedAt = 0L
+
+    fun onReading(ctx: Context, s: CarState, now: Long = System.currentTimeMillis(), battery: Double? = null, fuel: Int? = null) {
+        Guardar.init(ctx)
+        val on = s.on ?: return
+        synchronized(lock) {
+            ensureLoaded()
+            // relógio que voltou (o da central já voltou uma hora sozinho): começa de novo
+            if (samples.isNotEmpty() && samples.last().at > now + 60_000L) samples.clear()
+            val last = samples.lastOrNull()
+            if (!on) {
+                if (last != null && !last.off) {
+                    samples += Sample(now, null, null, null, null, null, off = true)
+                    save(now, force = true)
+                }
+                return
+            }
+            if (last != null && !last.off && now - last.at < STEP_MS - 500) return
+            samples += Sample(now, s.speed, s.engineOn, s.evMode, battery ?: s.battery, fuel ?: s.fuel)
+            while (samples.isNotEmpty() && samples.first().at < now - SPAN_MS - 5 * 60_000L) samples.removeAt(0)
+            save(now, force = false)
+        }
+    }
+
+    /** As amostras da última hora (cópia). */
+    fun snapshot(ctx: Context? = null, now: Long = System.currentTimeMillis()): List<Sample> = synchronized(lock) {
+        if (ctx != null) Guardar.init(ctx)
+        ensureLoaded()
+        samples.filter { it.at >= now - SPAN_MS - STEP_MS && it.at <= now + 60_000L }
+    }
+
+    /** O resumo do lado do gráfico. */
+    class Summary(
+        val engineMs: Long,
+        val engineKnown: Boolean,
+        val evKm: Double,
+        val totalKm: Double,
+        val stops: Int,
+        val stopMs: Long,
+        /** Trechos de leitura parada (início, fim). */
+        val gaps: List<Pair<Long, Long>>,
+    )
+
+    fun summary(list: List<Sample>): Summary {
+        var engineMs = 0L
+        var engineKnown = false
+        var evKm = 0.0
+        var totalKm = 0.0
+        var stops = 0
+        var stopMs = 0L
+        val gaps = ArrayList<Pair<Long, Long>>()
+        var stoppedSince: Long? = null
+        fun endStop(at: Long) {
+            val since = stoppedSince ?: return
+            if (at - since >= 60_000L) {
+                stops++
+                stopMs += at - since
+            }
+            stoppedSince = null
+        }
+        for (i in list.indices) {
+            val s = list[i]
+            val p = list.getOrNull(i - 1)
+            if (p != null && !p.off) {
+                val dt = s.at - p.at
+                if (dt > GAP_MS && !s.off) gaps += p.at to s.at
+                if (dt in 1..GAP_MS) {
+                    p.engine?.let { e ->
+                        engineKnown = true
+                        if (e) engineMs += dt
+                    }
+                    val v1 = p.speed
+                    val v2 = s.speed ?: v1
+                    if (v1 != null && v2 != null) {
+                        val km = (v1 + v2) / 2.0 * dt / 3_600_000.0
+                        totalKm += km
+                        if (p.ev == true) evKm += km
+                    }
+                }
+            }
+            // parada: carro desligado ou parado (até 2 km/h) por pelo menos 1 minuto
+            val stopped = s.off || (s.speed ?: 99.0) <= 2.0
+            if (stopped) { if (stoppedSince == null) stoppedSince = s.at } else endStop(s.at)
+        }
+        list.lastOrNull()?.let { if (!it.off) endStop(it.at) }
+        return Summary(engineMs, engineKnown, evKm, totalKm, stops, stopMs, gaps)
+    }
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        val text = Guardar.read(FILE) ?: run { loaded = Guardar.dir != null; return }
+        loaded = true
+        try {
+            val a = JSONArray(text)
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                fun dbl(k: String): Double? = if (o.has(k) && !o.isNull(k)) o.optDouble(k).takeIf { !it.isNaN() } else null
+                fun bool(k: String): Boolean? = if (o.has(k) && !o.isNull(k)) o.optBoolean(k) else null
+                samples += Sample(
+                    o.getLong("t"), dbl("v"), bool("m"), bool("ev"), dbl("b"),
+                    if (o.has("f") && !o.isNull("f")) o.optInt("f") else null, o.optBoolean("off"),
+                )
+            }
+        } catch (e: Exception) { samples.clear() }
+    }
+
+    private fun save(now: Long, force: Boolean) {
+        if (!force && now - savedAt in 0 until 60_000L) return
+        savedAt = now
+        val a = JSONArray()
+        for (s in samples) {
+            a.put(
+                JSONObject().put("t", s.at).putOpt("v", s.speed).putOpt("m", s.engine).putOpt("ev", s.ev)
+                    .putOpt("b", s.battery).putOpt("f", s.fuel).apply { if (s.off) put("off", true) },
+            )
+        }
+        Guardar.write(FILE, a.toString())
+    }
+
+    /** Para os testes: esquece a memória (como o app reaberto). */
+    internal fun forgetMemory() = synchronized(lock) {
+        samples.clear()
+        loaded = false
+        savedAt = 0L
+    }
+
+    /** Para os testes: grava já. */
+    internal fun flush(now: Long = System.currentTimeMillis()) = synchronized(lock) { save(now, force = true) }
+}
+
+/**
+ * Os pneus nos últimos 14 dias (aba Pneus, v72): uma leitura a cada 2 horas com o carro ligado. Pela tendência dos
+ * últimos 7 dias, avisa um pneu que perde pressão devagar (vazamento lento), antes do alerta do carro.
+ */
+object PneusLog {
+    const val EVERY_MS = 2 * 60 * 60_000L
+    const val KEEP_MS = 14 * 24 * 60 * 60_000L
+    const val TREND_MS = 7 * 24 * 60 * 60_000L
+    private const val DAY = 24 * 60 * 60_000.0
+    private const val FILE = "pneus-historico.json"
+
+    /** Pressões em kPa (como o carro manda), na ordem dianteiro esq., dianteiro dir., traseiro esq., traseiro dir. */
+    class Sample(val at: Long, val kpa: List<Int?>)
+
+    private val lock = Any()
+    private val samples = ArrayList<Sample>()
+    private var loaded = false
+
+    fun onReading(ctx: Context, s: CarState, now: Long = System.currentTimeMillis()) {
+        Guardar.init(ctx)
+        if (s.tyres.all { it == null }) return
+        synchronized(lock) {
+            ensureLoaded()
+            val last = samples.lastOrNull()
+            if (last != null && now - last.at in 0 until EVERY_MS) return
+            if (last != null && last.at > now + 60_000L) samples.clear()
+            samples += Sample(now, List(4) { s.tyres.getOrNull(it) })
+            while (samples.isNotEmpty() && samples.first().at < now - KEEP_MS) samples.removeAt(0)
+            save()
+        }
+    }
+
+    fun snapshot(ctx: Context? = null): List<Sample> = synchronized(lock) {
+        if (ctx != null) Guardar.init(ctx)
+        ensureLoaded()
+        ArrayList(samples)
+    }
+
+    /** A tendência de um pneu: psi por dia, em quantos dias e quanto mudou (do primeiro ao último ponto da reta). */
+    class Trend(val perDay: Double, val days: Double, val change: Double) {
+        /** Perdendo pressão devagar: pelo menos 0,4 psi por dia e 1,5 psi no total. */
+        val leaking: Boolean get() = perDay <= -0.4 && change <= -1.5
+        val stable: Boolean get() = abs(perDay) < 0.2
+    }
+
+    /** A tendência do pneu [i] nos últimos 7 dias; null = poucos dados (menos de 6 leituras ou de 2 dias). */
+    fun trend(list: List<Sample>, i: Int, now: Long = System.currentTimeMillis()): Trend? {
+        val pts = list.filter { it.at >= now - TREND_MS }.mapNotNull { s -> s.kpa.getOrNull(i)?.let { s.at to it * 0.145038 } }
+        if (pts.size < 6) return null
+        val days = (pts.last().first - pts.first().first) / DAY
+        if (days < 2.0) return null
+        val xs = pts.map { (it.first - pts.first().first) / DAY }
+        val ys = pts.map { it.second }
+        val mx = xs.average()
+        val my = ys.average()
+        var num = 0.0
+        var den = 0.0
+        for (k in xs.indices) {
+            num += (xs[k] - mx) * (ys[k] - my)
+            den += (xs[k] - mx) * (xs[k] - mx)
+        }
+        if (den <= 0.0) return null
+        val slope = num / den
+        return Trend(slope, days, slope * days)
+    }
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        val text = Guardar.read(FILE) ?: run { loaded = Guardar.dir != null; return }
+        loaded = true
+        try {
+            val a = JSONArray(text)
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val p = o.getJSONArray("p")
+                samples += Sample(o.getLong("t"), List(4) { k -> if (p.isNull(k)) null else p.optInt(k) })
+            }
+        } catch (e: Exception) { samples.clear() }
+    }
+
+    private fun save() {
+        val a = JSONArray()
+        for (s in samples) a.put(JSONObject().put("t", s.at).put("p", JSONArray().apply { s.kpa.forEach { put(it ?: JSONObject.NULL) } }))
+        Guardar.write(FILE, a.toString())
+    }
+
+    internal fun forgetMemory() = synchronized(lock) {
+        samples.clear()
+        loaded = false
+    }
+}
+
+/**
+ * O histórico do portão (aba Portão, v72): as últimas 60 vezes em que o Jarvis abriu, fechou, recusou ou marcou à mão,
+ * de onde veio o pedido (voz, tela, pergunta ao chegar...) e o que o sensor de fechado disse depois.
+ */
+object PortaoLog {
+    const val MAX = 60
+    private const val FILE = "portao-historico.json"
+
+    /** [tone]: 0 = neutro, 1 = confirmado, 2 = atenção (sem confirmação, recusado). */
+    class Entry(val at: Long, val what: String, val origin: String, val result: String, val tone: Int)
+
+    private val lock = Any()
+    private val entries = ArrayList<Entry>()
+    private var loaded = false
+
+    @Volatile var listener: (() -> Unit)? = null
+
+    fun init(ctx: Context) = Guardar.init(ctx)
+
+    /** Um comando mandado ao portão. Devolve a hora (para [result] depois). */
+    fun command(close: Boolean, origin: String, now: Long = System.currentTimeMillis()): Long {
+        add(Entry(now, if (close) "Fechar" else "Abrir", origin, "mandado ao portão", 0))
+        return now
+    }
+
+    /** O que o sensor disse depois do comando de [at]. [ok] true = confirmou, false = não confirmou, null = neutro. */
+    fun result(at: Long, text: String, ok: Boolean?) {
+        synchronized(lock) {
+            ensureLoaded()
+            val i = entries.indexOfLast { it.at == at }
+            if (i < 0) return
+            val e = entries[i]
+            entries[i] = Entry(e.at, e.what, e.origin, text, when (ok) { true -> 1; false -> 2; null -> 0 })
+            save()
+        }
+        listener?.invoke()
+    }
+
+    /** Pedido que o Jarvis não mandou (já estava fechado, longe de casa...). */
+    fun refused(close: Boolean, origin: String, why: String, now: Long = System.currentTimeMillis()) =
+        add(Entry(now, if (close) "Fechar" else "Abrir", origin, "não acionei: $why", 2))
+
+    /** Toque na tela marcando à mão (sem acionar o portão). */
+    fun manual(closed: Boolean, now: Long = System.currentTimeMillis()) =
+        add(Entry(now, if (closed) "Marcado fechado" else "Marcado aberto", "toque na tela", "só a tela mudou; o portão não foi acionado", 0))
+
+    fun snapshot(ctx: Context? = null): List<Entry> = synchronized(lock) {
+        if (ctx != null) Guardar.init(ctx)
+        ensureLoaded()
+        ArrayList(entries)
+    }
+
+    private fun add(e: Entry) {
+        synchronized(lock) {
+            ensureLoaded()
+            entries += e
+            while (entries.size > MAX) entries.removeAt(0)
+            save()
+        }
+        listener?.invoke()
+    }
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        val text = Guardar.read(FILE) ?: run { loaded = Guardar.dir != null; return }
+        loaded = true
+        try {
+            val a = JSONArray(text)
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                entries += Entry(o.getLong("t"), o.optString("o"), o.optString("de"), o.optString("r"), o.optInt("tom"))
+            }
+        } catch (e: Exception) { entries.clear() }
+    }
+
+    private fun save() {
+        val a = JSONArray()
+        for (e in entries) a.put(JSONObject().put("t", e.at).put("o", e.what).put("de", e.origin).put("r", e.result).put("tom", e.tone))
+        Guardar.write(FILE, a.toString())
+    }
+
+    internal fun forgetMemory() = synchronized(lock) {
+        entries.clear()
+        loaded = false
+    }
+
+    internal fun clearAll() = synchronized(lock) {
+        entries.clear()
+        loaded = true
+        save()
+    }
+}

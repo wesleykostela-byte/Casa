@@ -211,13 +211,36 @@ class MainActivity : AppCompatActivity() {
     private fun renderTabs() {
         when (Abas.current) {
             Abas.ESTRADA -> ui.estrada.show(estradaData())
-            Abas.VIAGEM -> {
+            Abas.VIAGEM, Abas.ULTIMA_HORA, Abas.PNEUS, Abas.PORTAO -> {
+                // estas mudam devagar: no máximo a cada 2 s (a leitura do painel chega a cada meio segundo)
                 val mono = android.os.SystemClock.elapsedRealtime()
                 if (mono - viagemShownAt < 2_000L) return
                 viagemShownAt = mono
-                ui.viagem.show(viagemData())
+                val now = System.currentTimeMillis()
+                when (Abas.current) {
+                    Abas.VIAGEM -> ui.viagem.show(viagemData())
+                    Abas.ULTIMA_HORA -> ui.ultimaHora.show(UltimaHoraData(UltimaHora.snapshot(this, now), now))
+                    Abas.PNEUS -> {
+                        val full = CarLink.full?.takeIf { Brain.cfg.carEnabled && it.hasData && mono - it.gotAt < 30 * 60_000L }
+                        ui.pneus.show(
+                            PneusData(
+                                kpa = List(4) { full?.tyres?.getOrNull(it) },
+                                alerts = (0..3).map { full?.tyreAlert(it) == true },
+                                history = PneusLog.snapshot(this),
+                                minPsi = Brain.cfg.tyreMinPsi.trim().toIntOrNull()?.takeIf { it in 10..80 },
+                                now = now,
+                            ),
+                        )
+                    }
+                    Abas.PORTAO -> ui.portao.show(PortaoData(PortaoLog.snapshot(this), now))
+                }
             }
         }
+    }
+
+    /** O histórico do portão mudou (comando, recusa, o sensor confirmou): redesenha a aba, se estiver aberta. */
+    private val gateLogListener: () -> Unit = {
+        handler.post { if (resumed && Abas.current == Abas.PORTAO) { viagemShownAt = 0L; renderTabs() } }
     }
 
     /** Distância de casa pela estrada (estimativa), da posição mais nova; null = sem casa salva ou sem posição. */
@@ -340,6 +363,7 @@ class MainActivity : AppCompatActivity() {
         Brain.gateListener = gateListener
         CarLink.listener = carListener
         CarLocation.onMove = moveListener
+        PortaoLog.listener = gateLogListener
         ui.setGateStyle(Brain.cfg.gateStyle == "basculante")
         if (greetingShown) showExchange(null, greeting(), muted = false, greeting = true)
         renderWork()
@@ -360,6 +384,7 @@ class MainActivity : AppCompatActivity() {
         if (Brain.gateListener === gateListener) Brain.gateListener = null
         if (CarLink.listener === carListener) CarLink.listener = null
         if (CarLocation.onMove === moveListener) CarLocation.onMove = null
+        if (PortaoLog.listener === gateLogListener) PortaoLog.listener = null
         if (listening) stopListening()
         holdMusic(false)
         super.onPause()
@@ -738,7 +763,7 @@ class MainActivity : AppCompatActivity() {
             val r = withContext(Dispatchers.IO) {
                 try {
                     Brain.overlayMode = false
-                    Brain.doGate(close)
+                    Brain.doGate(close, origin = "tela")
                 } catch (e: Exception) {
                     Registro.e("tela", "portão pelo botão falhou", e)
                     "Erro no portão: ${e.message}"

@@ -162,7 +162,7 @@ object GateAuto {
             val question = if (close) ASK_CLOSE else ASK_OPEN
             Registro.i(TAG, "$why: " + (st?.let { "portão lido como ${it.name}; " } ?: "") + "perguntei: $question")
             Brain.askConfirm(question, close = close) {
-                if (close) closeWhenStopped(app) else Brain.doGate(close = false)
+                if (close) closeWhenStopped(app) else Brain.doGate(close = false, origin = "pergunta da ré")
             }
             Handler(Looper.getMainLooper()).post { OverlayService.ask(app, question) }
         } catch (e: Exception) {
@@ -173,13 +173,13 @@ object GateAuto {
     /** "Sim" para fechar: fecha já, ou assim que o portão terminar de abrir (sem parar no meio). */
     private fun closeWhenStopped(app: Context): String {
         val wait = TRAVEL_MS - (System.currentTimeMillis() - Brain.lastCommandAt)
-        if (wait <= 0) return Brain.doGate(close = true)
+        if (wait <= 0) return Brain.doGate(close = true, origin = "fechar depois da ré")
         closeAt = System.currentTimeMillis() + wait
         Thread({
             try {
                 Thread.sleep(wait)
                 Brain.reload(app)
-                val r = Brain.doGate(close = true)
+                val r = Brain.doGate(close = true, origin = "fechar depois da ré")
                 Registro.i(TAG, "você disse sim; esperei o portão terminar de abrir: $r")
             } catch (e: Exception) {
                 Registro.w(TAG, "fechar: ${e.message}")

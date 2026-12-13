@@ -14,6 +14,19 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 72
+
+- **Mais três abas: Última hora, Pneus e Portão.** A ordem fica Jarvis, Estrada, Viagem, Última hora, Pneus e Portão, sempre trocadas à mão. As três começam vazias e enchem com o uso.
+- **Última hora.** O gráfico da velocidade da última hora, com:
+  - as faixas em que o motor a combustão estava ligado;
+  - a faixa do modo, EV ou HEV;
+  - a bateria;
+  - os trechos em âmbar onde a leitura do carro parou (como os 84 km/h presos de 12/12).
+  Do lado: minutos com o motor ligado, quilômetros no EV e no total, e as paradas de 1 minuto ou mais. Uma leitura a cada 10 s com o carro ligado, guardada no aparelho.
+- **Pneus.** O carro com as quatro pressões e, para cada pneu, a pressão de agora, a tendência e o gráfico dos últimos 7 dias. Um pneu que perde pressão devagar (0,4 psi por dia ou mais, pelo menos 1,5 psi no total) fica em âmbar, com o aviso embaixo, antes de o alerta do carro acender. O aviso precisa de 6 leituras em 2 dias ou mais: uma leitura a cada 2 horas com o carro ligado, guardadas por 14 dias. A linha tracejada é a pressão mínima que você puser em Configurações > Carro.
+- **Portão.** As últimas 60 vezes em que o Jarvis abriu, fechou, recusou (longe de casa, já estava fechado...) ou você marcou à mão. Mostra de onde veio o pedido (voz, botão da tela, pergunta ao chegar, ré em casa...) e o que o sensor disse depois: em verde confirmado, em âmbar sem confirmação.
+- **Viagem mais arrumada.** Deitada, as linhas de "Como a viagem foi feita" não encostam mais na borda. Em pé, as linhas ficam uma embaixo da outra e o terceiro cartão ocupa a largura toda. Sem viagem, o botão "Nova viagem" some.
+
 ## Novidades da versão 71
 
 - **Abas na tela principal: Jarvis, Estrada e Viagem.** Ficam numa faixa logo abaixo da barra de cima e trocam só com um toque. Nada troca sozinho, nem pela velocidade (na cidade passa de 60 km/h). A janelinha de voz continua aparecendo por cima de qualquer aba.

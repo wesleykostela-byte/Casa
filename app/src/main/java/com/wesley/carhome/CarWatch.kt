@@ -69,6 +69,18 @@ object CarWatch {
                 check(app, cfg, s)
                 // a conta da viagem (aba Viagem): tempo, motor, EV x HEV, hodômetro e tanque
                 if (s.hasData) try { Viagem.onReading(app, s, full) } catch (e: Exception) { }
+                // a última hora (a cada 10 s) e os pneus (a cada 2 horas), para as abas Última hora e Pneus
+                if (s.hasData) {
+                    val newest = listOfNotNull(CarLink.live, CarLink.full)
+                    try {
+                        UltimaHora.onReading(
+                            app, s,
+                            battery = newest.filter { it.battery != null }.maxByOrNull { it.gotAt }?.battery,
+                            fuel = newest.filter { it.fuel != null }.maxByOrNull { it.gotAt }?.fuel,
+                        )
+                    } catch (e: Exception) { }
+                    if (full) try { PneusLog.onReading(app, s) } catch (e: Exception) { }
+                }
                 if (s.hasData) {
                     try { GateAuto.onCar(app, cfg, s) } catch (e: Exception) { }
                     try { AutoApp.onCar(app, cfg, s) } catch (e: Exception) { }

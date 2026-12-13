@@ -102,7 +102,7 @@ object HomeWatch {
     private fun ask(ctx: Context, question: String, close: Boolean) {
         lastAskAt = System.currentTimeMillis()
         Registro.i("casa", "perguntei: $question")
-        Brain.askConfirm(question, close) { Brain.doGate(close) }
+        Brain.askConfirm(question, close) { Brain.doGate(close, origin = if (close) "pergunta ao sair" else "pergunta ao chegar") }
         Handler(Looper.getMainLooper()).post { OverlayService.ask(ctx, question) }
     }
 }

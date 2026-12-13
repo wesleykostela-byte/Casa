@@ -77,9 +77,14 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         art.text(c, d?.subtitle.orEmpty(), pad, pad + art.dp(58f), art.dp(19f), art.muted, art.regular, maxW = w * 0.6f)
         val bw = art.dp(190f)
         val bh = art.dp(52f)
-        button.set(w - pad - bw, pad + art.dp(6f), w - pad, pad + art.dp(6f) + bh)
-        art.card(c, button, edge = art.line, background = art.bg)
-        art.text(c, "Nova viagem", button.centerX(), button.centerY() + art.dp(7f), art.dp(20f), art.text, art.medium, Paint.Align.CENTER, bw - art.dp(16f))
+        // sem viagem não há o que recomeçar: o botão some
+        if (t != null) {
+            button.set(w - pad - bw, pad + art.dp(6f), w - pad, pad + art.dp(6f) + bh)
+            art.card(c, button, edge = art.line, background = art.bg)
+            art.text(c, "Nova viagem", button.centerX(), button.centerY() + art.dp(7f), art.dp(20f), art.text, art.medium, Paint.Align.CENTER, bw - art.dp(16f))
+        } else {
+            button.setEmpty()
+        }
 
         val top = pad + art.dp(84f)
         if (t == null) {
@@ -98,18 +103,24 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         val area = RectF(pad, top, w - pad, h - pad)
         val cards = statCards(d, t)
         if (wide) {
-            val statH = area.height() * 0.30f
-            val homeH = area.height() * 0.36f
+            val statH = area.height() * 0.27f
+            val homeH = area.height() * 0.33f
             val howH = area.height() - statH - homeH - 2 * gap
             statRow(c, cards, RectF(area.left, area.top, area.right, area.top + statH), cols = cards.size, gap = gap)
-            howCard(c, d, t, RectF(area.left, area.top + statH + gap, area.right, area.top + statH + gap + howH))
+            howCard(c, d, t, RectF(area.left, area.top + statH + gap, area.right, area.top + statH + gap + howH), stacked = false)
             homeCard(c, d, RectF(area.left, area.bottom - homeH, area.right, area.bottom))
         } else {
-            val statH = area.height() * 0.40f
-            val howH = area.height() * 0.24f
-            statRow(c, cards, RectF(area.left, area.top, area.right, area.top + statH), cols = 2, gap = gap)
-            howCard(c, d, t, RectF(area.left, area.top + statH + gap, area.right, area.top + statH + gap + howH))
-            homeCard(c, d, RectF(area.left, area.top + statH + howH + 2 * gap, area.right, area.bottom))
+            // em pé: alturas pelo conteúdo, de cima para baixo (sobra espaço embaixo, sem esticar os cartões)
+            val rows = (cards.size + 1) / 2
+            val statH = rows * art.dp(176f) + (rows - 1) * gap
+            val howH = art.dp(250f)
+            val homeH = art.dp(250f)
+            var y = area.top
+            statRow(c, cards, RectF(area.left, y, area.right, y + statH), cols = 2, gap = gap)
+            y += statH + gap
+            howCard(c, d, t, RectF(area.left, y, area.right, y + howH), stacked = true)
+            y += howH + gap
+            homeCard(c, d, RectF(area.left, y, area.right, min(area.bottom, y + homeH)))
         }
     }
 
@@ -143,9 +154,11 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         val cw = (a.width() - gap * (cols - 1)) / cols
         val ch = (a.height() - gap * (rows - 1)) / rows
         for ((i, s) in cards.withIndex()) {
+            // número ímpar de cartões em duas colunas: o último ocupa a linha inteira
+            val wideLast = cols > 1 && i == cards.size - 1 && cards.size % cols != 0
             val r = RectF(
                 a.left + (i % cols) * (cw + gap), a.top + (i / cols) * (ch + gap),
-                a.left + (i % cols) * (cw + gap) + cw, a.top + (i / cols) * (ch + gap) + ch,
+                if (wideLast) a.right else a.left + (i % cols) * (cw + gap) + cw, a.top + (i / cols) * (ch + gap) + ch,
             )
             art.card(c, r)
             val padX = art.dp(24f)
@@ -158,11 +171,11 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     }
 
     /** "Como a viagem foi feita": a barra EV x HEV e as linhas do motor, da bateria e do tanque. */
-    private fun howCard(c: Canvas, d: ViagemData, t: Viagem.Trip, r: RectF) {
+    private fun howCard(c: Canvas, d: ViagemData, t: Viagem.Trip, r: RectF, stacked: Boolean) {
         art.card(c, r)
         val padX = art.dp(28f)
         val inner = r.width() - 2 * padX
-        val lineH = min(art.dp(32f), r.height() * 0.2f)
+        val lineH = min(art.dp(32f), r.height() * (if (stacked) 0.13f else 0.18f))
         art.text(c, "Como a viagem foi feita", r.left + padX, r.top + lineH * 1.15f, min(art.dp(23f), lineH * 0.75f), art.text, art.medium, maxW = inner)
         // a barra
         val barTop = r.top + lineH * 1.7f
@@ -195,23 +208,31 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
             art.fit(hevText, labelSize, art.semibold, 0f)
             if (art.paint.measureText(hevText) + art.dp(24f) < barR.right - split) art.text(c, hevText, split + art.dp(14f), ty, labelSize, DARK, art.semibold)
         }
-        // as linhas embaixo da barra
-        val y1 = barR.bottom + lineH * 1.05f
-        val y2 = y1 + lineH * 0.95f
-        val half = inner / 2 - art.dp(10f)
-        val size1 = min(art.dp(21f), lineH * 0.66f)
-        val size2 = min(art.dp(19f), lineH * 0.6f)
+        // as linhas embaixo da barra: deitada em duas colunas, em pé uma embaixo da outra
         val engine = t.engineShare?.let { "Motor a combustão ligado em ${(it * 100).roundToInt()}% do tempo" } ?: "Motor a combustão: sem leitura"
-        art.text(c, engine, r.left + padX, y1, size1, art.text, art.regular, maxW = half)
         val battery = pctLine("Bateria", t.startBattery?.roundToInt(), t.battery?.roundToInt())
-        art.text(c, battery, r.left + padX, y2, size2, art.muted, art.regular, maxW = half)
         val tank = pctLine("Tanque", t.startFuel, t.fuel)
-        art.text(c, tank, r.right - padX, y1, size1, art.text, art.regular, Paint.Align.RIGHT, half)
         val refuels = when (d.refuelTimes.size) {
             0 -> "Nenhum abastecimento"
             1 -> "Um abastecimento às ${d.refuelTimes[0]}"
             else -> "${d.refuelTimes.size} abastecimentos (o último às ${d.refuelTimes.last()})"
         }
+        val size1 = min(art.dp(21f), lineH * 0.7f)
+        val size2 = min(art.dp(19f), lineH * 0.64f)
+        if (stacked) {
+            var y = barR.bottom + lineH * 1.1f
+            for ((i, l) in listOf(engine, tank, battery, refuels).withIndex()) {
+                art.text(c, l, r.left + padX, y, if (i < 2) size1 else size2, if (i < 2) art.text else art.muted, art.regular, maxW = inner)
+                y += lineH * 0.95f
+            }
+            return
+        }
+        val y1 = barR.bottom + lineH * 1.05f
+        val y2 = y1 + lineH * 0.95f
+        val half = inner / 2 - art.dp(10f)
+        art.text(c, engine, r.left + padX, y1, size1, art.text, art.regular, maxW = half)
+        art.text(c, battery, r.left + padX, y2, size2, art.muted, art.regular, maxW = half)
+        art.text(c, tank, r.right - padX, y1, size1, art.text, art.regular, Paint.Align.RIGHT, half)
         art.text(c, refuels, r.right - padX, y2, size2, art.muted, art.regular, Paint.Align.RIGHT, half)
     }
 
@@ -258,9 +279,17 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         c.drawRect(homeX - art.dp(1.5f), barR.top - art.dp(6f), homeX + art.dp(1.5f), barR.bottom + art.dp(6f), bar)
         val capY = barR.bottom + unit * 1.1f
         val cap = min(art.dp(20f), unit * 0.66f)
-        art.text(c, "casa a ${CarState.num(home)} km (estimativa pela estrada)", r.left + padX, capY, cap, art.text, art.regular, maxW = inner * 0.48f)
+        val homeText = "casa a ${CarState.num(home)} km (estimativa pela estrada)"
         val parts = listOfNotNull(d.fuelRange?.let { "${CarState.num(it)} no tanque" }, d.evRange?.let { "${CarState.num(it)} na bateria" })
-        art.text(c, "autonomia de ${CarState.num(range)} km: " + parts.joinToString(" e "), r.right - padX, capY, cap, art.text, art.regular, Paint.Align.RIGHT, inner * 0.5f)
+        val rangeText = "autonomia de ${CarState.num(range)} km: " + parts.joinToString(" e ")
+        if (r.width() < art.dp(900f)) {
+            // estreito (em pé): uma linha embaixo da outra
+            art.text(c, homeText, r.left + padX, capY, cap, art.text, art.regular, maxW = inner)
+            art.text(c, rangeText, r.left + padX, capY + unit * 0.95f, cap, art.muted, art.regular, maxW = inner)
+        } else {
+            art.text(c, homeText, r.left + padX, capY, cap, art.text, art.regular, maxW = inner * 0.48f)
+            art.text(c, rangeText, r.right - padX, capY, cap, art.text, art.regular, Paint.Align.RIGHT, inner * 0.5f)
+        }
     }
 
     companion object {

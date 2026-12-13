@@ -499,6 +499,85 @@ class TelaPrincipalTest {
         ui.viagem.show(ViagemData(null, "Começa quando o carro ligar", "Viagem", null, null, null, null, emptyList()))
     }
 
+    // ---------- abas (v72) ----------
+
+    /** Uma hora de exemplo: EV na cidade, HEV na estrada com o motor ligado, uma parada e uns 50 s de leitura parada. */
+    private fun ultimaHoraExemplo(): List<UltimaHora.Sample> {
+        val out = ArrayList<UltimaHora.Sample>()
+        val start = now - 60 * minute
+        var bat = 46.0
+        for (k in 0 until 360) {
+            val t = start + k * 10_000L
+            val m = k / 6.0 // minuto
+            if (m in 41.0..41.6) continue // leitura parada
+            val (v, ev) = when {
+                m < 13 -> 35.0 + 10 * kotlin.math.sin(k / 7.0) to true
+                m < 31 -> 100.0 + 6 * kotlin.math.sin(k / 5.0) to false
+                m < 35 -> 0.0 to true
+                m < 49 -> 85.0 + 10 * kotlin.math.sin(k / 6.0) to false
+                else -> 45.0 + 8 * kotlin.math.sin(k / 4.0) to true
+            }
+            bat -= if (ev) 0.02 else 0.004
+            out += UltimaHora.Sample(t, v, if (ev) false else true, ev, bat, 70)
+        }
+        return out
+    }
+
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun abaUltimaHora() = render("23-aba-ultima-hora") { ui ->
+        ui.showTab(Abas.ULTIMA_HORA)
+        ui.ultimaHora.show(UltimaHoraData(ultimaHoraExemplo(), now))
+    }
+
+    private fun pneusExemplo(): PneusData {
+        val day = 24 * 60 * minute
+        val hist = (0..13).map { k ->
+            val t = now - 7 * day + k * day / 2
+            val rr = ((34.0 - 3.0 * k / 13) / 0.145038).toInt()
+            PneusLog.Sample(t, listOf(241 + (k % 3) - 1, 234 + (k % 2), 241 - (k % 2), rr))
+        }
+        return PneusData(listOf(241, 234, 241, 214), List(4) { false }, hist, minPsi = 30, now = now)
+    }
+
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun abaPneus() = render("24-aba-pneus") { ui ->
+        ui.showTab(Abas.PNEUS)
+        ui.pneus.show(pneusExemplo())
+    }
+
+    @Test
+    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    fun abaPneusEmPe() = render("25-aba-pneus-em-pe") { ui ->
+        ui.showTab(Abas.PNEUS)
+        ui.pneus.show(pneusExemplo())
+    }
+
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun abaPortao() = render("26-aba-portao") { ui ->
+        ui.showTab(Abas.PORTAO)
+        val list = listOf(
+            PortaoLog.Entry(now - 26 * 60 * minute, "Abrir", "pergunta ao chegar", "saiu do fechado em 4 s", 1),
+            PortaoLog.Entry(now - 25 * 60 * minute, "Fechar", "fechar depois da ré", "o sensor de fechado confirmou 5 min depois", 1),
+            PortaoLog.Entry(now - 3 * 60 * minute, "Abrir", "pergunta da ré", "saiu do fechado em 3 s", 1),
+            PortaoLog.Entry(now - 3 * 60 * minute + 2 * minute, "Fechar", "voz", "o sensor de fechado não confirmou nem 15 min depois", 2),
+            PortaoLog.Entry(now - 2 * 60 * minute, "Marcado fechado", "toque na tela", "só a tela mudou; o portão não foi acionado", 0),
+            PortaoLog.Entry(now - 40 * minute, "Abrir", "voz", "não acionei: longe de casa", 2),
+            PortaoLog.Entry(now - 12 * minute, "Abrir", "tela", "saiu do fechado em 3 s", 1),
+            PortaoLog.Entry(now - 10 * minute, "Fechar", "tela", "o sensor de fechado confirmou em 16 s", 1),
+        )
+        ui.portao.show(PortaoData(list, now))
+    }
+
+    @Test
+    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    fun abaUltimaHoraVaziaEmPe() = render("27-aba-ultima-hora-vazia-em-pe") { ui ->
+        ui.showTab(Abas.ULTIMA_HORA)
+        ui.ultimaHora.show(UltimaHoraData(emptyList(), now))
+    }
+
     private fun render(name: String, fill: (MainScreen) -> Unit) {
         val app = RuntimeEnvironment.getApplication()
         val ctx = ContextThemeWrapper(app, R.style.Theme_CarHome)

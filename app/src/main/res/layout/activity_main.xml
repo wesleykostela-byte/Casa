@@ -399,5 +399,23 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:visibility="gone" />
+
+        <com.wesley.carhome.UltimaHoraView
+            android:id="@+id/ultimaHoraView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <com.wesley.carhome.PneusView
+            android:id="@+id/pneusView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <com.wesley.carhome.PortaoView
+            android:id="@+id/portaoView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>
