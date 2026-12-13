@@ -14,6 +14,16 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 69
+
+- **Dois sinais de luz alta abrem o Jarvis.** Com o carro ligado, dois sinais seguidos abrem o app em tela cheia, como um toque no ícone. Antes abriam a janelinha de voz. Se o Jarvis já está na tela, nada acontece. Logo depois de um "sim" com sinal de luz para uma pergunta, também não.
+- **Voz começando mais cedo.** No registro de 12/12, as respostas levavam de 3 a 10 s para começar a ser faladas, porque a primeira frase inteira era gerada antes do primeiro som, e a central estava sobrecarregada por outros apps: o de radar com 51% do processador, as câmeras com uns 80%, o Waze com 39%. Agora:
+  - o primeiro pedaço da fala é curto: até a primeira vírgula, quando a frase passa de 60 letras;
+  - os pedaços seguintes vão até 110 letras, para cada um ficar pronto antes de o anterior acabar;
+  - a geração da voz roda com prioridade acima dos apps comuns, e o som com a prioridade de áudio.
+  O registro passa a mostrar quanto a geração levou em relação ao tempo da fala: acima de 1x, o som para no meio esperando.
+- **Diagnóstico confirmado no carro (v68).** No EV a central dá 8191 de rotação e o Jarvis mostra o motor desligado. O modo de energia é 1 no EV e 3 no HEV. A leitura do painel e a localização a cada hora (a mais de 200 km de casa) estão funcionando.
+
 ## Novidades da versão 68
 
 - **A causa do motor "ligado" no EV.** O diagnóstico do carro de 12/12, 19:04, feito no modo EV, mostrou a rotação 8191. É o maior número que esse sinal comporta e quer dizer "o motor não está mandando a rotação", o que acontece com ele parado. O Jarvis aceitava até 10.000 e mostrava "8.191 rpm", em laranja. Agora 8191 vale como motor desligado, e qualquer outro número acima de 7.000 fica "sem leitura" (o motor do King não chega lá). O registro anota quando o motor fica sem sinal.

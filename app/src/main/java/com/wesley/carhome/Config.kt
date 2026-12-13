@@ -174,7 +174,7 @@ class Config(ctx: Context) {
         get() = s("car_bubble_y").toIntOrNull() ?: -1
         set(v) = put("car_bubble_y", v.toString())
 
-    /** Dois sinais de luz alta seguidos chamam o Jarvis, como os dois toques no volante (veja [FlashWatch]). */
+    /** Dois sinais de luz alta seguidos abrem o Jarvis em tela cheia, como um toque no ícone (veja [FlashWatch]). */
     var flashOpens: Boolean
         get() = flag("flash_opens", true)
         set(v) = putFlag("flash_opens", v)

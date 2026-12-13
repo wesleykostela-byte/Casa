@@ -148,7 +148,7 @@
         <CheckBox
             android:id="@+id/cbFlashOpens"
             style="@style/Check"
-            android:text="Dois sinais de luz alta seguidos também ativam a voz (com o carro ligado)" />
+            android:text="Dois sinais de luz alta seguidos abrem o Jarvis em tela cheia (com o carro ligado)" />
         <TextView style="@style/Section" android:text="Modo live" />
         <CheckBox
             android:id="@+id/cbLive"

@@ -1,6 +1,7 @@
 package com.wesley.carhome
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 
@@ -112,9 +113,9 @@ internal class FlashDetector(private val read: () -> Int?) {
 }
 
 /**
- * Dois sinais de luz alta seguidos chamam o Jarvis, como os dois toques no botão de mudo do volante (a janelinha
- * abre ouvindo). Pedido do Wesley (11/12). O app espera a notícia do ajudante numa conexão que fica aberta até
- * 25 s, só com o carro ligado; o ajudante é quem lê a luz alta.
+ * Dois sinais de luz alta seguidos abrem o Jarvis em tela cheia, como um toque no ícone dele (pedido do Wesley,
+ * 11/12; até a v68 abria a janelinha de voz, e ele quer o app mesmo: 12/12). O app espera a notícia do ajudante numa
+ * conexão que fica aberta até 25 s, só com o carro ligado; o ajudante é quem lê a luz alta.
  */
 object FlashWatch {
     private const val TAG = "sinal de luz"
@@ -146,7 +147,7 @@ object FlashWatch {
                 if (r == null || !r.optBoolean("ok")) {
                     failures++
                     if (failures == 3) {
-                        Registro.i(TAG, "não consigo ver a luz alta agora (${r?.optString("erro") ?: "sem resposta"}): dois sinais não chamam o Jarvis; tento de novo em 5 minutos")
+                        Registro.i(TAG, "não consigo ver a luz alta agora (${r?.optString("erro") ?: "sem resposta"}): dois sinais não abrem o Jarvis; tento de novo em 5 minutos")
                     }
                     seen = -1L
                     Thread.sleep(if (failures >= 3) 5 * 60_000L else 15_000L)
@@ -166,12 +167,30 @@ object FlashWatch {
     }
 
     private fun fire(app: Context) {
-        // um sinal que respondeu "sim" a uma pergunta não chama o Jarvis de novo
+        // um sinal que respondeu "sim" a uma pergunta não abre o Jarvis
         if (Brain.hasQuestion() || FlashYes.answeredWithin(8_000L)) {
-            Registro.i(TAG, "dois sinais de luz alta logo depois de responder uma pergunta: não chamo a janelinha")
+            Registro.i(TAG, "dois sinais de luz alta logo depois de responder uma pergunta: não abro o Jarvis")
             return
         }
-        Registro.i(TAG, "dois sinais de luz alta: chamando a janelinha")
-        Handler(Looper.getMainLooper()).post { OverlayService.start(app) }
+        if (KeepAlive.screenVisible) {
+            Registro.i(TAG, "dois sinais de luz alta: o Jarvis já está na tela")
+            return
+        }
+        Registro.i(TAG, "dois sinais de luz alta: abrindo o Jarvis")
+        Handler(Looper.getMainLooper()).post { openApp(app) }
+    }
+
+    /**
+     * Abre o Jarvis em tela cheia, como um toque no ícone dele: se já estava aberto por trás de outro app, volta como
+     * estava. Pode abrir com outro app na frente porque o Jarvis tem a permissão de aparecer sobre os outros.
+     */
+    internal fun openApp(app: Context) {
+        val intent = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: Intent(app, MainActivity::class.java)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        try {
+            app.startActivity(intent)
+        } catch (e: Exception) {
+            Registro.w(TAG, "não consegui abrir o Jarvis: ${e.javaClass.simpleName}: ${e.message}")
+        }
     }
 }

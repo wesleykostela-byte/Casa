@@ -23,7 +23,22 @@ object LocalTts {
     private const val ASSET_DIR = "voz"
     private const val VERSION = "3"
 
-    private val exec = Executors.newSingleThreadExecutor()
+    /**
+     * As linhas da voz com prioridade acima dos apps comuns: a central vive sobrecarregada (12/12, 21:30: o app de
+     * radar com 51% do processador, as câmeras com uns 80%, o Waze com 39%), e a voz levava de 3 a 10 s para começar.
+     * A que gera o som fica em -8 (os ajudantes de cálculo do motor de voz nascem nela e herdam a prioridade); a que
+     * toca, na prioridade de áudio. Se o sistema não deixar, ficam na normal.
+     */
+    private fun voiceThread(name: String, priority: Int) = java.util.concurrent.ThreadFactory { r ->
+        Thread({
+            try { android.os.Process.setThreadPriority(priority) } catch (e: Throwable) { }
+            r.run()
+        }, name)
+    }
+
+    private const val GEN_PRIORITY = -8
+
+    private val exec = Executors.newSingleThreadExecutor(voiceThread("voz-toca", android.os.Process.THREAD_PRIORITY_AUDIO))
     private val epoch = AtomicInteger(0)
     private var engine: OfflineTts? = null
     @Volatile private var track: AudioTrack? = null
@@ -42,7 +57,7 @@ object LocalTts {
         genExec.execute { ensure(app) }
     }
 
-    private val genExec = Executors.newSingleThreadExecutor()
+    private val genExec = Executors.newSingleThreadExecutor(voiceThread("voz-gera", GEN_PRIORITY))
 
     private const val END_TEXT = "\u0000fim"
 
@@ -106,6 +121,11 @@ object LocalTts {
         val st = Stream()
         val queue = java.util.concurrent.LinkedBlockingQueue<Clip>()
         genExec.execute {
+            // quanto a geração levou, para o registro: acima de 1x o tempo da fala, o som para no meio esperando
+            var genMs = 0L
+            var genSamples = 0L
+            var genRate = 0
+            var pieces = 0
             try {
                 var waited = 0
                 loop@ while (epoch.get() == mine) {
@@ -122,7 +142,12 @@ object LocalTts {
                         var clip = cached(app, part)
                         if (clip == null) {
                             if (!ensure(app)) break@loop
+                            val t0 = android.os.SystemClock.elapsedRealtime()
                             val audio = engine!!.generate(text = part, sid = 0, speed = SPEED)
+                            genMs += android.os.SystemClock.elapsedRealtime() - t0
+                            genSamples += audio.samples.size
+                            genRate = audio.sampleRate
+                            pieces++
                             clip = Clip(audio.sampleRate, audio.samples)
                             if (part in FIXED) save(app, part, clip)
                         }
@@ -133,6 +158,15 @@ object LocalTts {
                 state = "A voz embutida falhou ao gerar: ${e.javaClass.simpleName}: ${e.message}"
             } finally {
                 queue.put(END_CLIP)
+                if (pieces > 0 && genRate > 0 && genSamples > 0) {
+                    val speech = genSamples.toFloat() / genRate
+                    Registro.i(
+                        "voz",
+                        "gerou %.1f s de fala em %.1f s (gerar levou %.1fx o tempo da fala; %d pedaço%s)".format(
+                            speech, genMs / 1000f, genMs / 1000f / speech, pieces, if (pieces == 1) "" else "s",
+                        ),
+                    )
+                }
             }
         }
         exec.execute { play(app, mine, queue, onDone, recorded = false) }
@@ -425,7 +459,8 @@ object LocalTts {
                     if (probe.samples.isNotEmpty()) {
                         engine = candidate
                         ready = true
-                        state = "Voz embutida pronta (modo $name, ${probe.sampleRate} Hz)."
+                        val prio = try { android.os.Process.getThreadPriority(android.os.Process.myTid()) } catch (e: Throwable) { 0 }
+                        state = "Voz embutida pronta (modo $name, ${probe.sampleRate} Hz, prioridade $prio)."
                         Registro.i("voz", state)
                         prewarmLater(ctx.applicationContext)
                         return true
@@ -480,17 +515,53 @@ object LocalTts {
         }
     }
 
-    /** Fala frase por frase, para o som começar logo em respostas longas. */
-    private fun split(text: String): List<String> {
+    /**
+     * A fala em pedaços, para o som começar logo e não parar no meio. O primeiro pedaço é curto: a primeira frase, se
+     * tiver até [FIRST_MAX] letras, ou o trecho dela até uma vírgula (12/12: uma resposta de uma frase só, com 5 s de
+     * fala, levou 7,5 s para começar, porque a frase inteira era gerada antes do primeiro som). O segundo vai
+     * sozinho; os outros juntam frases curtas até [CHUNK_MAX] letras, e frases longas são cortadas nas vírgulas, para
+     * cada pedaço ficar pronto antes de o anterior acabar de tocar.
+     */
+    internal fun split(text: String): List<String> {
         val clean = text.replace(Regex("[*_#`]"), "").replace(Regex("\\s*\\n\\s*"), ". ").replace(Regex("\\s+"), " ").trim()
         if (clean.isEmpty()) return emptyList()
-        val raw = clean.split(Regex("(?<=[.!?;:])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
-        // junta frases curtas para gerar menos pedaços; a primeira fica sozinha para começar logo
+        val sentences = clean.split(Regex("(?<=[.!?;:])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val pieces = mutableListOf<String>()
+        for (sentence in sentences) pieces += cutAtCommas(sentence, if (pieces.isEmpty()) FIRST_MAX else CHUNK_MAX)
+        // junta pedaços curtos, a partir do terceiro; os dois primeiros ficam sozinhos para começar logo
         val out = mutableListOf<String>()
-        for (p in raw) {
-            if (out.size >= 2 && out.last().length + p.length < 160) out[out.size - 1] = out.last() + " " + p
+        for (p in pieces) {
+            if (out.size >= 3 && out.last().length + 1 + p.length <= CHUNK_MAX) out[out.size - 1] = out.last() + " " + p
             else out.add(p)
         }
         return out.ifEmpty { listOf(clean) }
     }
+
+    /** Corta uma frase longa nas vírgulas: o primeiro trecho até [firstMax] letras, os outros até [CHUNK_MAX]. */
+    private fun cutAtCommas(sentence: String, firstMax: Int): List<String> {
+        if (sentence.length <= firstMax) return listOf(sentence)
+        val parts = sentence.split(Regex("(?<=,)\\s+"))
+        if (parts.size == 1) return listOf(sentence)
+        val out = mutableListOf<String>()
+        var cur = ""
+        for (p in parts) {
+            val max = if (out.isEmpty()) firstMax else CHUNK_MAX
+            cur = if (cur.isEmpty()) {
+                p
+            } else if (cur.length + 1 + p.length > max) {
+                out += cur
+                p
+            } else {
+                "$cur $p"
+            }
+        }
+        if (cur.isNotEmpty()) out += cur
+        return out
+    }
+
+    /** O primeiro pedaço: uns 3 s de fala. */
+    private const val FIRST_MAX = 60
+
+    /** Os outros: uns 5 a 6 s de fala. */
+    private const val CHUNK_MAX = 110
 }

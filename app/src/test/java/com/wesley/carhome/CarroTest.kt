@@ -452,6 +452,35 @@ class CarroTest {
         assertTrue(line.toString(), line!!.contains("sem sinal do motor") && line.contains("na tela: desligado"))
     }
 
+    /**
+     * A fala em pedaços: o primeiro curto (12/12: uma frase de 5 s levou 7,5 s para começar), o segundo sozinho e os
+     * outros juntos até 110 letras. As frases fixas do portão continuam inteiras (são as gravadas).
+     */
+    @Test
+    fun falaEmPedacos() {
+        assertEquals(
+            listOf("Iniciei a rota no Waze para o Shopping Três Américas,", "na Avenida Brasília, no Jardim das Américas."),
+            LocalTts.split("Iniciei a rota no Waze para o Shopping Três Américas, na Avenida Brasília, no Jardim das Américas."),
+        )
+        assertEquals(listOf(GateAuto.ASK_OPEN), LocalTts.split(GateAuto.ASK_OPEN))
+        assertEquals(listOf("Tudo bem."), LocalTts.split("Tudo bem."))
+        val q = LocalTts.split("Bom dia. O portão está fechado. A bateria está em 42%. O tanque está em 75%. Tudo certo por aqui.")
+        assertEquals(listOf("Bom dia.", "O portão está fechado.", "A bateria está em 42%. O tanque está em 75%. Tudo certo por aqui."), q)
+        val long = "Saindo agora, a viagem até Cuiabá leva umas sete horas, com uma parada em Cáceres, e o tanque cheio dá para ir e voltar sem abastecer, se o ar ficar no automático."
+        val parts = LocalTts.split(long)
+        assertTrue(parts.toString(), parts.first().length <= 60 && parts.drop(1).all { it.length <= 110 })
+        assertEquals(long, parts.joinToString(" "))
+    }
+
+    /** Dois sinais de luz alta abrem o Jarvis em tela cheia, como um toque no ícone (não mais a janelinha de voz). */
+    @Test
+    fun doisSinaisAbremOApp() {
+        FlashWatch.openApp(app)
+        val started = org.robolectric.Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(MainActivity::class.java.name, started.component?.className)
+        assertTrue(started.flags and android.content.Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    }
+
     /** O ritmo da leitura do painel (meio segundo, sem acumular), a conta do registro e o prazo para reabrir o ajudante. */
     @Test
     fun ritmoDaLeituraDoPainel() {
