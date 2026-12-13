@@ -40,7 +40,8 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
     private fun same(a: EstradaData, b: EstradaData): Boolean =
         a.speed == b.speed && a.stale == b.stale && a.gear == b.gear && a.engineOn == b.engineOn && a.rpm == b.rpm &&
             a.ev == b.ev && a.fuel == b.fuel && a.fuelRange == b.fuelRange && a.fuelRangeReal == b.fuelRangeReal && a.battery == b.battery &&
-            a.evRange == b.evRange && a.tyres == b.tyres && a.tyreAlerts == b.tyreAlerts
+            a.evRange == b.evRange && a.tyres == b.tyres && a.tyreAlerts == b.tyreAlerts &&
+            a.hevKmL == b.hevKmL && a.overallKmL == b.overallKmL && (a.measuredL == null) == (b.measuredL == null)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(art.dp(WIDTH_DP).toInt(), art.dp(HEIGHT_DP).toInt())
@@ -89,12 +90,15 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         val speedColor = if (d.speed == null || d.stale) art.dim else art.text
         val speedSize = art.dp(58f)
         val speedBase = speedTop + art.dp(58f)
-        art.text(c, d.speed?.toString() ?: "--", pad + art.dp(4f), speedBase, speedSize, speedColor, art.light, maxW = w * 0.62f)
+        val speedW = art.text(c, d.speed?.toString() ?: "--", pad + art.dp(4f), speedBase, speedSize, speedColor, art.light, maxW = w * 0.62f)
         art.text(c, if (d.stale && d.speed != null) "km/h · leitura parada" else "km/h", pad + art.dp(6f), speedTop + speedH - art.dp(4f), art.dp(14f), art.muted, art.regular, maxW = w - 2 * pad)
+        var gearW = 0f
         d.gear?.let { g ->
             val color = if (g == "R") art.ambar else art.ciano
-            art.text(c, g, w - pad - art.dp(10f), speedBase - art.dp(4f), art.dp(44f), color, art.semibold, Paint.Align.RIGHT)
+            gearW = art.text(c, g, w - pad - art.dp(10f), speedBase - art.dp(4f), art.dp(44f), color, art.semibold, Paint.Align.RIGHT)
         }
+        // v77 (ideia do Wesley): o consumo real no meio, entre a velocidade e a marcha
+        consumption(c, d, pad + art.dp(4f) + speedW + art.dp(8f), w - pad - art.dp(10f) - gearW - art.dp(8f), speedTop)
         var y = speedTop + speedH + art.dp(8f)
         c.drawLine(pad, y, w - pad, y, border)
 
@@ -129,6 +133,41 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         // os dois botões embaixo
         button(c, shrinkButton, "diminuir")
         button(c, jarvisButton, "Jarvis")
+    }
+
+    /**
+     * O consumo real entre [x0] e [x1], na linha da velocidade: no HEV (verde) e o geral, um embaixo do outro; ainda sem
+     * litros medidos, "consumo medindo". Sem lugar (menos de 44 dp), não aparece.
+     */
+    private fun consumption(c: Canvas, d: EstradaData, x0: Float, x1: Float, top: Float) {
+        val maxW = x1 - x0
+        if (maxW < art.dp(44f)) return
+        val cx = (x0 + x1) / 2
+        if (d.hevKmL != null || d.overallKmL != null) {
+            d.hevKmL?.let {
+                twoTone(c, CarState.dec(it), art.dp(18f), art.green, " km/l", art.dp(11f), cx, top + art.dp(30f), maxW)
+                art.text(c, "no HEV", cx, top + art.dp(44f), art.dp(11f), art.muted, art.regular, Paint.Align.CENTER, maxW)
+            }
+            d.overallKmL?.let {
+                val y = if (d.hevKmL != null) top + art.dp(66f) else top + art.dp(36f)
+                twoTone(c, CarState.dec(it), art.dp(14f), art.text, " geral", art.dp(11f), cx, y, maxW)
+            }
+        } else if (d.measuredL != null) {
+            art.text(c, "consumo", cx, top + art.dp(34f), art.dp(12f), art.muted, art.regular, Paint.Align.CENTER, maxW)
+            art.text(c, "medindo", cx, top + art.dp(50f), art.dp(12f), art.muted, art.regular, Paint.Align.CENTER, maxW)
+        }
+    }
+
+    /** "17,2" forte e " km/l" pequeno, centrados em [cx] (diminui junto se não couber em [maxW]). */
+    private fun twoTone(c: Canvas, a: String, aSize: Float, aColor: Int, b: String, bSize: Float, cx: Float, y: Float, maxW: Float) {
+        art.fit(a, aSize, art.medium, 0f)
+        val wa = art.paint.measureText(a)
+        art.fit(b, bSize, art.regular, 0f)
+        val wb = art.paint.measureText(b)
+        val k = if (wa + wb > maxW) maxW / (wa + wb) else 1f
+        val left = cx - (wa + wb) * k / 2
+        art.text(c, a, left, y, aSize * k, aColor, art.medium)
+        art.text(c, b, left + wa * k, y, bSize * k, art.muted, art.regular)
     }
 
     /** Número grande em cima e a legenda embaixo, numa coluna; [extra] menor, do lado do número (os litros). */

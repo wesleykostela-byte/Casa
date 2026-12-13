@@ -144,6 +144,8 @@ object CarLocation {
         }
         val cur = latest
         if (cur == null || ageMs(l) <= ageMs(cur) || (ageMs(l) - ageMs(cur) < 5_000 && l.accuracy < cur.accuracy)) latest = l
+        // a posição boa mais nova fica guardada com o hodômetro, para a trava do portão sem GPS (v77)
+        if (ageMs(l) < 60_000L) remember(l)
         // viagem (50 km ou mais de casa): as contas só a cada 10 minutos ou a cada hora
         if (lastUsedAt != 0L && !useNow(gpsMs, now - lastUsedAt)) return
         lastUsedAt = now
@@ -365,6 +367,85 @@ object CarLocation {
 
     /** Posição com precisão (metros), idade e provedor: para decidir se o portão pode ser acionado. */
     data class Fix(val lat: Double, val lon: Double, val accuracy: Float, val ageMs: Long, val provider: String)
+
+    // ---------- trava do portão sem GPS (v77) ----------
+
+    /**
+     * Posição nova o bastante para o portão: até 2 minutos. Mais velha que isso (garagem coberta, estacionamento sem
+     * sinal), só vale a guardada com o hodômetro ([stillHere]). Em 13/12, num estacionamento coberto a 700 km de casa,
+     * o app sem nenhuma posição liberou os botões do portão na tela.
+     */
+    const val FRESH_GATE_MS = 120_000L
+
+    /** Quanto o carro pode ter andado, pelo hodômetro, desde a posição guardada (a leitura do hodômetro vem a cada minuto). */
+    const val STILL_KM = 2
+
+    /** Uma posição guardada no aparelho, com o hodômetro daquela hora (null = não lido). */
+    data class Saved(val lat: Double, val lon: Double, val accuracy: Float, val at: Long, val odo: Int?)
+
+    internal fun formatSaved(x: Saved): String = "${x.lat},${x.lon},${x.accuracy},${x.at},${x.odo ?: ""}"
+
+    internal fun parseSaved(s: String): Saved? {
+        val p = s.split(',')
+        if (p.size < 5) return null
+        val lat = p[0].toDoubleOrNull() ?: return null
+        val lon = p[1].toDoubleOrNull() ?: return null
+        return Saved(lat, lon, p[2].toFloatOrNull() ?: -1f, p[3].toLongOrNull() ?: 0L, p[4].toIntOrNull())
+    }
+
+    /** Dá para confiar na posição guardada: o hodômetro de agora está até [STILL_KM] acima do daquela hora. */
+    internal fun trust(saved: Saved?, odoNow: Int?): Boolean {
+        val odoFix = saved?.odo ?: return false
+        val now = odoNow ?: return false
+        return now >= odoFix && now - odoFix <= STILL_KM
+    }
+
+    @Volatile private var savedMono = 0L
+    @Volatile private var savedLat = 0.0
+    @Volatile private var savedLon = 0.0
+
+    /** O hodômetro de agora: a leitura completa dos últimos 10 minutos ou, sem ela, o último lido (guardado). */
+    private fun currentOdo(): Int? {
+        val mono = SystemClock.elapsedRealtime()
+        CarLink.full?.takeIf { mono - it.gotAt < 10 * 60_000L }?.odometer?.let { return it }
+        return appCtx?.let { Config(it).lastOdo.takeIf { o -> o >= 0 } }
+    }
+
+    /** Guarda a posição boa (até 100 m de precisão) com o hodômetro: no máximo a cada 30 s, ou quando andou 100 m. */
+    private fun remember(l: Location) {
+        if (l.hasAccuracy() && l.accuracy > 100f) return
+        val c = appCtx ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (savedMono != 0L && now - savedMono < 30_000L && distanceM(savedLat, savedLon, l.latitude, l.longitude) < 100f) return
+        savedMono = now
+        savedLat = l.latitude
+        savedLon = l.longitude
+        try {
+            Config(c).savedFix = formatSaved(Saved(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else -1f, System.currentTimeMillis(), currentOdo()))
+        } catch (e: Exception) { }
+    }
+
+    /**
+     * A última posição guardada, se o carro não andou desde ela pelo hodômetro (até [STILL_KM]). Serve para a garagem
+     * coberta de casa, onde o GPS não pega: o carro chegou com GPS e não saiu do lugar. Null = não dá para confiar.
+     */
+    fun stillHere(ctx: Context): Fix? {
+        val app = ctx.applicationContext
+        appCtx = app
+        val saved = parseSaved(Config(app).savedFix) ?: return null
+        if (!trust(saved, currentOdo())) return null
+        return Fix(saved.lat, saved.lon, saved.accuracy, (System.currentTimeMillis() - saved.at).coerceAtLeast(0L), "guardada (carro parado desde então)")
+    }
+
+    /**
+     * A posição para a trava do portão (v77): a nova (até 2 minutos) vale sempre; sem ela, a guardada, só se o carro não
+     * andou desde então ([stillHere]). Null = sem sinal e sem como confiar: o portão fica travado.
+     */
+    fun gateFix(ctx: Context, maxWaitMs: Long): Fix? {
+        val f = fix(ctx, maxWaitMs, freshMs = 10_000L)
+        if (f != null && f.ageMs <= FRESH_GATE_MS) return f
+        return stillHere(ctx)
+    }
 
     private fun toFix(l: Location) =
         Fix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else -1f, ageMs(l), l.provider ?: "?")

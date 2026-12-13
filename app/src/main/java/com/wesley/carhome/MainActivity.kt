@@ -653,7 +653,8 @@ class MainActivity : AppCompatActivity() {
         if (far && left > 0) {
             // liberado de longe: os botões valem, e a linha diz até quando
             val until = Fmt.clock(Brain.cfg.gateRemoteUntil)
-            val unlocked = (line?.substringBefore(" Abre e fecha") ?: "") + " Liberado de longe até $until (${if (left == 1) "1 comando" else "$left comandos"})."
+            val prefix = if (line?.startsWith("Sem sinal de GPS") == true) "Sem sinal de GPS." else line?.substringBefore(" Abre e fecha").orEmpty()
+            val unlocked = prefix + " Liberado de longe até $until (${if (left == 1) "1 comando" else "$left comandos"})."
             ui.showGate(info, unlocked.trim(), far = false, armed = armed)
         } else {
             ui.showGate(info, line, far, armed, remoteOffer = far)
@@ -714,7 +715,10 @@ class MainActivity : AppCompatActivity() {
     private fun homeLine(): Pair<String?, Boolean> {
         val cfg = Brain.cfg
         val home = cfg.home() ?: return null to false
-        val fix = CarLocation.lastFix(this) ?: return "Ainda sem a localização do carro." to false
+        // v77: sem posição nova (até 2 min), só vale a guardada se o carro não andou desde então; sem nenhuma, trava (em
+        // 13/12, num estacionamento coberto a 700 km de casa, a tela liberava os botões e escondia o Liberar de longe)
+        val fix = CarLocation.lastFix(this)?.takeIf { it.ageMs <= CarLocation.FRESH_GATE_MS } ?: CarLocation.stillHere(this)
+            ?: return "Sem sinal de GPS: o portão fica travado até a posição voltar." to true
         val d = CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
         if (d <= cfg.homeRadius) return "A ${Fmt.shortDistance(d)} de casa." to false
         return "A ${Fmt.shortDistance(d)} de casa. Abre e fecha só a até ${Fmt.shortDistance(cfg.homeRadius.toFloat())}." to true

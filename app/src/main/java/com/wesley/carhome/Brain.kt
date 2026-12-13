@@ -313,8 +313,10 @@ object Brain {
         val home = cfg.home() ?: return null
         val radius = cfg.homeRadius
         val verb = if (close) "fechei" else "abri"
-        // posição de até 10 s (perto de casa o GPS entrega uma por segundo); mais velha, pede uma nova
-        val fix = try { CarLocation.fix(ctx, 6000, freshMs = 10_000L) } catch (e: Throwable) { null }
+        // posição de até 10 s (perto de casa o GPS entrega uma por segundo); mais velha, pede uma nova. Sem sinal, só vale a
+        // última posição se o carro não andou desde ela, pelo hodômetro (v77: num estacionamento coberto, longe de casa,
+        // a tela liberou os botões sem posição nenhuma)
+        val fix = try { CarLocation.gateFix(ctx, 6000) } catch (e: Throwable) { null }
         // liberado de longe (de propósito, pela tela ou pela voz): vale sem olhar a distância
         val left = remoteLeft()
         if (left > 0 && (fix == null || CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon) > radius)) {
@@ -323,8 +325,9 @@ object Brain {
             return null
         }
         if (fix == null) {
-            Registro.w("portão", "não acionei: sem a localização do carro (${cfg.lastLocation})")
-            return "Não $verb o portão porque não consegui a localização do carro agora. Por segurança, ele só é acionado perto de casa."
+            Registro.w("portão", "não acionei: sem sinal de GPS e sem como saber se o carro está em casa")
+            return "Não $verb o portão: estou sem sinal de GPS e não dá para saber se você está perto de casa. " +
+                "Por segurança, ele fica travado. Se precisar mesmo, toque em Liberar de longe, embaixo dos botões do portão, e digite o PIN."
         }
         val d = CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
         Registro.i(

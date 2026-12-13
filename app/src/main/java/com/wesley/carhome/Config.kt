@@ -467,6 +467,21 @@ class Config(ctx: Context) {
         Registro.i("localização", logLine)
     }
 
+    // ---------- v77 ----------
+
+    /**
+     * A última posição boa do carro com o hodômetro daquela hora, para a trava do portão sem GPS (veja
+     * [CarLocation.stillHere]). Fica só no aparelho; nunca vai para o registro.
+     */
+    var savedFix: String
+        get() = s("saved_fix")
+        set(v) = put("saved_fix", v)
+
+    /** O último hodômetro lido, em km (-1 = nenhum ainda). */
+    var lastOdo: Int
+        get() = s("last_odo", "-1").toIntOrNull() ?: -1
+        set(v) = put("last_odo", v.toString())
+
     // ---------- v75 ----------
 
     /** O pop-up da Estrada está no lugar da janelinha pequena (o botão "pop-up" da aba Estrada; veja [CarBubble]). */

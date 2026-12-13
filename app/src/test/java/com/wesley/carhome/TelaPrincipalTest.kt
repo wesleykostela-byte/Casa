@@ -387,10 +387,12 @@ class TelaPrincipalTest {
         File(dir, "16-janelinha-na-tela.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun popupExemplo(speed: Int?, gear: String?, engineOn: Boolean?, ev: Boolean?, alerts: List<Boolean>, stale: Boolean = false) = EstradaData(
+    // v77: o consumo real no meio da linha da velocidade (medindo = ainda sem 5 L)
+    private fun popupExemplo(speed: Int?, gear: String?, engineOn: Boolean?, ev: Boolean?, alerts: List<Boolean>, stale: Boolean = false, measuring: Boolean = false) = EstradaData(
         clock = "10:40", outside = 33, speed = speed, stale = stale, gear = gear, engineOn = engineOn,
         rpm = if (engineOn == true) 1850 else 0, ev = ev, fuel = 72, fuelRange = 834, battery = 38, evRange = 22,
-        tyres = listOf(241, 234, 241, 207), tyreAlerts = alerts, homeKm = null, range = null,
+        tyres = listOf(241, 234, 241, 207), tyreAlerts = alerts, homeKm = null, range = null, fuelRangeReal = !measuring,
+        hevKmL = if (measuring) null else 17.2, overallKmL = if (measuring) null else 21.4, measuredL = if (measuring) 2.4 else 26.4,
     )
 
     /** O pop-up da Estrada (v75): HEV com o motor ligado, EV parado em P com um pneu em alerta, e sem leitura. */
@@ -400,7 +402,7 @@ class TelaPrincipalTest {
         val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
         val cases = listOf(
             popupExemplo(104, "D", true, false, List(4) { false }),
-            popupExemplo(0, "P", false, true, listOf(false, false, false, true)),
+            popupExemplo(0, "P", false, true, listOf(false, false, false, true), measuring = true),
             EstradaData("", null, null, false, null, null, null, null, null, null, null, null, List(4) { null }, List(4) { false }, null, null),
             popupExemplo(87, "R", false, true, List(4) { false }, stale = true),
         )

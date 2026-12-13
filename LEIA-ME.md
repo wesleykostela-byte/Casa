@@ -14,6 +14,15 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 77
+
+- **Portão travado sem sinal de GPS.** Em 13/12, num estacionamento coberto a 700 km de casa, o app ficou sem nenhuma posição e a tela liberou os botões do portão (e escondeu o "Liberar de longe"). Pela voz ele já recusava, mas a tela não podia ficar assim. Agora:
+  - posição nova (até 2 minutos) vale como sempre;
+  - sem ela, vale a última posição guardada só se o carro não andou desde então, pelo hodômetro (até 2 km). É o caso da garagem coberta de casa: o carro chegou com GPS e não saiu do lugar;
+  - sem nada disso, o portão fica travado, na tela e na voz, com o aviso "Sem sinal de GPS". O "Liberar de longe" com o PIN continua aparecendo;
+  - a pergunta da ré em casa também usa essa posição guardada, e passa a funcionar na garagem coberta.
+- **Consumo no pop-up.** No meio da linha da velocidade, entre o número e a marcha: o consumo real no HEV, em verde, e o geral embaixo (ideia do Wesley). Enquanto mede, aparece "consumo medindo".
+
 ## Novidades da versão 76
 
 - **Consumo real, medido pelo Jarvis.** A autonomia que a BYD mostra diverge muito do que o carro faz. Agora o Jarvis faz a conta do Wesley: os quilômetros rodados no modo HEV divididos pelos litros que saíram do tanque (pela porcentagem, 48 L; os abastecimentos não contam). Junta as últimas viagens, até uns 100 L, e a de agora. Mostra também o geral: todos os quilômetros pelos litros, contando o EV.

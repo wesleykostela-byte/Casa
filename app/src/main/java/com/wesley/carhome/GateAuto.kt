@@ -119,9 +119,10 @@ object GateAuto {
             synchronized(lock) { mem = mem.copy(lastGear = s.gear ?: mem.lastGear) }
             return
         }
-        val fix = CarLocation.lastFix(app)
-        // posição de mais de 2 min não serve para dizer onde o carro está agora
-        val d = fix?.takeIf { it.ageMs < 120_000L }?.let { CarLocation.distanceM(home.first, home.second, it.lat, it.lon) }
+        // posição de mais de 2 min não serve para dizer onde o carro está agora; sem sinal (garagem coberta), vale a guardada
+        // se o carro não andou desde ela, pelo hodômetro (v77)
+        val fix = CarLocation.lastFix(app)?.takeIf { it.ageMs < CarLocation.FRESH_GATE_MS } ?: CarLocation.stillHere(app)
+        val d = fix?.let { CarLocation.distanceM(home.first, home.second, it.lat, it.lon) }
         if (d != null && d <= FAST_ZONE_M) fastUntil = now + 20_000L
         val atHome = minOf(AT_HOME_M, cfg.homeRadius.toFloat())
         val act = synchronized(lock) {

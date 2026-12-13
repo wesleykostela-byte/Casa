@@ -25,6 +25,7 @@ object CarWatch {
     @Volatile private var lastWarnAt = 0L
     @Volatile private var noPowerLogged = false
     @Volatile private var fails = 0
+    @Volatile private var lastOdo = -1
 
     fun start(ctx: Context) {
         if (thread != null) return
@@ -66,6 +67,8 @@ object CarWatch {
                 if (full) lastFullAt = now
                 val s = CarState(r)
                 if (!s.hasData) next = SLOW_MS
+                // o hodômetro guardado: a trava do portão sem GPS confere se o carro andou desde a última posição (v77)
+                s.odometer?.let { if (it != lastOdo) { lastOdo = it; cfg.lastOdo = it } }
                 check(app, cfg, s)
                 // a conta da viagem (aba Viagem): tempo, motor, EV x HEV, hodômetro e tanque
                 if (s.hasData) try { Viagem.onReading(app, s, full) } catch (e: Exception) { }
