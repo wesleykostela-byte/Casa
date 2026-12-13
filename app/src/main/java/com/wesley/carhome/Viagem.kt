@@ -44,6 +44,8 @@ object Viagem {
         var evKm: Double = 0.0,
         var otherKm: Double = 0.0,
         val refuels: MutableList<Refuel> = mutableListOf(),
+        /** Distância no modo HEV (o carro informou que não era EV), pela velocidade; parte de [otherKm] (v76). */
+        var hevKm: Double = 0.0,
     ) {
         /** Quilômetros rodados: pelo hodômetro; sem ele, pela velocidade. */
         val km: Double get() {
@@ -64,6 +66,15 @@ object Viagem {
         /** Litros gastos, pelo tanque de 48 L. */
         val liters: Double get() = usedPct * CarState.TANK_L / 100.0
 
+        /**
+         * Quilômetros no modo HEV pelo hodômetro (v76): os quilômetros da viagem vezes a parte medida no HEV pela
+         * velocidade (a velocidade perde os trechos em que o app estava fechado; o hodômetro não).
+         */
+        val hevOdoKm: Double get() {
+            val total = evKm + otherKm
+            return if (total < 0.05) 0.0 else km * (hevKm / total).coerceIn(0.0, 1.0)
+        }
+
         /** Parte do tempo ligado com o motor a combustão funcionando (0 a 1); null = o carro não informou. */
         val engineShare: Double? get() = if (engineKnownMs < 60_000L) null else engineMs.toDouble() / engineKnownMs
 
@@ -74,7 +85,7 @@ object Viagem {
             .put("tanque_gasto", fuelUsedPct)
             .putOpt("bateria_inicio", startBattery).putOpt("bateria", battery)
             .put("ligado_ms", onMs).put("motor_ms", engineMs).put("motor_conhecido_ms", engineKnownMs)
-            .put("km_ev", evKm).put("km_outros", otherKm)
+            .put("km_ev", evKm).put("km_outros", otherKm).put("km_hev", hevKm)
             .put("abastecimentos", JSONArray().apply {
                 refuels.forEach { put(JSONObject().put("em", it.at).put("de", it.fromPct).put("para", it.toPct)) }
             })
@@ -97,6 +108,8 @@ object Viagem {
                     onMs = o.optLong("ligado_ms"), engineMs = o.optLong("motor_ms"), engineKnownMs = o.optLong("motor_conhecido_ms"),
                     evKm = o.optDouble("km_ev", 0.0), otherKm = o.optDouble("km_outros", 0.0),
                     refuels = refuels,
+                    // viagens de antes da v76: o que não era EV era quase todo HEV
+                    hevKm = o.optDouble("km_hev", o.optDouble("km_outros", 0.0)),
                 )
             }
         }
@@ -117,6 +130,7 @@ object Viagem {
 
     fun init(ctx: Context) {
         dir = try { ctx.applicationContext.filesDir } catch (e: Throwable) { dir }
+        Consumo.init(ctx)
     }
 
     /** A viagem atual (uma cópia), ou null se nenhuma começou. */
@@ -131,6 +145,8 @@ object Viagem {
         init(ctx)
         synchronized(lock) {
             ensureLoaded()
+            // a conta da viagem recomeça, mas o que ela mediu continua valendo para o consumo real (v76)
+            trip?.let { Consumo.onTripEnd(it) }
             trip = null
             prev = null
             try { dir?.let { File(it, FILE).delete() } } catch (e: Exception) { }
@@ -159,7 +175,11 @@ object Viagem {
             var t = trip
             // (o relógio do carro às vezes volta uma hora: só um intervalo maior que 6 horas para a frente recomeça)
             if (t == null || now - t.lastOnAt > RESET_MS) {
-                if (t != null) Registro.i("viagem", "viagem anterior encerrada: ${summaryLine(t)}")
+                if (t != null) {
+                    Registro.i("viagem", "viagem anterior encerrada: ${summaryLine(t)}")
+                    // o consumo real junta as viagens (v76)
+                    Consumo.onTripEnd(t)
+                }
                 t = Trip(startedAt = now, lastOnAt = now)
                 trip = t
                 prev = null
@@ -179,6 +199,7 @@ object Viagem {
                     if (v1 != null && v2 != null) {
                         val km = (v1 + v2) / 2.0 * dt / 3_600_000.0
                         if (p.ev == true) t.evKm += km else t.otherKm += km
+                        if (p.ev == false) t.hevKm += km
                     }
                 }
             }

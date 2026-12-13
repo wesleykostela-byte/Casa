@@ -1178,6 +1178,7 @@ object Brain {
                 // pela voz não libera: precisa do PIN, digitado na tela
                 "liberar_portao_de_longe" -> "Liberar o portão de longe é só pela tela, com o PIN: toque em Liberar de longe, embaixo dos botões do portão."
                 "controlar_musica" -> Musica.run(ctx, args.optString("acao"))
+                "abrir_app" -> AbrirApp.open(ctx, args.optString("nome"), args.optString("aba").ifBlank { null })
                 else -> "Ferramenta desconhecida: $name"
             }
         } catch (e: Exception) {
@@ -1281,6 +1282,18 @@ object Brain {
                     .put("mensagem", JSONObject().put("type", "string")
                         .put("description", "O pedido para o Jarvis, com as palavras do usuário")),
                 listOf("mensagem")
+            ))
+            .put(tool(
+                "abrir_app",
+                "Abre um aplicativo instalado na multimídia pelo nome (Spotify, YouTube, Waze, o app do radar...) ou a tela do " +
+                    "próprio Jarvis, que pode abrir numa aba (Jarvis, Estrada, Viagem, Última hora, Pneus ou Portão). " +
+                    "Use quando ele pedir para abrir um app ou uma tela. Para rota, use navegar.",
+                JSONObject()
+                    .put("nome", JSONObject().put("type", "string")
+                        .put("description", "O nome do app como ele falou (\"Spotify\", \"radar\", \"Jarvis\")"))
+                    .put("aba", JSONObject().put("type", "string")
+                        .put("description", "Só para o Jarvis: a aba pedida (Jarvis, Estrada, Viagem, Última hora, Pneus ou Portão)")),
+                listOf("nome")
             ))
     }
 

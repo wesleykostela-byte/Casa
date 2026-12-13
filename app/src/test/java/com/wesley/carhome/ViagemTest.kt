@@ -48,6 +48,23 @@ class ViagemTest {
         Viagem.onReading(app, CarState(o), full = odo != null || fuel != null || battery != null, now = wall)
     }
 
+    /** v76: a distância no HEV separada (para o consumo real); sem o modo informado, não entra no HEV. */
+    @Test
+    fun contaOHevSeparado() {
+        read(0, speed = 60.0, ev = true, rpm = 0, odo = 2000, fuel = 70)
+        repeat(12) { read(5, speed = 60.0, ev = true, rpm = 0) }
+        repeat(24) { read(5, speed = 90.0, ev = false, rpm = 1800) }
+        repeat(12) { read(5, speed = 60.0) }
+        read(5, speed = 60.0, odo = 2005, fuel = 69)
+        val t = Viagem.current(app)!!
+        assertEquals(3.0, t.hevKm, 0.15)
+        assertTrue(t.otherKm > t.hevKm + 0.8)
+        assertEquals(t.km * t.hevKm / (t.evKm + t.otherKm), t.hevOdoKm, 0.001)
+        // viagem gravada antes da v76 (sem km_hev): o que não era EV conta como HEV
+        val old = Viagem.Trip.fromJson(t.toJson().apply { remove("km_hev") })
+        assertEquals(t.otherKm, old.hevKm, 0.001)
+    }
+
     @Test
     fun contaKmEvMotorETanque() {
         assertNull(Viagem.current(app))

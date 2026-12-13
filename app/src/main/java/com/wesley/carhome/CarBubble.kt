@@ -409,8 +409,8 @@ class CarDashView(ctx: Context, attrs: android.util.AttributeSet? = null) : View
  * Pedido do Wesley (12/12). Dá para arrastar, e o lugar fica guardado. Na tela do próprio Jarvis ela some (os pneus
  * já estão no painel). Lê o que o vigia do carro já leu ([CarLink.full] e [CarLink.quick]), sem perguntar ao carro.
  *
- * v75: o pop-up da Estrada. O botão "pop-up" da aba Estrada abre o Waze e troca esta janelinha pela maior
- * ([EstradaPopupView]); nela, "diminuir" volta para a pequena e "Jarvis" abre a aba Estrada. A pequena continua sendo
+ * v75: o pop-up da Estrada. O botão "pop-up" da aba Estrada troca esta janelinha pela maior ([EstradaPopupView]) e vai
+ * para a tela inicial (v76); nela, "diminuir" volta para a pequena e "Jarvis" abre a aba Estrada. A pequena continua sendo
  * a de sempre: a maior só vem pelo botão e vale até você diminuir, ou até a próxima viagem (6 horas com o carro
  * desligado). Cada uma guarda o seu lugar.
  */
@@ -484,7 +484,7 @@ object CarBubble {
         return true
     }
 
-    /** Liga o pop-up da Estrada (o botão "pop-up" da aba Estrada; quem chama abre o Waze). */
+    /** Liga o pop-up da Estrada (o botão "pop-up" da aba Estrada; quem chama vai para a tela inicial). */
     fun popup(ctx: Context) {
         val app = ctx.applicationContext
         val cfg = Config(app)
@@ -536,13 +536,15 @@ object CarBubble {
             x = x.coerceIn(0, maxOf(0, dm.widthPixels - bw))
             y = y.coerceIn(0, maxOf(0, dm.heightPixels - bh))
         }
-        // arrastar: o lugar fica guardado (cada janelinha o seu); um toque sem arrastar nos botões da maior
+        // arrastar: o lugar fica guardado (cada janelinha o seu); um toque sem arrastar nos botões da maior; dois toques
+        // seguidos (v76, pedido do Wesley) abrem o Jarvis: a pequena na aba de antes, a maior na aba Estrada
         v.setOnTouchListener(object : View.OnTouchListener {
             var downX = 0f
             var downY = 0f
             var startX = 0
             var startY = 0
             var moved = false
+            var lastTapAt = 0L
             override fun onTouch(view: View, e: MotionEvent): Boolean {
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -570,10 +572,20 @@ object CarBubble {
                             cfg.carBubbleX = p.x
                             cfg.carBubbleY = p.y
                         }
-                    } else if (view is EstradaPopupView) {
-                        when (view.actionAt(e.x, e.y)) {
+                    } else {
+                        val action = (view as? EstradaPopupView)?.actionAt(e.x, e.y) ?: EstradaPopupView.NONE
+                        when (action) {
                             EstradaPopupView.SHRINK -> shrink(app)
-                            EstradaPopupView.OPEN_JARVIS -> openJarvis(app)
+                            EstradaPopupView.OPEN_JARVIS -> openJarvis(app, Abas.ESTRADA)
+                            else -> {
+                                val now = android.os.SystemClock.uptimeMillis()
+                                if (now - lastTapAt <= DOUBLE_TAP_MS) {
+                                    lastTapAt = 0L
+                                    openJarvis(app, if (view is EstradaPopupView) Abas.ESTRADA else null)
+                                } else {
+                                    lastTapAt = now
+                                }
+                            }
                         }
                     }
                     MotionEvent.ACTION_CANCEL -> if (moved) {
@@ -608,16 +620,22 @@ object CarBubble {
         Registro.i("carro", if (wantBig) "pop-up da Estrada aberto (por cima do Waze)" else "janelinha do carro aberta (pneus e motor)")
     }
 
-    /** O "Jarvis" do pop-up: abre o Jarvis na aba Estrada (o pop-up fica escondido enquanto o Jarvis está na tela). */
-    private fun openJarvis(app: Context) {
+    /** Dois toques seguidos, no máximo isto entre um e outro. */
+    private const val DOUBLE_TAP_MS = 450L
+
+    /**
+     * Abre o Jarvis ([tab] = a aba; null = a de antes). O "Jarvis" do pop-up abre a aba Estrada; dois toques na janelinha
+     * pequena, a aba de antes. Com o Jarvis na tela, a janelinha some (e volta quando ele sai da frente).
+     */
+    private fun openJarvis(app: Context, tab: Int?) {
         try {
-            app.startActivity(
-                android.content.Intent(app, MainActivity::class.java)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    .putExtra(MainActivity.EXTRA_TAB, Abas.ESTRADA),
-            )
+            val intent = android.content.Intent(app, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            if (tab != null) intent.putExtra(MainActivity.EXTRA_TAB, tab)
+            app.startActivity(intent)
+            Registro.i("carro", "janelinha: abri o Jarvis" + (tab?.let { " na aba ${Abas.LABELS.getOrElse(it) { "$it" }}" } ?: ""))
         } catch (e: Exception) {
-            Registro.w("carro", "pop-up: não consegui abrir o Jarvis: ${e.javaClass.simpleName}")
+            Registro.w("carro", "janelinha: não consegui abrir o Jarvis: ${e.javaClass.simpleName}")
         }
     }
 

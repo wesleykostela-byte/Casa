@@ -32,7 +32,24 @@ class EstradaData(
     val homeKm: Int?,
     /** A autonomia total (tanque + bateria); null = o carro não informou. */
     val range: Int?,
+    /** A autonomia do tanque ([fuelRange]) vem do consumo real medido pelo Jarvis (v76); false = é a da BYD. */
+    val fuelRangeReal: Boolean = false,
+    /** A viagem: tempo com o carro ligado ("2 h 10 min") e quilômetros; null = sem viagem. */
+    val tripTime: String? = null,
+    val tripKm: Int? = null,
+    /** O consumo real em km/l no HEV e no geral ([Consumo]); null = ainda medindo. */
+    val hevKmL: Double? = null,
+    val overallKmL: Double? = null,
+    /** Litros já medidos para o consumo real (para o "medindo"); null = sem medição. */
+    val measuredL: Double? = null,
 )
+
+/** A viagem e o consumo real mudam devagar: a aba e o pop-up leem no máximo a cada 5 s (a leitura do carro vem a cada meio segundo). */
+private object EstradaCache {
+    @Volatile var at = 0L
+    @Volatile var trip: Viagem.Trip? = null
+    @Volatile var real: Consumo.Real? = null
+}
 
 /**
  * As leituras de agora para a aba Estrada e para o pop-up da Estrada por cima do Waze (v75: o pop-up monta os números
@@ -53,7 +70,18 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
     val battery = listOfNotNull(live, full).filter { it.battery != null }.maxByOrNull { it.gotAt }?.battery
     val fuel = listOfNotNull(live, full).filter { it.fuel != null }.maxByOrNull { it.gotAt }?.fuel
     val ev = listOfNotNull(live, quick, full).filter { it.evMode != null }.maxByOrNull { it.gotAt }?.evMode
-    val range = full?.let { f -> if (f.fuelRange == null && f.evRange == null) null else (f.fuelRange ?: 0) + (f.evRange ?: 0) }
+    if (mono - EstradaCache.at > 5_000L || EstradaCache.at == 0L) {
+        val t = try { Viagem.current(app) } catch (e: Exception) { null }
+        EstradaCache.trip = t
+        EstradaCache.real = try { Consumo.real(t) } catch (e: Exception) { null }
+        EstradaCache.at = mono
+    }
+    val trip = EstradaCache.trip
+    val real = EstradaCache.real
+    // v76: o tanque pelo consumo real, quando já há litros medidos; antes disso, o que a BYD diz
+    val ourTank = Consumo.tankKm(fuel, real)
+    val fuelRange = ourTank ?: full?.fuelRange
+    val range = if (fuelRange == null && full?.evRange == null) null else (fuelRange ?: 0) + (full?.evRange ?: 0)
     val homeKm = if (!withHome) null else try {
         val home = cfg.home()
         val fix = if (home != null) CarLocation.lastFix(app) else null
@@ -71,13 +99,19 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
         rpm = engine?.engineRpm,
         ev = ev,
         fuel = fuel,
-        fuelRange = full?.fuelRange,
+        fuelRange = fuelRange,
         battery = battery?.let { Math.round(it).toInt() },
         evRange = full?.evRange,
         tyres = List(4) { full?.tyres?.getOrNull(it) },
         tyreAlerts = (0..3).map { full?.tyreAlert(it) == true },
         homeKm = homeKm,
         range = range,
+        fuelRangeReal = ourTank != null,
+        tripTime = trip?.takeIf { it.onMs >= 60_000L }?.let { Viagem.duration(it.onMs) },
+        tripKm = trip?.km?.let { Math.round(it).toInt() },
+        hevKmL = real?.hevKmL,
+        overallKmL = real?.overallKmL,
+        measuredL = real?.liters,
     )
 }
 
@@ -86,8 +120,8 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
  * os pneus no carrinho (cada número do lado da sua roda), o motor a combustão (o mesmo desenho 3D da janelinha) com a
  * rotação, tanque, bateria, marcha e quanto sobra de autonomia para chegar em casa. Deitada: velocidade, pneus e
  * motor em cima e os quatro cartões embaixo; em pé, um embaixo do outro. (v73: os pneus em linha não diziam qual era
- * qual; trocaram de lugar com a marcha, a pedido do Wesley.) v75: o botão "pop-up", na linha de cima, abre o Waze e
- * troca a janelinha pequena do carro pela maior, com estes números ([CarBubble]).
+ * qual; trocaram de lugar com a marcha, a pedido do Wesley.) v75: o botão "pop-up", na linha de cima, troca a janelinha
+ * pequena do carro pela maior, com estes números ([CarBubble]), e vai para a tela inicial (v76; na v75 abria o Waze).
  */
 class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val art = TelaArt(ctx)
@@ -127,15 +161,15 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val h = height.toFloat()
         val pad = art.dp(if (w > h) 24f else 20f)
         val gap = art.dp(14f)
-        // linha de cima: hora e temperatura lá fora, e o botão pop-up na direita (o mesmo jeito do Nova viagem)
+        // linha de cima (v76): o botão pop-up na esquerda e, do lado, a hora e a temperatura, a viagem, o consumo real e a
+        // distância de casa (em 13/12 a linha tinha só a hora e o botão, e ficava vazia)
         val headY = pad + art.dp(24f)
         val bw = art.dp(124f)
         val bh = art.dp(46f)
-        val top = listOfNotNull(d.clock.ifBlank { null }, d.outside?.let { "$it° lá fora" }).joinToString(" · ")
-        art.text(c, top, pad, headY, art.dp(20f), art.muted, art.regular, maxW = w - 2 * pad - bw - art.dp(24f))
-        button.set(w - pad - bw, headY - bh * 0.68f, w - pad, headY - bh * 0.68f + bh)
+        button.set(pad, headY - bh * 0.68f, pad + bw, headY - bh * 0.68f + bh)
         art.card(c, button, edge = art.ciano, background = art.bg)
         art.text(c, "pop-up", button.centerX(), button.centerY() + art.dp(7f), art.dp(20f), art.text, art.medium, Paint.Align.CENTER, bw - art.dp(16f))
+        infoLine(c, d, pad + bw + art.dp(22f), headY, w - pad)
         val area = RectF(pad, pad + art.dp(48f), w - pad, h - pad)
         if (w >= h) landscape(c, d, area, gap) else portrait(c, d, area, gap)
     }
@@ -161,6 +195,79 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         tyresCard(c, d, RectF(a.left, midTop, a.left + tyresW, midTop + midH))
         engineCard(c, d, RectF(a.left + tyresW + gap, midTop, a.right, midTop + midH))
         smallCards(c, d, RectF(a.left, midTop + midH + gap, a.right, a.bottom), cols = 2, gap = gap)
+    }
+
+    /** Um pedaço da linha de cima: o texto, a cor e se é número (mais forte). */
+    private class Seg(val text: String, val color: Int, val strong: Boolean = false)
+
+    /**
+     * Os grupos da linha de cima, na ordem em que aparecem. Se não couberem todos (a central em pé), saem nesta ordem:
+     * a distância de casa, a hora e a temperatura, a viagem. O consumo real fica sempre.
+     */
+    private fun infoGroups(d: EstradaData): List<Pair<Int, List<Seg>>> {
+        val out = mutableListOf<Pair<Int, List<Seg>>>()
+        val clock = listOfNotNull(d.clock.ifBlank { null }, d.outside?.let { "$it° lá fora" }).joinToString(" · ")
+        if (clock.isNotBlank()) out += 2 to listOf(Seg(clock, art.muted))
+        if (d.tripTime != null || d.tripKm != null) {
+            val segs = mutableListOf(Seg("viagem ", art.muted))
+            d.tripTime?.let { segs += Seg(it, art.text, true) }
+            d.tripKm?.let {
+                if (d.tripTime != null) segs += Seg(" · ", art.muted)
+                segs += Seg("${CarState.num(it)} km", art.text, true)
+            }
+            out += 3 to segs
+        }
+        val use = mutableListOf<Seg>()
+        if (d.hevKmL != null || d.overallKmL != null) {
+            use += Seg("consumo real ", art.muted)
+            d.hevKmL?.let {
+                use += Seg("${CarState.dec(it)} km/l", art.green, true)
+                use += Seg(" no HEV", art.muted)
+            }
+            d.overallKmL?.let {
+                if (d.hevKmL != null) use += Seg(" · ", art.muted)
+                use += Seg("${CarState.dec(it)} km/l", art.text, true)
+                use += Seg(" geral", art.muted)
+            }
+        } else if (d.measuredL != null) {
+            use += Seg("consumo real: medindo (${CarState.dec(d.measuredL)} de ${CarState.dec(Consumo.MIN_LITERS)} L)", art.muted)
+        }
+        if (use.isNotEmpty()) out += 4 to use
+        d.homeKm?.let { out += 1 to listOf(Seg("casa a ", art.muted), Seg("${CarState.num(it)} km", art.text, true)) }
+        return out
+    }
+
+    private val infoSize get() = art.dp(20f)
+    private val groupGap get() = art.dp(30f)
+
+    private fun segWidth(s: Seg): Float {
+        art.fit(s.text, infoSize, if (s.strong) art.medium else art.regular, 0f)
+        return art.paint.measureText(s.text)
+    }
+
+    private fun groupWidth(g: List<Seg>): Float = g.sumOf { segWidth(it).toDouble() }.toFloat()
+
+    /** A linha de cima, de [x0] até [x1]: os grupos que couberem, separados por um ponto. */
+    private fun infoLine(c: Canvas, d: EstradaData, x0: Float, y: Float, x1: Float) {
+        val groups = infoGroups(d).toMutableList()
+        val avail = x1 - x0
+        fun total() = groups.sumOf { groupWidth(it.second).toDouble() }.toFloat() + groupGap * (groups.size - 1).coerceAtLeast(0)
+        // tira os de menor prioridade até caber (o consumo, prioridade 4, fica)
+        while (groups.size > 1 && total() > avail) {
+            val drop = groups.filter { it.first < 4 }.minByOrNull { it.first } ?: break
+            groups.remove(drop)
+        }
+        var x = x0
+        for ((i, g) in groups.withIndex()) {
+            if (i > 0) {
+                art.text(c, "·", x + groupGap / 2, y, infoSize, art.line, art.medium, Paint.Align.CENTER)
+                x += groupGap
+            }
+            for (s in g.second) {
+                if (x >= x1) break
+                x += art.text(c, s.text, x, y, infoSize, s.color, if (s.strong) art.medium else art.regular, maxW = x1 - x)
+            }
+        }
     }
 
     private fun speedCard(c: Canvas, d: EstradaData, r: RectF) {
@@ -232,21 +339,33 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val ch = (a.height() - gap * (rows - 1)) / rows
         fun cell(i: Int) = RectF(a.left + (i % cols) * (cw + gap), a.top + (i / cols) * (ch + gap), a.left + (i % cols) * (cw + gap) + cw, a.top + (i / cols) * (ch + gap) + ch)
 
-        val tank = d.fuel?.let { "$it%" } ?: "--"
-        stat(c, cell(0), tank, art.text, "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" } ?: ""))
+        // v76: bateria e depois tanque, como na aba Jarvis; o tanque com os litros, entre parênteses
         val bat = d.battery?.let { "$it%" } ?: "--"
-        stat(c, cell(1), bat, art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""))
+        stat(c, cell(0), bat, art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""))
+        val tank = d.fuel?.let { "$it%" } ?: "--"
+        stat(c, cell(1), tank, art.text, tankCaption(d), extra = d.fuel?.let { " (" + CarState.liters(it) + ")" })
         gearCard(c, d, cell(2))
         homeCard(c, d, cell(3))
     }
 
-    /** Um cartão pequeno: o número grande em cima e a legenda embaixo. */
-    private fun stat(c: Canvas, r: RectF, big: String, color: Int, caption: String, captionColor: Int = art.muted) {
+    /** "tanque · 834 km" pelo consumo real; com a autonomia da BYD (ainda medindo), "tanque · 866 km (BYD)". */
+    internal fun tankCaption(d: EstradaData): String =
+        "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" + if (d.fuelRangeReal) "" else " (BYD)" } ?: "")
+
+    /**
+     * Um cartão pequeno: o número grande em cima e a legenda embaixo. [extra] vai do lado do número, com metade do tamanho
+     * (os litros do tanque, como na aba Jarvis).
+     */
+    private fun stat(c: Canvas, r: RectF, big: String, color: Int, caption: String, captionColor: Int = art.muted, extra: String? = null) {
         art.card(c, r)
         val padX = art.dp(22f)
         val size = min(r.height() * 0.40f, art.dp(60f))
         val maxW = r.width() - 2 * padX
-        art.text(c, big, r.left + padX, r.top + r.height() * 0.50f, size, color, art.medium, maxW = maxW)
+        val baseY = r.top + r.height() * 0.50f
+        val bigW = art.text(c, big, r.left + padX, baseY, size, color, art.medium, maxW = maxW)
+        if (extra != null && maxW - bigW > art.dp(30f)) {
+            art.text(c, extra, r.left + padX + bigW, baseY, art.paint.textSize * 0.5f, color, art.medium, maxW = maxW - bigW)
+        }
         art.text(c, caption, r.left + padX, r.top + r.height() * 0.80f, min(art.dp(21f), r.height() * 0.15f), captionColor, art.regular, maxW = maxW)
     }
 

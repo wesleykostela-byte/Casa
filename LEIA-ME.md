@@ -14,9 +14,20 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 76
+
+- **Consumo real, medido pelo Jarvis.** A autonomia que a BYD mostra diverge muito do que o carro faz. Agora o Jarvis faz a conta do Wesley: os quilômetros rodados no modo HEV divididos pelos litros que saíram do tanque (pela porcentagem, 48 L; os abastecimentos não contam). Junta as últimas viagens, até uns 100 L, e a de agora. Mostra também o geral: todos os quilômetros pelos litros, contando o EV.
+  - O número só aparece depois de 5 L medidos, porque cada 1% do tanque são 0,48 L e em trecho curto a conta oscila. Até lá aparece "consumo real: medindo".
+  - Com ele, o tanque passa a dar a autonomia pelo consumo real (litros no tanque vezes os km/l no HEV). Isso vale na aba Estrada, no pop-up, no "dá para chegar em casa?" da Estrada e da Viagem, e no que a voz responde. Enquanto ainda está medindo, o tanque mostra a autonomia da BYD com "(BYD)" do lado.
+- **Linha de cima da aba Estrada.** O botão pop-up foi para a esquerda. Do lado dele aparecem a hora e a temperatura, a viagem (tempo e quilômetros), o consumo real (no HEV, em verde, e o geral) e a distância de casa. Se não couber tudo, com a central em pé, saem primeiro a distância de casa, depois a hora e depois a viagem.
+- **Bateria e depois tanque.** Na aba Estrada e no pop-up, a ordem agora é bateria e depois tanque, como na aba Jarvis. O tanque mostra os litros entre parênteses: "75% (36 L)".
+- **Pop-up vai para a tela inicial.** O botão pop-up não abre mais o Waze: ele troca a janelinha e vai para a tela inicial, para você abrir por baixo o app que quiser (Waze, YouTube...).
+- **Dois toques na janelinha abrem o Jarvis.** Na pequena, o Jarvis abre na aba em que estava; na maior, fora dos botões, abre na aba Estrada.
+- **Abrir apps pela voz.** Com a janelinha de voz aberta (dois toques no mudo): "abre o Spotify", "abre o YouTube", "abre o radar" (o app escolhido para abrir com o carro) ou "abre o Jarvis na Estrada". Ele procura entre os apps instalados pelo nome.
+
 ## Novidades da versão 75
 
-- **Pop-up da Estrada por cima do Waze.** Na aba Estrada, o botão **pop-up** (na linha de cima, à direita) abre o Waze em tela cheia e troca a janelinha pequena do carro por uma maior, com:
+- **Pop-up da Estrada por cima do Waze.** Na aba Estrada, o botão **pop-up** (na linha de cima, à direita) abre o Waze em tela cheia e troca a janelinha pequena do carro por uma maior (na v76, ele passou a ir para a tela inicial em vez de abrir o Waze), com:
   - a velocidade e a marcha (a ré em âmbar);
   - o tanque e a bateria com as autonomias;
   - os pneus no carrinho e o motor com a rotação (EV ou HEV).

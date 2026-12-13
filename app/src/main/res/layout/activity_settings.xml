@@ -365,7 +365,7 @@
             android:text="Janelinha flutuante com os pneus e o motor, por cima de qualquer tela, com o carro ligado (arraste para mudar de lugar)" />
         <TextView
             style="@style/Label"
-            android:text="Na aba Estrada, o botão pop-up abre o Waze e troca esta janelinha por uma maior (velocidade, marcha, tanque, bateria, pneus e motor). Na maior, diminuir volta para esta, e Jarvis abre a aba Estrada." />
+            android:text="Na aba Estrada, o botão pop-up troca esta janelinha por uma maior (velocidade, marcha, bateria, tanque, pneus e motor) e vai para a tela inicial, para abrir o app que quiser por baixo. Na maior, diminuir volta para esta, e Jarvis abre a aba Estrada." />
         <TextView
             style="@style/Label"
             android:text="App que abre sozinho quando o carro começa a andar (ex.: o de radar, que só mostra o aviso depois de aberto). Ele fica 5 segundos na tela e o Jarvis volta para a tela de antes; o aviso flutuante dele continua." />

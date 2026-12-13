@@ -8,9 +8,9 @@ import android.view.View
 import kotlin.math.min
 
 /**
- * O pop-up da Estrada (v75, pedido do Wesley em 13/12): a aba Estrada em janelinha, por cima do Waze, para olhar o mapa
- * e os números ao mesmo tempo. Aparece pelo botão "pop-up" da aba Estrada, no lugar da janelinha pequena (que continua
- * sendo a de sempre). De cima para baixo: a velocidade com a marcha, tanque e bateria com as autonomias, os pneus no
+ * O pop-up da Estrada (v75, pedido do Wesley em 13/12): a aba Estrada em janelinha, por cima de qualquer app (o Waze, o
+ * YouTube...), para olhar os números sem sair dele. Aparece pelo botão "pop-up" da aba Estrada, no lugar da janelinha pequena (que continua
+ * sendo a de sempre). De cima para baixo: a velocidade com a marcha, bateria e tanque com as autonomias, os pneus no
  * carrinho e o motor, e dois botões: "diminuir" (volta para a janelinha pequena) e "Jarvis" (abre a aba Estrada).
  * Desenhada como a pequena: só redesenha quando chega leitura nova, sem animação.
  */
@@ -39,7 +39,7 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
     /** Só redesenha se algo que aparece mudou (a leitura chega a cada meio segundo). */
     private fun same(a: EstradaData, b: EstradaData): Boolean =
         a.speed == b.speed && a.stale == b.stale && a.gear == b.gear && a.engineOn == b.engineOn && a.rpm == b.rpm &&
-            a.ev == b.ev && a.fuel == b.fuel && a.fuelRange == b.fuelRange && a.battery == b.battery &&
+            a.ev == b.ev && a.fuel == b.fuel && a.fuelRange == b.fuelRange && a.fuelRangeReal == b.fuelRangeReal && a.battery == b.battery &&
             a.evRange == b.evRange && a.tyres == b.tyres && a.tyreAlerts == b.tyreAlerts
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -98,11 +98,14 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         var y = speedTop + speedH + art.dp(8f)
         c.drawLine(pad, y, w - pad, y, border)
 
-        // tanque e bateria, lado a lado
+        // bateria e tanque, lado a lado (v76: nessa ordem, como na aba Jarvis; o tanque com os litros)
         y += art.dp(10f)
         val colW = (w - 2 * pad) / 2
-        stat(c, pad, y, colW, d.fuel?.let { "$it%" } ?: "--", art.text, "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" } ?: ""))
-        stat(c, pad + colW, y, colW, d.battery?.let { "$it%" } ?: "--", art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""))
+        stat(c, pad, y, colW, d.battery?.let { "$it%" } ?: "--", art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""))
+        stat(
+            c, pad + colW, y, colW, d.fuel?.let { "$it%" } ?: "--", art.text, "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" } ?: ""),
+            extra = d.fuel?.let { CarState.liters(it) },
+        )
         y += art.dp(52f)
         c.drawLine(pad, y, w - pad, y, border)
 
@@ -128,10 +131,13 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         button(c, jarvisButton, "Jarvis")
     }
 
-    /** Número grande em cima e a legenda embaixo, numa coluna. */
-    private fun stat(c: Canvas, x: Float, y: Float, colW: Float, big: String, color: Int, caption: String) {
+    /** Número grande em cima e a legenda embaixo, numa coluna; [extra] menor, do lado do número (os litros). */
+    private fun stat(c: Canvas, x: Float, y: Float, colW: Float, big: String, color: Int, caption: String, extra: String? = null) {
         val maxW = colW - art.dp(10f)
-        art.text(c, big, x + art.dp(4f), y + art.dp(26f), art.dp(28f), color, art.medium, maxW = maxW)
+        val bigW = art.text(c, big, x + art.dp(4f), y + art.dp(26f), art.dp(28f), color, art.medium, maxW = maxW)
+        if (extra != null && maxW - bigW > art.dp(24f)) {
+            art.text(c, extra, x + art.dp(8f) + bigW, y + art.dp(26f), art.dp(14f), color, art.medium, maxW = maxW - bigW - art.dp(4f))
+        }
         art.text(c, caption, x + art.dp(4f), y + art.dp(44f), art.dp(13f), art.muted, art.regular, maxW = maxW)
     }
 

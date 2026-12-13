@@ -525,10 +525,12 @@ class TelaPrincipalTest {
 
     // ---------- abas (v71) ----------
 
+    // v76: a linha de cima com a viagem e o consumo real, e o tanque pelo consumo real (36 L x 17,2 km/l = 619 km)
     private fun estradaExemplo(stale: Boolean = false) = EstradaData(
         clock = "21:40", outside = 30, speed = 104, stale = stale, gear = "D", engineOn = true, rpm = 1850, ev = false,
-        fuel = 75, fuelRange = 868, battery = 42, evRange = 25, tyres = listOf(241, 234, 241, 241),
-        tyreAlerts = List(4) { false }, homeKm = 712, range = 893,
+        fuel = 75, fuelRange = 619, battery = 42, evRange = 25, tyres = listOf(241, 234, 241, 241),
+        tyreAlerts = List(4) { false }, homeKm = 712, range = 644, fuelRangeReal = true,
+        tripTime = "9 h 12 min", tripKm = 756, hevKmL = 17.2, overallKmL = 21.4, measuredL = 26.4,
     )
 
     private fun viagemExemplo(price: Double?) = ViagemData(
@@ -565,9 +567,11 @@ class TelaPrincipalTest {
         ui.showTab(Abas.ESTRADA)
         val d = estradaExemplo(stale = true)
         ui.estrada.show(
+            // ainda medindo o consumo real: a autonomia do tanque é a da BYD
             EstradaData(
                 d.clock, d.outside, 84, true, "D", d.engineOn, d.rpm, d.ev, 9, 70, 12, 8,
                 listOf(241, 193, 241, 241), listOf(false, true, false, false), homeKm = 712, range = 78,
+                tripTime = "47 min", tripKm = 38, measuredL = 2.4,
             ),
         )
     }

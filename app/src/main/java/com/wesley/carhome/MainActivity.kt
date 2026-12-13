@@ -276,8 +276,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * O botão "pop-up" da aba Estrada (v75): liga o pop-up da Estrada no lugar da janelinha pequena e abre o Waze (ou o
-     * navegador escolhido em Configurações), para olhar o mapa e os números ao mesmo tempo.
+     * O botão "pop-up" da aba Estrada: liga o pop-up da Estrada no lugar da janelinha pequena e vai para a tela inicial
+     * da central (v76, pedido do Wesley: na v75 abria o Waze, mas por baixo pode ir o YouTube ou outro app qualquer).
      */
     private fun onPopupTap() {
         if (!android.provider.Settings.canDrawOverlays(this)) {
@@ -288,19 +288,13 @@ class MainActivity : AppCompatActivity() {
             showToast("O pop-up aparece com o carro ligado.")
             return
         }
-        val maps = Brain.cfg.navApp.lowercase().contains("maps")
-        val order = if (maps) listOf("com.google.android.apps.maps", "com.waze") else listOf("com.waze", "com.google.android.apps.maps")
-        val pkg = order.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
         CarBubble.popup(this)
-        if (pkg == null) {
-            showToast("Não achei o Waze nem o Google Maps. O pop-up aparece quando você sair do Jarvis.")
-            return
-        }
         try {
-            startActivity(packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Registro.i("tela", "pop-up: abri o ${if (pkg == "com.waze") "Waze" else "Google Maps"} com a Estrada por cima")
+            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Registro.i("tela", "pop-up: fui para a tela inicial com a Estrada por cima")
         } catch (e: Exception) {
-            Registro.w("tela", "pop-up: não consegui abrir o navegador: ${e.javaClass.simpleName}")
+            Registro.w("tela", "pop-up: não consegui ir para a tela inicial: ${e.javaClass.simpleName}")
+            moveTaskToBack(true)
         }
     }
 
@@ -325,7 +319,8 @@ class MainActivity : AppCompatActivity() {
             title = title,
             price = Viagem.price(Brain.cfg.fuelPrice),
             homeKm = homeRoadKm(),
-            fuelRange = full?.fuelRange,
+            // v76: o tanque pelo consumo real medido pelo Jarvis, quando já há litros medidos; antes, o que a BYD diz
+            fuelRange = Consumo.tankKm(full?.fuel, Consumo.real(t)) ?: full?.fuelRange,
             evRange = full?.evRange,
             refuelTimes = t?.refuels?.map { clockFormat.format(java.util.Date(it.at)) }.orEmpty(),
         )
