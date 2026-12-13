@@ -550,10 +550,14 @@ class TelaPrincipalTest {
         subtitle = "Sábado, 12 de dezembro · saída às 5:11",
         title = "Viagem de hoje",
         price = price,
-        homeKm = 712,
-        fuelRange = 868,
+        // v81: o tanque pelo consumo da gasolina medido (36 L a 19,1 km/l) e a casa pela rota: no limite
+        homeKm = 650,
+        fuelRange = 688,
         evRange = 25,
         refuelTimes = listOf("13:40"),
+        homeMeasured = true,
+        fuelKmL = 19.1,
+        fuelMeasured = true,
     )
 
     /** A aba Estrada na central deitada (1280 x 720, como o King), com o motor a combustão ligado no HEV. */
