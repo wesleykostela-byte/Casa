@@ -23,6 +23,10 @@ class BootReceiver : BroadcastReceiver() {
             // viagem nova: o volante pode ser destravado de novo (a central não reinicia entre viagens)
             if (reason == "carro ligado") KeepAlive.newTrip(context)
             KeepAlive.start(context, reason)
+            // a voz carrega uns 20 s depois de o carro ligar ou de o volante destravar (v73): na partida de 13/12 ela só
+            // carregou quando a janelinha foi chamada e levou 9 s. Se o Jarvis fechar para destravar antes disso, nada
+            // se perde: o aviso de "destravado" da nova abertura agenda de novo.
+            if (reason == "carro ligado" || reason == "destravado") LocalTts.warmUpLater(context, 20_000L)
         } catch (e: Throwable) { }
     }
 }

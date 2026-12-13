@@ -328,9 +328,9 @@
             android:background="@color/panel"
             android:orientation="vertical"
             android:paddingStart="26dp"
-            android:paddingTop="24dp"
+            android:paddingTop="18dp"
             android:paddingEnd="26dp"
-            android:paddingBottom="24dp">
+            android:paddingBottom="16dp">
 
             <TextView
                 style="@style/Tela.Rotulo"
@@ -355,27 +355,27 @@
                 android:maxLines="2"
                 android:visibility="gone" />
 
+            <!-- o desenho fica com o espaço que sobrar (encolhe para os botões e o liberar de longe caberem sempre) -->
             <com.wesley.carhome.GateView
                 android:id="@+id/gateView"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:importantForAccessibility="no" />
-
-            <View
-                android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:layout_marginTop="14dp"
+                android:layout_marginBottom="12dp"
+                android:importantForAccessibility="no" />
 
             <TextView
                 android:id="@+id/btnOpen"
                 style="@style/Tela.BotaoPortao"
+                android:layout_height="62dp"
                 android:text="Abrir" />
 
             <TextView
                 android:id="@+id/btnClose"
                 style="@style/Tela.BotaoPortao"
-                android:layout_marginTop="14dp"
+                android:layout_height="62dp"
+                android:layout_marginTop="12dp"
                 android:text="Fechar" />
             <TextView
                 android:id="@+id/btnRemote"

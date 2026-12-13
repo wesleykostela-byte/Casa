@@ -74,6 +74,7 @@ class WhatsAppSender : AccessibilityService() {
         if (!isActivity) return
         front = pkg
         frontAt = System.currentTimeMillis()
+        frontScreen = cls.substringAfterLast('.')
     }
 
     /** Procura o botão da vez na tela e aperta. Chamado a cada mudança de tela e também por um relógio. */
@@ -128,7 +129,11 @@ class WhatsAppSender : AccessibilityService() {
             if (task !== t || t.clicked) return@postDelayed
             if (System.currentTimeMillis() > t.deadline) {
                 task = null
-                Registro.w("whatsapp", "o botão de enviar não apareceu em ${(t.deadline - t.createdAt) / 1000} s")
+                Registro.w(
+                    "whatsapp",
+                    "o botão de enviar não apareceu em ${(t.deadline - t.createdAt) / 1000} s " +
+                        "(na frente: ${front ?: "?"} / ${frontScreen ?: "?"})",
+                )
                 return@postDelayed
             }
             step(t)
@@ -277,6 +282,8 @@ class WhatsAppSender : AccessibilityService() {
         @Volatile var front: String? = null
             private set
         @Volatile var frontAt = 0L
+        /** A tela (atividade) da frente, para o registro quando o "Enviar" não aparece. */
+        @Volatile var frontScreen: String? = null
             private set
 
         /** true = depois do clique, volta para a tela do Casa no Carro; false = só fecha o app aberto. */

@@ -413,20 +413,39 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Lê o que a central tem do carro (versão, assistente de voz da BYD, serviços), sem acionar nada. */
+    /**
+     * Montando o registro ou lendo o diagnóstico: os botões ficam parados até terminar (v73). Em 13/12 saíram dois
+     * registros: montar leva até 1 minuto e, nesse tempo, um segundo toque começava outro.
+     */
+    private var reportBusy = false
+
+    private fun setReportBusy(busy: Boolean, text: String? = null) {
+        reportBusy = busy
+        for (id in listOf(R.id.btnWheelReport, R.id.btnCarReport, R.id.btnViewLog)) {
+            findViewById<Button>(id)?.let { it.isEnabled = !busy; it.alpha = if (busy) 0.5f else 1f }
+        }
+        text?.let {
+            tvResult.text = it
+            // o texto de resultado pode estar fora da tela (no fim de Configurações): um aviso rápido também
+            try { Toast.makeText(this, it, Toast.LENGTH_LONG).show() } catch (e: Exception) { }
+        }
+    }
+
+    /**
+     * Lê o que a central tem do carro (versão, assistente de voz da BYD, serviços), sem acionar nada. Não manda nada:
+     * fica guardado e vai junto no próximo "Enviar registro para o Claude" (v73: um envio só, sem o "Enviar" da janela).
+     */
     private fun carReport() {
+        if (reportBusy) return
         saveLogContact()
-        tvResult.text = "Lendo a central (até 1 minuto)..."
+        setReportBusy(true, "Lendo a central para o diagnóstico (até 1 minuto)...")
         lifecycleScope.launch {
             val out = withContext(Dispatchers.IO) {
                 try { LocalAdb.carReport(applicationContext) } catch (e: Throwable) { "Falhou: ${e.message}" }
             }
             Registro.saveCarReport(applicationContext, out)
-            tvResult.text = if (LogShare.configured(this@SettingsActivity)) {
-                "Diagnóstico pronto e guardado no registro. Toque em \"Enviar\" para mandar ao seu WhatsApp."
-            } else {
-                "Diagnóstico pronto e guardado no registro. Toque em \"Enviar registro para o Claude\" para me mandar."
-            }
+            setReportBusy(false)
+            tvResult.text = "Diagnóstico pronto e guardado. Ele vai junto no próximo \"Enviar registro para o Claude\"."
             try {
                 val tv = TextView(this@SettingsActivity).apply {
                     text = out
@@ -434,16 +453,10 @@ class SettingsActivity : AppCompatActivity() {
                     setPadding(40, 24, 40, 24)
                     textSize = 13f
                 }
-                val dialog = androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
-                    .setTitle("Diagnóstico do carro")
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Diagnóstico pronto: vai junto no próximo registro")
                     .setView(android.widget.ScrollView(this@SettingsActivity).apply { addView(tv) })
-                // com o número em Configurações, o diagnóstico (dentro do registro) vai direto para o seu WhatsApp
-                if (LogShare.configured(this@SettingsActivity)) {
-                    dialog.setPositiveButton("Enviar") { _, _ -> sendLog() }.setNegativeButton("Fechar", null)
-                } else {
-                    dialog.setPositiveButton("OK", null)
-                }
-                dialog
+                    .setPositiveButton("OK", null)
                     .show()
             } catch (e: Exception) { }
         }
@@ -507,14 +520,24 @@ class SettingsActivity : AppCompatActivity() {
      * e abre o "compartilhar" para mandar ao Claude, por exemplo pelo WhatsApp para você mesmo.
      */
     private fun sendLog() {
+        if (reportBusy) {
+            Registro.i("configurações", "toque repetido em Enviar registro enquanto o anterior ainda está sendo montado: ignorado")
+            return
+        }
         saveLogContact()
         if (LogShare.configured(this) && LogShare.busy()) {
             // montar outro arquivo agora apagaria o que ainda está indo
             tvResult.text = LogShare.BUSY_TEXT
             return
         }
-        tvResult.text = "Montando o registro (até 1 minuto)..."
+        setReportBusy(true, "Montando o registro (até 1 minuto). Não precisa tocar de novo.")
         lifecycleScope.launch {
+            try { sendLogNow() } finally { setReportBusy(false) }
+        }
+    }
+
+    private suspend fun sendLogNow() {
+        run {
             val sys = withContext(Dispatchers.IO) {
                 try { LocalAdb.wheelReport(applicationContext) } catch (e: Throwable) { "Não consegui ler o sistema pelo ADB: ${e.message}" }
             }
@@ -523,7 +546,7 @@ class SettingsActivity : AppCompatActivity() {
             }
             if (file == null) {
                 tvResult.text = "Não consegui montar o arquivo do registro."
-                return@launch
+                return
             }
             if (LogShare.configured(this@SettingsActivity)) {
                 tvResult.text = "Mandando o registro (${file.length() / 1024} KB) pelo WhatsApp..."
@@ -535,7 +558,7 @@ class SettingsActivity : AppCompatActivity() {
                     }
                 }
                 tvResult.text = result
-                return@launch
+                return
             }
             try {
                 val uri = androidx.core.content.FileProvider.getUriForFile(this@SettingsActivity, "com.wesley.carhome.files", file)

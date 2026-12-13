@@ -78,6 +78,22 @@ object LocalTts {
 
     @Volatile private var waiting = false
 
+    /**
+     * Carrega a voz daqui a [delayMs], se ela estiver ligada e o volante já funcionar (senão o Jarvis ainda vai fechar e
+     * reabrir para destravar, e a voz carregada agora se perderia). Não faz nada se ela já estiver carregada.
+     */
+    fun warmUpLater(ctx: Context, delayMs: Long) {
+        val app = ctx.applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                if (engine != null || !Config(app).embeddedVoice) return@postDelayed
+                if (!WhatsAppSender.isRunning()) return@postDelayed
+                Registro.i("voz", "carregando a voz antes do primeiro pedido (o volante já funciona)")
+                prepare(app)
+            } catch (e: Throwable) { }
+        }, delayMs)
+    }
+
     private val genExec = Executors.newSingleThreadExecutor(voiceThread("voz-gera", GEN_PRIORITY))
 
     private const val END_TEXT = "\u0000fim"

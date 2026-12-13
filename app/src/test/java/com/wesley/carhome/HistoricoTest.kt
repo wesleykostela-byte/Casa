@@ -74,6 +74,24 @@ class HistoricoTest {
     }
 
     @Test
+    fun appReabertoNaoEhLeituraParada() {
+        var t = t0
+        repeat(6) { UltimaHora.onReading(app, car(speed = 0.0, ev = true, rpm = 0), t); t += 10_000L }
+        // o Jarvis fecha e reabre para destravar o volante: 31 s sem amostra, e a próxima é a primeira desta abertura
+        UltimaHora.newRun()
+        t += 21_000L
+        repeat(6) { UltimaHora.onReading(app, car(speed = 0.0, ev = true, rpm = 0), t); t += 10_000L }
+        val sum = UltimaHora.summary(UltimaHora.snapshot(app, t))
+        assertTrue(sum.gaps.isEmpty())
+        assertEquals(1, sum.restarts.size)
+        assertEquals(31_000L, sum.restarts[0].second - sum.restarts[0].first)
+        // guardado e lido de volta, a marca continua
+        UltimaHora.flush(t)
+        UltimaHora.forgetMemory()
+        assertEquals(1, UltimaHora.summary(UltimaHora.snapshot(app, t)).restarts.size)
+    }
+
+    @Test
     fun ultimaHoraDesligadoNaoEhLeituraParada() {
         var t = t0
         repeat(6) { UltimaHora.onReading(app, car(speed = 40.0, ev = true, rpm = 0), t); t += 10_000L }

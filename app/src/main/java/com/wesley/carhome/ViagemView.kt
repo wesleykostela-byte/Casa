@@ -72,55 +72,58 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         val gap = art.dp(14f)
         val t = d?.trip
 
-        // título, data e o botão Nova viagem
-        art.text(c, d?.title ?: "Viagem", pad, pad + art.dp(30f), art.dp(34f), art.text, art.semibold, maxW = w * 0.55f)
-        art.text(c, d?.subtitle.orEmpty(), pad, pad + art.dp(58f), art.dp(19f), art.muted, art.regular, maxW = w * 0.6f)
-        val bw = art.dp(190f)
-        val bh = art.dp(52f)
+        // uma linha só: o título, a data e a hora de saída, e o botão Nova viagem (v73: a central deixa uns 490 dp de
+        // altura para a aba, e o título grande em duas linhas comia espaço dos números)
+        val bw = art.dp(170f)
+        val bh = art.dp(46f)
+        val headY = pad + art.dp(26f)
+        val titleW = art.text(c, d?.title ?: "Viagem", pad, headY, art.dp(28f), art.text, art.semibold, maxW = w * 0.4f)
+        art.text(c, d?.subtitle.orEmpty(), pad + titleW + art.dp(18f), headY, art.dp(19f), art.muted, art.regular, maxW = w - 2 * pad - titleW - bw - art.dp(40f))
         // sem viagem não há o que recomeçar: o botão some
         if (t != null) {
-            button.set(w - pad - bw, pad + art.dp(6f), w - pad, pad + art.dp(6f) + bh)
+            button.set(w - pad - bw, headY - bh * 0.68f, w - pad, headY - bh * 0.68f + bh)
             art.card(c, button, edge = art.line, background = art.bg)
-            art.text(c, "Nova viagem", button.centerX(), button.centerY() + art.dp(7f), art.dp(20f), art.text, art.medium, Paint.Align.CENTER, bw - art.dp(16f))
+            art.text(c, "Nova viagem", button.centerX(), button.centerY() + art.dp(7f), art.dp(19f), art.text, art.medium, Paint.Align.CENTER, bw - art.dp(16f))
         } else {
             button.setEmpty()
         }
 
-        val top = pad + art.dp(84f)
+        val top = pad + art.dp(48f)
         if (t == null) {
-            val r = RectF(pad, top, w - pad, min(h - pad, top + art.dp(220f)))
+            val r = RectF(pad, top, w - pad, min(h - pad, top + art.dp(200f)))
             art.card(c, r)
-            art.text(c, "Nenhuma viagem ainda", r.left + art.dp(28f), r.top + art.dp(56f), art.dp(30f), art.text, art.medium, maxW = r.width() - art.dp(56f))
+            art.text(c, "Nenhuma viagem ainda", r.left + art.dp(28f), r.top + art.dp(52f), art.dp(30f), art.text, art.medium, maxW = r.width() - art.dp(56f))
             val lines = listOf(
                 "A viagem começa quando o carro liga e continua pelas paradas.",
                 "Ela recomeça depois de 6 horas com o carro desligado, ou no botão Nova viagem.",
             )
             for ((i, l) in lines.withIndex()) {
-                art.text(c, l, r.left + art.dp(28f), r.top + art.dp(104f) + i * art.dp(34f), art.dp(21f), art.muted, art.regular, maxW = r.width() - art.dp(56f))
+                art.text(c, l, r.left + art.dp(28f), r.top + art.dp(98f) + i * art.dp(34f), art.dp(21f), art.muted, art.regular, maxW = r.width() - art.dp(56f))
             }
             return
         }
         val area = RectF(pad, top, w - pad, h - pad)
         val cards = statCards(d, t)
         if (wide) {
-            val statH = area.height() * 0.27f
-            val homeH = area.height() * 0.33f
-            val howH = area.height() - statH - homeH - 2 * gap
+            // deitada: os números numa linha e, embaixo, "como foi feita" e "chega em casa?" lado a lado
+            val statH = min(art.dp(150f), area.height() * 0.38f)
             statRow(c, cards, RectF(area.left, area.top, area.right, area.top + statH), cols = cards.size, gap = gap)
-            howCard(c, d, t, RectF(area.left, area.top + statH + gap, area.right, area.top + statH + gap + howH), stacked = false)
-            homeCard(c, d, RectF(area.left, area.bottom - homeH, area.right, area.bottom))
+            val lowTop = area.top + statH + gap
+            val half = (area.width() - gap) / 2
+            howCard(c, d, t, RectF(area.left, lowTop, area.left + half, area.bottom), stacked = true)
+            homeCard(c, d, RectF(area.right - half, lowTop, area.right, area.bottom))
         } else {
             // em pé: alturas pelo conteúdo, de cima para baixo (sobra espaço embaixo, sem esticar os cartões)
             val rows = (cards.size + 1) / 2
-            val statH = rows * art.dp(176f) + (rows - 1) * gap
-            val howH = art.dp(250f)
+            val statH = rows * art.dp(170f) + (rows - 1) * gap
+            val howH = art.dp(240f)
             val homeH = art.dp(250f)
             var y = area.top
             statRow(c, cards, RectF(area.left, y, area.right, y + statH), cols = 2, gap = gap)
             y += statH + gap
-            howCard(c, d, t, RectF(area.left, y, area.right, y + howH), stacked = true)
+            howCard(c, d, t, RectF(area.left, y, area.right, min(area.bottom, y + howH)), stacked = true)
             y += howH + gap
-            homeCard(c, d, RectF(area.left, y, area.right, min(area.bottom, y + homeH)))
+            if (y < area.bottom - art.dp(120f)) homeCard(c, d, RectF(area.left, y, area.right, min(area.bottom, y + homeH)))
         }
     }
 
@@ -163,10 +166,15 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
             art.card(c, r)
             val padX = art.dp(24f)
             val maxW = r.width() - 2 * padX
-            val big = min(r.height() * 0.36f, art.dp(64f))
-            art.text(c, s.big, r.left + padX, r.top + r.height() * 0.46f, big, s.color, art.medium, maxW = maxW)
-            art.text(c, s.caption, r.left + padX, r.top + r.height() * 0.68f, min(art.dp(23f), r.height() * 0.13f), art.text, art.regular, maxW = maxW)
-            art.text(c, s.note, r.left + padX, r.top + r.height() * 0.86f, min(art.dp(19f), r.height() * 0.11f), art.muted, art.regular, maxW = maxW)
+            // de baixo para cima: a nota e a legenda com tamanho fixo (legíveis), o número grande com o que sobrar
+            val noteSize = art.dp(17f)
+            val capSize = art.dp(20f)
+            val noteY = r.bottom - art.dp(16f)
+            val capY = noteY - noteSize - art.dp(8f)
+            val big = min(art.dp(60f), (capY - capSize - r.top - art.dp(14f)) * 0.95f)
+            art.text(c, s.big, r.left + padX, capY - capSize - art.dp(8f), big, s.color, art.medium, maxW = maxW)
+            art.text(c, s.caption, r.left + padX, capY, capSize, art.text, art.regular, maxW = maxW)
+            art.text(c, s.note, r.left + padX, noteY, noteSize, art.muted, art.regular, maxW = maxW)
         }
     }
 
@@ -175,11 +183,12 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         art.card(c, r)
         val padX = art.dp(28f)
         val inner = r.width() - 2 * padX
-        val lineH = min(art.dp(32f), r.height() * (if (stacked) 0.13f else 0.18f))
+        // empilhada: o título, a barra e quatro linhas têm de caber na altura do cartão (deitada fica com uns 225 dp)
+        val lineH = (if (stacked) (r.height() - art.dp(60f)) / 6.2f else r.height() * 0.18f).coerceIn(art.dp(24f), art.dp(32f))
         art.text(c, "Como a viagem foi feita", r.left + padX, r.top + lineH * 1.15f, min(art.dp(23f), lineH * 0.75f), art.text, art.medium, maxW = inner)
         // a barra
-        val barTop = r.top + lineH * 1.7f
-        val barH = min(art.dp(44f), r.height() * 0.24f)
+        val barTop = r.top + lineH * 1.6f
+        val barH = if (stacked) min(art.dp(38f), lineH * 1.15f) else min(art.dp(44f), r.height() * 0.24f)
         val barR = RectF(r.left + padX, barTop, r.right - padX, barTop + barH)
         val km = t.km.roundToInt()
         val share = t.evShare

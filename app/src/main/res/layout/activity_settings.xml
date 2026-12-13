@@ -429,7 +429,7 @@
             android:id="@+id/btnWheelReport"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Enviar registro para o Claude (arquivo)"
+            android:text="Enviar registro para o Claude (um toque; leva até 1 minuto)"
             android:textAllCaps="false" />
         <Button
             android:id="@+id/btnViewLog"
@@ -441,7 +441,7 @@
             android:id="@+id/btnCarReport"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Diagnóstico do carro (só lê, não aciona nada)"
+            android:text="Diagnóstico completo do carro (só quando o Claude pedir; vai junto no próximo registro)"
             android:textAllCaps="false" />
 
         <TextView

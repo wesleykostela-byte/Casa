@@ -41,7 +41,11 @@ object UltimaHora {
     const val GAP_MS = 25_000L
     private const val FILE = "ultima-hora.json"
 
-    /** [off] = o carro desligou aqui (o que vem depois é outra partida, não leitura parada). */
+    /**
+     * [off] = o carro desligou aqui (o que vem depois é outra partida, não leitura parada).
+     * [fresh] = a primeira amostra depois de o app abrir (v73): o buraco antes dela é o app fechado (ao destravar o
+     * volante na partida, ele fecha e reabre em uns 10 s), não a leitura do carro parada.
+     */
     class Sample(
         val at: Long,
         val speed: Double?,
@@ -50,12 +54,15 @@ object UltimaHora {
         val battery: Double?,
         val fuel: Int?,
         val off: Boolean = false,
+        val fresh: Boolean = false,
     )
 
     private val lock = Any()
     private val samples = ArrayList<Sample>()
     private var loaded = false
     private var savedAt = 0L
+    /** Já gravou uma amostra desde que o app abriu? */
+    private var sampledThisRun = false
 
     fun onReading(ctx: Context, s: CarState, now: Long = System.currentTimeMillis(), battery: Double? = null, fuel: Int? = null) {
         Guardar.init(ctx)
@@ -73,7 +80,8 @@ object UltimaHora {
                 return
             }
             if (last != null && !last.off && now - last.at < STEP_MS - 500) return
-            samples += Sample(now, s.speed, s.engineOn, s.evMode, battery ?: s.battery, fuel ?: s.fuel)
+            samples += Sample(now, s.speed, s.engineOn, s.evMode, battery ?: s.battery, fuel ?: s.fuel, fresh = !sampledThisRun)
+            sampledThisRun = true
             while (samples.isNotEmpty() && samples.first().at < now - SPAN_MS - 5 * 60_000L) samples.removeAt(0)
             save(now, force = false)
         }
@@ -94,8 +102,10 @@ object UltimaHora {
         val totalKm: Double,
         val stops: Int,
         val stopMs: Long,
-        /** Trechos de leitura parada (início, fim). */
+        /** Trechos de leitura parada (início, fim), com o app aberto. */
         val gaps: List<Pair<Long, Long>>,
+        /** Trechos sem leitura porque o app estava fechado (início, fim): não são leitura parada. */
+        val restarts: List<Pair<Long, Long>> = emptyList(),
     )
 
     fun summary(list: List<Sample>): Summary {
@@ -106,6 +116,7 @@ object UltimaHora {
         var stops = 0
         var stopMs = 0L
         val gaps = ArrayList<Pair<Long, Long>>()
+        val restarts = ArrayList<Pair<Long, Long>>()
         var stoppedSince: Long? = null
         fun endStop(at: Long) {
             val since = stoppedSince ?: return
@@ -120,7 +131,7 @@ object UltimaHora {
             val p = list.getOrNull(i - 1)
             if (p != null && !p.off) {
                 val dt = s.at - p.at
-                if (dt > GAP_MS && !s.off) gaps += p.at to s.at
+                if (dt > GAP_MS && !s.off) { if (s.fresh) restarts += p.at to s.at else gaps += p.at to s.at }
                 if (dt in 1..GAP_MS) {
                     p.engine?.let { e ->
                         engineKnown = true
@@ -140,7 +151,7 @@ object UltimaHora {
             if (stopped) { if (stoppedSince == null) stoppedSince = s.at } else endStop(s.at)
         }
         list.lastOrNull()?.let { if (!it.off) endStop(it.at) }
-        return Summary(engineMs, engineKnown, evKm, totalKm, stops, stopMs, gaps)
+        return Summary(engineMs, engineKnown, evKm, totalKm, stops, stopMs, gaps, restarts)
     }
 
     private fun ensureLoaded() {
@@ -155,7 +166,7 @@ object UltimaHora {
                 fun bool(k: String): Boolean? = if (o.has(k) && !o.isNull(k)) o.optBoolean(k) else null
                 samples += Sample(
                     o.getLong("t"), dbl("v"), bool("m"), bool("ev"), dbl("b"),
-                    if (o.has("f") && !o.isNull("f")) o.optInt("f") else null, o.optBoolean("off"),
+                    if (o.has("f") && !o.isNull("f")) o.optInt("f") else null, o.optBoolean("off"), o.optBoolean("novo"),
                 )
             }
         } catch (e: Exception) { samples.clear() }
@@ -168,7 +179,10 @@ object UltimaHora {
         for (s in samples) {
             a.put(
                 JSONObject().put("t", s.at).putOpt("v", s.speed).putOpt("m", s.engine).putOpt("ev", s.ev)
-                    .putOpt("b", s.battery).putOpt("f", s.fuel).apply { if (s.off) put("off", true) },
+                    .putOpt("b", s.battery).putOpt("f", s.fuel).apply {
+                        if (s.off) put("off", true)
+                        if (s.fresh) put("novo", true)
+                    },
             )
         }
         Guardar.write(FILE, a.toString())
@@ -179,7 +193,11 @@ object UltimaHora {
         samples.clear()
         loaded = false
         savedAt = 0L
+        sampledThisRun = false
     }
+
+    /** Para os testes: como o app fechado e aberto de novo (a próxima amostra é a primeira desta abertura). */
+    internal fun newRun() = synchronized(lock) { sampledThisRun = false }
 
     /** Para os testes: grava já. */
     internal fun flush(now: Long = System.currentTimeMillis()) = synchronized(lock) { save(now, force = true) }

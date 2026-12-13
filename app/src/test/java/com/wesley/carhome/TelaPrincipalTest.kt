@@ -31,8 +31,10 @@ class TelaPrincipalTest {
     private val now = java.util.Calendar.getInstance().apply { set(2026, 11, 11, 8, 30, 0) }.timeInMillis
     private val minute = 60_000L
 
+    // As telas deitadas são desenhadas em 1280 x 604 dp: a área do app de verdade na central, sem a barra de cima (56 dp) e a
+    // de baixo (60 dp) da BYD (registro de 13/12, janelas da acessibilidade). Em pé, 720 x 1164 dp (as mesmas barras).
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun deitadaPortaoAberto() = render("1-deitada-aberto") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
@@ -50,7 +52,7 @@ class TelaPrincipalTest {
      * apagada e o motor aparece "sem leitura", em vez de parecerem atuais. Bateria e tanque vêm da leitura do painel.
      */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun deitadaLeituraParada() = render("17-deitada-leitura-parada") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
@@ -71,7 +73,7 @@ class TelaPrincipalTest {
 
     /** Portão basculante marcado à mão como fechado (o sensor não tinha avisado). */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun deitadaPortaoMarcadoAMao() = render("13-deitada-marcado-a-mao") { ui ->
         ui.setGateStyle(true)
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
@@ -85,7 +87,7 @@ class TelaPrincipalTest {
 
     /** Fechou pelo Jarvis e o sensor de fechado não avisou: a tela diz isso, em vez de só "Aberto". */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun deitadaFechamentoSemConfirmacao() = render("14-deitada-sem-confirmacao") { ui ->
         ui.setGateStyle(true)
         ui.setOrb(OrbView.Mode.IDLE, "Toque para falar\nou dois toques no mudo")
@@ -98,7 +100,7 @@ class TelaPrincipalTest {
     }
 
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun deitadaLongeDeCasa() = render("2-deitada-longe") { ui ->
         ui.setChip(ui.chipWheel, "Volante parado", MainScreen.Tone.OFF)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
@@ -119,7 +121,7 @@ class TelaPrincipalTest {
     }
 
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun deitadaAbrindoPensando() = render("3-deitada-abrindo") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão conectado", MainScreen.Tone.HOME)
@@ -134,7 +136,7 @@ class TelaPrincipalTest {
     }
 
     @Test
-    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    @RoboConfig(qualifiers = "w720dp-h1164dp-port-mdpi")
     fun emPe() = render("4-em-pe") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         // em pé, com um alerta do carro na barra, o "Portão conectado" sai (como a MainActivity faz)
@@ -150,7 +152,7 @@ class TelaPrincipalTest {
     }
 
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun deitadaSemLeitura() = render("5-deitada-sem-leitura") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.setChip(ui.chipGate, "Portão sem conexão", MainScreen.Tone.OFF)
@@ -166,7 +168,7 @@ class TelaPrincipalTest {
 
     /** A janela da previsão do tempo, com uma resposta do Open-Meteo montada aqui. */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun previsaoDoTempo() {
         val app = RuntimeEnvironment.getApplication()
         val ctx = ContextThemeWrapper(app, R.style.Theme_CarHome)
@@ -190,11 +192,11 @@ class TelaPrincipalTest {
 
     /** A janela dos dados do carro, com uma leitura como a que o ajudante devolve. */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun dadosDoCarro() = carPanel("9-carro", fakeCar(alert = false))
 
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun dadosDoCarroComAlerta() = carPanel("10-carro-alerta", fakeCar(alert = true))
 
     private fun carPanel(name: String, s: CarState) {
@@ -266,11 +268,11 @@ class TelaPrincipalTest {
 
     /** A tela de verdade (MainActivity): abre, gira para em pé e fecha sem travar. */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun atividadeAbreGiraEFecha() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         save("6-atividade-deitada", controller.get().findViewById(R.id.root))
-        RuntimeEnvironment.setQualifiers("w720dp-h1280dp-port-mdpi")
+        RuntimeEnvironment.setQualifiers("w720dp-h1164dp-port-mdpi")
         controller.configurationChange()
         save("7-atividade-em-pe", controller.get().findViewById(R.id.root))
         controller.pause().stop().destroy()
@@ -308,7 +310,7 @@ class TelaPrincipalTest {
 
     /** A janelinha do carro: motor ligado (com um pneu baixo), desligado e sem leitura. */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun janelinhaDoCarro() {
         val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
         val kpa = listOf(248, 255, 241, 207)
@@ -390,7 +392,7 @@ class TelaPrincipalTest {
      * saiu na limpeza da v53 e vira uma imagem inteira, de cima a baixo.
      */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h640dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun configuracoes() {
         val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         val activity = controller.get()
@@ -453,7 +455,7 @@ class TelaPrincipalTest {
 
     /** A aba Estrada na central deitada (1280 x 720, como o King), com o motor a combustão ligado no HEV. */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaEstradaDeitada() = render("18-aba-estrada") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.showTab(Abas.ESTRADA)
@@ -463,7 +465,7 @@ class TelaPrincipalTest {
 
     /** Em pé, com a leitura parada (velocidade apagada, motor sem leitura) e pouca autonomia para chegar. */
     @Test
-    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    @RoboConfig(qualifiers = "w720dp-h1164dp-port-mdpi")
     fun abaEstradaEmPe() = render("19-aba-estrada-em-pe") { ui ->
         ui.showTab(Abas.ESTRADA)
         val d = estradaExemplo(stale = true)
@@ -477,7 +479,7 @@ class TelaPrincipalTest {
 
     /** A aba Viagem deitada, com o preço do litro preenchido (aparece o custo). */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaViagemDeitada() = render("20-aba-viagem") { ui ->
         ui.showTab(Abas.VIAGEM)
         ui.viagem.show(viagemExemplo(price = 6.39))
@@ -485,7 +487,7 @@ class TelaPrincipalTest {
 
     /** Em pé e sem o preço do litro: três cartões, sem o custo. */
     @Test
-    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    @RoboConfig(qualifiers = "w720dp-h1164dp-port-mdpi")
     fun abaViagemEmPe() = render("21-aba-viagem-em-pe") { ui ->
         ui.showTab(Abas.VIAGEM)
         ui.viagem.show(viagemExemplo(price = null))
@@ -493,7 +495,7 @@ class TelaPrincipalTest {
 
     /** Nenhuma viagem ainda (app novo): o texto explica quando ela começa. */
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaViagemVazia() = render("22-aba-viagem-vazia") { ui ->
         ui.showTab(Abas.VIAGEM)
         ui.viagem.show(ViagemData(null, "Começa quando o carro ligar", "Viagem", null, null, null, null, emptyList()))
@@ -524,7 +526,7 @@ class TelaPrincipalTest {
     }
 
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaUltimaHora() = render("23-aba-ultima-hora") { ui ->
         ui.showTab(Abas.ULTIMA_HORA)
         ui.ultimaHora.show(UltimaHoraData(ultimaHoraExemplo(), now))
@@ -541,21 +543,21 @@ class TelaPrincipalTest {
     }
 
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaPneus() = render("24-aba-pneus") { ui ->
         ui.showTab(Abas.PNEUS)
         ui.pneus.show(pneusExemplo())
     }
 
     @Test
-    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    @RoboConfig(qualifiers = "w720dp-h1164dp-port-mdpi")
     fun abaPneusEmPe() = render("25-aba-pneus-em-pe") { ui ->
         ui.showTab(Abas.PNEUS)
         ui.pneus.show(pneusExemplo())
     }
 
     @Test
-    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaPortao() = render("26-aba-portao") { ui ->
         ui.showTab(Abas.PORTAO)
         val list = listOf(
@@ -572,7 +574,7 @@ class TelaPrincipalTest {
     }
 
     @Test
-    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    @RoboConfig(qualifiers = "w720dp-h1164dp-port-mdpi")
     fun abaUltimaHoraVaziaEmPe() = render("27-aba-ultima-hora-vazia-em-pe") { ui ->
         ui.showTab(Abas.ULTIMA_HORA)
         ui.ultimaHora.show(UltimaHoraData(emptyList(), now))

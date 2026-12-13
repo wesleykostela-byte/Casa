@@ -88,9 +88,12 @@ class GateView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (width == 0) return
-        val k = width / 400f
+        if (width == 0 || height == 0) return
+        // cabe na largura e na altura que sobrarem (v73: deitada, com a barra das abas, a coluna do portão ficou mais
+        // baixa e o desenho empurrava o "Liberar de longe" para fora da tela); fica no alto e centrado
+        val k = minOf(width / 400f, height / 140f)
         canvas.save()
+        canvas.translate((width - 400f * k) / 2f, 0f)
         canvas.scale(k, k)
         if (basculante) {
             drawBasculante(canvas)

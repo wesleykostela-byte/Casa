@@ -11,6 +11,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import kotlin.math.roundToInt
 
 /**
  * Tela principal (modelo B, "voz no centro"): toque no círculo para falar; a última fala e a resposta
@@ -187,6 +189,7 @@ class MainActivity : AppCompatActivity() {
         ui.tabs.onSelect = { i -> openTab(i) }
         ui.viagem.onNewTrip = { confirmNewTrip() }
         ui.showTab(Abas.current)
+        ui.tabs.post { logArea() }
         ui.showExchange(said, answer, answerMuted, greetingShown)
         ui.setOrb(orbMode, orbHint())
         renderWork()
@@ -195,6 +198,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- abas (v71) ----------
+
+    /**
+     * Anota no registro o tamanho de verdade da área do app (v73), uma vez por abertura e por posição da tela: as barras
+     * da BYD em cima e embaixo tiram espaço, e as telas eram desenhadas para a tela inteira.
+     */
+    private fun logArea() {
+        val content = findViewById<View>(android.R.id.content) ?: return
+        val d = resources.displayMetrics.density
+        val w = (content.width / d).roundToInt()
+        val h = (content.height / d).roundToInt()
+        if (w == 0 || h == 0) return
+        val line = "área do app: $w x $h dp (densidade $d); abas com ${(ui.estrada.parent as? View)?.let { (it.height / d).roundToInt() } ?: 0} dp de altura"
+        if (line == areaLogged) return
+        areaLogged = line
+        Registro.i("tela", line)
+    }
 
     /** Toque numa aba: troca à mão (nada troca sozinho, nem pela velocidade). */
     private fun openTab(i: Int) {
@@ -1043,6 +1062,9 @@ class MainActivity : AppCompatActivity() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
             }
+
+        /** O último tamanho anotado (para não repetir a cada volta para a tela). */
+        @Volatile private var areaLogged: String? = null
 
         /** O ritmo de leitura do portão pela distância de casa, em metros (fora o portão andando: 3 s). */
         fun gateEveryMs(homeM: Float, closed: Boolean): Long = when {

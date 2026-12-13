@@ -14,6 +14,20 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 73
+
+Ajustes depois do primeiro uso das abas no carro (fotos e registros de 13/12):
+
+- **Tamanho de verdade da tela.** O app não tem a tela inteira: a barra de cima (56 dp) e a de baixo (60 dp) da BYD deixam 1280 x 604 dp. As abas estavam desenhadas para 720 de altura, por isso o "Liberar de longe por 5 minutos" sumiu e alguns textos ficaram pequenos. Agora:
+  - na aba Jarvis, o desenho do portão encolhe para os botões e o liberar de longe caberem sempre;
+  - as abas desenhadas não repetem o título grande, porque a barra das abas já diz o nome, e os números ficam maiores;
+  - na Viagem, "Como a viagem foi feita" e "Dá para chegar em casa?" ficam lado a lado;
+  - os testes do computador desenham as telas no tamanho de verdade, e o app anota no registro o tamanho da área dele.
+- **Última hora.** O texto "leitura parada" vai para uma faixa acima do gráfico, fora das linhas. O Jarvis fechando e reabrindo para destravar o volante na partida não conta mais como leitura parada.
+- **Um envio só.** "Enviar registro para o Claude" é o único envio. Depois do primeiro toque, os botões ficam parados até o WhatsApp mandar; em 13/12 um segundo toque gerava outro arquivo, que ficava esperando no WhatsApp. O "Diagnóstico completo do carro" não tem mais o "Enviar": ele só lê e guarda, e vai junto no próximo registro. Use só quando o Claude pedir.
+- **App do radar.** Ele continua abrindo quando o carro começa a andar para a frente. Agora a marca de "já abri nesta partida" também zera no aviso de carro ligado: em 13/12 o desligar não chegou ao Jarvis, e o radar não abriria na partida seguinte.
+- **Voz pronta antes do primeiro pedido.** Uns 20 s depois de o carro ligar e o volante funcionar, a voz já carrega. Em 13/12 ela só carregou quando a janelinha foi chamada e levou 9 s.
+
 ## Novidades da versão 72
 
 - **Mais três abas: Última hora, Pneus e Portão.** A ordem fica Jarvis, Estrada, Viagem, Última hora, Pneus e Portão, sempre trocadas à mão. As três começam vazias e enchem com o uso.

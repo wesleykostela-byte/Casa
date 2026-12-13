@@ -13,19 +13,18 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Título e subtítulo das abas desenhadas; devolve onde o conteúdo começa. */
-private fun TelaArt.header(c: Canvas, title: String, subtitle: String, pad: Float, w: Float): Float {
-    text(c, title, pad, pad + dp(30f), dp(34f), text, semibold, maxW = w - 2 * pad)
-    text(c, subtitle, pad, pad + dp(58f), dp(19f), muted, regular, maxW = w - 2 * pad)
-    return pad + dp(80f)
-}
+/*
+ * As abas desenhadas não repetem o título (a barra das abas já diz o nome): na central, com as barras da BYD em cima
+ * e embaixo, sobram uns 490 dp de altura para elas (registro de 13/12: janela de 1280 x 604 dp, menos o topo do app e
+ * as abas), e cada linha a mais deixava os números menores.
+ */
 
 /** Um cartão com um aviso de "ainda vazio": o título e as linhas da explicação. */
 private fun TelaArt.emptyCard(c: Canvas, r: RectF, title: String, lines: List<String>) {
     card(c, r)
-    text(c, title, r.left + dp(28f), r.top + dp(56f), dp(30f), text, medium, maxW = r.width() - dp(56f))
+    text(c, title, r.left + dp(28f), r.top + dp(52f), dp(30f), text, medium, maxW = r.width() - dp(56f))
     for ((i, l) in lines.withIndex()) {
-        text(c, l, r.left + dp(28f), r.top + dp(104f) + i * dp(34f), dp(21f), muted, regular, maxW = r.width() - dp(56f))
+        text(c, l, r.left + dp(28f), r.top + dp(98f) + i * dp(34f), dp(21f), muted, regular, maxW = r.width() - dp(56f))
     }
 }
 
@@ -35,7 +34,8 @@ class UltimaHoraData(val samples: List<UltimaHora.Sample>, val now: Long)
 /**
  * A aba Última hora (v72): a velocidade da última hora, com as faixas do motor a combustão ligado, a faixa do modo (EV
  * ou HEV), a bateria e onde a leitura parou. Do lado, o resumo: minutos com o motor ligado, quilômetros no EV e no
- * total e as paradas.
+ * total e as paradas. Os textos ("leitura parada", "motor ligado") ficam numa faixa acima do gráfico, fora das linhas
+ * (v73). O app fechado e reaberto não conta como leitura parada.
  */
 class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val art = TelaArt(ctx)
@@ -52,47 +52,47 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         val w = width.toFloat()
         val h = height.toFloat()
         val wide = w >= h
-        val pad = art.dp(if (wide) 28f else 22f)
-        val top = art.header(c, "Última hora", "velocidade, motor a combustão e bateria", pad, w)
+        val pad = art.dp(if (wide) 24f else 20f)
         val d = data
         val list = d?.samples.orEmpty()
         if (d == null || list.count { !it.off } < 2) {
             art.emptyCard(
-                c, RectF(pad, top, w - pad, min(h - pad, top + art.dp(220f))), "Ainda sem leituras na última hora",
+                c, RectF(pad, pad, w - pad, min(h - pad, pad + art.dp(200f))), "Ainda sem leituras na última hora",
                 listOf("O gráfico enche com o carro ligado: uma leitura a cada 10 segundos.", "Ele mostra a última hora, mesmo depois de o app ser reaberto."),
             )
             return
         }
-        val card = RectF(pad, top, w - pad, h - pad)
+        val card = RectF(pad, pad, w - pad, h - pad)
         art.card(c, card)
         val sum = UltimaHora.summary(list)
         if (wide) {
-            val statsW = min(art.dp(330f), card.width() * 0.26f)
-            chart(c, d, RectF(card.left + art.dp(20f), card.top + art.dp(18f), card.right - statsW - art.dp(24f), card.bottom - art.dp(16f)), sum)
+            val statsW = min(art.dp(300f), card.width() * 0.25f)
+            chart(c, d, RectF(card.left + art.dp(18f), card.top + art.dp(12f), card.right - statsW - art.dp(20f), card.bottom - art.dp(12f)), sum)
             art.fill.color = art.line
-            c.drawRect(card.right - statsW - art.dp(4f), card.top + art.dp(40f), card.right - statsW - art.dp(3f), card.bottom - art.dp(40f), art.fill)
-            stats(c, sum, RectF(card.right - statsW + art.dp(20f), card.top + art.dp(30f), card.right - art.dp(20f), card.bottom - art.dp(30f)), cols = 1)
+            c.drawRect(card.right - statsW - art.dp(4f), card.top + art.dp(30f), card.right - statsW - art.dp(3f), card.bottom - art.dp(30f), art.fill)
+            stats(c, sum, RectF(card.right - statsW + art.dp(18f), card.top + art.dp(18f), card.right - art.dp(16f), card.bottom - art.dp(18f)), cols = 1)
         } else {
-            val statsH = card.height() * 0.30f
-            chart(c, d, RectF(card.left + art.dp(16f), card.top + art.dp(16f), card.right - art.dp(16f), card.bottom - statsH), sum)
-            stats(c, sum, RectF(card.left + art.dp(28f), card.bottom - statsH + art.dp(10f), card.right - art.dp(20f), card.bottom - art.dp(16f)), cols = 2)
+            val statsH = min(art.dp(260f), card.height() * 0.32f)
+            chart(c, d, RectF(card.left + art.dp(14f), card.top + art.dp(14f), card.right - art.dp(14f), card.bottom - statsH), sum)
+            stats(c, sum, RectF(card.left + art.dp(26f), card.bottom - statsH + art.dp(8f), card.right - art.dp(18f), card.bottom - art.dp(14f)), cols = 2)
         }
     }
 
     private fun chart(c: Canvas, d: UltimaHoraData, a: RectF, sum: UltimaHora.Summary) {
         val list = d.samples
-        val labelW = art.dp(56f)
-        val axisH = art.dp(34f)
-        val batteryH = min(art.dp(80f), a.height() * 0.16f)
-        val modeH = art.dp(30f)
-        val plot = RectF(a.left + labelW, a.top + art.dp(36f), a.right, a.bottom - axisH - batteryH - modeH - art.dp(28f))
+        val labelW = art.dp(64f)
+        val stripH = art.dp(34f)
+        val axisH = art.dp(28f)
+        val batteryH = min(art.dp(64f), a.height() * 0.15f)
+        val modeH = art.dp(28f)
+        val plot = RectF(a.left + labelW, a.top + stripH + art.dp(6f), a.right, a.bottom - axisH - batteryH - modeH - art.dp(30f))
         val start = d.now - UltimaHora.SPAN_MS
         fun x(t: Long) = plot.left + ((t - start).toFloat() / UltimaHora.SPAN_MS).coerceIn(0f, 1f) * plot.width()
         val maxSpeed = list.mapNotNull { it.speed }.maxOrNull() ?: 0.0
         val top = max(120.0, ceil(maxSpeed / 40.0) * 40.0)
         fun y(v: Double) = plot.bottom - (v / top).toFloat().coerceIn(0f, 1f) * plot.height()
 
-        art.text(c, "km/h", a.left, a.top + art.dp(20f), art.dp(18f), art.muted, art.regular)
+        art.text(c, "km/h", plot.left - art.dp(14f), plot.top - art.dp(10f), art.dp(17f), art.muted, art.regular, Paint.Align.RIGHT)
         // grade
         var g = 0.0
         while (g <= top) {
@@ -101,6 +101,31 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
             c.drawRect(plot.left, yy - art.dp(0.5f), plot.right, yy + art.dp(0.5f), art.fill)
             art.text(c, g.roundToInt().toString(), plot.left - art.dp(14f), yy + art.dp(6f), art.dp(18f), art.muted, art.regular, Paint.Align.RIGHT)
             g += 40.0
+        }
+        // os textos da faixa de cima: cada um no x do que ele explica, sem um encostar no outro
+        val taken = ArrayList<Pair<Float, Float>>()
+        fun label(text: String, cx: Float, color: Int, face: android.graphics.Typeface?) {
+            val size = art.dp(18f)
+            art.fit(text, size, face, 0f)
+            val tw = art.paint.measureText(text)
+            val left = (cx - tw / 2).coerceIn(plot.left, plot.right - tw)
+            val right = left + tw
+            if (taken.any { left < it.second + art.dp(12f) && right > it.first - art.dp(12f) }) return
+            taken += left to right
+            art.text(c, text, left, a.top + art.dp(22f), size, color, face)
+        }
+        // leitura parada (com o app aberto): faixa âmbar no gráfico e o texto em cima
+        for ((g0, g1) in sum.gaps) {
+            val x0 = x(g0)
+            val x1 = max(x(g1), x0 + art.dp(6f))
+            art.fill.color = GAP_BAND
+            c.drawRect(x0, plot.top, x1, plot.bottom, art.fill)
+            art.fill.color = art.ambar
+            c.drawRect((x0 + x1) / 2 - art.dp(1f), a.top + art.dp(28f), (x0 + x1) / 2 + art.dp(1f), plot.top, art.fill)
+        }
+        for ((g0, g1) in sum.gaps.sortedByDescending { it.second - it.first }) {
+            val secs = ((g1 - g0) / 1000).toInt()
+            label("leitura parada " + if (secs >= 120) "${secs / 60} min" else "$secs s", (x(g0) + x(g1)) / 2, art.ambar, art.medium)
         }
         // faixas do motor ligado
         var bandStart: Long? = null
@@ -116,19 +141,9 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         for ((b0, b1) in bands) {
             art.fill.color = ENGINE_BAND
             c.drawRect(x(b0), plot.top, x(b1), plot.bottom, art.fill)
-            if (x(b1) - x(b0) > art.dp(150f)) {
-                art.text(c, "motor ligado", (x(b0) + x(b1)) / 2, plot.top + art.dp(26f), art.dp(19f), art.orange, art.medium, Paint.Align.CENTER)
-            }
         }
-        // leitura parada
-        for ((g0, g1) in sum.gaps) {
-            val x0 = x(g0)
-            val x1 = max(x(g1), x0 + art.dp(6f))
-            art.fill.color = GAP_BAND
-            c.drawRect(x0, plot.top, x1, plot.bottom, art.fill)
-            val secs = ((g1 - g0) / 1000).toInt()
-            val label = "leitura parada " + if (secs >= 120) "${secs / 60} min" else "$secs s"
-            art.text(c, label, min(x1 + art.dp(6f), plot.right - art.dp(170f)), plot.bottom - art.dp(14f), art.dp(18f), art.ambar, art.medium)
+        for ((b0, b1) in bands.sortedByDescending { it.second - it.first }) {
+            if (x(b1) - x(b0) > art.dp(60f)) label("motor ligado", (x(b0) + x(b1)) / 2, art.orange, art.medium)
         }
         // a velocidade, com falhas onde não houve leitura
         line.color = art.text
@@ -145,8 +160,8 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         }
         c.drawPath(path, line)
         // faixa do modo
-        val modeTop = plot.bottom + art.dp(18f)
-        art.text(c, "modo", plot.left - art.dp(14f), modeTop + modeH * 0.7f, art.dp(18f), art.muted, art.regular, Paint.Align.RIGHT)
+        val modeTop = plot.bottom + art.dp(16f)
+        art.text(c, "modo", plot.left - art.dp(14f), modeTop + modeH * 0.7f, art.dp(17f), art.muted, art.regular, Paint.Align.RIGHT)
         var segStart: Long? = null
         var segEv: Boolean? = null
         fun flush(end: Long) {
@@ -168,9 +183,9 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         }
         flush(list.last().at)
         // bateria
-        val bTop = modeTop + modeH + art.dp(24f)
+        val bTop = modeTop + modeH + art.dp(16f)
         val bBottom = bTop + batteryH
-        art.text(c, "bateria", plot.left - art.dp(14f), bTop + art.dp(16f), art.dp(18f), art.muted, art.regular, Paint.Align.RIGHT)
+        art.text(c, "bateria", plot.left - art.dp(14f), bTop + art.dp(18f), art.dp(17f), art.muted, art.regular, Paint.Align.RIGHT)
         val bats = list.filter { !it.off && it.battery != null }
         if (bats.size >= 2) {
             val lo = (bats.minOf { it.battery!! } - 2).coerceAtLeast(0.0)
@@ -187,10 +202,10 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
             art.text(c, "${last.battery!!.roundToInt()}%", x(last.at) - art.dp(4f), by(last.battery!!) - art.dp(8f), art.dp(17f), art.ciano, art.medium, Paint.Align.RIGHT)
         }
         // eixo do tempo
-        val axisY = a.bottom - art.dp(6f)
-        art.text(c, "há 60 min", plot.left, axisY, art.dp(18f), art.muted, art.regular)
-        for (m in listOf(45, 30, 15)) art.text(c, "$m", x(d.now - m * 60_000L), axisY, art.dp(18f), art.muted, art.regular, Paint.Align.CENTER)
-        art.text(c, "agora", plot.right, axisY, art.dp(18f), art.muted, art.regular, Paint.Align.RIGHT)
+        val axisY = a.bottom - art.dp(4f)
+        art.text(c, "há 60 min", plot.left, axisY, art.dp(17f), art.muted, art.regular)
+        for (m in listOf(45, 30, 15)) art.text(c, "$m", x(d.now - m * 60_000L), axisY, art.dp(17f), art.muted, art.regular, Paint.Align.CENTER)
+        art.text(c, "agora", plot.right, axisY, art.dp(17f), art.muted, art.regular, Paint.Align.RIGHT)
     }
 
     private fun stats(c: Canvas, sum: UltimaHora.Summary, a: RectF, cols: Int) {
@@ -210,9 +225,9 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         for ((i, it) in items.withIndex()) {
             val x0 = a.left + (i % cols) * cw
             val y0 = a.top + (i / cols) * ch
-            val big = min(art.dp(50f), ch * 0.42f)
-            art.text(c, it.first, x0, y0 + ch * 0.48f, big, it.second, art.medium, maxW = cw - art.dp(16f))
-            art.text(c, it.third, x0, y0 + ch * 0.78f, min(art.dp(21f), ch * 0.2f), art.muted, art.regular, maxW = cw - art.dp(16f))
+            val big = min(art.dp(46f), ch * 0.46f)
+            art.text(c, it.first, x0, y0 + ch * 0.5f, big, it.second, art.medium, maxW = cw - art.dp(16f))
+            art.text(c, it.third, x0, y0 + ch * 0.82f, min(art.dp(20f), ch * 0.22f), art.muted, art.regular, maxW = cw - art.dp(16f))
         }
     }
 
@@ -249,22 +264,21 @@ class PneusView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         val w = width.toFloat()
         val h = height.toFloat()
         val wide = w >= h
-        val pad = art.dp(if (wide) 28f else 22f)
-        val top = art.header(c, "Pneus", "pressão de agora e dos últimos 7 dias, em psi", pad, w)
+        val pad = art.dp(if (wide) 24f else 20f)
         val d = data ?: PneusData(List(4) { null }, List(4) { false }, emptyList(), null, System.currentTimeMillis())
         val trends = (0..3).map { PneusLog.trend(d.history, it, d.now) }
         val leak = trends.withIndex().firstOrNull { it.value?.leaking == true }
-        val gap = art.dp(14f)
-        val alertH = art.dp(72f)
-        val area = RectF(pad, top, w - pad, h - pad)
+        val gap = art.dp(12f)
+        val alertH = art.dp(62f)
+        val area = RectF(pad, pad, w - pad, h - pad)
         if (wide) {
-            val carW = area.width() * 0.34f
+            val carW = area.width() * 0.30f
             carCard(c, d, RectF(area.left, area.top, area.left + carW, area.bottom), trends)
             val right = RectF(area.left + carW + gap, area.top, area.right, area.bottom - alertH - gap)
             rows(c, d, trends, right, gap)
             alert(c, leak, trends, RectF(right.left, area.bottom - alertH, area.right, area.bottom))
         } else {
-            val carH = area.height() * 0.30f
+            val carH = min(art.dp(330f), area.height() * 0.32f)
             carCard(c, d, RectF(area.left, area.top, area.right, area.top + carH), trends)
             val rowsR = RectF(area.left, area.top + carH + gap, area.right, area.bottom - alertH - gap)
             rows(c, d, trends, rowsR, gap)
@@ -277,17 +291,17 @@ class PneusView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
     private fun carCard(c: Canvas, d: PneusData, r: RectF, trends: List<PneusLog.Trend?>) {
         art.card(c, r)
-        art.text(c, "frente", r.centerX(), r.top + art.dp(34f), art.dp(19f), art.muted, art.regular, Paint.Align.CENTER)
-        val capH = art.dp(46f)
-        val box = RectF(r.left + art.dp(12f), r.top + art.dp(48f), r.right - art.dp(12f), r.bottom - capH)
+        art.text(c, "frente", r.centerX(), r.top + art.dp(30f), art.dp(18f), art.muted, art.regular, Paint.Align.CENTER)
+        val capH = art.dp(40f)
+        val box = RectF(r.left + art.dp(12f), r.top + art.dp(42f), r.right - art.dp(12f), r.bottom - capH)
         val alerts = (0..3).map { d.alerts.getOrElse(it) { false } || trends[it]?.leaking == true }
         val kpaNow = (0..3).map { i -> d.kpa.getOrNull(i) ?: d.history.lastOrNull { it.kpa.getOrNull(i) != null }?.kpa?.getOrNull(i) }
         // o carrinho do tamanho que couber (ele é estreito: a altura manda)
         val bodyH = min(box.height(), box.width() / 1.1f)
         val inner = RectF(box.centerX() - bodyH * 0.55f, box.centerY() - bodyH / 2, box.centerX() + bodyH * 0.55f, box.centerY() + bodyH / 2)
-        car.drawTyres(c, inner, kpaNow, alerts, numberSp = min(56f, bodyH / art.density * 0.16f))
-        val cap = d.minPsi?.let { "Linha tracejada: o mínimo dos ajustes ($it psi)" } ?: "Ponha a pressão mínima em Configurações para ver a linha"
-        art.text(c, cap, r.centerX(), r.bottom - art.dp(20f), art.dp(18f), art.muted, art.regular, Paint.Align.CENTER, r.width() - art.dp(24f))
+        car.drawTyres(c, inner, kpaNow, alerts, numberSp = min(52f, bodyH / art.density * 0.17f))
+        val cap = d.minPsi?.let { "Tracejado: o mínimo dos ajustes ($it psi)" } ?: "Ponha a pressão mínima em Configurações"
+        art.text(c, cap, r.centerX(), r.bottom - art.dp(16f), art.dp(17f), art.muted, art.regular, Paint.Align.CENTER, r.width() - art.dp(20f))
     }
 
     private fun rows(c: Canvas, d: PneusData, trends: List<PneusLog.Trend?>, a: RectF, gap: Float) {
@@ -297,13 +311,14 @@ class PneusView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
             val tr = trends[i]
             val warn = d.alerts.getOrElse(i) { false } || tr?.leaking == true
             art.card(c, r, edge = if (warn) art.ambar else art.line)
-            val padX = art.dp(24f)
+            val padX = art.dp(22f)
+            // à esquerda: o nome em cima, a pressão grande e o estado ao lado dela
+            val nameSize = min(art.dp(19f), rh * 0.24f)
             val name = CarState.TYRE[i].replaceFirstChar { it.uppercase() }
-            val nameSize = min(art.dp(22f), rh * 0.2f)
-            art.text(c, name, r.left + padX, r.top + rh * 0.3f, nameSize, art.text, art.medium, maxW = r.width() * 0.4f)
+            art.text(c, name, r.left + padX, r.top + rh * 0.36f, nameSize, art.muted, art.medium, maxW = r.width() * 0.4f)
             val psi = psiNow(d, i)
-            val big = min(art.dp(44f), rh * 0.36f)
-            val numW = art.text(c, psi?.let { "$it psi" } ?: "-- psi", r.left + padX, r.top + rh * 0.76f, big, if (warn) art.ambar else art.text, art.medium, maxW = r.width() * 0.3f)
+            val big = min(art.dp(36f), rh * 0.44f)
+            val numW = art.text(c, psi?.let { "$it psi" } ?: "-- psi", r.left + padX, r.top + rh * 0.82f, big, if (warn) art.ambar else art.text, art.medium, maxW = r.width() * 0.25f)
             val status = when {
                 d.alerts.getOrElse(i) { false } -> "alerta do carro" to art.ambar
                 tr == null -> "poucos dados ainda" to art.muted
@@ -312,10 +327,14 @@ class PneusView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
                 tr.perDay < 0 -> "caindo devagar" to art.muted
                 else -> "subiu ${CarState.dec(tr.change)} psi em ${tr.days.roundToInt()} dias" to art.muted
             }
-            art.text(c, status.first, r.left + padX + numW + art.dp(28f), r.top + rh * 0.74f, min(art.dp(21f), rh * 0.18f), status.second, art.regular, maxW = r.width() * 0.62f - numW - padX - art.dp(40f))
-            spark(c, d, i, RectF(r.left + r.width() * 0.62f, r.top + rh * 0.18f, r.right - padX, r.bottom - rh * 0.3f), warn)
-            art.text(c, "há 7 dias", r.left + r.width() * 0.62f, r.bottom - rh * 0.1f, min(art.dp(17f), rh * 0.15f), art.muted, art.regular)
-            art.text(c, "hoje", r.right - padX, r.bottom - rh * 0.1f, min(art.dp(17f), rh * 0.15f), art.muted, art.regular, Paint.Align.RIGHT)
+            val sparkL = r.left + r.width() * 0.56f
+            art.text(c, status.first, r.left + padX + numW + art.dp(20f), r.top + rh * 0.8f, min(art.dp(20f), rh * 0.26f), status.second, art.regular, maxW = sparkL - (r.left + padX + numW + art.dp(36f)))
+            spark(c, d, i, RectF(sparkL, r.top + rh * 0.2f, r.right - padX, r.bottom - rh * (if (i == 3) 0.34f else 0.2f)), warn)
+            if (i == 3) {
+                // o tempo do gráfico, uma vez só, no último
+                art.text(c, "há 7 dias", sparkL, r.bottom - art.dp(6f), art.dp(15f), art.muted, art.regular)
+                art.text(c, "hoje", r.right - padX, r.bottom - art.dp(6f), art.dp(15f), art.muted, art.regular, Paint.Align.RIGHT)
+            }
         }
     }
 
@@ -347,17 +366,17 @@ class PneusView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     }
 
     private fun alert(c: Canvas, leak: IndexedValue<PneusLog.Trend?>?, trends: List<PneusLog.Trend?>, r: RectF) {
-        val padX = art.dp(28f)
+        val padX = art.dp(26f)
         if (leak != null) {
             val tr = leak.value!!
             art.card(c, r, edge = art.ambar, background = AMBER_BG)
             val text = "O ${CarState.TYRE[leak.index]} perde uns ${CarState.dec(-tr.perDay)} psi por dia. Vale calibrar e olhar se tem furo."
-            art.text(c, text, r.left + padX, r.centerY() + art.dp(8f), art.dp(22f), art.ambar, art.medium, maxW = r.width() - 2 * padX)
+            art.text(c, text, r.left + padX, r.centerY() + art.dp(8f), art.dp(21f), art.ambar, art.medium, maxW = r.width() - 2 * padX)
         } else {
             art.card(c, r)
             val text = if (trends.all { it == null }) "Uma leitura a cada 2 horas com o carro ligado. O aviso de vazamento lento aparece com 6 leituras em 2 dias ou mais."
             else "Nenhum pneu perdendo pressão aos poucos nos últimos 7 dias."
-            art.text(c, text, r.left + padX, r.centerY() + art.dp(7f), art.dp(20f), art.muted, art.regular, maxW = r.width() - 2 * padX)
+            art.text(c, text, r.left + padX, r.centerY() + art.dp(7f), art.dp(19f), art.muted, art.regular, maxW = r.width() - 2 * padX)
         }
     }
 
@@ -386,13 +405,12 @@ class PortaoView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         val w = width.toFloat()
         val h = height.toFloat()
         val wide = w >= h
-        val pad = art.dp(if (wide) 28f else 22f)
-        val top = art.header(c, "Portão", "as últimas vezes em que o Jarvis abriu, fechou ou recusou, e o que o sensor disse", pad, w)
+        val pad = art.dp(if (wide) 24f else 20f)
         val d = data
         val list = d?.entries.orEmpty().reversed()
         if (d == null || list.isEmpty()) {
             art.emptyCard(
-                c, RectF(pad, top, w - pad, min(h - pad, top + art.dp(220f))), "Nenhum registro ainda",
+                c, RectF(pad, pad, w - pad, min(h - pad, pad + art.dp(200f))), "Nenhum registro ainda",
                 listOf("Cada vez que o Jarvis abrir ou fechar o portão aparece aqui,", "com de onde veio o pedido e o que o sensor de fechado disse depois."),
             )
             return
@@ -404,9 +422,9 @@ class PortaoView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         val unconfirmed = today.count { it.tone == 2 && !it.result.startsWith("não acionei") }
         val summary = "Hoje: " + plural(opens, "abertura", "aberturas") + ", " + plural(closes, "fechamento", "fechamentos") +
             if (unconfirmed > 0) " · " + plural(unconfirmed, "sem confirmação do sensor", "sem confirmação do sensor") else ""
-        art.text(c, summary, pad, top + art.dp(10f), art.dp(21f), art.text, art.medium, maxW = w - 2 * pad)
-        val area = RectF(pad, top + art.dp(30f), w - pad, h - pad)
-        val rowH = art.dp(if (wide) 70f else 92f)
+        art.text(c, summary, pad, pad + art.dp(24f), art.dp(22f), art.text, art.medium, maxW = w - 2 * pad - art.dp(260f))
+        val area = RectF(pad, pad + art.dp(42f), w - pad, h - pad)
+        val rowH = art.dp(if (wide) 66f else 92f)
         val gap = art.dp(10f)
         val fit = ((area.height() + gap) / (rowH + gap)).toInt().coerceAtLeast(1)
         val shown = list.take(fit)
@@ -428,7 +446,7 @@ class PortaoView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
             }
         }
         if (list.size > shown.size) {
-            art.text(c, "mostrando as últimas ${shown.size} de ${list.size}", w - pad, top + art.dp(10f), art.dp(17f), art.muted, art.regular, Paint.Align.RIGHT)
+            art.text(c, "as últimas ${shown.size} de ${list.size}", w - pad, pad + art.dp(24f), art.dp(17f), art.muted, art.regular, Paint.Align.RIGHT)
         }
     }
 

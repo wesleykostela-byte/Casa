@@ -384,8 +384,12 @@ object KeepAlive {
     /** O carro ligou de novo (a central só estava dormindo): zera as tentativas de destravar o volante. */
     fun newTrip(ctx: Context) {
         try {
-            Config(ctx).hardResetCount = 0
+            val cfg = Config(ctx)
+            cfg.hardResetCount = 0
             nextPeriodicTry = 0L
+            // o app do radar pode abrir de novo nesta partida (v73): em 13/12 o desligar não chegou ao vigia do carro
+            // (a central fechou o app antes), e a marca de "já abri nesta partida" ficaria presa
+            if (cfg.autoAppLaunchedAt != 0L) cfg.autoAppLaunchedAt = 0L
         } catch (e: Throwable) { }
     }
 
