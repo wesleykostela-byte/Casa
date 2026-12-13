@@ -86,6 +86,8 @@
         <package android:name="com.whatsapp.w4b" />
         <package android:name="com.waze" />
         <package android:name="com.google.android.apps.maps" />
+        <!-- a tela da BYD de "Desativar inicialização automática" (o Jarvis desliga a chave dele depois de atualizar) -->
+        <package android:name="com.byd.appstartmanagement" />
         <!-- apps com ícone e a tela inicial: para escolher o app que abre junto com o carro (ex.: o de radar) -->
         <intent>
             <action android:name="android.intent.action.MAIN" />

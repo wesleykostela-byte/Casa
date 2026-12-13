@@ -407,6 +407,18 @@
             style="@style/Label" />
         <TextView
             style="@style/Label"
+            android:text="A BYD liga de novo a inicialização automática do Jarvis a cada atualização (Ferramentas utilitárias > Desativar inicialização automática). Depois de atualizar, o Jarvis desliga sozinho, com o carro parado em P. Este botão faz o mesmo agora: abre a tela da BYD, desliga só a chave do Jarvis e volta." />
+        <Button
+            android:id="@+id/btnAutoStart"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Desligar agora a chave do Jarvis na tela da BYD"
+            android:textAllCaps="false" />
+        <TextView
+            android:id="@+id/tvAutoStart"
+            style="@style/Label" />
+        <TextView
+            style="@style/Label"
             android:text="WhatsApp que recebe o registro e o diagnóstico direto, sem escolher (número com 55 e DDD; vazio = escolher na hora)" />
         <EditText
             android:id="@+id/etLogNumber"

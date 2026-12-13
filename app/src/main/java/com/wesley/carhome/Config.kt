@@ -467,6 +467,28 @@ class Config(ctx: Context) {
         Registro.i("localização", logLine)
     }
 
+    // ---------- v74 ----------
+
+    /** Quando foi guardado o último retrato do sistema com o volante parado (no máximo um a cada 30 minutos). */
+    var wheelSnapshotAt: Long
+        get() = s("wheel_snapshot_at", "0").toLongOrNull() ?: 0L
+        set(v) = putNow("wheel_snapshot_at", v.toString())
+
+    /** A chave do Jarvis em "Desativar inicialização automática" da BYD: versão do app já conferida (veja [InicioAutomatico]). */
+    var autoStartVersion: String
+        get() = s("auto_start_version")
+        set(v) = putNow("auto_start_version", v)
+
+    /** Tentativas que falharam nesta versão ("versão:quantas"), para não insistir além de 3. */
+    var autoStartTries: String
+        get() = s("auto_start_tries")
+        set(v) = putNow("auto_start_tries", v)
+
+    /** O resultado da última conferência, com data e hora (vai no cabeçalho do registro). */
+    var autoStartLast: String
+        get() = s("auto_start_last")
+        set(v) = putNow("auto_start_last", v)
+
     // ---------- v71 ----------
 
     /** Preço do litro do combustível ("6,39"), para o custo da viagem. Vazio = o custo não aparece. */

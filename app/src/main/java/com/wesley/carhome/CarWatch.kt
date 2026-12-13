@@ -120,6 +120,9 @@ object CarWatch {
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
             if (cfg.carWarnOff) warn(app, s)
         }
+        // v74: carro desligado (a primeira leitura depois de o app abrir, ou acabou de desligar) com o volante parado: a
+        // central fechou e reabriu o app ao desligar. Destrava já, com a tela apagada, para o volante estar pronto na partida.
+        if (!on && was != false) KeepAlive.carOff(app)
         // ligou (ou o app abriu com o carro ligado): confere os pneus na primeira leitura que trouxer os pneus
         if (on && was != true) tyreCheckUntil = android.os.SystemClock.elapsedRealtime() + TYRE_CHECK_MS
         if (!on) tyreCheckUntil = 0L

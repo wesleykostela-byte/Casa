@@ -6,7 +6,7 @@ import android.os.SystemClock
 /**
  * Velocidade, marcha, rotação, bateria e tanque quase na hora (pedido do Wesley, 12/12). Com o carro ligado e a tela
  * do Jarvis ou a janelinha do carro aparecendo, pede ao ajudante só esses números ("painel", umas seis perguntas ao
- * carro) a cada meio segundo. Uma leitura por vez: se uma demorar mais de meio segundo, a próxima espera o mesmo
+ * carro) a cada meio segundo; em P e parado, a cada segundo (v74). Uma leitura por vez: se uma demorar mais de meio segundo, a próxima espera o mesmo
  * tanto, então o ritmo cai sozinho e nada acumula. Com o carro desligado ou nada na tela, para.
  *
  * É também o vigia das leituras. Em 12/12 a velocidade ficou presa em 84 km/h até o app ser reaberto: o carro parou
@@ -16,6 +16,12 @@ import android.os.SystemClock
  */
 object CarLive {
     const val PERIOD_MS = 500L
+
+    /**
+     * Com o carro em P e parado, uma leitura por segundo basta (v74, pedido do Wesley): metade do trabalho para a
+     * central, que já trabalha no limite na partida (fila de 26 nos 8 núcleos em 13/12, 10:12).
+     */
+    const val PARKED_PERIOD_MS = 1_000L
     private const val TIMEOUT_MS = 2_500
 
     /** Sem leitura nova há tanto tempo, com esta leitura rodando: o número fica apagado na tela. */
@@ -57,6 +63,7 @@ object CarLive {
         var lastOk = SystemClock.elapsedRealtime()
         var stalled = false
         var lastError = ""
+        var parked = false
         try {
             while (wanted(app)) {
                 val t0 = SystemClock.elapsedRealtime()
@@ -64,8 +71,10 @@ object CarLive {
                 val ok = try {
                     val r = CarLink.request(app, "painel", TIMEOUT_MS)
                     carMs = r.optLong("ms_carro", -1L)
-                    val good = r.optBoolean("ok") && CarState(r).let { it.speed != null || it.gear != null || it.engineRpm != null }
+                    val st = CarState(r)
+                    val good = r.optBoolean("ok") && (st.speed != null || st.gear != null || st.engineRpm != null)
                     if (!good) lastError = r.optString("problema").ifBlank { r.optString("erro") }.ifBlank { "sem números do carro" }
+                    if (good) parked = isParked(st.gear, st.speed)
                     good
                 } catch (e: Exception) {
                     lastError = e.message ?: e.javaClass.simpleName
@@ -73,7 +82,7 @@ object CarLive {
                 }
                 val now = SystemClock.elapsedRealtime()
                 val took = now - t0
-                Stats.add(now, took, carMs, ok)
+                Stats.add(now, took, carMs, ok, parked)
                 if (ok) {
                     if (stalled) Registro.i("carro", "a leitura do carro voltou depois de ${(now - lastOk) / 1000} s")
                     stalled = false
@@ -87,7 +96,7 @@ object CarLive {
                     CarLink.restart(app, "a leitura do carro parou ($lastError)")
                 }
                 Stats.lineIfDue(now)?.let { Registro.i("carro", it) }
-                Thread.sleep(delayAfter(ok, took))
+                Thread.sleep(delayAfter(ok, took, parked))
             }
         } catch (e: InterruptedException) {
         } finally {
@@ -95,14 +104,20 @@ object CarLive {
         }
     }
 
+    /** Em P e parado (a marcha e a velocidade da última leitura boa). */
+    internal fun isParked(gear: String?, speed: Double?): Boolean = gear == "P" && (speed ?: 0.0) < 1.0
+
     /**
-     * Quanto esperar até a próxima leitura: meio segundo menos o que esta levou. Se levou mais que isso, espera o mesmo
-     * tanto (com o carro lento, o ritmo cai pela metade); se falhou, 1 s.
+     * Quanto esperar até a próxima leitura: meio segundo (1 s em P) menos o que esta levou. Se levou mais que isso,
+     * espera o mesmo tanto (com o carro lento, o ritmo cai pela metade); se falhou, 1 s.
      */
-    internal fun delayAfter(ok: Boolean, tookMs: Long): Long = when {
-        !ok -> 1_000L
-        tookMs >= PERIOD_MS -> tookMs.coerceAtMost(5_000L)
-        else -> PERIOD_MS - tookMs
+    internal fun delayAfter(ok: Boolean, tookMs: Long, parked: Boolean = false): Long {
+        val period = if (parked) PARKED_PERIOD_MS else PERIOD_MS
+        return when {
+            !ok -> 1_000L
+            tookMs >= period -> tookMs.coerceAtMost(5_000L)
+            else -> period - tookMs
+        }
     }
 
     /** O tempo das leituras, para o registro a cada 10 minutos de uso: assim dá para ver no carro quanto custam. */
@@ -114,12 +129,14 @@ object CarLive {
         private var max = 0L
         private var carSum = 0L
         private var carCount = 0
+        private var parkedCount = 0
 
         @Synchronized
-        fun add(now: Long, tookMs: Long, carMs: Long, ok: Boolean) {
+        fun add(now: Long, tookMs: Long, carMs: Long, ok: Boolean, parked: Boolean = false) {
             if (count == 0 && fails == 0) since = now
             if (ok) {
                 count++
+                if (parked) parkedCount++
                 sum += tookMs
                 if (tookMs > max) max = tookMs
                 if (carMs >= 0) {
@@ -138,7 +155,8 @@ object CarLive {
             val min = (now - since) / 60_000L
             val avg = if (count > 0) sum / count else 0L
             val car = if (carCount > 0) " (${carSum / carCount} ms no carro)" else ""
-            val line = "leitura do painel nos últimos $min min: $count leituras, média de $avg ms$car, máxima de $max ms, " +
+            val inP = if (parkedCount > 0) " ($parkedCount em P, uma por segundo)" else ""
+            val line = "leitura do painel nos últimos $min min: $count leituras$inP, média de $avg ms$car, máxima de $max ms, " +
                 when (fails) {
                     0 -> "nenhuma falhou"
                     1 -> "1 falhou"
@@ -151,6 +169,7 @@ object CarLive {
             max = 0L
             carSum = 0L
             carCount = 0
+            parkedCount = 0
             return line
         }
     }

@@ -175,6 +175,7 @@ class SettingsActivity : AppCompatActivity() {
             else "Não achei nenhum campo no texto colado (o formato é chave=valor, por exemplo tuya_secret=...)."
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
+        findViewById<Button>(R.id.btnAutoStart).setOnClickListener { fixAutoStart() }
         findViewById<Button>(R.id.btnWheelReport).setOnClickListener { sendLog() }
         findViewById<Button>(R.id.btnViewLog).setOnClickListener { viewLog() }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { calibrate() }
@@ -487,6 +488,35 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private var autoStartBusy = false
+
+    /**
+     * Desliga agora a chave do Jarvis em "Desativar inicialização automática" da BYD (v74; veja [InicioAutomatico]): abre a
+     * tela da BYD, toca só na chave do Jarvis se ela estiver ligada e volta para cá.
+     */
+    private fun fixAutoStart() {
+        if (autoStartBusy) return
+        autoStartBusy = true
+        tvResult.text = "Abrindo a tela da BYD para conferir a chave do Jarvis (uns 5 segundos)..."
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) { InicioAutomatico.runFromButton(applicationContext) }
+            autoStartBusy = false
+            val text = when (r.kind) {
+                InicioAutomatico.Kind.DONE -> if (r.changed) "Pronto: a chave do Jarvis estava ligada e foi desligada." else "A chave do Jarvis já estava desligada."
+                InicioAutomatico.Kind.LATER -> "Não deu agora: ${r.text}."
+                else -> "Não consegui: ${r.text}. Desligue à mão em Ferramentas utilitárias > Desativar inicialização automática."
+            }
+            tvResult.text = text
+            showAutoStart()
+            try { Toast.makeText(this@SettingsActivity, text, Toast.LENGTH_LONG).show() } catch (e: Exception) { }
+        }
+    }
+
+    private fun showAutoStart() {
+        findViewById<TextView>(R.id.tvAutoStart)?.text =
+            "Última conferência: " + cfg.autoStartLast.ifBlank { "ainda nenhuma" }
+    }
+
     /** A tela de ajustes da BYD bloqueia essas liberações; o ADB da própria central consegue dar. */
     private fun grantByAdb() {
         save()
@@ -611,6 +641,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun updateJarvisStatus() {
+        showAutoStart()
         val read = if (JarvisListener.isEnabled(this)) "liberada" else "NÃO liberada"
         val send = if (WhatsAppSender.isEnabled(this)) "liberado" else "NÃO liberado"
         val overlay = if (Settings.canDrawOverlays(this)) "liberada" else "NÃO liberada (toque em Liberar pelo ADB, logo acima)"

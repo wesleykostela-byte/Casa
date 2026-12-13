@@ -41,6 +41,14 @@ object CarLocation {
     @Volatile private var lastRestartAt = 0L
     @Volatile private var misses = 0
     @Volatile private var freshening = false
+
+    /**
+     * Esperando a primeira posição desde que o app abriu ou o carro ligou (relógio desde que a central ligou; 0 = não
+     * está esperando). Até a v73 o registro dizia "sem posição nova há 63144 s" quando o app ainda não tinha recebido
+     * nenhuma: era o tempo desde que a central ligou, não desde a última posição (13/12, 09:54).
+     */
+    @Volatile private var waitingSince = 0L
+    @Volatile private var waitingFor = "o app abrir"
     private val exec = Executors.newCachedThreadPool()
     @Volatile private var cfg: Config? = null
 
@@ -127,6 +135,13 @@ object CarLocation {
         val now = SystemClock.elapsedRealtime()
         lastOfferAt = now
         misses = 0
+        // a primeira posição depois de abrir ou de ligar o carro: só vai para o registro quando demorou (10 s ou mais)
+        val since = waitingSince
+        if (since != 0L) {
+            waitingSince = 0L
+            val secs = (now - since) / 1000
+            if (secs >= 10) Registro.i("localização", "primeira posição $secs s depois de $waitingFor")
+        }
         val cur = latest
         if (cur == null || ageMs(l) <= ageMs(cur) || (ageMs(l) - ageMs(cur) < 5_000 && l.accuracy < cur.accuracy)) latest = l
         // viagem (50 km ou mais de casa): as contas só a cada 10 minutos ou a cada hora
@@ -173,6 +188,10 @@ object CarLocation {
     fun startTracking(ctx: Context) {
         appCtx = ctx.applicationContext
         if (tracking || !hasPermission(ctx)) return
+        if (lastOfferAt == 0L && waitingSince == 0L) {
+            waitingSince = try { android.os.Process.getStartElapsedRealtime() } catch (e: Throwable) { SystemClock.elapsedRealtime() }
+            waitingFor = "o app abrir"
+        }
         val lm = ctx.applicationContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         Handler(Looper.getMainLooper()).post {
             if (tracking) return@post
@@ -224,6 +243,7 @@ object CarLocation {
      * Android cortou o GPS do app em segundo plano, ou a central dormiu e o pedido antigo morreu), pede
      * uma posição nova na hora; se três seguidas não vierem, registra o acompanhamento de novo.
      * Assim o vigia de casa (portão na chegada e na saída) não fica sem saber onde o carro está.
+     * Esperando a primeira posição depois de abrir ou de ligar o carro, religa já na primeira falta, 45 s depois.
      */
     @SuppressLint("MissingPermission")
     fun keepFresh(ctx: Context) {
@@ -231,9 +251,21 @@ object CarLocation {
         appCtx = app
         if (!hasPermission(app) || freshening) return
         val now = SystemClock.elapsedRealtime()
-        // em viagem a posição vem a cada 10 minutos ou a cada hora: só estranha depois desse tempo
-        val expected = if (gpsMs >= TRIP_MS) gpsMs + 90_000L else 90_000L
-        if (lastOfferAt != 0L && now - lastOfferAt < expected) return
+        // sem nenhuma posição desde que o app abriu ou o carro ligou: dá 45 s ao GPS e, se não vier, religa já na primeira
+        // falta (até a v73 eram 3 faltas, uns 3 minutos: em 13/12 a primeira posição da partida das 09:51 só veio às 09:54)
+        val waiting = waitingSince != 0L || lastOfferAt == 0L
+        val since = when {
+            waitingSince != 0L -> waitingSince
+            lastOfferAt != 0L -> lastOfferAt
+            else -> try { android.os.Process.getStartElapsedRealtime() } catch (e: Throwable) { now }
+        }
+        if (waiting) {
+            if (now - since < 45_000L) return
+        } else {
+            // em viagem a posição vem a cada 10 minutos ou a cada hora: só estranha depois desse tempo
+            val expected = if (gpsMs >= TRIP_MS) gpsMs + 90_000L else 90_000L
+            if (now - lastOfferAt < expected) return
+        }
         if (!tracking) startTracking(app)
         freshening = true
         val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -241,11 +273,20 @@ object CarLocation {
             try {
                 val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
                 val fresh = current(lm, providers, 10_000L)
+                val at = SystemClock.elapsedRealtime()
+                // esperando a primeira: religa uma vez já; depois, no máximo a cada 10 minutos (numa garagem sem sinal, em
+                // 12/12, o registro ganhou uma linha a cada 10 minutos por mais de uma hora; não precisa de mais que isso)
+                val restartOk = at - lastRestartAt > 10 * 60_000L || (waiting && lastRestartAt < since)
                 if (fresh != null) {
                     offer(fresh)
-                } else if (++misses >= 3 && SystemClock.elapsedRealtime() - lastRestartAt > 10 * 60_000L) {
-                    lastRestartAt = SystemClock.elapsedRealtime()
-                    Registro.w("localização", "sem posição nova há ${(SystemClock.elapsedRealtime() - lastOfferAt) / 1000} s; religando o GPS (${status(app)})")
+                } else if (++misses >= (if (waiting) 1 else 3) && restartOk) {
+                    lastRestartAt = at
+                    val what = if (waiting) {
+                        "nenhuma posição ${(at - since) / 1000} s depois de " + (if (waitingSince != 0L) waitingFor else "o app abrir")
+                    } else {
+                        "sem posição nova há ${(at - lastOfferAt) / 1000} s"
+                    }
+                    Registro.w("localização", "$what; religando o GPS (${status(app)})")
                     Handler(Looper.getMainLooper()).post {
                         try { lm.removeUpdates(tracker) } catch (e: Exception) { }
                         tracking = false
@@ -253,6 +294,34 @@ object CarLocation {
                         startTracking(app)
                     }
                 }
+            } finally {
+                freshening = false
+            }
+        }
+    }
+
+    /**
+     * O carro ligou (v74): pede uma posição na hora e deixa a próxima entrar nas contas, mesmo em viagem (lá elas
+     * entram uma vez por hora). Com o volante destravado ainda com o carro desligado, o Jarvis não fecha mais na partida,
+     * e sem isto a distância de casa e o vigia do portão ficariam com a posição da parada até a próxima hora.
+     */
+    @SuppressLint("MissingPermission")
+    fun onCarStart(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        lastUsedAt = 0L
+        if (!hasPermission(app)) return
+        waitingSince = SystemClock.elapsedRealtime()
+        waitingFor = "o carro ligar"
+        if (!tracking) startTracking(app)
+        if (freshening) return
+        freshening = true
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        exec.execute {
+            try {
+                val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
+                current(lm, providers, 20_000L)?.let { offer(it) }
+            } catch (e: Throwable) {
             } finally {
                 freshening = false
             }

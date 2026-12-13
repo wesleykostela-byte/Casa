@@ -147,10 +147,43 @@ object LocalAdb {
             // quem está usando o processador e quanta memória sobra: para ver se a central está sobrecarregada e por quem
             // (em 12/12, 19:04, a carga estava em 16, o dobro dos 8 núcleos)
             section("Uso da central", "dumpsys cpuinfo | head -28; echo; grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo", 4000)
+            // sem as linhas de desenho de tela da BYD (debug_draw, DPfinishLw...): em 13/12 elas eram as 160 linhas inteiras
             section(
                 "Registro do sistema",
-                "logcat -d -b main,system,crash -v time 2>/dev/null | grep -iE '$pkg|AccessibilityManager|AccessibilityService|force.?stop|forceStop' | tail -160",
+                "logcat -d -b main,system,crash -v time 2>/dev/null | grep -iE '$pkg|AccessibilityManager|AccessibilityService|force.?stop|forceStop|BYDMgmt' | " +
+                    "grep -vE '$NOISE' | tail -120",
                 9000,
+            )
+            section("Eventos do app no sistema", "logcat -d -b events -v time 2>/dev/null | grep -iE '$pkg' | tail -40", 4000)
+            sb.toString()
+        }
+    }
+
+    /** Linhas do registro do sistema que só falam de desenhar a tela (a central da BYD escreve muitas). */
+    private const val NOISE = "debug_draw|DPfinishLw|debug_focus|debug_input|ViewRootImpl|InputDispatcher|InputMonitor|AnimationUtils|WindowManager|Toast"
+
+    /**
+     * O retrato do sistema na hora em que o serviço do volante foi achado parado (v74), SÓ LEITURA: o que o Android diz
+     * dos serviços do app (se está esperando a vez de religar, quem está ligado a ele), o estado da acessibilidade e as
+     * linhas do registro do sistema sobre o app (quem fechou, quando reabriu). Leva 1 a 3 s.
+     */
+    fun wheelSnapshot(ctx: Context): String {
+        val pkg = ctx.packageName
+        return run(ctx, 25) { adb ->
+            val sb = StringBuilder()
+            fun section(title: String, cmd: String, max: Int) {
+                val out = try { adb.shell(cmd).allOutput.trim() } catch (e: Throwable) { "erro: ${e.message}" }
+                sb.append("== ").append(title).append(" ==\n").append(out.take(max)).append("\n\n")
+            }
+            section("Central", "uptime", 200)
+            section("Serviços do app no Android", "dumpsys activity services $pkg 2>&1 | head -150", 7000)
+            section("Acessibilidade", "settings get secure enabled_accessibility_services; dumpsys accessibility 2>&1 | grep -v 'Window\\[' | head -30", 2500)
+            section("Processo do app", "dumpsys activity processes $pkg 2>&1 | grep -iE 'ProcessRecord|curProcState|lastStateTime' | head -6", 800)
+            section("Eventos do app no sistema", "logcat -d -b events -v time 2>/dev/null | grep -iE '$pkg' | tail -40", 4000)
+            section(
+                "Registro do sistema sobre o app",
+                "logcat -d -b main,system,crash -v time 2>/dev/null | grep -iE '$pkg|WhatsAppSender|AccessibilityManager|BYDMgmt' | grep -vE '$NOISE' | tail -70",
+                7000,
             )
             sb.toString()
         }
@@ -199,6 +232,17 @@ object LocalAdb {
                     "Som: canais do carro",
                     "dumpsys media.audio_policy | grep -iE 'strategy|usage|stream|volume group|attributes' | head -180",
                     12000,
+                )
+                // v74: onde a BYD guarda a lista de "Desativar inicialização automática" (para um dia fazer pelo ADB, sem abrir
+                // a tela). Só lê: a lista de telas e provedores do app da BYD, o que o serviço de gerência dela mostra sobre
+                // início de apps e as configurações do sistema com esse assunto.
+                section(
+                    "Inicialização automática da BYD (só leitura)",
+                    "dumpsys package ${InicioAutomatico.BYD_PKG} | grep -iE 'versionName|Activity|Action:|Category:|exported|Provider|authority|permission|sharedUser|userId=' | head -90; " +
+                        "echo '--- gerência da BYD'; dumpsys BYDMgmt 2>&1 | grep -iE '${ctx.packageName}|autostart|auto_start|start|white|black|forbid|allow' | head -40; " +
+                        "echo '--- configurações'; for t in global secure system; do settings list \$t 2>/dev/null | " +
+                        "grep -iE 'autostart|auto_start|startmanage|start_manage|app_start|bootstart|self_start' | sed \"s/^/\$t: /\"; done | head -30",
+                    9000,
                 )
                 section(
                     "Arquivos do carro",

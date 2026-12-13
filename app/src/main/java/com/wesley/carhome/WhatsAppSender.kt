@@ -317,6 +317,41 @@ class WhatsAppSender : AccessibilityService() {
             return ok
         }
 
+        /**
+         * Roda [block] na thread do serviço com a tela da frente, se ela for do pacote [pkg] (v74, para a tela da BYD de
+         * inicialização automática). Null se a tela da frente for de outro app, se o serviço estiver parado ou se demorar.
+         */
+        fun <T> withFront(pkg: String, timeoutMs: Long = 4_000, block: (AccessibilityNodeInfo) -> T): T? {
+            val service = instance ?: return null
+            var result: T? = null
+            val done = CountDownLatch(1)
+            service.handler.post {
+                try {
+                    val root = service.rootInActiveWindow
+                    if (root != null && root.packageName?.toString() == pkg) result = block(root)
+                } catch (e: Exception) { }
+                done.countDown()
+            }
+            done.await(timeoutMs, TimeUnit.MILLISECONDS)
+            return result
+        }
+
+        /** O app da janela ativa agora (null = serviço parado ou sem janela). */
+        fun activePackage(): String? {
+            val service = instance ?: return null
+            var pkg: String? = null
+            val done = CountDownLatch(1)
+            service.handler.post {
+                try { pkg = service.rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { }
+                done.countDown()
+            }
+            done.await(3, TimeUnit.SECONDS)
+            return pkg
+        }
+
+        /** O "voltar" do sistema (como a seta de voltar da tela). */
+        fun pressBack(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false
+
         /** Textos visíveis do app que está na frente, se for o pacote pedido (sem abrir nada). */
         fun frontTexts(pkg: String): List<String> {
             val service = instance ?: return emptyList()

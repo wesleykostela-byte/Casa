@@ -14,6 +14,19 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 74
+
+- **Volante pronto na partida, sem fechar o app (em teste).** Quando o carro desliga, a central fecha o Jarvis e o reabre logo depois com o botão do volante parado. Até a v73 ele só era destravado na partida seguinte, fechando e reabrindo o app na sua frente (uns 11 s). Agora:
+  - o Jarvis destrava já com o carro desligado e a tela apagada, para o volante estar pronto quando você ligar o carro;
+  - antes de fechar e reabrir, ele tenta religar só o serviço do volante, sem fechar o app (espera até 5 s);
+  - se nada disso der certo, fica como antes: fecha e reabre na partida;
+  - na hora em que acha o volante parado, guarda um retrato do sistema (o que o Android diz do serviço do volante e quem fechou o app), que vai no próximo registro. É com ele que dá para ver a causa;
+  - no registro, o aviso de carro ligado diz "volante já pronto" quando deu certo.
+- **Inicialização automática da BYD.** A cada atualização, a BYD liga de novo a chave do Jarvis em Ferramentas utilitárias > Desativar inicialização automática. Agora, uns 25 s depois de atualizar e com o carro parado em P, o Jarvis abre essa tela, desliga só a chave dele (se estiver ligada), confere que desligou e volta para a tela de antes. Ele nunca liga chave nenhuma e não toca nos outros apps. Se a tela for diferente do esperado, não toca em nada e avisa por voz para desligar à mão. Em Configurações > Acessos e registro há um botão para fazer isso na hora.
+- **GPS na partida.** O Jarvis pede uma posição assim que o carro liga. Se a primeira não vier em 45 s, religa o GPS (antes levava uns 3 minutos). O registro agora diz "nenhuma posição N s depois de o carro ligar"; antes mostrava o tempo desde que a central ligou, um número que parecia de horas sem GPS.
+- **Menos trabalho para a central em P.** Com o carro em P e parado, a leitura do painel é uma por segundo (andando continua a cada meio segundo).
+- **Registro.** O cabeçalho mostra qual reconhecimento de voz a central usa e o resultado da última conferência da inicialização automática. O "Diagnóstico completo do carro" também lê, sem mudar nada, onde a BYD guarda a lista de inicialização automática.
+
 ## Novidades da versão 73
 
 Ajustes depois do primeiro uso das abas no carro (fotos e registros de 13/12):

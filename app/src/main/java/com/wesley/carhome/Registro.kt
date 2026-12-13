@@ -100,6 +100,56 @@ object Registro {
     }
 
     private const val CAR_REPORT = "diagnostico-do-carro.txt"
+    private const val WHEEL_SNAPSHOTS = "volante-sistema.txt"
+    private const val SNAPSHOT_MAX = 14_000
+    /** Começo de cada retrato no arquivo (as seções de dentro usam "== ... =="). */
+    private const val MARK = "#### retrato de"
+
+    /**
+     * Guarda o retrato do sistema de quando o serviço do volante foi achado parado (v74): o que o Android diz do serviço
+     * e as linhas do registro do sistema sobre o app. Ficam os 3 últimos, o mais novo em cima, e vão no fim do registro
+     * enviado. É com eles que dá para ver por que a central deixa o volante parado depois de desligar o carro.
+     */
+    fun saveWheelSnapshot(ctx: Context, reason: String, text: String) {
+        val d = try { ctx.applicationContext.filesDir } catch (e: Throwable) { null } ?: return
+        try {
+            val f = File(d, WHEEL_SNAPSHOTS)
+            val stamp = SimpleDateFormat("dd/MM HH:mm:ss", Locale("pt", "BR")).format(Date())
+            val entry = "$MARK $stamp · $reason\n" + redact(text).trim().take(SNAPSHOT_MAX) + "\n\n"
+            val old = if (f.exists()) f.readText() else ""
+            val kept = old.split(Regex("(?m)^(?=$MARK )")).filter { it.startsWith("$MARK ") }.take(2)
+            f.writeText(entry + kept.joinToString(""))
+        } catch (e: Throwable) { }
+    }
+
+    /** Os retratos guardados (o mais novo em cima), ou "" se não houver. */
+    fun wheelSnapshots(ctx: Context): String = try {
+        File(ctx.applicationContext.filesDir, WHEEL_SNAPSHOTS).takeIf { it.exists() }?.readText().orEmpty()
+    } catch (e: Throwable) {
+        ""
+    }
+
+    /**
+     * Qual reconhecimento de voz a central usa (v74): o padrão do sistema e os que estão instalados. A janelinha usa o
+     * padrão; antes de mexer no assistente da BYD (o "Olá BYD", que gasta bastante processador), é preciso saber se é ele.
+     */
+    fun recognizerInfo(ctx: Context): String = try {
+        val app = ctx.applicationContext
+        val cr = app.contentResolver
+        fun secure(key: String): String? = android.provider.Settings.Secure.getString(cr, key)?.trim()?.takeIf { it.isNotEmpty() }
+        val services = app.packageManager.queryIntentServices(android.content.Intent(android.speech.RecognitionService.SERVICE_INTERFACE), 0)
+            .mapNotNull { it.serviceInfo }
+            .map { si -> si.packageName + "/" + si.name.removePrefix(si.packageName) }
+            .distinct()
+        val available = try { android.speech.SpeechRecognizer.isRecognitionAvailable(app) } catch (e: Throwable) { false }
+        "padrão " + (secure("voice_recognition_service") ?: "nenhum marcado") +
+            "; instalados: " + services.joinToString().ifBlank { "nenhum" } +
+            (secure("assistant")?.let { "; assistente: $it" } ?: "") +
+            (secure("voice_interaction_service")?.let { "; interação por voz: $it" } ?: "") +
+            "; disponível para o app: " + if (available) "sim" else "NÃO"
+    } catch (e: Throwable) {
+        "? (${e.javaClass.simpleName})"
+    }
 
     /**
      * Guarda o diagnóstico do carro num arquivo à parte (só o último): ele tem centenas de linhas e, gravado no registro
@@ -131,7 +181,8 @@ object Registro {
 
     /**
      * Monta o arquivo para mandar ao Claude: cabeçalho (versão, central, ajustes sem segredos),
-     * o registro do volante, o relatório do sistema (se vier), o registro completo e o último diagnóstico do carro.
+     * o registro do volante, o relatório do sistema (se vier), o registro completo, os retratos do sistema de quando o
+     * volante parou e o último diagnóstico do carro.
      * Com "sem dados pessoais" em Configurações, tudo passa por [scrub].
      */
     fun export(ctx: Context, systemReport: String?): File {
@@ -165,6 +216,8 @@ object Registro {
             .append(" · caminho ").append(CarLink.route.ifBlank { "nenhum ainda" })
             .append(" · última leitura ").append(CarLink.full?.let { SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(it.at)) } ?: "nenhuma")
             .append(" · problema ").append(CarLink.lastError ?: "nenhum").append('\n')
+        sb.append("Reconhecimento de voz: ").append(recognizerInfo(app)).append('\n')
+        sb.append("Inicialização automática da BYD: ").append(cfg.autoStartLast.ifBlank { "ainda não conferida" }).append('\n')
         sb.append("Voz embutida: ").append(cfg.embeddedVoice).append(" · modo live: ").append(cfg.liveMode)
             .append(" · sensibilidade: ").append(cfg.sensitivity).append(" · teclas: ").append(cfg.wakeKeyCodes).append('\n')
         sb.append("Última tecla: ").append(cfg.lastKeySeen).append('\n')
@@ -184,6 +237,10 @@ object Registro {
                 if (f.exists()) try { out.appendText(if (noPersonal) scrub(f.readText()) else f.readText()) } catch (e: Throwable) { }
             }
         }
+        try {
+            val snaps = wheelSnapshots(app)
+            if (snaps.isNotBlank()) out.appendText("\n== Retratos do sistema quando o volante parou (os 3 últimos) ==\n" + clean(snaps) + "\n")
+        } catch (e: Throwable) { }
         try {
             val car = File(app.filesDir, CAR_REPORT)
             if (car.exists()) out.appendText("\n== Último diagnóstico do carro ==\n" + clean(car.readText()) + "\n")
@@ -213,6 +270,15 @@ class JarvisApp : Application() {
         Guardar.init(this)
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
         Registro.i("app", "processo iniciado (versão $version, Android ${Build.VERSION.RELEASE}/SDK ${Build.VERSION.SDK_INT})")
+        // v74: a central reabre o app depois de desligar o carro, às vezes sem o serviço fixo (13/12, 08:35: o app abriu e
+        // nada rodou até a partida seguinte). Sobe ele: é o serviço fixo que confere o volante e o destrava já com o carro
+        // desligado, para ele estar pronto na partida.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                val um = getSystemService(USER_SERVICE) as android.os.UserManager
+                if (um.isUserUnlocked && !KeepAliveService.alive) KeepAlive.start(this, "início")
+            } catch (e: Throwable) { }
+        }, 3_000L)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
