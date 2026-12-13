@@ -23,6 +23,7 @@ Ajustes depois do primeiro uso das abas no carro (fotos e registros de 13/12):
   - as abas desenhadas não repetem o título grande, porque a barra das abas já diz o nome, e os números ficam maiores;
   - na Viagem, "Como a viagem foi feita" e "Dá para chegar em casa?" ficam lado a lado;
   - os testes do computador desenham as telas no tamanho de verdade, e o app anota no registro o tamanho da área dele.
+- **Estrada.** Os pneus saíram da linha de números e foram para o quadrado entre a velocidade e o motor, no carrinho, cada pressão do lado da sua roda. A marcha (P R N D) foi para o lugar deles, embaixo.
 - **Última hora.** O texto "leitura parada" vai para uma faixa acima do gráfico, fora das linhas. O Jarvis fechando e reabrindo para destravar o volante na partida não conta mais como leitura parada.
 - **Um envio só.** "Enviar registro para o Claude" é o único envio. Depois do primeiro toque, os botões ficam parados até o WhatsApp mandar; em 13/12 um segundo toque gerava outro arquivo, que ficava esperando no WhatsApp. O "Diagnóstico completo do carro" não tem mais o "Enviar": ele só lê e guarda, e vai junto no próximo registro. Use só quando o Claude pedir.
 - **App do radar.** Ele continua abrindo quando o carro começa a andar para a frente. Agora a marca de "já abri nesta partida" também zera no aviso de carro ligado: em 13/12 o desligar não chegou ao Jarvis, e o radar não abriria na partida seguinte.
