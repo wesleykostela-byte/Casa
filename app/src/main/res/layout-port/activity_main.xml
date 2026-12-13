@@ -53,6 +53,18 @@
             style="@style/Tela.Chip"
             android:text="" />
 
+        <!-- v79: Configurações na barra de cima (em pé, só a engrenagem, para caber) -->
+        <TextView
+            android:id="@+id/btnSettings"
+            style="@style/Tela.Chip"
+            android:layout_width="44dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="Configurações"
+            android:drawableStart="@drawable/ic_config"
+            android:paddingStart="11dp"
+            android:paddingEnd="11dp"
+            android:text="" />
+
         <View
             android:layout_width="0dp"
             android:layout_height="1dp"
@@ -289,14 +301,8 @@
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/btnSettings"
-                style="@style/Tela.Link"
-                android:text="Configurações" />
-
-            <TextView
                 android:id="@+id/btnClear"
                 style="@style/Tela.Link"
-                android:layout_marginStart="14dp"
                 android:text="Limpar conversa" />
         </LinearLayout>
     </LinearLayout>

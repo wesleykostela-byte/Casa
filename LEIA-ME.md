@@ -14,6 +14,19 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 79
+
+- **Plaquinha de velocidade máxima.** O King do Wesley não lê placas, então o Jarvis desenha a plaquinha redonda: na aba Estrada ela fica do lado da velocidade, e no pop-up fica embaixo da marcha. Passando do limite, a plaquinha e o número da velocidade ficam vermelhos. A folga é de 2 km/h, porque o painel do carro marca um pouco acima da velocidade real. O limite vem de duas fontes:
+  - **Waze:** com o pop-up por cima do Waze, o Jarvis lê o limite que o próprio Waze mostra. Para isso, no Waze, em Configurações > Velocímetro, o limite precisa estar para aparecer sempre;
+  - **mapa aberto (OpenStreetMap):** pela posição do carro, o Jarvis acha a via e o limite cadastrado nela, no sentido em que o carro anda. Isso vale quando o Waze não está na frente, por exemplo com a aba Estrada aberta, em que o Waze fica por baixo.
+
+  O do Waze tem preferência. Sem limite cadastrado na via, a plaquinha some, em vez de mostrar um número errado. Embaixo da plaquinha, na aba Estrada, aparece de onde veio ("pelo Waze" ou "pelo mapa").
+
+  Só funciona com o carro ligado e a aba Estrada ou o pop-up na tela. Nesse caso, o GPS passa a mandar a posição a cada 2 segundos, mesmo longe de casa. As vias em volta são baixadas de uma vez, num raio de 600 m a 2 km conforme a velocidade, e só de novo perto da borda.
+
+  O registro ganha uma linha a cada 10 minutos com quantas vezes o mapa foi baixado e com que frequência a via tinha limite. A linha também diz se o limite do Waze foi achado; quando não foi, traz só os ids e os números da tela do Waze, sem nomes de rua, para ajustar a leitura.
+- **Configurações na barra de cima.** O botão saiu da aba Jarvis e foi para a linha de cima, depois do tempo, então aparece em todas as abas (pedido do Wesley). Na central em pé, aparece só a engrenagem.
+
 ## Novidades da versão 78
 
 Três pedidos do Wesley de 13/12. Tudo pode ser ligado e desligado em Configurações, nas seções "Resumo da semana e manutenção" e "Saída de casa".

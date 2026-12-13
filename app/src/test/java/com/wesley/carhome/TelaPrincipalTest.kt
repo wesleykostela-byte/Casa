@@ -388,11 +388,12 @@ class TelaPrincipalTest {
     }
 
     // v77: o consumo real no meio da linha da velocidade (medindo = ainda sem 5 L)
-    private fun popupExemplo(speed: Int?, gear: String?, engineOn: Boolean?, ev: Boolean?, alerts: List<Boolean>, stale: Boolean = false, measuring: Boolean = false) = EstradaData(
+    private fun popupExemplo(speed: Int?, gear: String?, engineOn: Boolean?, ev: Boolean?, alerts: List<Boolean>, stale: Boolean = false, measuring: Boolean = false, limit: Int? = null) = EstradaData(
         clock = "10:40", outside = 33, speed = speed, stale = stale, gear = gear, engineOn = engineOn,
         rpm = if (engineOn == true) 1850 else 0, ev = ev, fuel = 72, fuelRange = 834, battery = 38, evRange = 22,
         tyres = listOf(241, 234, 241, 207), tyreAlerts = alerts, homeKm = null, range = null, fuelRangeReal = !measuring,
         hevKmL = if (measuring) null else 17.2, overallKmL = if (measuring) null else 21.4, measuredL = if (measuring) 2.4 else 26.4,
+        limit = limit, limitSource = limit?.let { "Waze" },
     )
 
     /** O pop-up da Estrada (v75): HEV com o motor ligado, EV parado em P com um pneu em alerta, e sem leitura. */
@@ -401,10 +402,12 @@ class TelaPrincipalTest {
     fun popupDaEstrada() {
         val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
         val cases = listOf(
-            popupExemplo(104, "D", true, false, List(4) { false }),
-            popupExemplo(0, "P", false, true, listOf(false, false, false, true), measuring = true),
+            // v79: acima do limite (plaquinha e velocidade em vermelho) e, no fim, abaixo dele
+            popupExemplo(104, "D", true, false, List(4) { false }, limit = 80),
+            popupExemplo(0, "P", false, true, listOf(false, false, false, true), measuring = true, limit = 60),
             EstradaData("", null, null, false, null, null, null, null, null, null, null, null, List(4) { null }, List(4) { false }, null, null),
-            popupExemplo(87, "R", false, true, List(4) { false }, stale = true),
+            popupExemplo(87, "R", false, true, List(4) { false }, stale = true, limit = 60),
+            popupExemplo(72, "D", false, true, List(4) { false }, limit = 110),
         )
         val probe = EstradaPopupView(ctx)
         probe.measure(0, 0)
@@ -445,7 +448,7 @@ class TelaPrincipalTest {
         val ctx = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_CarHome)
         val d = ctx.resources.displayMetrics.density
         val v = EstradaPopupView(ctx)
-        v.show(popupExemplo(104, "D", true, false, List(4) { false }))
+        v.show(popupExemplo(104, "D", true, false, List(4) { false }, limit = 110))
         v.measure(0, 0)
         v.layout(0, 0, v.measuredWidth, v.measuredHeight)
         check(v.measuredWidth == 348 && v.measuredHeight == 510) { "pop-up: ${v.measuredWidth} x ${v.measuredHeight}" }
@@ -533,6 +536,7 @@ class TelaPrincipalTest {
         fuel = 75, fuelRange = 619, battery = 42, evRange = 25, tyres = listOf(241, 234, 241, 241),
         tyreAlerts = List(4) { false }, homeKm = 712, range = 644, fuelRangeReal = true,
         tripTime = "9 h 12 min", tripKm = 756, hevKmL = 17.2, overallKmL = 21.4, measuredL = 26.4,
+        limit = 110, limitSource = "mapa",
     )
 
     private fun viagemExemplo(price: Double?) = ViagemData(
@@ -573,7 +577,23 @@ class TelaPrincipalTest {
             EstradaData(
                 d.clock, d.outside, 84, true, "D", d.engineOn, d.rpm, d.ev, 9, 70, 12, 8,
                 listOf(241, 193, 241, 241), listOf(false, true, false, false), homeKm = 712, range = 78,
-                tripTime = "47 min", tripKm = 38, measuredL = 2.4,
+                tripTime = "47 min", tripKm = 38, measuredL = 2.4, limit = 80, limitSource = "Waze",
+            ),
+        )
+    }
+
+    /** v79: acima da velocidade máxima (104 numa via de 80): a plaquinha e o número ficam vermelhos. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
+    fun abaEstradaAcimaDoLimite() = render("30-aba-estrada-acima-do-limite") { ui ->
+        ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
+        ui.showTab(Abas.ESTRADA)
+        val d = estradaExemplo()
+        ui.estrada.show(
+            EstradaData(
+                d.clock, d.outside, 104, false, "D", d.engineOn, d.rpm, d.ev, d.fuel, d.fuelRange, d.battery, d.evRange,
+                d.tyres, d.tyreAlerts, d.homeKm, d.range, fuelRangeReal = true, tripTime = d.tripTime, tripKm = d.tripKm,
+                hevKmL = d.hevKmL, overallKmL = d.overallKmL, measuredL = d.measuredL, limit = 80, limitSource = "Waze",
             ),
         )
     }

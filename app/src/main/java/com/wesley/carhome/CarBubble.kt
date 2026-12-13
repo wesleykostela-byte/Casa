@@ -432,6 +432,9 @@ object CarBubble {
     /** O carro está ligado (pelo vigia do carro). */
     val carIsOn: Boolean get() = carOn
 
+    /** O pop-up da Estrada (a janelinha maior) está aberto (v79: a plaquinha de velocidade aparece nele). */
+    val popupShowing: Boolean get() = showing && big
+
     /** Leitura nova do painel (do [CarLive], fora da tela): redesenha já, sem esperar o próximo passo de 2 s. */
     fun onReading() {
         if (showing) main.post { refresh() }

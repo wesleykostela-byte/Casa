@@ -55,6 +55,16 @@
             style="@style/Tela.Chip"
             android:text="" />
 
+        <!-- v79 (pedido do Wesley): Configurações na barra de cima, para aparecer em todas as abas -->
+        <TextView
+            android:id="@+id/btnSettings"
+            style="@style/Tela.Chip"
+            android:background="?android:attr/selectableItemBackground"
+            android:drawableStart="@drawable/ic_config"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="Configurações" />
+
         <View
             android:layout_width="0dp"
             android:layout_height="1dp"
@@ -303,14 +313,8 @@
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/btnSettings"
-                    style="@style/Tela.Link"
-                    android:text="Configurações" />
-
-                <TextView
                     android:id="@+id/btnClear"
                     style="@style/Tela.Link"
-                    android:layout_marginStart="14dp"
                     android:text="Limpar conversa" />
             </LinearLayout>
         </LinearLayout>

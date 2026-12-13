@@ -78,6 +78,28 @@ internal class TelaArt(private val ctx: Context) {
         return paint.measureText(s)
     }
 
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    /**
+     * A plaquinha de velocidade máxima (v79), como a da estrada: disco branco, aro vermelho e o número preto. Passando do
+     * limite ([over]), fica toda vermelha com o número branco.
+     */
+    fun speedSign(c: Canvas, cx: Float, cy: Float, radius: Float, kmh: Int, over: Boolean) {
+        fill.color = if (over) SIGN_RED else SIGN_WHITE
+        c.drawCircle(cx, cy, radius, fill)
+        if (!over) {
+            ring.color = SIGN_RED
+            ring.strokeWidth = radius * 0.2f
+            c.drawCircle(cx, cy, radius - ring.strokeWidth / 2, ring)
+        }
+        val s = kmh.toString()
+        fit(s, radius * (if (s.length >= 3) 0.86f else 1.06f), semibold, radius * (if (over) 1.5f else 1.24f))
+        paint.textAlign = Paint.Align.CENTER
+        paint.color = if (over) SIGN_WHITE else SIGN_INK
+        val fm = paint.fontMetrics
+        c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2, paint)
+    }
+
     /** Prepara [paint] com a letra e o maior tamanho até [size] em que [s] cabe em [maxW]. */
     fun fit(s: String, size: Float, face: Typeface?, maxW: Float): Float {
         paint.typeface = face
@@ -97,6 +119,14 @@ internal class TelaArt(private val ctx: Context) {
         const val GREEN = 0xFF3CC48C.toInt()
         /** Número apagado (leitura parada). */
         const val DIM = 0xFF5D6F87.toInt()
+
+        /** A plaquinha de velocidade (v79): o vermelho do aro, o branco do disco e o preto do número. */
+        const val SIGN_RED = 0xFFD32F2F.toInt()
+        const val SIGN_WHITE = 0xFFFFFFFF.toInt()
+        const val SIGN_INK = 0xFF000000.toInt()
+
+        /** A velocidade acima do limite, no fundo escuro (mais clara que o vermelho da plaquinha, para ler bem). */
+        const val OVER_TEXT = 0xFFFF5A52.toInt()
     }
 }
 

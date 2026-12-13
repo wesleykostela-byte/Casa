@@ -42,6 +42,9 @@ class EstradaData(
     val overallKmL: Double? = null,
     /** Litros já medidos para o consumo real (para o "medindo"); null = sem medição. */
     val measuredL: Double? = null,
+    /** A velocidade máxima da via ([Limite], v79) e de onde veio ("Waze" ou "mapa"); null = sem limite conhecido. */
+    val limit: Int? = null,
+    val limitSource: String? = null,
 )
 
 /** A viagem e o consumo real mudam devagar: a aba e o pop-up leem no máximo a cada 5 s (a leitura do carro vem a cada meio segundo). */
@@ -82,6 +85,7 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
     val ourTank = Consumo.tankKm(fuel, real)
     val fuelRange = ourTank ?: full?.fuelRange
     val range = if (fuelRange == null && full?.evRange == null) null else (fuelRange ?: 0) + (full?.evRange ?: 0)
+    val sign = try { Limite.sign() } catch (e: Exception) { null }
     val homeKm = if (!withHome) null else try {
         val home = cfg.home()
         val fix = if (home != null) CarLocation.lastFix(app) else null
@@ -112,6 +116,8 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
         hevKmL = real?.hevKmL,
         overallKmL = real?.overallKmL,
         measuredL = real?.liters,
+        limit = sign?.kmh,
+        limitSource = sign?.source,
     )
 }
 
@@ -134,7 +140,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
 
     fun show(d: EstradaData) {
         data = d
-        contentDescription = "Painel de estrada: " + (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade")
+        contentDescription = "Painel de estrada: " + (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade") +
+            (d.limit?.let { ", máxima $it pelo ${d.limitSource ?: "mapa"}" } ?: "")
         invalidate()
     }
 
@@ -273,12 +280,35 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     private fun speedCard(c: Canvas, d: EstradaData, r: RectF) {
         art.card(c, r)
         val s = d.speed?.toString() ?: "--"
-        val color = if (d.speed == null || d.stale) art.dim else art.text
+        val over = !d.stale && Limite.over(d.speed, d.limit)
+        val color = when {
+            d.speed == null || d.stale -> art.dim
+            over -> TelaArt.OVER_TEXT
+            else -> art.text
+        }
         val unit = art.dp(26f)
-        val size = min(r.height() * 0.62f, r.width() * 0.36f)
+        val unitText = if (d.stale && d.speed != null) "km/h · leitura parada" else "km/h"
+        val limit = d.limit
+        if (limit == null) {
+            val size = min(r.height() * 0.62f, r.width() * 0.36f)
+            val base = r.centerY() + size * 0.30f - unit * 0.4f
+            art.text(c, s, r.centerX(), base, size, color, art.light, Paint.Align.CENTER, r.width() - art.dp(40f))
+            art.text(c, unitText, r.centerX(), base + unit * 1.7f, unit, art.muted, art.regular, Paint.Align.CENTER, r.width() - art.dp(40f))
+            return
+        }
+        // v79: a plaquinha da velocidade máxima na direita, na altura do número; o número no resto do cartão
+        val radius = min(r.height() * 0.21f, r.width() * 0.12f)
+        val signX = r.right - art.dp(24f) - radius
+        val left = RectF(r.left, r.top, signX - radius - art.dp(12f), r.bottom)
+        val size = min(r.height() * 0.62f, left.width() * 0.40f)
         val base = r.centerY() + size * 0.30f - unit * 0.4f
-        art.text(c, s, r.centerX(), base, size, color, art.light, Paint.Align.CENTER, r.width() - art.dp(40f))
-        art.text(c, if (d.stale && d.speed != null) "km/h · leitura parada" else "km/h", r.centerX(), base + unit * 1.7f, unit, art.muted, art.regular, Paint.Align.CENTER, r.width() - art.dp(40f))
+        art.text(c, s, left.centerX(), base, size, color, art.light, Paint.Align.CENTER, left.width() - art.dp(24f))
+        art.text(c, unitText, left.centerX(), base + unit * 1.7f, unit, art.muted, art.regular, Paint.Align.CENTER, left.width() - art.dp(24f))
+        val signY = base - size * 0.36f
+        art.speedSign(c, signX, signY, radius, limit, over)
+        d.limitSource?.let {
+            art.text(c, "pelo $it", signX, signY + radius + art.dp(26f), art.dp(17f), art.muted, art.regular, Paint.Align.CENTER, radius * 2.6f)
+        }
     }
 
     /** A marcha num cartão pequeno: P R N D lado a lado, a engatada grande (a ré em âmbar). */

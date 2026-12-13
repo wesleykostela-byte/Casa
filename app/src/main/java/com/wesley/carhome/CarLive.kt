@@ -96,11 +96,14 @@ object CarLive {
                     CarLink.restart(app, "a leitura do carro parou ($lastError)")
                 }
                 Stats.lineIfDue(now)?.let { Registro.i("carro", it) }
+                // v79: a plaquinha de velocidade (GPS rápido e a leitura do Waze) anda junto com a leitura do painel
+                try { Limite.tick(app, CarLink.live?.speed) } catch (e: Exception) { }
                 Thread.sleep(delayAfter(ok, took, parked))
             }
         } catch (e: InterruptedException) {
         } finally {
             synchronized(this) { thread = null }
+            try { Limite.idle(app) } catch (e: Exception) { }
         }
     }
 

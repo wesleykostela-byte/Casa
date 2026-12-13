@@ -32,7 +32,8 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         val old = data
         if (old != null && same(old, d)) return
         data = d
-        contentDescription = "Pop-up da estrada: " + (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade")
+        contentDescription = "Pop-up da estrada: " + (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade") +
+            (d.limit?.let { ", máxima $it" } ?: "")
         invalidate()
     }
 
@@ -41,7 +42,8 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         a.speed == b.speed && a.stale == b.stale && a.gear == b.gear && a.engineOn == b.engineOn && a.rpm == b.rpm &&
             a.ev == b.ev && a.fuel == b.fuel && a.fuelRange == b.fuelRange && a.fuelRangeReal == b.fuelRangeReal && a.battery == b.battery &&
             a.evRange == b.evRange && a.tyres == b.tyres && a.tyreAlerts == b.tyreAlerts &&
-            a.hevKmL == b.hevKmL && a.overallKmL == b.overallKmL && (a.measuredL == null) == (b.measuredL == null)
+            a.hevKmL == b.hevKmL && a.overallKmL == b.overallKmL && (a.measuredL == null) == (b.measuredL == null) &&
+            a.limit == b.limit
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(art.dp(WIDTH_DP).toInt(), art.dp(HEIGHT_DP).toInt())
@@ -87,18 +89,37 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         // velocidade, com a marcha na direita (a ré em âmbar)
         val speedTop = pad
         val speedH = art.dp(82f)
-        val speedColor = if (d.speed == null || d.stale) art.dim else art.text
+        val over = !d.stale && Limite.over(d.speed, d.limit)
+        val speedColor = when {
+            d.speed == null || d.stale -> art.dim
+            over -> TelaArt.OVER_TEXT
+            else -> art.text
+        }
         val speedSize = art.dp(58f)
         val speedBase = speedTop + art.dp(58f)
         val speedW = art.text(c, d.speed?.toString() ?: "--", pad + art.dp(4f), speedBase, speedSize, speedColor, art.light, maxW = w * 0.62f)
         art.text(c, if (d.stale && d.speed != null) "km/h · leitura parada" else "km/h", pad + art.dp(6f), speedTop + speedH - art.dp(4f), art.dp(14f), art.muted, art.regular, maxW = w - 2 * pad)
-        var gearW = 0f
-        d.gear?.let { g ->
-            val color = if (g == "R") art.ambar else art.ciano
-            gearW = art.text(c, g, w - pad - art.dp(10f), speedBase - art.dp(4f), art.dp(44f), color, art.semibold, Paint.Align.RIGHT)
+        // v79: com a velocidade máxima, a marcha fica menor em cima e a plaquinha embaixo dela, na mesma coluna (parado em P
+        // ou de ré, a plaquinha não aparece e a marcha volta ao tamanho de sempre)
+        val limit = d.limit?.takeIf { d.gear != "P" && d.gear != "R" }
+        val rightW: Float
+        if (limit != null) {
+            val radius = art.dp(19f)
+            val sx = w - pad - art.dp(4f) - radius
+            var gearW = 0f
+            d.gear?.let { g -> gearW = art.text(c, g, sx, speedTop + art.dp(24f), art.dp(26f), art.ciano, art.semibold, Paint.Align.CENTER) }
+            art.speedSign(c, sx, speedTop + art.dp(52f), radius, limit, over)
+            rightW = art.dp(4f) + maxOf(radius * 2, gearW)
+        } else {
+            var gearW = 0f
+            d.gear?.let { g ->
+                val color = if (g == "R") art.ambar else art.ciano
+                gearW = art.text(c, g, w - pad - art.dp(10f), speedBase - art.dp(4f), art.dp(44f), color, art.semibold, Paint.Align.RIGHT)
+            }
+            rightW = art.dp(10f) + gearW
         }
         // v77 (ideia do Wesley): o consumo real no meio, entre a velocidade e a marcha
-        consumption(c, d, pad + art.dp(4f) + speedW + art.dp(8f), w - pad - art.dp(10f) - gearW - art.dp(8f), speedTop)
+        consumption(c, d, pad + art.dp(4f) + speedW + art.dp(8f), w - pad - rightW - art.dp(8f), speedTop)
         var y = speedTop + speedH + art.dp(8f)
         c.drawLine(pad, y, w - pad, y, border)
 

@@ -55,6 +55,16 @@ object CarLocation {
     /** Ritmo pedido agora ao GPS, em ms (0 = ainda não pediu). */
     @Volatile private var gpsMs = 0L
 
+    /** O ritmo pela distância de casa ([rateFor]), sem a pressa da plaquinha de velocidade (0 = ainda não calculado). */
+    @Volatile private var baseMs = 0L
+
+    /**
+     * v79: com a plaquinha de velocidade na tela (aba Estrada ou pop-up, carro andando), o GPS entrega a posição a cada
+     * 2 s mesmo longe de casa ([Limite]); fora disso, volta ao ritmo de sempre.
+     */
+    const val FAST_MS = 2_000L
+    @Volatile private var fast = false
+
     /** Perto de casa o GPS entrega a posição a cada segundo; longe, a cada 5 s. */
     const val NEAR_HOME_M = 1500f
     /** Volta ao ritmo de longe só depois desta distância (folga para não ficar trocando na divisa). */
@@ -146,8 +156,10 @@ object CarLocation {
         if (cur == null || ageMs(l) <= ageMs(cur) || (ageMs(l) - ageMs(cur) < 5_000 && l.accuracy < cur.accuracy)) latest = l
         // a posição boa mais nova fica guardada com o hodômetro, para a trava do portão sem GPS (v77)
         if (ageMs(l) < 60_000L) remember(l)
+        // v79: a plaquinha de velocidade usa toda posição (ela mesma não faz nada sem a tela aparecendo)
+        try { Limite.onLocation(l) } catch (e: Exception) { }
         // viagem (50 km ou mais de casa): as contas só a cada 10 minutos ou a cada hora
-        if (lastUsedAt != 0L && !useNow(gpsMs, now - lastUsedAt)) return
+        if (lastUsedAt != 0L && !useNow(if (baseMs != 0L) baseMs else gpsMs, now - lastUsedAt)) return
         lastUsedAt = now
         // chegando ou saindo de casa: o vigia decide se pergunta algo sobre o portão
         appCtx?.let { c ->
@@ -156,7 +168,9 @@ object CarLocation {
             } catch (e: Exception) { }
             // perto de casa, GPS a cada segundo; longe, a cada 5 s; em viagem, a cada 10 minutos ou a cada hora
             try {
-                val want = rateFor(homeDistance(l), gpsMs)
+                val base = rateFor(homeDistance(l), if (baseMs != 0L) baseMs else gpsMs)
+                baseMs = base
+                val want = if (fast) minOf(base, FAST_MS) else base
                 if (tracking && gpsMs != 0L && want != gpsMs) setGpsRate(c, want)
             } catch (e: Exception) { }
         }
@@ -197,7 +211,9 @@ object CarLocation {
         val lm = ctx.applicationContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         Handler(Looper.getMainLooper()).post {
             if (tracking) return@post
-            val gps = rateFor(latest?.let { homeDistance(it) }, 0L)
+            val base = rateFor(latest?.let { homeDistance(it) }, 0L)
+            baseMs = base
+            val gps = if (fast) minOf(base, FAST_MS) else base
             var any = false
             for ((provider, minMs, minM) in listOf(
                 Triple(LocationManager.PASSIVE_PROVIDER, 0L, 0f),
@@ -232,8 +248,22 @@ object CarLocation {
         }
     }
 
+    /**
+     * Liga ou desliga a pressa da plaquinha de velocidade (v79): GPS a cada 2 s (ou o ritmo de perto de casa, se for
+     * mais rápido). Desligando, volta ao ritmo pela distância de casa.
+     */
+    fun setFast(ctx: Context, on: Boolean) {
+        if (fast == on) return
+        fast = on
+        if (!tracking || gpsMs == 0L) return
+        val base = if (baseMs != 0L) baseMs else FAR_MS
+        val want = if (on) minOf(base, FAST_MS) else base
+        if (want != gpsMs) setGpsRate(ctx.applicationContext, want)
+    }
+
     /** A frase do registro para cada ritmo. */
     internal fun rateText(ms: Long): String = when {
+        ms == FAST_MS -> "plaquinha de velocidade na tela: GPS a cada 2 s"
         ms == NEAR_MS -> "perto de casa: GPS a cada segundo"
         ms >= LONG_TRIP_MS -> "a 200 km de casa ou mais: posição a cada hora"
         ms >= TRIP_MS -> "a 50 km de casa ou mais: posição a cada 10 minutos"

@@ -336,6 +336,29 @@ class WhatsAppSender : AccessibilityService() {
             return result
         }
 
+        /**
+         * Os textos da tela da frente do [pkg], cada um com os ids da view e dos pais (v79, para ler o limite de
+         * velocidade do Waze). Null = outro app na frente, serviço parado ou demorou.
+         */
+        fun frontNodes(pkg: String, max: Int = 400): List<Limite.Node>? = withFront(pkg, 2_000) { root ->
+            val out = mutableListOf<Limite.Node>()
+            fun walk(n: AccessibilityNodeInfo?, path: String, depth: Int) {
+                if (n == null || depth > 40 || out.size >= max) return
+                val id = n.viewIdResourceName?.substringAfter(":id/").orEmpty()
+                val p = when {
+                    id.isEmpty() -> path
+                    path.isEmpty() -> id
+                    else -> "$path/$id"
+                }
+                val t = n.text?.toString()?.trim().orEmpty()
+                val d = n.contentDescription?.toString()?.trim().orEmpty()
+                if (t.isNotEmpty() || d.isNotEmpty()) out += Limite.Node(p, t, d)
+                for (i in 0 until n.childCount) walk(n.getChild(i), p, depth + 1)
+            }
+            walk(root, "", 0)
+            out
+        }
+
         /** O app da janela ativa agora (null = serviço parado ou sem janela). */
         fun activePackage(): String? {
             val service = instance ?: return null
