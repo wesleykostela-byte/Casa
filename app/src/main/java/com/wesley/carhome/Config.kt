@@ -467,6 +467,102 @@ class Config(ctx: Context) {
         Registro.i("localização", logLine)
     }
 
+    // ---------- v78 ----------
+
+    /** Mandar o resumo da semana no WhatsApp do registro (domingo depois das 18h; veja [Semana]). */
+    var weeklyOn: Boolean
+        get() = flag("weekly_on", true)
+        set(v) = putFlag("weekly_on", v)
+
+    /** O domingo (18h) do último resumo mandado, para mandar um por semana. */
+    var weeklySentFor: Long
+        get() = s("weekly_sent_for", "0").toLongOrNull() ?: 0L
+        set(v) = putNow("weekly_sent_for", v.toString())
+
+    /** A última [Manutencao] feita: quilometragem (null = não sei) e data (null = não sei). */
+    fun maintKm(item: String): Int? = s("maint_km_$item").toIntOrNull()?.takeIf { it >= 0 }
+    fun maintAt(item: String): Long? = s("maint_at_$item").toLongOrNull()?.takeIf { it > 0 }
+
+    fun setMaint(item: String, km: Int?, at: Long?) {
+        p.edit().putString("maint_km_$item", km?.toString() ?: "").putString("maint_at_$item", at?.toString() ?: "").apply()
+    }
+
+    /** Troca de óleo a cada quantos km (começa no ritmo da revisão da BYD, 12.000). */
+    var oilEveryKm: Int
+        get() = s("oil_every_km", "12000").toIntOrNull()?.coerceIn(MIN_EVERY_KM, MAX_EVERY_KM) ?: 12_000
+        set(v) = put("oil_every_km", v.coerceIn(MIN_EVERY_KM, MAX_EVERY_KM).toString())
+
+    /** Rodízio dos pneus a cada quantos km. */
+    var rotationEveryKm: Int
+        get() = s("rotation_every_km", "10000").toIntOrNull()?.coerceIn(MIN_EVERY_KM, MAX_EVERY_KM) ?: 10_000
+        set(v) = put("rotation_every_km", v.coerceIn(MIN_EVERY_KM, MAX_EVERY_KM).toString())
+
+    /** Avisar por voz quando a revisão, o óleo ou o rodízio estiverem chegando. */
+    var maintWarn: Boolean
+        get() = flag("maint_warn", true)
+        set(v) = putFlag("maint_warn", v)
+
+    /** O dia ("aaaammdd") do último aviso de manutenção: um por dia. */
+    var maintWarnedDay: String
+        get() = s("maint_warned_day")
+        set(v) = putNow("maint_warned_day", v)
+
+    /** A saída de casa (veja [SaidaDeCasa]): ligada, horário ("05:00" a "09:30") e só nos dias úteis. */
+    var departOn: Boolean
+        get() = flag("depart_on", true)
+        set(v) = putFlag("depart_on", v)
+    var departFrom: String
+        get() = s("depart_from", "05:00")
+        set(v) { SaidaDeCasa.clock(v)?.let { put("depart_from", it) } }
+    var departTo: String
+        get() = s("depart_to", "09:30")
+        set(v) { SaidaDeCasa.clock(v)?.let { put("depart_to", it) } }
+    var departWeekdays: Boolean
+        get() = flag("depart_weekdays", true)
+        set(v) = putFlag("depart_weekdays", v)
+
+    /** Na saída de casa, pedir o resumo do dia ao Jarvis do trabalho, com esta mensagem. */
+    var departJarvis: Boolean
+        get() = flag("depart_jarvis", true)
+        set(v) = putFlag("depart_jarvis", v)
+    var departJarvisText: String
+        get() = s("depart_jarvis_text").ifBlank { SaidaDeCasa.DEFAULT_JARVIS_TEXT }
+        set(v) = put("depart_jarvis_text", v)
+
+    /** Na saída de casa, perguntar se abre a rota para o trabalho no Waze (e dizer o tempo de viagem). */
+    var departRoute: Boolean
+        get() = flag("depart_route", true)
+        set(v) = putFlag("depart_route", v)
+
+    /** O dia ("aaaammdd") da última saída de casa: uma por dia. */
+    var departDoneDay: String
+        get() = s("depart_done_day")
+        set(v) = putNow("depart_done_day", v)
+
+    /** O trabalho, para a rota da saída de casa. Fica só no aparelho; nunca vai para o registro. */
+    fun work(): Pair<Double, Double>? {
+        val lat = s("work_lat").toDoubleOrNull() ?: return null
+        val lon = s("work_lon").toDoubleOrNull() ?: return null
+        return lat to lon
+    }
+
+    /** O nome do trabalho como foi achado no mapa (ou "posição salva"), só para mostrar. */
+    val workName: String get() = s("work_name")
+
+    fun setWork(lat: Double, lon: Double, name: String) {
+        p.edit().putString("work_lat", "%.6f".format(java.util.Locale.US, lat))
+            .putString("work_lon", "%.6f".format(java.util.Locale.US, lon))
+            .putString("work_name", name.trim()).apply()
+    }
+
+    fun clearWork() {
+        p.edit().remove("work_lat").remove("work_lon").remove("work_name").apply()
+    }
+
+    /** "2.823500, -60.675800", ou vazio. */
+    val workText: String
+        get() = work()?.let { "%.6f, %.6f".format(java.util.Locale.US, it.first, it.second) } ?: ""
+
     // ---------- v77 ----------
 
     /**
@@ -645,6 +741,8 @@ class Config(ctx: Context) {
         const val DEFAULT_MODEL = "claude-haiku-5-5"
         const val MIN_RADIUS = 50
         const val MAX_RADIUS = 50_000
+        const val MIN_EVERY_KM = 1_000
+        const val MAX_EVERY_KM = 60_000
 
         /** portao_app, portao_botao, portao_botao_fechar e portao_confirmar são da opção antiga (app do portão na central): são reconhecidas e ignoradas. */
         private val IMPORT_KEYS = listOf(

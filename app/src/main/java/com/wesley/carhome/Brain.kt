@@ -95,6 +95,8 @@ object Brain {
         val reply = try {
             c.chat(text, buildTools(), systemPrompt(here), cfg.webSearch, onText) { name, args ->
                 if (name == "navegar" || name == "escolher_no_mapa" || name == "enviar_ao_jarvis") leftApp = true
+                if (name == "trabalho_e_saida" && args.optString("acao") == "rota") leftApp = true
+                if (name == "resumo_da_semana" && args.optBoolean("enviar", false)) leftApp = true
                 execTool(name, args)
             }
         } catch (e: Exception) {
@@ -886,6 +888,8 @@ object Brain {
      */
     fun doNavigate(destination: String, app: String?, nearby: Boolean): String {
         if (destination.isBlank()) return "Faltou o destino."
+        // "o trabalho" salvo (v78): a rota certa, com o tempo de viagem
+        if (cfg.work() != null && SaidaDeCasa.isWork(destination)) return SaidaDeCasa.openRoute(ctx, "navegar")
         val first = if ((app ?: cfg.navApp).lowercase().contains("maps")) "maps" else "waze"
         val order = if (first == "waze") listOf("waze", "maps") else listOf("maps", "waze")
         for (which in order) {
@@ -1182,13 +1186,24 @@ object Brain {
                 "liberar_portao_de_longe" -> "Liberar o portão de longe é só pela tela, com o PIN: toque em Liberar de longe, embaixo dos botões do portão."
                 "controlar_musica" -> Musica.run(ctx, args.optString("acao"))
                 "abrir_app" -> AbrirApp.open(ctx, args.optString("nome"), args.optString("aba").ifBlank { null })
+                "resumo_da_semana" -> Semana.byVoice(ctx, args.optBoolean("enviar", false))
+                "manutencao" -> Manutencao.byVoice(
+                    ctx,
+                    args.optString("acao", "consultar"),
+                    args.optString("item").ifBlank { null },
+                    if (args.has("km") && !args.isNull("km")) args.optInt("km") else null,
+                    args.optString("data").ifBlank { null },
+                )
+                "trabalho_e_saida" -> SaidaDeCasa.byVoice(ctx, args.optString("acao", "consultar"), args.optString("endereco").ifBlank { null })
                 else -> "Ferramenta desconhecida: $name"
             }
         } catch (e: Exception) {
             Registro.e("ferramenta", "$name falhou", e)
             "Erro: ${e.message}"
         }
-        Registro.i("ferramenta", "$name $args -> $result (${System.currentTimeMillis() - started} ms)")
+        // o endereço do trabalho não vai para o registro (v78)
+        val shown = if (name == "trabalho_e_saida") "$name ${args.optString("acao")} -> (resposta guardada só na tela)" else "$name $args -> $result"
+        Registro.i("ferramenta", "$shown (${System.currentTimeMillis() - started} ms)")
         return result
     }
 
@@ -1298,6 +1313,45 @@ object Brain {
                         .put("description", "Só para o Jarvis: a aba pedida (Jarvis, Estrada, Viagem, Última hora, Pneus ou Portão)")),
                 listOf("nome")
             ))
+            .put(tool(
+                "resumo_da_semana",
+                "O resumo dos últimos 7 dias do carro: km, viagens, parte no elétrico, litros e gasto, consumo, motor a " +
+                    "combustão, pneus e próxima revisão. Com enviar=true manda também no WhatsApp dele (o número do registro). " +
+                    "Ele chega sozinho no domingo depois das 18h.",
+                JSONObject()
+                    .put("enviar", JSONObject().put("type", "boolean")
+                        .put("description", "true = mandar no WhatsApp; false = só ler")),
+                emptyList()
+            ))
+            .put(tool(
+                "manutencao",
+                "A manutenção do carro (BYD King DM-i: revisão a cada 12.000 km ou 12 meses; troca de óleo; rodízio dos pneus). " +
+                    "acao=consultar diz quando é a próxima de cada uma; acao=feita anota a última (\"fiz a revisão com 24 mil\", " +
+                    "\"troquei o óleo hoje\"). Sem km, vale o hodômetro de agora.",
+                JSONObject()
+                    .put("acao", JSONObject().put("type", "string").put("enum", JSONArray().put("consultar").put("feita")))
+                    .put("item", JSONObject().put("type", "string").put("enum", JSONArray().put("revisao").put("oleo").put("rodizio").put("todas"))
+                        .put("description", "Só com acao=feita: qual foi feita (revisão da BYD inclui o óleo: use revisao)"))
+                    .put("km", JSONObject().put("type", "integer")
+                        .put("description", "A quilometragem em que foi feita (\"24 mil\" = 24000)"))
+                    .put("data", JSONObject().put("type", "string")
+                        .put("description", "A data em que foi feita, dd/mm/aaaa (se ele disser)")),
+                listOf("acao")
+            ))
+            .put(tool(
+                "trabalho_e_saida",
+                "O trabalho dele e a saída de casa (nos dias úteis de manhã, ao ligar o carro em casa: o tempo, o resumo do dia " +
+                    "pelo Jarvis do trabalho e a rota no Waze). acao: rota = abrir a rota para o trabalho e dizer o tempo de " +
+                    "viagem; salvar_aqui = o lugar onde o carro está é o trabalho; endereco = salvar pelo endereço dito; apagar; " +
+                    "consultar; testar_saida = fazer a saída de casa agora.",
+                JSONObject()
+                    .put("acao", JSONObject().put("type", "string").put(
+                        "enum", JSONArray().put("rota").put("salvar_aqui").put("endereco").put("apagar").put("consultar").put("testar_saida"),
+                    ))
+                    .put("endereco", JSONObject().put("type", "string")
+                        .put("description", "Só com acao=endereco: o endereço do trabalho como ele falou, com a cidade")),
+                listOf("acao")
+            ))
     }
 
     /** As ferramentas do carro (dados, janelas, ar e porta-malas). */
@@ -1381,6 +1435,7 @@ object Brain {
             Com as ferramentas você pode: $abilities.
             Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Liberar o portão de longe (2 comandos em 5 minutos) é só pela tela, com o PIN: se pedirem por voz, diga para tocar em Liberar de longe, embaixo dos botões do portão. Para música (próxima, anterior, pausar, tocar), use controlar_musica. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
             Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
+            Para ir ao trabalho ou saber quanto tempo leva até lá ("me leva pro trabalho", "quanto tempo até o trabalho"), use trabalho_e_saida com acao=rota, não navegar. Revisão, troca de óleo e rodízio dos pneus: use manutencao. O resumo da semana do carro: use resumo_da_semana.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.
             $carRules

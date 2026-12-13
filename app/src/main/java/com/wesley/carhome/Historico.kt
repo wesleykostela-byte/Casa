@@ -248,6 +248,19 @@ object PneusLog {
         val stable: Boolean get() = abs(perDay) < 0.2
     }
 
+    /**
+     * Uma linha para o resumo da semana (v78): "Pneus: tudo certo" ou "Pneus: dianteiro direito perdendo 0,6 psi por
+     * dia". Null = sem leituras dos pneus.
+     */
+    fun weekLine(ctx: Context, now: Long = System.currentTimeMillis()): String? {
+        val list = snapshot(ctx)
+        if (list.isEmpty()) return null
+        val leaks = (0 until 4).mapNotNull { i ->
+            trend(list, i, now)?.takeIf { it.leaking }?.let { "${CarState.TYRE[i]} perdendo ${CarState.dec(-it.perDay)} psi por dia" }
+        }
+        return if (leaks.isEmpty()) "Pneus: tudo certo na semana" else "Pneus: " + CarState.joinPt(leaks)
+    }
+
     /** A tendência do pneu [i] nos últimos 7 dias; null = poucos dados (menos de 6 leituras ou de 2 dias). */
     fun trend(list: List<Sample>, i: Int, now: Long = System.currentTimeMillis()): Trend? {
         val pts = list.filter { it.at >= now - TREND_MS }.mapNotNull { s -> s.kpa.getOrNull(i)?.let { s.at to it * 0.145038 } }

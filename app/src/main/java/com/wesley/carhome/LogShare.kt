@@ -51,14 +51,14 @@ object LogShare {
         }
     }
 
-    /** Manda um texto (o resumo do diagnóstico). */
-    fun sendText(ctx: Context, text: String): String {
+    /** Manda um texto (o resumo do diagnóstico, o resumo da semana). [what] = o que é, para as mensagens ("o resumo"). */
+    fun sendText(ctx: Context, text: String, what: String = "o registro"): String {
         val app = ctx.applicationContext
         val cfg = Config(app)
         val number = cfg.logNumber
         if (number.length < 10) return "Coloque o seu número em Configurações > Registro e diagnóstico."
         val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(text.take(60_000)))
-        return open(app, cfg) { pkg -> Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        return open(app, cfg, what) { pkg -> Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
     }
 
     /** Até quando o envio anterior ainda pode estar a caminho (um segundo toque não manda outro arquivo). */
@@ -69,7 +69,7 @@ object LogShare {
 
     const val BUSY_TEXT = "Ainda estou mandando o anterior: o WhatsApp está abrindo. Não precisa tocar de novo; eu aperto enviar quando o botão aparecer."
 
-    private fun open(app: Context, cfg: Config, intentFor: (String) -> Intent): String {
+    private fun open(app: Context, cfg: Config, what: String = "o registro", intentFor: (String) -> Intent): String {
         // registro de 11/12: o WhatsApp demorou, o botão foi tocado de novo e saíram dois arquivos (um só depois do outro)
         if (busy()) {
             Registro.i("whatsapp", "pedido de envio repetido enquanto o anterior ainda estava a caminho: ignorado")
@@ -84,13 +84,13 @@ object LogShare {
                 busyUntil = System.currentTimeMillis() + 120_000L
                 if (auto) WhatsAppSender.arm(120_000)
                 app.startActivity(intentFor(pkg))
-                Registro.i("whatsapp", "registro aberto no ${WhatsAppSender.label(pkg)} para $to")
-                if (!auto) return "Abri o WhatsApp com o registro para $to. O envio automático está parado agora: toque em enviar."
+                Registro.i("whatsapp", "${what.substringAfter(' ')} aberto no ${WhatsAppSender.label(pkg)} para $to")
+                if (!auto) return "Abri o WhatsApp com $what para $to. O envio automático está parado agora: toque em enviar."
                 return if (WhatsAppSender.awaitSent(25_000)) {
                     busyUntil = 0L
-                    "Registro enviado para $to pelo WhatsApp."
+                    "${what.substringAfter(' ').replaceFirstChar { it.uppercase() }} enviado para $to pelo WhatsApp."
                 } else {
-                    "O WhatsApp está demorando. O registro já está lá e eu aperto enviar assim que o botão aparecer (até 2 minutos). Não precisa tocar de novo."
+                    "O WhatsApp está demorando. ${what.replaceFirstChar { it.uppercase() }} já está lá e eu aperto enviar assim que o botão aparecer (até 2 minutos). Não precisa tocar de novo."
                 }
             } catch (e: ActivityNotFoundException) {
                 // não está instalado: tenta o outro

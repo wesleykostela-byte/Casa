@@ -68,6 +68,27 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvResult: TextView
     private var voice: Voice? = null
 
+    // v78: resumo da semana, manutenção e saída de casa
+    private lateinit var cbWeekly: CheckBox
+    private lateinit var cbMaintWarn: CheckBox
+    private lateinit var etReviewKm: EditText
+    private lateinit var etReviewDate: EditText
+    private lateinit var etOilKm: EditText
+    private lateinit var etOilDate: EditText
+    private lateinit var etOilEvery: EditText
+    private lateinit var etRotationKm: EditText
+    private lateinit var etRotationEvery: EditText
+    private lateinit var cbDepart: CheckBox
+    private lateinit var etDepartFrom: EditText
+    private lateinit var etDepartTo: EditText
+    private lateinit var cbDepartWeekdays: CheckBox
+    private lateinit var cbDepartJarvis: CheckBox
+    private lateinit var etDepartJarvisText: EditText
+    private lateinit var cbDepartRoute: CheckBox
+    private lateinit var etWork: EditText
+    /** O que o campo do trabalho mostrava (só procura no mapa se mudou). */
+    private var workShownText = ""
+
     private val importLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@registerForActivityResult
@@ -141,6 +162,23 @@ class SettingsActivity : AppCompatActivity() {
         etWakeKeys = findViewById(R.id.etWakeKeys)
         tvJarvisStatus = findViewById(R.id.tvJarvisStatus)
         tvResult = findViewById(R.id.tvResult)
+        cbWeekly = findViewById(R.id.cbWeekly)
+        cbMaintWarn = findViewById(R.id.cbMaintWarn)
+        etReviewKm = findViewById(R.id.etReviewKm)
+        etReviewDate = findViewById(R.id.etReviewDate)
+        etOilKm = findViewById(R.id.etOilKm)
+        etOilDate = findViewById(R.id.etOilDate)
+        etOilEvery = findViewById(R.id.etOilEvery)
+        etRotationKm = findViewById(R.id.etRotationKm)
+        etRotationEvery = findViewById(R.id.etRotationEvery)
+        cbDepart = findViewById(R.id.cbDepart)
+        etDepartFrom = findViewById(R.id.etDepartFrom)
+        etDepartTo = findViewById(R.id.etDepartTo)
+        cbDepartWeekdays = findViewById(R.id.cbDepartWeekdays)
+        cbDepartJarvis = findViewById(R.id.cbDepartJarvis)
+        etDepartJarvisText = findViewById(R.id.etDepartJarvisText)
+        cbDepartRoute = findViewById(R.id.cbDepartRoute)
+        etWork = findViewById(R.id.etWork)
 
         spRegion.adapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_dropdown_item, Config.REGIONS.map { it.first }
@@ -176,6 +214,12 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
         findViewById<Button>(R.id.btnAutoStart).setOnClickListener { fixAutoStart() }
+        findViewById<Button>(R.id.btnWeeklyNow).setOnClickListener { sendWeekly() }
+        findViewById<Button>(R.id.btnWorkHere).setOnClickListener { saveWorkHere() }
+        findViewById<Button>(R.id.btnDepartTest).setOnClickListener {
+            save()
+            tvResult.text = SaidaDeCasa.test(this)
+        }
         findViewById<Button>(R.id.btnWheelReport).setOnClickListener { sendLog() }
         findViewById<Button>(R.id.btnViewLog).setOnClickListener { viewLog() }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { calibrate() }
@@ -715,6 +759,161 @@ class SettingsActivity : AppCompatActivity() {
         cbLive.isChecked = cfg.liveMode
         spSensitivity.setSelection(VoiceGate.LEVELS.indexOfFirst { it.first == cfg.sensitivity }.coerceAtLeast(0))
         etWakeKeys.setText(cfg.wakeKeyCodes)
+        fillRoutine()
+    }
+
+    // ---------- v78: resumo da semana, manutenção e saída de casa ----------
+
+    private val dateFmt get() = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale("pt", "BR"))
+
+    private fun fillRoutine() {
+        cbWeekly.isChecked = cfg.weeklyOn
+        cbMaintWarn.isChecked = cfg.maintWarn
+        etReviewKm.setText(cfg.maintKm(Manutencao.REVISAO)?.toString() ?: "")
+        etReviewDate.setText(cfg.maintAt(Manutencao.REVISAO)?.let { dateFmt.format(java.util.Date(it)) } ?: "")
+        etOilKm.setText(cfg.maintKm(Manutencao.OLEO)?.toString() ?: "")
+        etOilDate.setText(cfg.maintAt(Manutencao.OLEO)?.let { dateFmt.format(java.util.Date(it)) } ?: "")
+        etOilEvery.setText(cfg.oilEveryKm.toString())
+        etRotationKm.setText(cfg.maintKm(Manutencao.RODIZIO)?.toString() ?: "")
+        etRotationEvery.setText(cfg.rotationEveryKm.toString())
+        cbDepart.isChecked = cfg.departOn
+        etDepartFrom.setText(cfg.departFrom)
+        etDepartTo.setText(cfg.departTo)
+        cbDepartWeekdays.isChecked = cfg.departWeekdays
+        cbDepartJarvis.isChecked = cfg.departJarvis
+        etDepartJarvisText.setText(cfg.departJarvisText)
+        cbDepartRoute.isChecked = cfg.departRoute
+        workShownText = workShown()
+        etWork.setText(workShownText)
+        showRoutine()
+    }
+
+    /** O trabalho no campo: o endereço achado no mapa ou as coordenadas. */
+    private fun workShown(): String {
+        val name = cfg.workName
+        if (cfg.work() == null) return ""
+        return if (name.isBlank() || name == "coordenadas" || name.startsWith("posição salva")) cfg.workText else name
+    }
+
+    private fun showRoutine(extra: String? = null) {
+        findViewById<TextView>(R.id.tvMaint)?.text = try { Manutencao.status(this) } catch (e: Exception) { "" }
+        val work = if (cfg.work() == null) "Trabalho: não salvo (sem ele, a saída de casa não pergunta da rota)."
+        else "Trabalho: salvo" + (cfg.workName.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") + "."
+        findViewById<TextView>(R.id.tvDepart)?.text = listOfNotNull(work, extra).joinToString("\n")
+    }
+
+    /** A última de um item da manutenção: km (vazio = não sei) e data (vazio = não sei; inválida = mantém a anterior). */
+    private fun saveMaint(km: EditText, date: EditText?, item: String) {
+        val k = km.text.toString().filter { it.isDigit() }.toIntOrNull()
+        val oldK = cfg.maintKm(item)
+        val oldD = cfg.maintAt(item)
+        val text = date?.text?.toString()?.trim().orEmpty()
+        val d = when {
+            date == null -> oldD
+            text.isEmpty() -> null
+            else -> Manutencao.parseDate(text) ?: run {
+                Toast.makeText(this, "A data de ${Manutencao.name(item)} precisa ser dd/mm/aaaa. Mantive a anterior.", Toast.LENGTH_LONG).show()
+                oldD
+            }
+        }
+        if (k == oldK && d == oldD) return
+        cfg.setMaint(item, k, d)
+        Registro.i("configurações", "${Manutencao.name(item)}: a última com ${k?.let { CarState.num(it) + " km" } ?: "km não informado"}")
+    }
+
+    private fun saveRoutine() {
+        cfg.weeklyOn = cbWeekly.isChecked
+        cfg.maintWarn = cbMaintWarn.isChecked
+        saveMaint(etReviewKm, etReviewDate, Manutencao.REVISAO)
+        saveMaint(etOilKm, etOilDate, Manutencao.OLEO)
+        saveMaint(etRotationKm, null, Manutencao.RODIZIO)
+        etOilEvery.text.toString().filter { it.isDigit() }.toIntOrNull()?.let { cfg.oilEveryKm = it }
+        etRotationEvery.text.toString().filter { it.isDigit() }.toIntOrNull()?.let { cfg.rotationEveryKm = it }
+        cfg.departOn = cbDepart.isChecked
+        cfg.departFrom = etDepartFrom.text.toString()
+        cfg.departTo = etDepartTo.text.toString()
+        cfg.departWeekdays = cbDepartWeekdays.isChecked
+        cfg.departJarvis = cbDepartJarvis.isChecked
+        cfg.departJarvisText = etDepartJarvisText.text.toString()
+        cfg.departRoute = cbDepartRoute.isChecked
+        saveWork()
+    }
+
+    /** O trabalho digitado: coordenadas valem já; um endereço é procurado no mapa (fora da tela). Nada disso vai para o registro. */
+    private fun saveWork() {
+        val text = etWork.text.toString().trim()
+        if (text == workShownText) return
+        workShownText = text
+        if (text.isEmpty()) {
+            cfg.clearWork()
+            Registro.i("configurações", "trabalho apagado")
+            showRoutine()
+            return
+        }
+        val c = Config.parseCoordinates(text)
+        if (c != null) {
+            cfg.setWork(c.first, c.second, "coordenadas")
+            Registro.i("configurações", "trabalho salvo por coordenadas")
+            showRoutine()
+            return
+        }
+        val app = applicationContext
+        showRoutine("Procurando o endereço no mapa...")
+        Thread({
+            val place = try { Geo.lookup(text, CarLocation.recent()) } catch (e: Exception) { null }
+            if (place != null) {
+                Config(app).setWork(place.lat, place.lon, place.name)
+                Registro.i("configurações", "trabalho salvo por endereço (achado no mapa)")
+            } else {
+                Registro.w("configurações", "o endereço do trabalho não foi achado no mapa")
+            }
+            runOnUiThread {
+                try {
+                    showRoutine(
+                        if (place != null) "Achei no mapa: ${place.name}. Confira se é o lugar certo."
+                        else "Não achei esse endereço no mapa. Tente com a cidade, ou toque em Usar a posição atual estando lá.",
+                    )
+                } catch (e: Exception) { }
+            }
+        }, "trabalho-no-mapa").start()
+    }
+
+    /** Salva a posição atual do carro como o trabalho. */
+    private fun saveWorkHere() {
+        save()
+        showRoutine("Pegando a posição do carro (até 10 segundos)...")
+        lifecycleScope.launch {
+            val fix = withContext(Dispatchers.IO) {
+                try { CarLocation.fix(applicationContext, 10_000, freshMs = 20_000) } catch (e: Throwable) { null }
+            }
+            if (fix == null) {
+                showRoutine("Não consegui a posição do carro (${cfg.lastLocation}).")
+                return@launch
+            }
+            val acc = Math.round(fix.accuracy)
+            cfg.setWork(fix.lat, fix.lon, "posição salva em " + dateFmt.format(java.util.Date()))
+            workShownText = workShown()
+            etWork.setText(workShownText)
+            Registro.i("configurações", "trabalho salvo pela posição do carro (precisão $acc m)")
+            showRoutine("Trabalho salvo pela posição do carro" + (if (acc > 0) " (precisão de uns $acc m)." else ".") +
+                if (acc > 150) " A precisão está fraca: se puder, espere o GPS firmar e toque de novo." else "")
+        }
+    }
+
+    /** Manda o resumo da semana agora (o mesmo do domingo). */
+    private fun sendWeekly() {
+        save()
+        if (!LogShare.configured(this)) {
+            tvResult.text = "Coloque o seu número do WhatsApp em Acessos e registro (o resumo vai para ele)."
+            return
+        }
+        tvResult.text = "Mandando o resumo da semana pelo WhatsApp..."
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                try { Semana.byVoice(applicationContext, send = true) } catch (e: Throwable) { "Não consegui: ${e.message}" }
+            }
+            tvResult.text = r
+        }
     }
 
     /** Se ficou texto no quadro de colar, importa antes; senão os campos vazios apagariam o que foi colado. */
@@ -771,6 +970,7 @@ class SettingsActivity : AppCompatActivity() {
         cfg.liveMode = cbLive.isChecked
         cfg.sensitivity = VoiceGate.LEVELS[spSensitivity.selectedItemPosition.coerceAtLeast(0)].first
         cfg.wakeKeyCodes = etWakeKeys.text.toString()
+        saveRoutine()
     }
 
     /** Coordenadas de casa e distância máxima (vazio = sem limite). */

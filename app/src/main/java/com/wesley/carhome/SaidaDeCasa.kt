@@ -1,0 +1,370 @@
+package com.wesley.carhome
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * A saída de casa (v78, pedido do Wesley em 13/12): nos dias úteis, entre 5h e 9h30, ao ligar o carro em casa, o Jarvis
+ *  1. pede o resumo do dia ao Jarvis do trabalho pelo WhatsApp (a resposta é lida quando chegar);
+ *  2. dá bom dia com o tempo de agora e do dia;
+ *  3. pergunta se abre a rota para o trabalho no Waze e, no sim, lê na tela do Waze o tempo de viagem e fala.
+ * Uma vez por dia; tudo ligável em Configurações. O trabalho fica só no aparelho (endereço ou "salva o trabalho aqui"),
+ * nunca no registro.
+ */
+object SaidaDeCasa {
+    const val DEFAULT_JARVIS_TEXT =
+        "Bom dia, Jarvis! Estou saindo de casa para o trabalho. Me manda o resumo do meu dia: agenda, reuniões e pendências."
+    const val QUESTION = "Abro a rota para o trabalho no Waze?"
+    private const val START_DELAY_MS = 20_000L
+    private const val MAX_AFTER_ON_MS = 10 * 60_000L
+    private const val WAZE = "com.waze"
+    private const val TAG = "saída de casa"
+
+    @Volatile private var running = false
+    /** Quando o carro ligou (relógio desde que a central ligou; 0 = desligado). */
+    @Volatile private var onAt = 0L
+
+    /** Quando a última saída de casa começou (relógio desde que a central ligou; 0 = nenhuma neste processo). */
+    @Volatile private var lastRunAt = 0L
+
+    /**
+     * A saída de casa está acontecendo ou começou há menos de 5 minutos (o resumo da semana e o aviso de manutenção
+     * esperam: o resumo abriria o WhatsApp por cima do Waze).
+     */
+    fun busy(): Boolean = running || (lastRunAt != 0L && SystemClock.elapsedRealtime() - lastRunAt < 5 * 60_000L)
+
+    /** Há quanto tempo o carro está ligado, pela leitura do carro (0 = desligado ou ainda sem leitura). */
+    fun onForMs(): Long = onAt.let { if (it == 0L) 0L else SystemClock.elapsedRealtime() - it }
+
+    private val br = Locale("pt", "BR")
+
+    /** "5", "5h", "5h30", "05:30", "0530" -> "05:30"; null = hora inválida. */
+    fun clock(text: String): String? {
+        val t = text.trim().lowercase().replace('h', ':').replace('.', ':').trimEnd(':')
+        val m = Regex("^(\\d{1,2})(?::(\\d{1,2}))?$").find(t) ?: Regex("^(\\d{2})(\\d{2})$").find(t) ?: return null
+        val h = m.groupValues[1].toInt()
+        val min = m.groupValues[2].ifBlank { "0" }.toInt()
+        if (h !in 0..23 || min !in 0..59) return null
+        return String.format(Locale.US, "%02d:%02d", h, min)
+    }
+
+    private fun minutes(hhmm: String): Int {
+        val c = clock(hhmm) ?: return 0
+        return c.substring(0, 2).toInt() * 60 + c.substring(3, 5).toInt()
+    }
+
+    /** [now] está no horário (e, com [weekdays], de segunda a sexta)? A faixa pode passar da meia-noite. */
+    internal fun inWindow(now: Long, from: String, to: String, weekdays: Boolean): Boolean {
+        val c = Calendar.getInstance().apply { timeInMillis = now }
+        val dow = c.get(Calendar.DAY_OF_WEEK)
+        if (weekdays && (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY)) return false
+        val m = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+        val a = minutes(from)
+        val b = minutes(to)
+        return if (a <= b) m in a until b else m >= a || m < b
+    }
+
+    internal fun today(now: Long): String = SimpleDateFormat("yyyyMMdd", br).format(Date(now))
+
+    /** O carro ligou (primeira leitura de ligado): confere uns 20 s depois, com a central já de pé. */
+    fun carOn(ctx: Context) {
+        val app = ctx.applicationContext
+        onAt = SystemClock.elapsedRealtime()
+        Handler(Looper.getMainLooper()).postDelayed({ maybeRun(app, "partida") }, START_DELAY_MS)
+    }
+
+    fun carOff() {
+        onAt = 0L
+    }
+
+    /**
+     * Começa a saída de casa, se for a hora: ligada, no horário, ainda não feita hoje, carro ligado há 20 s a 10 min e
+     * nenhuma conversa ou pergunta aberta (a conferência de cada minuto tenta de novo). Em casa é conferido depois.
+     */
+    fun maybeRun(ctx: Context, why: String) {
+        val app = ctx.applicationContext
+        val cfg = Config(app)
+        if (!cfg.departOn || running) return
+        val now = System.currentTimeMillis()
+        if (cfg.departDoneDay == today(now)) return
+        if (!inWindow(now, cfg.departFrom, cfg.departTo, cfg.departWeekdays)) return
+        if (!CarBubble.carIsOn) return
+        val since = onAt
+        val el = SystemClock.elapsedRealtime() - since
+        if (since == 0L || el < START_DELAY_MS - 2_000L || el > MAX_AFTER_ON_MS) return
+        if (OverlayService.running || Brain.hasQuestion()) return
+        start(app, why, test = false)
+    }
+
+    /** Pelo botão de Configurações ou pela voz: faz agora, sem olhar horário nem se está em casa. */
+    fun test(ctx: Context): String {
+        if (running) return "A saída de casa já está acontecendo."
+        start(ctx.applicationContext, "teste", test = true)
+        return "Fazendo a saída de casa agora, como teste."
+    }
+
+    private fun start(app: Context, why: String, test: Boolean) {
+        running = true
+        lastRunAt = SystemClock.elapsedRealtime()
+        Thread({
+            try {
+                run(app, why, test)
+            } catch (e: Exception) {
+                Registro.w(TAG, "falhou: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                running = false
+            }
+        }, "saida-de-casa").start()
+    }
+
+    private fun run(app: Context, why: String, test: Boolean) {
+        val cfg = Config(app)
+        val now = System.currentTimeMillis()
+        val fix = CarLocation.gateFix(app, 8_000L)
+        val home = cfg.home()
+        if (!test) {
+            if (home == null) {
+                Registro.i(TAG, "não fiz: a casa não está salva em Configurações")
+                cfg.departDoneDay = today(now)
+                return
+            }
+            if (fix == null) {
+                Registro.i(TAG, "não fiz ainda: sem posição para saber se o carro está em casa")
+                return
+            }
+            val d = CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second)
+            if (d > maxOf(cfg.homeRadius, 300)) {
+                Registro.i(TAG, "não fiz: o carro ligou a ${d.roundToInt()} m de casa")
+                return
+            }
+            cfg.departDoneDay = today(now)
+        }
+        Registro.i(TAG, "começou ($why)")
+        Brain.reload(app)
+
+        // 1. o resumo do dia, pedido ao Jarvis do trabalho (a resposta é lida quando chegar)
+        var asked = false
+        if (cfg.departJarvis && cfg.jarvisNumber.isNotBlank()) {
+            val r = try { Brain.doSendJarvis(cfg.departJarvisText) } catch (e: Exception) { "não consegui: ${e.message}" }
+            asked = r.startsWith("Mensagem enviada") || r.contains("aperto o enviar")
+            Registro.i(TAG, "Jarvis do trabalho: $r")
+        }
+
+        // 2. bom dia com o tempo (onde o carro está; sem posição, em casa)
+        val at = fix?.let { it.lat to it.lon } ?: home
+        val weather = at?.let { (lat, lon) ->
+            try { weatherLine(Weather.forCar(lat, lon, null), now) } catch (e: Exception) {
+                Registro.w(TAG, "sem a previsão do tempo: ${e.javaClass.simpleName}")
+                null
+            }
+        }
+        val parts = mutableListOf(greeting(now))
+        weather?.let { parts += it }
+        if (asked) parts += "Pedi o resumo do dia ao Jarvis do trabalho; leio quando chegar."
+
+        // 3. a rota para o trabalho
+        if (cfg.departRoute && cfg.work() != null) {
+            parts += QUESTION
+            val text = parts.joinToString(" ")
+            Brain.askConfirm(QUESTION, close = false) { openRoute(app, "saída de casa") }
+            Registro.i(TAG, "perguntei: $QUESTION")
+            Handler(Looper.getMainLooper()).post { OverlayService.ask(app, text) }
+        } else {
+            if (cfg.departRoute) Registro.i(TAG, "sem a pergunta da rota: o trabalho não está salvo")
+            val text = parts.joinToString(" ")
+            Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
+        }
+    }
+
+    internal fun greeting(now: Long): String {
+        val h = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
+        return when (h) {
+            in 4..11 -> "Bom dia!"
+            in 12..17 -> "Boa tarde!"
+            else -> "Boa noite!"
+        }
+    }
+
+    private fun graus(v: Double): String = "${v.roundToInt()} graus"
+
+    /** "Agora faz 24 graus, céu limpo. Hoje a máxima é 33 e a mínima 22, com 60% de chance de chuva." */
+    internal fun weatherLine(f: Weather.Forecast, now: Long): String {
+        val sb = StringBuilder("Agora faz ").append(graus(f.now.temp)).append(", ").append(Weather.describe(f.now.code))
+        val today = f.days.firstOrNull { Weather.dayName(it.time, now) == "Hoje" }
+        if (today != null) {
+            sb.append(". Hoje a máxima é ").append(today.max.roundToInt()).append(" e a mínima ").append(today.min.roundToInt())
+            if (today.rainChance >= 30) sb.append(", com ").append(today.rainChance).append("% de chance de chuva")
+            else sb.append(", sem chuva prevista")
+            // a primeira hora com chuva provável nas próximas 12
+            f.hours.take(12).firstOrNull { it.rainChance >= 50 }?.let { h ->
+                if (today.rainChance >= 30) sb.append(", mais provável por volta das ").append(Weather.hourName(h.time))
+            }
+        }
+        return sb.append('.').toString()
+    }
+
+    // ---------- a rota e o tempo de viagem ----------
+
+    /**
+     * Abre a rota para o trabalho (Waze; sem ele, Google Maps) e, com o serviço de acessibilidade rodando, lê o tempo de
+     * viagem na tela do Waze e fala. As coordenadas não vão para o registro.
+     */
+    fun openRoute(ctx: Context, why: String): String {
+        val app = ctx.applicationContext
+        val cfg = Config(app)
+        val w = cfg.work()
+            ?: return "O trabalho ainda não está salvo. Quando estiver lá, diga \"salva o trabalho aqui\", ou coloque o endereço em Configurações."
+        val waze = Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, "waze://?ll=%.6f,%.6f&navigate=yes", w.first, w.second)))
+            .setPackage(WAZE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            app.startActivity(waze)
+        } catch (e: ActivityNotFoundException) {
+            val maps = Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, "google.navigation:q=%.6f,%.6f", w.first, w.second)))
+                .setPackage("com.google.android.apps.maps").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return try {
+                app.startActivity(maps)
+                Registro.i(TAG, "rota para o trabalho aberta no Google Maps ($why)")
+                "Rota para o trabalho aberta no Google Maps."
+            } catch (e2: Exception) {
+                "Nem o Waze nem o Google Maps estão instalados na multimídia."
+            }
+        } catch (e: Exception) {
+            return "Não consegui abrir o Waze: ${e.message}"
+        }
+        Registro.i(TAG, "rota para o trabalho aberta no Waze ($why)")
+        if (!WhatsAppSender.isRunning()) return "Abrindo a rota para o trabalho no Waze."
+        readEtaLater(app)
+        return "Abrindo a rota para o trabalho no Waze. Já te falo o tempo de viagem."
+    }
+
+    /** O tempo de viagem lido na tela do Waze. */
+    class Eta(val minutes: Int, val arrival: String?, val km: String?)
+
+    private val RX_H_MIN = Regex("(?i)(?<![\\d/])(\\d{1,2})\\s*h\\s*(\\d{1,2})\\s*min")
+    private val RX_H_COLON = Regex("(?i)(?<![\\d:])(\\d{1,2}):(\\d{2})\\s*h\\b")
+    private val RX_MIN = Regex("(?i)(?<![\\d,.])(\\d{1,3})\\s*min\\b")
+    private val RX_H = Regex("(?i)(?<![\\d/:])(\\d{1,2})\\s*h\\b(?!\\s*\\d)")
+    private val RX_CLOCK = Regex("(?<![\\d:])([01]?\\d|2[0-3]):([0-5]\\d)(?![\\d:])(?!\\s*h\\b)")
+    private val RX_KM = Regex("(?i)(?<![\\d,.])(\\d{1,4}(?:[.,]\\d)?)\\s*km\\b(?!\\s*/\\s*h)")
+
+    /** Lê os textos da tela do Waze: "18 min", "1 h 05 min" ou "1:05 h"; a chegada "07:42"; "12 km". Null = não achou. */
+    internal fun eta(texts: List<String>): Eta? {
+        val all = texts.joinToString("   ") { it.replace('\n', ' ') }
+        val minutes = RX_H_MIN.find(all)?.let { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+            ?: RX_H_COLON.find(all)?.let { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+            ?: RX_MIN.find(all)?.groupValues?.get(1)?.toInt()
+            ?: RX_H.find(all)?.let { it.groupValues[1].toInt() * 60 }
+            ?: return null
+        if (minutes <= 0 || minutes > 24 * 60) return null
+        val arrival = RX_CLOCK.find(all)?.let { "${it.groupValues[1].padStart(2, '0')}:${it.groupValues[2]}" }
+        val km = RX_KM.find(all)?.groupValues?.get(1)
+        return Eta(minutes, arrival, km)
+    }
+
+    /** "18 minutos", "1 hora e 5 minutos", "2 horas". */
+    internal fun duration(min: Int): String {
+        val h = min / 60
+        val m = min % 60
+        val hs = if (h == 1) "1 hora" else "$h horas"
+        val ms = if (m == 1) "1 minuto" else "$m minutos"
+        return when {
+            h == 0 -> ms
+            m == 0 -> hs
+            else -> "$hs e $ms"
+        }
+    }
+
+    internal fun etaPhrase(e: Eta): String {
+        val sb = StringBuilder("O Waze calcula ").append(duration(e.minutes)).append(" até o trabalho")
+        e.km?.let { sb.append(", ").append(it.replace('.', ',')).append(" quilômetros") }
+        e.arrival?.let { sb.append(", chegando às ").append(it) }
+        return sb.append('.').toString()
+    }
+
+    private fun readEtaLater(app: Context) {
+        Thread({ readEta(app) }, "tempo-waze").start()
+    }
+
+    /** Espera o Waze calcular a rota e lê o tempo de viagem (até uns 30 s). */
+    private fun readEta(app: Context) {
+        var seen = 0
+        for (wait in listOf(6_000L, 4_000L, 5_000L, 7_000L, 8_000L)) {
+            try { Thread.sleep(wait) } catch (e: InterruptedException) { return }
+            val texts = WhatsAppSender.frontTexts(WAZE)
+            seen = maxOf(seen, texts.size)
+            val e = eta(texts) ?: continue
+            val phrase = etaPhrase(e)
+            Registro.i(TAG, "tempo de viagem no Waze: ${e.minutes} min" + (e.km?.let { ", $it km" } ?: "") + (e.arrival?.let { ", chegada $it" } ?: ""))
+            Handler(Looper.getMainLooper()).post { OverlayService.notice(app, phrase) }
+            return
+        }
+        // só os textos curtos com número (sem nomes de rua), para entender a tela do Waze depois
+        val sample = WhatsAppSender.frontTexts(WAZE).filter { t -> t.length <= 12 && t.any { it.isDigit() } }.take(12)
+        Registro.w(TAG, "não achei o tempo de viagem na tela do Waze ($seen textos; com números: $sample)")
+        Handler(Looper.getMainLooper()).post { OverlayService.notice(app, "Não consegui ler o tempo de viagem no Waze.") }
+    }
+
+    // ---------- o trabalho (pela voz) ----------
+
+    private val WORK_WORDS = setOf("trabalho", "servico", "meu trabalho", "meu servico", "o trabalho", "o servico")
+
+    /** O destino falado é "o trabalho"? */
+    internal fun isWork(destination: String): Boolean =
+        AbrirApp.norm(destination).replace(Regex("[.,!?]"), "").replace(Regex("^(pro|pra|para o|para|ate o|ao)\\s+"), "").trim() in WORK_WORDS
+
+    /**
+     * Pela voz: [action] "rota", "salvar_aqui", "endereco" (com [address]), "apagar", "consultar" ou "testar_saida".
+     * O endereço e as coordenadas não vão para o registro.
+     */
+    fun byVoice(ctx: Context, action: String, address: String?): String {
+        val app = ctx.applicationContext
+        val cfg = Config(app)
+        return when (AbrirApp.norm(action).replace(' ', '_')) {
+            "rota" -> openRoute(app, "pedido por voz")
+            "salvar_aqui", "salvar" -> {
+                val fix = CarLocation.fix(app, 10_000L, freshMs = 30_000L)
+                    ?: return "Não consegui a posição do carro agora. Tente de novo daqui a pouco."
+                if (fix.accuracy > 150f) return "O GPS está fraco agora (uns ${fix.accuracy.roundToInt()} m). Espere firmar e peça de novo."
+                cfg.setWork(fix.lat, fix.lon, "posição salva em " + SimpleDateFormat("dd/MM/yyyy", br).format(Date()))
+                Registro.i(TAG, "trabalho salvo pela posição do carro (precisão ${fix.accuracy.roundToInt()} m)")
+                "Pronto, salvei aqui como o trabalho."
+            }
+            "endereco" -> {
+                val a = address?.trim().orEmpty()
+                if (a.isEmpty()) return "Faltou o endereço do trabalho."
+                val c = Config.parseCoordinates(a)
+                if (c != null) {
+                    cfg.setWork(c.first, c.second, "coordenadas")
+                    Registro.i(TAG, "trabalho salvo por coordenadas ditas")
+                    return "Pronto, salvei essas coordenadas como o trabalho."
+                }
+                val place = Geo.lookup(a, CarLocation.recent())
+                    ?: return "Não achei esse endereço no mapa. Tente com a cidade, ou diga \"salva o trabalho aqui\" quando estiver lá."
+                cfg.setWork(place.lat, place.lon, place.name)
+                Registro.i(TAG, "trabalho salvo por endereço (achado no mapa)")
+                "Salvei o trabalho em ${place.name}."
+            }
+            "apagar" -> {
+                cfg.clearWork()
+                Registro.i(TAG, "trabalho apagado")
+                "Apaguei o trabalho."
+            }
+            "testar_saida", "testar" -> test(app)
+            else -> {
+                val w = if (cfg.work() == null) "o trabalho não está salvo" else "o trabalho está salvo (${cfg.workName.ifBlank { "coordenadas" }})"
+                val on = if (cfg.departOn) "ligada, de ${cfg.departFrom} às ${cfg.departTo}" + (if (cfg.departWeekdays) " nos dias úteis" else " todos os dias") else "desligada"
+                "A saída de casa está $on; $w."
+            }
+        }
+    }
+}

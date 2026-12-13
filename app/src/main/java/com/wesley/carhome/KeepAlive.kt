@@ -40,6 +40,10 @@ class KeepAliveService : Service() {
             CarLocation.keepFresh(this@KeepAliveService)
             // a chave do Jarvis na tela da BYD, se ficou para depois (carro andando na hora da atualização)
             InicioAutomatico.maybeRun(this@KeepAliveService, "conferência")
+            // v78: a saída de casa (se a partida estava ocupada), o resumo da semana e o aviso de manutenção
+            try { SaidaDeCasa.maybeRun(this@KeepAliveService, "conferência") } catch (e: Exception) { }
+            try { Semana.maybeSend(this@KeepAliveService) } catch (e: Exception) { }
+            try { Manutencao.maybeWarn(this@KeepAliveService) } catch (e: Exception) { }
             handler.postDelayed(this, 60_000)
         }
     }

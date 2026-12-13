@@ -119,6 +119,9 @@ object CarWatch {
         FlashWatch.carOn = on
         CarLive.carOn = on
         CarBubble.car(app, on)
+        // v78: a saída de casa confere uns 20 s depois de ligar
+        if (on && was != true) SaidaDeCasa.carOn(app)
+        if (!on) SaidaDeCasa.carOff()
         if (was == true && !on) {
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
             if (cfg.carWarnOff) warn(app, s)

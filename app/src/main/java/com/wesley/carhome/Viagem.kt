@@ -131,6 +131,7 @@ object Viagem {
     fun init(ctx: Context) {
         dir = try { ctx.applicationContext.filesDir } catch (e: Throwable) { dir }
         Consumo.init(ctx)
+        Semana.init(ctx)
     }
 
     /** A viagem atual (uma cópia), ou null se nenhuma começou. */
@@ -146,7 +147,7 @@ object Viagem {
         synchronized(lock) {
             ensureLoaded()
             // a conta da viagem recomeça, mas o que ela mediu continua valendo para o consumo real (v76)
-            trip?.let { Consumo.onTripEnd(it) }
+            trip?.let { Consumo.onTripEnd(it); Semana.onTripEnd(it) }
             trip = null
             prev = null
             try { dir?.let { File(it, FILE).delete() } } catch (e: Exception) { }
@@ -179,6 +180,8 @@ object Viagem {
                     Registro.i("viagem", "viagem anterior encerrada: ${summaryLine(t)}")
                     // o consumo real junta as viagens (v76)
                     Consumo.onTripEnd(t)
+                    // e o resumo da semana guarda cada viagem (v78)
+                    Semana.onTripEnd(t)
                 }
                 t = Trip(startedAt = now, lastOnAt = now)
                 trip = t

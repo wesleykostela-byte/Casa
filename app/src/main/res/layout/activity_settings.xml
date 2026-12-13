@@ -382,6 +382,183 @@
             android:text="Testar: abrir agora e voltar"
             android:textAllCaps="false" />
 
+        <TextView style="@style/Section" android:text="Resumo da semana e manutenção" />
+        <CheckBox
+            android:id="@+id/cbWeekly"
+            style="@style/Check"
+            android:text="Mandar o resumo da semana no WhatsApp do registro (domingo depois das 18h, com o carro ligado e parado em P; se não rodar no domingo, na próxima vez)" />
+        <Button
+            android:id="@+id/btnWeeklyNow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Mandar o resumo da semana agora"
+            android:textAllCaps="false" />
+        <CheckBox
+            android:id="@+id/cbMaintWarn"
+            style="@style/Check"
+            android:text="Avisar por voz, uma vez por dia, quando faltar 500 km ou 15 dias para a revisão, a troca de óleo ou o rodízio" />
+        <TextView
+            style="@style/Label"
+            android:text="Plano da BYD para o King DM-i: revisão a cada 12.000 km ou 12 meses. Coloque a última de cada uma (km e data dd/mm/aaaa); vazio = conta pelos marcos (12.000, 24.000...). Pela voz também: &quot;fiz a revisão com 24 mil&quot;." />
+        <TextView
+            style="@style/Label"
+            android:text="Última revisão: km e data" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <EditText
+                android:id="@+id/etReviewKm"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="km, ex.: 24000"
+                android:inputType="number"
+                android:maxLength="7"
+                android:textColorHint="@color/muted" />
+            <EditText
+                android:id="@+id/etReviewDate"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="data, ex.: 10/06/2026"
+                android:inputType="date"
+                android:textColorHint="@color/muted" />
+        </LinearLayout>
+        <TextView
+            style="@style/Label"
+            android:text="Última troca de óleo: km e data (e a cada quantos km)" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <EditText
+                android:id="@+id/etOilKm"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="km"
+                android:inputType="number"
+                android:maxLength="7"
+                android:textColorHint="@color/muted" />
+            <EditText
+                android:id="@+id/etOilDate"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="data"
+                android:inputType="date"
+                android:textColorHint="@color/muted" />
+            <EditText
+                android:id="@+id/etOilEvery"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="a cada (km)"
+                android:inputType="number"
+                android:maxLength="5"
+                android:textColorHint="@color/muted" />
+        </LinearLayout>
+        <TextView
+            style="@style/Label"
+            android:text="Último rodízio dos pneus: km (e a cada quantos km)" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <EditText
+                android:id="@+id/etRotationKm"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="km"
+                android:inputType="number"
+                android:maxLength="7"
+                android:textColorHint="@color/muted" />
+            <EditText
+                android:id="@+id/etRotationEvery"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="a cada (km)"
+                android:inputType="number"
+                android:maxLength="5"
+                android:textColorHint="@color/muted" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/tvMaint"
+            style="@style/Label" />
+
+        <TextView style="@style/Section" android:text="Saída de casa" />
+        <CheckBox
+            android:id="@+id/cbDepart"
+            style="@style/Check"
+            android:text="Ao ligar o carro em casa, no horário abaixo: bom dia com a previsão do tempo, o resumo do dia pelo Jarvis do trabalho e a rota para o trabalho no Waze (uma vez por dia)" />
+        <TextView
+            style="@style/Label"
+            android:text="Horário: das ... às ..." />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <EditText
+                android:id="@+id/etDepartFrom"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="05:00"
+                android:inputType="time"
+                android:textColorHint="@color/muted" />
+            <EditText
+                android:id="@+id/etDepartTo"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="09:30"
+                android:inputType="time"
+                android:textColorHint="@color/muted" />
+        </LinearLayout>
+        <CheckBox
+            android:id="@+id/cbDepartWeekdays"
+            style="@style/Check"
+            android:text="Só de segunda a sexta" />
+        <CheckBox
+            android:id="@+id/cbDepartJarvis"
+            style="@style/Check"
+            android:text="Pedir o resumo do dia ao Jarvis do trabalho (a resposta é lida quando chegar), com esta mensagem:" />
+        <EditText
+            android:id="@+id/etDepartJarvisText"
+            style="@style/Field"
+            android:inputType="textMultiLine|textCapSentences"
+            android:minLines="2" />
+        <CheckBox
+            android:id="@+id/cbDepartRoute"
+            style="@style/Check"
+            android:text="Perguntar se abro a rota para o trabalho no Waze e dizer o tempo de viagem" />
+        <TextView
+            style="@style/Label"
+            android:text="Trabalho: endereço com a cidade, ou latitude, longitude (fica só no aparelho). Ou, estando lá, toque no botão ou diga &quot;salva o trabalho aqui&quot;." />
+        <EditText
+            android:id="@+id/etWork"
+            style="@style/Field"
+            android:inputType="textPostalAddress"
+            android:textColorHint="@color/muted" />
+        <Button
+            android:id="@+id/btnWorkHere"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Usar a posição atual do carro como o trabalho"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnDepartTest"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Testar a saída de casa agora"
+            android:textAllCaps="false" />
+        <TextView
+            android:id="@+id/tvDepart"
+            style="@style/Label" />
+
         <TextView style="@style/Section" android:text="Luzes" />
         <TextView
             style="@style/Label"

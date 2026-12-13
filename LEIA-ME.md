@@ -14,6 +14,31 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 78
+
+Três pedidos do Wesley de 13/12. Tudo pode ser ligado e desligado em Configurações, nas seções "Resumo da semana e manutenção" e "Saída de casa".
+
+- **Resumo da semana no WhatsApp.** Vai para o número do registro no domingo depois das 18h, na primeira vez que o carro estiver ligado e parado em P. Se o carro não rodar no domingo, vai na próxima vez. O resumo traz:
+  - quilômetros, viagens e tempo ligado;
+  - quanto foi no elétrico;
+  - litros, gasto e abastecimentos;
+  - o consumo da semana e o consumo real;
+  - o tempo de motor a combustão;
+  - os pneus e a próxima revisão.
+
+  Pela voz: "manda o resumo da semana". Em Configurações também tem o botão "Mandar o resumo da semana agora".
+- **Manutenção.** Segue o plano da BYD para o King DM-i: revisão a cada 12.000 km ou 12 meses, o que vier primeiro, com o número e o preço sugerido de cada revisão. A troca de óleo começa a cada 12.000 km e o rodízio dos pneus a cada 10.000 km; os dois intervalos dá para mudar em Configurações.
+  - Sem a última feita, a conta vai pelos marcos (12.000, 24.000...).
+  - Para acertar, diga por exemplo "fiz a revisão com 24 mil" ou "fiz o rodízio hoje", ou digite em Configurações.
+  - Uma vez por dia, com o carro ligado, avisa por voz quando faltar 500 km ou 15 dias.
+  - Para saber quando é a próxima, pergunte: "quando é a próxima revisão?".
+- **Saída de casa.** Nos dias úteis, entre 5h e 9h30, uns 20 segundos depois de ligar o carro em casa, uma vez por dia:
+  1. pede o resumo do dia ao Jarvis do trabalho pelo WhatsApp; a resposta é lida quando chegar;
+  2. dá bom dia com o tempo de agora e do dia;
+  3. pergunta "Abro a rota para o trabalho no Waze?" e, no sim, lê na tela do Waze o tempo de viagem e fala.
+
+  O trabalho fica só no aparelho e não vai para o registro. Para salvar, diga "salva o trabalho aqui" quando estiver lá, ou digite o endereço em Configurações. Pela voz também: "me leva pro trabalho" (com o tempo de viagem) e "testa a saída de casa".
+
 ## Novidades da versão 77
 
 - **Portão travado sem sinal de GPS.** Em 13/12, num estacionamento coberto a 700 km de casa, o app ficou sem nenhuma posição e a tela liberou os botões do portão (e escondeu o "Liberar de longe"). Pela voz ele já recusava, mas a tela não podia ficar assim. Agora:
