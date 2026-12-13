@@ -37,8 +37,8 @@ object InicioAutomatico {
     /** Espera depois da atualização: a BYD liga a chave ao instalar, e você ainda está na tela do instalador. */
     private const val AFTER_UPDATE_MS = 25_000L
     private const val AFTER_START_MS = 40_000L
-    /** Tentativas que abriram a tela e não conseguiram, por versão. */
-    const val MAX_TRIES = 3
+    /** Tentativas que abriram a tela e não conseguiram por acaso, por versão (a segunda fica para a próxima partida). */
+    const val MAX_TRIES = 2
     /** As conferências de cada minuto tentam de novo só nestes minutos depois da atualização. */
     private const val RETRY_WINDOW_MS = 10 * 60_000L
 
@@ -156,8 +156,10 @@ object InicioAutomatico {
         DONE,
         /** Não deu para tentar agora (carro andando, serviço do volante parado, conversa aberta): tenta depois. */
         LATER,
-        /** Abriu a tela e algo não foi como o esperado: conta como tentativa. */
+        /** Abriu a tela e algo deu errado por acaso (a tela demorou, o toque não pegou): conta como tentativa. */
         FAILED,
+        /** A tela não é como o esperado (sem a linha, duas linhas, outra chave, uma pergunta): não tenta de novo sozinho. */
+        STOPPED,
         /** Esta central não tem a tela, ou ela não abre: não adianta tentar de novo nesta versão. */
         IMPOSSIBLE,
     }
@@ -251,7 +253,7 @@ object InicioAutomatico {
         val stamp = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR")).format(Date())
         var lastTry = false
         when (r.kind) {
-            Kind.DONE, Kind.IMPOSSIBLE -> cfg.autoStartVersion = v
+            Kind.DONE, Kind.IMPOSSIBLE, Kind.STOPPED -> cfg.autoStartVersion = v
             Kind.FAILED -> {
                 val n = triesFor(cfg.autoStartTries, v) + 1
                 cfg.autoStartTries = "$v:$n"
@@ -267,7 +269,7 @@ object InicioAutomatico {
             r.kind == Kind.DONE && r.changed -> main.post {
                 try { Toast.makeText(app, "Desliguei a inicialização automática do Jarvis na tela da BYD.", Toast.LENGTH_LONG).show() } catch (e: Exception) { }
             }
-            r.kind == Kind.IMPOSSIBLE || lastTry -> main.post {
+            r.kind == Kind.IMPOSSIBLE || r.kind == Kind.STOPPED || lastTry -> main.post {
                 OverlayService.notice(
                     app,
                     "Não consegui desligar a inicialização automática do Jarvis na tela da BYD. " +
@@ -374,8 +376,8 @@ object InicioAutomatico {
         }
         val found = when (val r = row) {
             null -> return Result(Kind.FAILED, "a tela da BYD não apareceu em 10 s (telas: ${describeActivities(pm)})")
-            is Row.Missing -> return Result(Kind.FAILED, "não achei o $label na lista da BYD (vi: ${r.seen.take(12).joinToString(", ")})")
-            is Row.Problem -> return Result(Kind.FAILED, "nada tocado: ${r.why}")
+            is Row.Missing -> return Result(Kind.STOPPED, "não achei o $label na lista da BYD (vi: ${r.seen.take(12).joinToString(", ")})")
+            is Row.Problem -> return Result(Kind.STOPPED, "nada tocado: ${r.why}")
             is Row.Found -> r
         }
         val kind = found.switch.className?.substringAfterLast('.') ?: "?"
@@ -398,13 +400,13 @@ object InicioAutomatico {
                 // outra coisa na frente (uma pergunta da BYD?): não responde nada
                 val seen = WhatsAppSender.frontTexts(BYD_PKG).take(8)
                 return Result(
-                    Kind.FAILED,
+                    Kind.STOPPED,
                     if (seen.isEmpty()) "depois do toque a tela da BYD saiu da frente; confira a chave à mão"
                     else "depois do toque apareceu outra coisa na tela da BYD (${seen.joinToString(" / ")}); não respondi nada",
                 )
             }
         }
-        return Result(Kind.FAILED, "toquei na chave do $label, mas ela continuou ligada ($kind)")
+        return Result(Kind.STOPPED, "toquei na chave do $label, mas ela continuou ligada ($kind)")
     }
 
     /** Fecha a tela da BYD (o voltar do sistema), só se ela estiver na frente; no máximo duas vezes. */
