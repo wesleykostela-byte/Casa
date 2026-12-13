@@ -89,11 +89,13 @@ object Brain {
         val c = claude ?: return Answer("Configure a chave da API do Claude em Configurações.", false)
         // a posição já costuma estar pronta (o app acompanha o GPS); se não, espera no máximo 2,5 s
         val here = try { CarLocation.get(ctx, 2500) } catch (e: Throwable) { null }
-        c.city = here?.city
-        c.region = here?.region
+        // v80: sem posição nova (estacionamento coberto), a última conhecida, com a hora: a cidade ajuda a busca
+        val before = if (here == null) try { CarLocation.lastKnown(ctx) } catch (e: Throwable) { null } else null
+        c.city = here?.city ?: before?.first?.city
+        c.region = here?.region ?: before?.first?.region
         var leftApp = false
         val reply = try {
-            c.chat(text, buildTools(), systemPrompt(here), cfg.webSearch, onText) { name, args ->
+            c.chat(text, buildTools(), systemPrompt(here, before), cfg.webSearch, onText) { name, args ->
                 if (name == "navegar" || name == "escolher_no_mapa" || name == "enviar_ao_jarvis") leftApp = true
                 if (name == "trabalho_e_saida" && args.optString("acao") == "rota") leftApp = true
                 if (name == "resumo_da_semana" && args.optBoolean("enviar", false)) leftApp = true
@@ -105,6 +107,12 @@ object Brain {
         }
         return splitAnswer(reply, leftApp)
     }
+
+    /**
+     * A resposta termina com uma pergunta para ele ("Qual você quer?")? Aí a janelinha e a tela voltam a ouvir, mesmo
+     * com o modo live e o modo conversa desligados (v80: em 13/12 a janelinha perguntou qual shopping e fechou).
+     */
+    fun asksBack(text: String): Boolean = text.trim().trimEnd('"', '\'', '”', '’', ')', ']', '*', ' ').endsWith("?")
 
     /** O recado como o Jarvis do trabalho deve receber: sem "dizendo"/"que" e, se for pergunta, com "?". */
     private fun forwardText(verb: String, rest: String): String {
@@ -896,7 +904,7 @@ object Brain {
             val message: String
             val intent: Intent
             if (which == "waze") {
-                val place = if (nearby) null else Geo.lookup(destination, CarLocation.recent())
+                val place = if (nearby) null else Geo.lookup(destination, CarLocation.recent() ?: CarLocation.lastNamed())
                 val uri = if (place != null) {
                     message = "Navegação iniciada no Waze para ${place.name}."
                     "waze://?ll=${place.lat},${place.lon}&navigate=yes"
@@ -1403,7 +1411,7 @@ object Brain {
      * O texto de sistema do Claude em duas partes: a fixa (regras, ferramentas, luzes), que a API guarda no cache por
      * 1 hora e cobra 10% nas chamadas seguintes, e a do momento (hora e onde o carro está), que muda a cada pedido.
      */
-    fun systemPrompt(here: CarLocation.Here? = null): ClaudeClient.Prompt {
+    fun systemPrompt(here: CarLocation.Here? = null, before: Pair<CarLocation.Here, Long>? = null): ClaudeClient.Prompt {
         val names = if (lights.isEmpty()) "nenhuma" else lights.joinToString { it.name }
         val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
         val zone = java.util.TimeZone.getDefault().id
@@ -1417,6 +1425,16 @@ object Brain {
             val where = listOfNotNull(here.street, here.city, here.region).joinToString(", ")
             "O carro está agora em " + (if (where.isNotBlank()) where else "local sem endereço conhecido") +
                 " (latitude %.5f, longitude %.5f).".format(Locale.US, here.lat, here.lon)
+        } else if (before != null) {
+            // v80: sem GPS agora, mas com a última posição conhecida (o carro costuma estar no mesmo lugar)
+            val (h, at) = before
+            val where = listOfNotNull(h.street, h.city, h.region).joinToString(", ")
+            val mins = ((System.currentTimeMillis() - at) / 60_000L).coerceAtLeast(0L)
+            "Sem sinal de GPS agora (garagem ou estacionamento coberto). A última posição conhecida, de " +
+                (if (mins < 120) "$mins minutos atrás" else "${mins / 60} horas atrás") + ", era em " +
+                (if (where.isNotBlank()) where else "local sem endereço conhecido") +
+                " (latitude %.5f, longitude %.5f).".format(Locale.US, h.lat, h.lon) +
+                " Para lugares pedidos sem a cidade (shopping, restaurante, posto), procure primeiro nessa cidade, sem perguntar."
         } else "A localização do carro não está disponível; se o pedido depender dela, pergunte a cidade ou o bairro."
         val abilities = if (cfg.carEnabled) "abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador, mandar mensagem ao Jarvis e ler e comandar o carro (janelas, ar-condicionado e porta-malas)"
             else "abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador e mandar mensagem ao Jarvis"

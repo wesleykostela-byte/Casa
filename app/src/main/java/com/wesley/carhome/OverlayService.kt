@@ -55,6 +55,9 @@ class OverlayService : Service() {
     private var lastActivity = 0L
     private var lastSpoken = ""
     private var closeAfterSpeech = false
+    /** A última resposta terminou com pergunta: depois de falar, ouve a resposta (e insiste até [FOLLOW_UP_MS]). */
+    private var followUp = false
+    private var followUpUntil = 0L
     private var retries = 0
     /** Até quando ela insiste em ouvir a resposta de uma pergunta do app (o apito do sensor atrapalha). */
     private var questionUntil = 0L
@@ -175,7 +178,7 @@ class OverlayService : Service() {
         if (!busy) return
         // chegou resposta do Jarvis do trabalho enquanto ela falava ou pensava: fala antes de ouvir
         if (external.isNotEmpty()) { speakExternal(); return }
-        show("🎤  Pode falar", if (askingNow()) answerHint() else if (live) "Toque aqui para encerrar." else "")
+        show("🎤  Pode falar", if (askingNow()) answerHint() else if (live) "Toque aqui para encerrar." else if (System.currentTimeMillis() < followUpUntil) "Pode responder." else "")
         voice?.stop()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             show("Sem reconhecimento de voz", "Esta central não tem reconhecimento de voz.")
@@ -258,6 +261,10 @@ class OverlayService : Service() {
             main.postDelayed({ if (busy && !speakingNow) listen() }, 400)
         } else if (live && System.currentTimeMillis() - lastActivity < limit) {
             main.postDelayed({ listen() }, 250)
+        } else if (System.currentTimeMillis() < followUpUntil) {
+            // v80: o Jarvis perguntou algo (ex.: qual dos lugares): continua ouvindo a resposta por até 20 s
+            show(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada" else "Não entendi", "Pode responder, ou toque para encerrar.")
+            main.postDelayed({ if (busy && !speakingNow) listen() }, 400)
         } else {
             show("Até mais", "")
             main.postDelayed(hide, 700)
@@ -283,6 +290,8 @@ class OverlayService : Service() {
         show("Pensando...", "Você: $text")
         lastSpoken = ""
         closeAfterSpeech = false
+        followUp = false
+        followUpUntil = 0L
         var stream: Voice.SpeechStream? = null
         val shown = StringBuilder()
         val feeder = SentenceFeeder { sentence ->
@@ -312,7 +321,9 @@ class OverlayService : Service() {
                 if (turn == myTurn) thinkingNow = false
                 if (turn != myTurn || !busy) return@post
                 lastActivity = System.currentTimeMillis()
-                closeAfterSpeech = answer.leftApp || !live
+                // v80: terminou com pergunta ("Qual você quer?"): ouve a resposta, mesmo sem o modo live
+                followUp = Brain.asksBack(answer.text)
+                closeAfterSpeech = !followUp && (answer.leftApp || !live)
                 show("Jarvis", answer.screen)
                 feeder.finish()
                 val st = stream
@@ -346,6 +357,10 @@ class OverlayService : Service() {
         if (!busy) return
         lastActivity = System.currentTimeMillis()
         if (external.isNotEmpty()) { speakExternal(); return }
+        if (followUp) {
+            followUp = false
+            followUpUntil = System.currentTimeMillis() + FOLLOW_UP_MS
+        }
         if (closeAfterSpeech) main.postDelayed(hide, 1200)
         else main.postDelayed({ if (busy && !speakingNow) listen() }, 150)
     }
@@ -553,6 +568,8 @@ class OverlayService : Service() {
         private const val EXTRA_SAY = "dizer"
         /** Quanto tempo ela insiste em ouvir a resposta de uma pergunta do app. */
         private const val QUESTION_MS = 30_000L
+        /** Depois de uma resposta que termina com pergunta, quanto tempo a janelinha insiste em ouvir (v80). */
+        private const val FOLLOW_UP_MS = 20_000L
 
         private val GOODBYE = Regex(
             "^(?:(?:ok|tá|ta|beleza|certo)\\s+)?(?:tchau(?:\\s+tchau)?|at[eé]\\s+(?:mais|logo)|valeu|" +

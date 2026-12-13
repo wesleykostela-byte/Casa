@@ -565,6 +565,45 @@ object CarLocation {
     }
 
     /**
+     * Sem posição nova (garagem, estacionamento coberto): a última conhecida, de qualquer idade, com o nome do lugar e
+     * de quando é (v80). Em 13/12, num estacionamento coberto em Cuiabá, "me leva ao Shopping Estação" sem dizer a cidade
+     * foi procurado no Brasil todo, porque a posição tinha mais de 15 minutos e o Jarvis ficava sem nenhuma. Usa a mais
+     * nova entre a do sistema e a guardada pelo app (que sobrevive ao app fechado). Null = nenhuma posição desde sempre.
+     */
+    @SuppressLint("MissingPermission")
+    fun lastKnown(ctx: Context): Pair<Here, Long>? {
+        lastHere?.let { return it to lastHereAt }
+        val app = ctx.applicationContext
+        if (!hasPermission(app)) return null
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
+        val l = try { newest(lm, providers) } catch (e: Exception) { null }
+        val saved = parseSaved(Config(app).savedFix)
+        val now = System.currentTimeMillis()
+        val lAt = l?.let { now - ageMs(it) }
+        val loc: Location
+        val at: Long
+        if (l != null && lAt != null && (saved == null || lAt >= saved.at)) {
+            loc = l
+            at = lAt
+        } else if (saved != null) {
+            loc = Location("guardada").apply { latitude = saved.lat; longitude = saved.lon }
+            at = saved.at
+        } else {
+            return null
+        }
+        val h = try { name(app, loc) } catch (e: Exception) { Here(loc.latitude, loc.longitude, null, null, null) }
+        if (h.city != null && lastHere == null) {
+            lastHere = h
+            lastHereAt = at
+        }
+        return h to at
+    }
+
+    /** O último lugar com nome, de qualquer idade (para preferir resultados por perto numa busca); null = nenhum. */
+    fun lastNamed(): Here? = lastHere
+
+    /**
      * Cidade, estado e rua da posição. Reaproveita o nome se o carro andou menos de ~1 km; até ~5 km usa
      * o nome anterior e atualiza em segundo plano; mais longe, espera o nome por no máximo 2,5 s.
      */

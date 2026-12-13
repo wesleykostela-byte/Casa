@@ -14,6 +14,13 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 80
+
+Correções do teste de 13/12: o Wesley pediu "me leva ao Shopping Estação" num estacionamento coberto em Cuiabá.
+
+- **A janelinha ouve a resposta quando pergunta algo.** O Jarvis achou outros shoppings, perguntou "qual você quer?" e a janelinha fechou sem ouvir. Com o modo live desligado, ela sempre fechava depois de responder, mesmo quando a resposta terminava com uma pergunta. Agora, quando a resposta termina com pergunta, ela continua ouvindo por até 20 segundos, com o modo live e o modo conversa ligados ou não. A tela cheia faz o mesmo.
+- **Sem GPS, a cidade da última posição.** Com a posição de mais de 15 minutos, o Jarvis ficava sem nenhuma localização e procurava o lugar no Brasil todo. Agora ele usa a última posição conhecida e diz de quando ela é. A busca no mapa também prefere os resultados perto dessa última posição.
+
 ## Novidades da versão 79
 
 - **Plaquinha de velocidade máxima.** O King do Wesley não lê placas, então o Jarvis desenha a plaquinha redonda: na aba Estrada ela fica do lado da velocidade, e no pop-up fica embaixo da marcha. Passando do limite, a plaquinha e o número da velocidade ficam vermelhos. A folga é de 2 km/h, porque o painel do carro marca um pouco acima da velocidade real. O limite vem de duas fontes:

@@ -1000,7 +1000,8 @@ class MainActivity : AppCompatActivity() {
             }
             if (turn != myTurn) return@launch
             thinking = false
-            reopenAfter = !a.leftApp && Brain.cfg.conversationMode
+            // v80: terminou com pergunta ("Qual você quer?"): volta a ouvir, mesmo sem o modo conversa
+            reopenAfter = !a.leftApp && (Brain.cfg.conversationMode || Brain.asksBack(a.text))
             showExchange(s, a.screen, muted = false)
             feeder.finish()
             val st = stream
