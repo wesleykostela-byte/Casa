@@ -67,6 +67,8 @@ object CarWatch {
                 val s = CarState(r)
                 if (!s.hasData) next = SLOW_MS
                 check(app, cfg, s)
+                // a conta da viagem (aba Viagem): tempo, motor, EV x HEV, hodômetro e tanque
+                if (s.hasData) try { Viagem.onReading(app, s, full) } catch (e: Exception) { }
                 if (s.hasData) {
                     try { GateAuto.onCar(app, cfg, s) } catch (e: Exception) { }
                     try { AutoApp.onCar(app, cfg, s) } catch (e: Exception) { }

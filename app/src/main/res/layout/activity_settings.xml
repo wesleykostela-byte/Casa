@@ -339,6 +339,16 @@
             android:id="@+id/cbWarnTyres"
             style="@style/Check"
             android:text="Ao ligar o carro, avisar por voz pneu com pressão baixa ou vazando (pelo alerta do próprio carro)" />
+        <TextView
+            style="@style/Label"
+            android:text="Preço do litro do combustível, em reais (para o custo na aba Viagem; vazio = sem custo)" />
+        <EditText
+            android:id="@+id/etFuelPrice"
+            style="@style/Field"
+            android:hint="ex.: 6,39"
+            android:inputType="numberDecimal"
+            android:digits="0123456789,."
+            android:textColorHint="@color/muted" />
         <CheckBox
             android:id="@+id/cbCarBubble"
             style="@style/Check"

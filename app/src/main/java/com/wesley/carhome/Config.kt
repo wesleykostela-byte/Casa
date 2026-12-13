@@ -467,6 +467,13 @@ class Config(ctx: Context) {
         Registro.i("localização", logLine)
     }
 
+    // ---------- v71 ----------
+
+    /** Preço do litro do combustível ("6,39"), para o custo da viagem. Vazio = o custo não aparece. */
+    var fuelPrice: String
+        get() = s("fuel_price")
+        set(v) = put("fuel_price", v)
+
     // ---------- v70 ----------
 
     /** Avisar por voz quando o tanque passar de 15% para baixo (no máximo a cada 3 horas). */

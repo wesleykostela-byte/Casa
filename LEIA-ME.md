@@ -14,6 +14,25 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 71
+
+- **Abas na tela principal: Jarvis, Estrada e Viagem.** Ficam numa faixa logo abaixo da barra de cima e trocam só com um toque. Nada troca sozinho, nem pela velocidade (na cidade passa de 60 km/h). A janelinha de voz continua aparecendo por cima de qualquer aba.
+- **Estrada.** Os números grandes para olhar de relance:
+  - velocidade e marcha;
+  - o motor a combustão em 3D, com a rotação e o modo (EV ou HEV);
+  - tanque e bateria com as autonomias;
+  - os quatro pneus;
+  - quanto sobra de autonomia para chegar em casa.
+  Com a leitura parada, a velocidade fica apagada, como na aba Jarvis.
+- **Viagem.** A viagem começa quando o carro liga, continua pelas paradas e recomeça depois de 6 horas com o carro desligado (ou no botão "Nova viagem", que pergunta antes). Mostra:
+  - os quilômetros rodados, pelo hodômetro, e o tempo com o carro ligado;
+  - os litros gastos, pelo tanque de 48 L, e os quilômetros por litro;
+  - quanto foi no modo EV;
+  - o custo, se você preencher o preço do litro em Configurações > Carro;
+  - a barra EV x HEV, o tempo com o motor a combustão ligado, bateria e tanque de saída e os abastecimentos;
+  - se dá para chegar em casa sem abastecer. É uma estimativa: a distância em linha reta vezes 1,3 (a estrada é mais longa), comparada com a autonomia que o carro informa.
+  A conta fica guardada no aparelho, então reabrir o app não perde a viagem.
+
 ## Novidades da versão 70
 
 Melhorias por dentro, saídas da auditoria de 12/12:

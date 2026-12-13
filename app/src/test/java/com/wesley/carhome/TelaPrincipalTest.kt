@@ -426,6 +426,79 @@ class TelaPrincipalTest {
         controller.pause().stop().destroy()
     }
 
+    // ---------- abas (v71) ----------
+
+    private fun estradaExemplo(stale: Boolean = false) = EstradaData(
+        clock = "21:40", outside = 30, speed = 104, stale = stale, gear = "D", engineOn = true, rpm = 1850, ev = false,
+        fuel = 75, fuelRange = 868, battery = 42, evRange = 25, tyres = listOf(241, 234, 241, 241),
+        tyreAlerts = List(4) { false }, homeKm = 712, range = 893,
+    )
+
+    private fun viagemExemplo(price: Double?) = ViagemData(
+        trip = Viagem.Trip(
+            startedAt = now - 9 * 60 * minute, lastOnAt = now, startOdo = 41_200, odo = 41_956,
+            startFuel = 100, fuel = 75, segStartFuel = 100, fuelUsedPct = 50.0,
+            startBattery = 100.0, battery = 42.0, onMs = (9 * 60 + 12) * minute,
+            engineMs = 61 * minute, engineKnownMs = 100 * minute, evKm = 212.0, otherKm = 544.0,
+            refuels = mutableListOf(Viagem.Refuel(now - 3 * 60 * minute, 50, 100)),
+        ),
+        subtitle = "Sábado, 12 de dezembro · saída às 5:11",
+        title = "Viagem de hoje",
+        price = price,
+        homeKm = 712,
+        fuelRange = 868,
+        evRange = 25,
+        refuelTimes = listOf("13:40"),
+    )
+
+    /** A aba Estrada na central deitada (1280 x 720, como o King), com o motor a combustão ligado no HEV. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun abaEstradaDeitada() = render("18-aba-estrada") { ui ->
+        ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
+        ui.showTab(Abas.ESTRADA)
+        ui.estrada.show(estradaExemplo())
+        check(ui.tabs.selected == Abas.ESTRADA)
+    }
+
+    /** Em pé, com a leitura parada (velocidade apagada, motor sem leitura) e pouca autonomia para chegar. */
+    @Test
+    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    fun abaEstradaEmPe() = render("19-aba-estrada-em-pe") { ui ->
+        ui.showTab(Abas.ESTRADA)
+        val d = estradaExemplo(stale = true)
+        ui.estrada.show(
+            EstradaData(
+                d.clock, d.outside, 84, true, "D", d.engineOn, d.rpm, d.ev, 9, 70, 12, 8,
+                listOf(241, 193, 241, 241), listOf(false, true, false, false), homeKm = 712, range = 78,
+            ),
+        )
+    }
+
+    /** A aba Viagem deitada, com o preço do litro preenchido (aparece o custo). */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun abaViagemDeitada() = render("20-aba-viagem") { ui ->
+        ui.showTab(Abas.VIAGEM)
+        ui.viagem.show(viagemExemplo(price = 6.39))
+    }
+
+    /** Em pé e sem o preço do litro: três cartões, sem o custo. */
+    @Test
+    @RoboConfig(qualifiers = "w720dp-h1280dp-port-mdpi")
+    fun abaViagemEmPe() = render("21-aba-viagem-em-pe") { ui ->
+        ui.showTab(Abas.VIAGEM)
+        ui.viagem.show(viagemExemplo(price = null))
+    }
+
+    /** Nenhuma viagem ainda (app novo): o texto explica quando ela começa. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun abaViagemVazia() = render("22-aba-viagem-vazia") { ui ->
+        ui.showTab(Abas.VIAGEM)
+        ui.viagem.show(ViagemData(null, "Começa quando o carro ligar", "Viagem", null, null, null, null, emptyList()))
+    }
+
     private fun render(name: String, fill: (MainScreen) -> Unit) {
         val app = RuntimeEnvironment.getApplication()
         val ctx = ContextThemeWrapper(app, R.style.Theme_CarHome)

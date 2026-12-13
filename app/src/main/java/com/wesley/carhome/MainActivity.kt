@@ -184,11 +184,131 @@ class MainActivity : AppCompatActivity() {
         ui.chipWeather.setOnClickListener { showWeather() }
         ui.chipCar.setOnClickListener { showCar() }
         ui.onGateStateTap { onGateStateTap() }
+        ui.tabs.onSelect = { i -> openTab(i) }
+        ui.viagem.onNewTrip = { confirmNewTrip() }
+        ui.showTab(Abas.current)
         ui.showExchange(said, answer, answerMuted, greetingShown)
         ui.setOrb(orbMode, orbHint())
         renderWork()
         renderGate()
         refreshChips()
+    }
+
+    // ---------- abas (v71) ----------
+
+    /** Toque numa aba: troca à mão (nada troca sozinho, nem pela velocidade). */
+    private fun openTab(i: Int) {
+        Abas.current = i
+        ui.showTab(i)
+        Registro.i("tela", "aba ${Abas.LABELS.getOrElse(i) { "$i" }}")
+        viagemShownAt = 0L
+        renderTabs()
+    }
+
+    private var viagemShownAt = 0L
+
+    /** Redesenha a aba aberta, se for uma das desenhadas (a Viagem no máximo a cada 2 s). */
+    private fun renderTabs() {
+        when (Abas.current) {
+            Abas.ESTRADA -> ui.estrada.show(estradaData())
+            Abas.VIAGEM -> {
+                val mono = android.os.SystemClock.elapsedRealtime()
+                if (mono - viagemShownAt < 2_000L) return
+                viagemShownAt = mono
+                ui.viagem.show(viagemData())
+            }
+        }
+    }
+
+    /** Distância de casa pela estrada (estimativa), da posição mais nova; null = sem casa salva ou sem posição. */
+    private fun homeRoadKm(): Int? = homeDistanceM()?.let { Viagem.roadKm(it) }
+
+    private val clockFormat = java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR"))
+
+    private fun estradaData(): EstradaData {
+        val cfg = Brain.cfg
+        val mono = android.os.SystemClock.elapsedRealtime()
+        val full = CarLink.full?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 5 * 60_000L }
+        val quick = CarLink.quick?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 60_000L }
+        val live = CarLink.live?.takeIf { cfg.carEnabled && it.hasData && mono - it.gotAt < 60_000L }
+        val newest = listOfNotNull(live, quick, full).maxByOrNull { it.gotAt }
+        val limit = if (CarLive.active) CarLive.STALE_MS else CarLive.STALE_SLOW_MS
+        val age = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxOfOrNull { it.gotAt }?.let { mono - it }
+        val stale = CarLive.carOn && age != null && age > limit
+        val engine = listOfNotNull(live, quick, full).filter { it.engineRpm != null }.maxByOrNull { it.gotAt }
+        val battery = listOfNotNull(live, full).filter { it.battery != null }.maxByOrNull { it.gotAt }?.battery
+        val fuel = listOfNotNull(live, full).filter { it.fuel != null }.maxByOrNull { it.gotAt }?.fuel
+        val ev = listOfNotNull(live, quick, full).filter { it.evMode != null }.maxByOrNull { it.gotAt }?.evMode
+        val range = full?.let { f -> if (f.fuelRange == null && f.evRange == null) null else (f.fuelRange ?: 0) + (f.evRange ?: 0) }
+        return EstradaData(
+            clock = clockFormat.format(java.util.Date()),
+            outside = full?.outside,
+            speed = newest?.speed?.let { Math.round(it).toInt() },
+            stale = stale,
+            gear = newest?.gear ?: full?.gear,
+            engineOn = engine?.engineOn,
+            rpm = engine?.engineRpm,
+            ev = ev,
+            fuel = fuel,
+            fuelRange = full?.fuelRange,
+            battery = battery?.let { Math.round(it).toInt() },
+            evRange = full?.evRange,
+            tyres = List(4) { full?.tyres?.getOrNull(it) },
+            tyreAlerts = (0..3).map { full?.tyreAlert(it) == true },
+            homeKm = homeRoadKm(),
+            range = range,
+        )
+    }
+
+    private val tripDay = java.text.SimpleDateFormat("EEEE, d 'de' MMMM", java.util.Locale("pt", "BR"))
+
+    private fun viagemData(): ViagemData {
+        val t = Viagem.current(this)
+        val full = CarLink.full?.takeIf { Brain.cfg.carEnabled && it.hasData && android.os.SystemClock.elapsedRealtime() - it.gotAt < 10 * 60_000L }
+        val now = System.currentTimeMillis()
+        val title = when {
+            t == null -> "Viagem"
+            sameDay(t.startedAt, now) -> "Viagem de hoje"
+            sameDay(t.startedAt, now - 24 * 60 * 60_000L) -> "Viagem desde ontem"
+            else -> "Viagem desde " + java.text.SimpleDateFormat("d/MM", java.util.Locale("pt", "BR")).format(java.util.Date(t.startedAt))
+        }
+        val subtitle = t?.let {
+            tripDay.format(java.util.Date(it.startedAt)).replaceFirstChar { c -> c.uppercase() } + " · saída às " + clockFormat.format(java.util.Date(it.startedAt))
+        } ?: "Começa quando o carro ligar"
+        return ViagemData(
+            trip = t,
+            subtitle = subtitle,
+            title = title,
+            price = Viagem.price(Brain.cfg.fuelPrice),
+            homeKm = homeRoadKm(),
+            fuelRange = full?.fuelRange,
+            evRange = full?.evRange,
+            refuelTimes = t?.refuels?.map { clockFormat.format(java.util.Date(it.at)) }.orEmpty(),
+        )
+    }
+
+    private fun sameDay(a: Long, b: Long): Boolean {
+        val ca = java.util.Calendar.getInstance().apply { timeInMillis = a }
+        val cb = java.util.Calendar.getInstance().apply { timeInMillis = b }
+        return ca.get(java.util.Calendar.YEAR) == cb.get(java.util.Calendar.YEAR) && ca.get(java.util.Calendar.DAY_OF_YEAR) == cb.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+
+    /** "Nova viagem": confirma antes de apagar a conta da viagem atual. */
+    private fun confirmNewTrip() {
+        try {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Começar uma viagem nova?")
+                .setMessage("A conta da viagem atual (quilômetros, combustível, EV) é apagada. A nova começa na próxima leitura com o carro ligado.")
+                .setPositiveButton("Nova viagem") { _, _ ->
+                    Viagem.reset(this)
+                    viagemShownAt = 0L
+                    renderTabs()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        } catch (e: Exception) {
+            Registro.e("tela", "a pergunta da nova viagem não abriu", e)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -415,6 +535,7 @@ class MainActivity : AppCompatActivity() {
         if (age != null && !stale) handler.postDelayed(staleCheck, limit - age + 200)
         val date = dateFormat.format(java.util.Date(now)).replaceFirstChar { it.uppercase() }
         ui.showDash(date, full, quick, live, stale)
+        renderTabs()
     }
 
     /** Toque em bateria e tanque: abre os dados do carro e pede uma leitura nova. */

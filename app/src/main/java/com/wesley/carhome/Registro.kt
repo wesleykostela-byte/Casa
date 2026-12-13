@@ -209,6 +209,7 @@ class JarvisApp : Application() {
         super.onCreate()
         Registro.init(this)
         Weather.init(this)
+        Viagem.init(this)
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
         Registro.i("app", "processo iniciado (versão $version, Android ${Build.VERSION.RELEASE}/SDK ${Build.VERSION.SDK_INT})")
         val previous = Thread.getDefaultUncaughtExceptionHandler()

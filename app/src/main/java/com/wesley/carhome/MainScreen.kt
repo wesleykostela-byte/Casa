@@ -34,6 +34,20 @@ class MainScreen(val root: View) {
     private val tvGateHome: TextView = root.findViewById(R.id.tvGateHome)
     private val gateView: GateView = root.findViewById(R.id.gateView)
 
+    // ---------- abas (v71) ----------
+    val tabs: TabsView = root.findViewById(R.id.tabs)
+    private val jarvisTab: View = root.findViewById(R.id.jarvisTab)
+    val estrada: EstradaView = root.findViewById(R.id.estradaView)
+    val viagem: ViagemView = root.findViewById(R.id.viagemView)
+
+    /** Mostra a aba [i] (veja [Abas]) e esconde as outras. */
+    fun showTab(i: Int) {
+        tabs.select(i)
+        jarvisTab.visibility = if (i == Abas.JARVIS) View.VISIBLE else View.GONE
+        estrada.visibility = if (i == Abas.ESTRADA) View.VISIBLE else View.GONE
+        viagem.visibility = if (i == Abas.VIAGEM) View.VISIBLE else View.GONE
+    }
+
     /** Desenho do portão na tela (Configurações > Portão > tipo do portão). */
     fun setGateStyle(basculante: Boolean) {
         gateView.basculante = basculante

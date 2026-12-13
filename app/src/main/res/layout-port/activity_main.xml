@@ -77,6 +77,26 @@
 
     <View style="@style/Tela.Divisor" />
 
+    <com.wesley.carhome.TabsView
+        android:id="@+id/tabs"
+        android:layout_width="match_parent"
+        android:layout_height="54dp" />
+
+    <View style="@style/Tela.Divisor" />
+
+    <!-- as abas: a do Jarvis (a tela de sempre) e as desenhadas (Estrada, Viagem...), trocadas à mão -->
+    <FrameLayout
+        android:id="@+id/tabContent"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+    <LinearLayout
+        android:id="@+id/jarvisTab"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -360,4 +380,17 @@
                 android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
+    </LinearLayout>
+        <com.wesley.carhome.EstradaView
+            android:id="@+id/estradaView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <com.wesley.carhome.ViagemView
+            android:id="@+id/viagemView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+    </FrameLayout>
 </LinearLayout>
