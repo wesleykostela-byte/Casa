@@ -84,7 +84,7 @@ internal class TelaArt(private val ctx: Context) {
 
     /**
      * A plaquinha de velocidade máxima (v79), como a da estrada: disco branco, aro vermelho e o número preto. Passando do
-     * limite ([over]), fica toda vermelha com o número branco.
+     * limite ([over]), fica toda vermelha com o número branco; é o único aviso (v90: a velocidade continua branca).
      */
     fun speedSign(c: Canvas, cx: Float, cy: Float, radius: Float, kmh: Int, over: Boolean) {
         fill.color = if (over) SIGN_RED else SIGN_WHITE
@@ -128,8 +128,6 @@ internal class TelaArt(private val ctx: Context) {
         const val SIGN_WHITE = 0xFFFFFFFF.toInt()
         const val SIGN_INK = 0xFF000000.toInt()
 
-        /** A velocidade acima do limite, no fundo escuro (mais clara que o vermelho da plaquinha, para ler bem). */
-        const val OVER_TEXT = 0xFFFF5A52.toInt()
     }
 }
 

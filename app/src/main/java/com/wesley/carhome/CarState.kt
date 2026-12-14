@@ -52,6 +52,14 @@ class CarState(val json: JSONObject) {
     val leaks: List<Int?> = list("pneus_vazamento", 4)
     val locks: List<Int?> = list("travas", 4)
     val problems: JSONObject? = json.optJSONObject("problemas")
+    /** v90: o ACC, a faixa e as luzes para a visão do carro ("painel cena"); null = a leitura não trouxe. */
+    val scene: Cena? = json.optJSONObject("cena")?.let { c ->
+        fun n(k: String): Int? = if (c.has(k) && !c.isNull(k)) c.optInt(k) else null
+        Cena(
+            speed = speed, accColor = n("acc_cor"), accSet = n("acc_vel"), accGap = n("acc_dist"), accLead = n("frente"),
+            lanePos = n("faixa"), turn = n("seta"), flash = n("pisca"), brake = n("freio"), reverse = n("re"),
+        )
+    }
 
     private fun int(k: String): Int? = if (json.has(k) && !json.isNull(k)) json.optInt(k) else null
     private fun dbl(k: String): Double? = if (json.has(k) && !json.isNull(k)) json.optDouble(k).takeIf { !it.isNaN() } else null

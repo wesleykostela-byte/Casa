@@ -323,7 +323,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
      * Só o que o painel mostra quase na hora, a cada meio segundo ([CarLive]): ligado, velocidade, marcha, rotação,
      * bateria e tanque, umas seis perguntas ao carro. "ms_carro" é quanto elas levaram, para o registro.
      */
-    fun panel(): JSONObject {
+    fun panel(scene: Boolean = false): JSONObject {
         val t0 = SystemClock.elapsedRealtime()
         val o = JSONObject().put("lido_em", System.currentTimeMillis())
         basics(o)
@@ -331,8 +331,22 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         energyMode(o)
         o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
         o.putOpt("tanque", int("statistic", "getFuelPercentageValue")?.takeIf { it in 0..100 })
+        if (scene) readScene(o)
         o.put("ms_carro", SystemClock.elapsedRealtime() - t0)
         return o
+    }
+
+    /**
+     * v90: a visão do carro na aba Estrada ("painel cena", só com a aba aberta): o ACC, a posição na faixa e as luzes de
+     * trás, nove perguntas a mais (uns 13 ms no carro, pelas capturas de 14/12). O que cada número quer dizer está em [Cena].
+     */
+    private fun readScene(o: JSONObject) {
+        val c = JSONObject()
+        for ((key, where) in SCENE) {
+            val (dev, name) = where.split('.', limit = 2)
+            int(dev, name)?.let { c.put(key, it) }
+        }
+        o.put("cena", c)
     }
 
     /** Ligado, velocidade e marcha (o começo do painel; v87: também na leitura do ACC). */
@@ -639,7 +653,8 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     // ---------- pedidos (o mesmo texto vem do app para o ajudante) ----------
 
     /**
-     * Executa um pedido: "ler", "resumo", "painel" (o que a tela mostra a cada meio segundo), "janelas 0,1 fechar",
+     * Executa um pedido: "ler", "resumo", "painel" (o que a tela mostra a cada meio segundo; "painel cena" traz também
+     * o ACC, a faixa e as luzes para a visão do carro, v90), "janelas 0,1 fechar",
      * "janelas 0 pct 30", "ar liga", "ar temp 22", "ar temp 22 1", "ar vento 3", "ar auto", "ar recircula sim",
      * "portamalas abre", "catalogo", "farol" (só a luz alta). Devolve sempre um JSON com "ok".
      * v87, só leitura: "acc [parte.metodo ...]" (ACC e sensores, a cada segundo na captura), "acc_tudo <parte>" e
@@ -652,7 +667,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             when (cmd) {
                 "ler" -> read(full = true).put("ok", true)
                 "resumo" -> read(full = false).put("ok", true)
-                "painel" -> panel().put("ok", true)
+                "painel" -> panel(scene = "cena" in a).put("ok", true)
                 "catalogo" -> JSONObject().put("ok", true).put("texto", catalog())
                 "farol" -> highBeam()
                 "acc" -> acc.periodic(a)
@@ -751,6 +766,19 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
 
         /** Valores que o carro devolve para "sem leitura", "não tem" ou "falhou". */
         val INVALID = setOf(-10011, 65535, -2147482645, -2147482646, -2147482647, -2147482648, Int.MIN_VALUE)
+
+        /** v90: o que "painel cena" lê para a visão do carro: a chave no JSON e a parte.função na central. */
+        val SCENE = listOf(
+            "acc_cor" to "instrument.getACCIndicateLightColor",
+            "acc_vel" to "instrument.getAccCruisingSpeedValue",
+            "acc_dist" to "instrument.get2in1AccTimeDistance",
+            "frente" to "instrument.get2in1AccDistance",
+            "faixa" to "instrument.get2in1BodyPosition",
+            "seta" to "light.getTurnLightState",
+            "pisca" to "light.getTurnLightFlashState",
+            "freio" to "light.getStopLightState",
+            "re" to "light.getReversingLightState",
+        )
 
         private val TARGET_FEATURES = listOf(
             "BODYWORK_LF_WINDOW_TARGET_POSITION_SET",

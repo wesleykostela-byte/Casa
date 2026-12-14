@@ -11,6 +11,10 @@ class BYDAutoInstrumentDevice private constructor() : AbsBYDAutoDevice() {
     fun getAccCruisingSpeed(): Int = FakeCar.accSpeed
     fun get2in1AccDistance(): Int = FakeCar.accDistance
     fun getLaneLineState(): Int = FakeCar.lane
+    fun getACCIndicateLightColor(): Int = FakeCar.accColor
+    fun getAccCruisingSpeedValue(): Int = FakeCar.accSetSpeed
+    fun get2in1AccTimeDistance(): Int = FakeCar.accGap
+    fun get2in1BodyPosition(): Int = FakeCar.lanePos
     fun getBatteryPercent(): Int = 44
     fun getLineValue(line: Int): Int = line * 10
     fun getCallInfoResult(): String = "Fulano 11 99999-0000"

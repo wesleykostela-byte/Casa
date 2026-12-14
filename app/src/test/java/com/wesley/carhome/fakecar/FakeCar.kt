@@ -45,6 +45,18 @@ object FakeCar {
     var turnRight = 0
     var brake = 0
     var features = HashMap<Int, Int>()
+    /**
+     * v90, a visão do carro, com os números de verdade do carro: o ícone do ACC (1 branco, 4 verde), a velocidade
+     * programada, a distância escolhida (0 a 4), a posição na faixa (1 no meio, 2/3 saindo), a seta (1 apagada, 2/3
+     * esquerda, 4/5 direita; null = a seta de antes, por [turnLeft]/[turnRight]), o pisca (6 = alerta) e a ré (1 acesa).
+     */
+    var accColor = 0
+    var accSetSpeed = 110
+    var accGap = 0
+    var lanePos = 1
+    var turnState: Int? = null
+    var flash = 1
+    var reverseLight = 2
     val calls = mutableListOf<String>()
 
     fun reset() {
@@ -53,6 +65,7 @@ object FakeCar {
         tempOnlyFromVoice = false; windowsStuck = false
         accSpeed = 110; accDistance = 3; lane = 0; tja = 0; radar = intArrayOf(255, 1200, 800, 255)
         turnLeft = 0; turnRight = 0; brake = 0; features = HashMap()
+        accColor = 0; accSetSpeed = 110; accGap = 0; lanePos = 1; turnState = null; flash = 1; reverseLight = 2
         calls.clear()
     }
 

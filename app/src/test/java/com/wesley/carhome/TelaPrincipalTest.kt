@@ -531,13 +531,25 @@ class TelaPrincipalTest {
     // ---------- abas (v71) ----------
 
     // v76: a linha de cima com a viagem e o consumo real, e o tanque pelo consumo real (36 L x 17,2 km/l = 619 km)
-    private fun estradaExemplo(stale: Boolean = false) = EstradaData(
+    // v90: a visão do carro com o ACC ativo em 115, a distância 3 e o carro da frente perto
+    private fun estradaExemplo(stale: Boolean = false, scene: Cena? = Cena(speed = 104.0, accColor = 4, accSet = 115, accGap = 3, accLead = 2, lanePos = 1, turn = 1, flash = 1, brake = 3, reverse = 2)) = EstradaData(
         clock = "21:40", outside = 30, speed = 104, stale = stale, gear = "D", engineOn = true, rpm = 1850, ev = false,
         fuel = 75, fuelRange = 619, battery = 42, evRange = 25, tyres = listOf(241, 234, 241, 241),
         tyreAlerts = List(4) { false }, homeKm = 712, range = 644, fuelRangeReal = true,
         tripTime = "9 h 12 min", tripKm = 756, hevKmL = 17.2, overallKmL = 21.4, measuredL = 26.4,
-        limit = 110, limitSource = "mapa",
+        limit = 110, limitSource = "mapa", scene = scene,
     )
+
+    /** O exemplo com outra cena (e o resto igual). */
+    private fun estradaCom(scene: Cena?, limit: Int? = 110, source: String? = "mapa", alerts: List<Boolean> = List(4) { false }, speed: Int = 104): EstradaData {
+        val d = estradaExemplo()
+        return EstradaData(
+            d.clock, d.outside, speed, false, d.gear, d.engineOn, d.rpm, d.ev, d.fuel, d.fuelRange, d.battery, d.evRange,
+            listOf(241, 234, 241, if (alerts[3]) 186 else 241), alerts, d.homeKm, d.range, fuelRangeReal = true,
+            tripTime = d.tripTime, tripKm = d.tripKm, hevKmL = d.hevKmL, overallKmL = d.overallKmL, measuredL = d.measuredL,
+            limit = limit, limitSource = source, scene = scene,
+        )
+    }
 
     private fun viagemExemplo(price: Double?) = ViagemData(
         trip = Viagem.Trip(
@@ -570,7 +582,7 @@ class TelaPrincipalTest {
         check(ui.tabs.selected == Abas.ESTRADA)
     }
 
-    /** Em pé, com a leitura parada (velocidade apagada, motor sem leitura) e pouca autonomia para chegar. */
+    /** Em pé, com a leitura parada (velocidade apagada, motor sem leitura) e pouca autonomia para chegar; v90 com o ACC. */
     @Test
     @RoboConfig(qualifiers = "w720dp-h1164dp-port-mdpi")
     fun abaEstradaEmPe() = render("19-aba-estrada-em-pe") { ui ->
@@ -582,24 +594,44 @@ class TelaPrincipalTest {
                 d.clock, d.outside, 84, true, "D", d.engineOn, d.rpm, d.ev, 9, 70, 12, 8,
                 listOf(241, 193, 241, 241), listOf(false, true, false, false), homeKm = 712, range = 78,
                 tripTime = "47 min", tripKm = 38, measuredL = 2.4, limit = 80, limitSource = "Waze",
+                scene = Cena(speed = 84.0, accColor = 4, accSet = 90, accGap = 2, accLead = 3),
             ),
         )
     }
 
-    /** v79: acima da velocidade máxima (104 numa via de 80): a plaquinha e o número ficam vermelhos. */
+    /** v79: acima da velocidade máxima (104 numa via de 80): v90, só a plaquinha fica vermelha; o número continua branco. */
     @Test
     @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaEstradaAcimaDoLimite() = render("30-aba-estrada-acima-do-limite") { ui ->
         ui.setChip(ui.chipWheel, "Volante pronto", MainScreen.Tone.VOICE)
         ui.showTab(Abas.ESTRADA)
-        val d = estradaExemplo()
+        ui.estrada.show(estradaCom(Cena(speed = 104.0, accColor = 0, accGap = 0, accLead = 6), limit = 80, source = "Waze"))
+    }
+
+    /** v90: saindo da faixa pela esquerda (a linha em âmbar), o ACC esperando e nenhum carro à frente. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
+    fun abaEstradaSaindoDaFaixa() = render("31-aba-estrada-saindo-da-faixa") { ui ->
+        ui.showTab(Abas.ESTRADA)
+        ui.estrada.show(estradaCom(Cena(speed = 98.0, accColor = 1, accSet = 110, accGap = 0, accLead = 6, lanePos = 2)))
+    }
+
+    /** v90: freando com a seta da direita, o ACC desligado, o carro da frente muito perto e um pneu baixo. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
+    fun abaEstradaSetaEFreio() = render("32-aba-estrada-seta-e-freio") { ui ->
+        ui.showTab(Abas.ESTRADA)
         ui.estrada.show(
-            EstradaData(
-                d.clock, d.outside, 104, false, "D", d.engineOn, d.rpm, d.ev, d.fuel, d.fuelRange, d.battery, d.evRange,
-                d.tyres, d.tyreAlerts, d.homeKm, d.range, fuelRangeReal = true, tripTime = d.tripTime, tripKm = d.tripKm,
-                hevKmL = d.hevKmL, overallKmL = d.overallKmL, measuredL = d.measuredL, limit = 80, limitSource = "Waze",
-            ),
+            estradaCom(Cena(speed = 61.0, accColor = 0, accLead = 1, turn = 4, flash = 1, brake = 1), limit = 60, speed = 61, alerts = listOf(false, false, false, true)),
         )
+    }
+
+    /** v90: parado, sem a leitura da cena (a central não respondeu: só a estrada e o carro, sem o ACC) e sem máxima. */
+    @Test
+    @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
+    fun abaEstradaSemCena() = render("33-aba-estrada-sem-cena") { ui ->
+        ui.showTab(Abas.ESTRADA)
+        ui.estrada.show(estradaCom(null, limit = null, speed = 0))
     }
 
     /** A aba Viagem deitada, com o preço do litro preenchido (aparece o custo). */

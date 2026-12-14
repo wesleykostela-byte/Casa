@@ -3,6 +3,7 @@ package com.wesley.carhome
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.os.SystemClock
 import android.util.AttributeSet
@@ -47,6 +48,8 @@ class EstradaData(
     val limitSource: String? = null,
     /** A distância até em casa veio da rota de verdade (v81); false = linha reta vezes 1,3. */
     val homeMeasured: Boolean = false,
+    /** v90: o ACC, a faixa e as luzes para a visão do carro ([Cena]); null = a leitura não trouxe (só a estrada e o carro). */
+    val scene: Cena? = null,
 )
 
 /** A viagem e o consumo real mudam devagar: a aba e o pop-up leem no máximo a cada 5 s (a leitura do carro vem a cada meio segundo). */
@@ -116,31 +119,81 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
         measuredL = real?.liters,
         limit = sign?.kmh,
         limitSource = sign?.source,
+        // v90: a visão do carro só com a leitura de agora (o painel com a aba Estrada aberta traz a cena a cada meio segundo)
+        scene = CarLink.live?.takeIf { cfg.carEnabled && mono - it.gotAt < SCENE_MS }?.scene?.copy(speed = newest?.speed),
     )
 }
 
+/** Até quanto tempo a cena (ACC, faixa, luzes) vale na tela: mais velha que isso, some (fica a estrada sem o ACC). */
+private const val SCENE_MS = 5_000L
+
 /**
- * A aba Estrada (v71): os números grandes para olhar de relance na estrada, sem a conversa nem o portão. Velocidade,
- * os pneus no carrinho (cada número do lado da sua roda), o motor a combustão (o mesmo desenho 3D da janelinha) com a
- * rotação, tanque, bateria, marcha e quanto sobra de autonomia para chegar em casa. Deitada: velocidade, pneus e
- * motor em cima e os quatro cartões embaixo; em pé, um embaixo do outro. (v73: os pneus em linha não diziam qual era
- * qual; trocaram de lugar com a marcha, a pedido do Wesley.) v75: o botão "pop-up", na linha de cima, troca a janelinha
- * pequena do carro pela maior, com estes números ([CarBubble]), e vai para a tela inicial (v76; na v75 abria o Waze).
+ * A aba Estrada (v71; v90 redesenhada na opção B que o Wesley escolheu em 14/12): a visão grande do carro na esquerda,
+ * como a da Tesla, com a estrada andando no ritmo da velocidade, o nosso sedã branco (freio, setas, ré), o carro da
+ * frente, o ACC e o alerta de saída de faixa; em cima dela a velocidade com a plaquinha da máxima e, em volta do carro,
+ * a pressão de cada pneu. Na direita, a marcha, a bateria e o tanque, o motor a combustão e quanto sobra para chegar em
+ * casa. Em pé, a visão em cima e os cartões embaixo.
+ *
+ * A velocidade fica sempre branca: acima da máxima só a plaquinha muda (fica vermelha), a pedido do Wesley (14/12).
+ * O botão "pop-up", na linha de cima, troca a janelinha pequena do carro pela maior ([CarBubble]).
  */
 class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val art = TelaArt(ctx)
     private val car = CarArt(ctx)
+    private val cena = CenaArt(art)
     private var data: EstradaData? = null
     private val button = RectF()
+    private val view = RectF()
+    private val clip = Path()
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val chip = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** O próximo quadro da visão já foi pedido (as faixas andando, a seta piscando). */
+    private var framePending = false
+    private val frame = Runnable {
+        framePending = false
+        invalidate()
+    }
 
     /** Toque em "pop-up". */
     var onPopup: (() -> Unit)? = null
 
     fun show(d: EstradaData) {
         data = d
-        contentDescription = "Painel de estrada: " + (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade") +
-            (d.limit?.let { ", máxima $it pelo ${d.limitSource ?: "mapa"}" } ?: "")
+        contentDescription = describe(d)
         invalidate()
+    }
+
+    /** O que um leitor de tela fala da aba (e o que os testes conferem). */
+    internal fun describe(d: EstradaData): String {
+        val sb = StringBuilder("Painel de estrada: ")
+        sb.append(d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade")
+        d.limit?.let { limit ->
+            sb.append(", máxima ").append(limit).append(" pelo ").append(d.limitSource ?: "mapa")
+            if (!d.stale && Limite.over(d.speed, limit)) sb.append(", acima da máxima")
+        }
+        val s = d.scene ?: return sb.toString()
+        if (s.accActive) {
+            sb.append(", ACC ativo")
+            s.accSet?.let { sb.append(" em ").append(it) }
+        } else if (s.accStandby) {
+            sb.append(", ACC em espera")
+        }
+        s.leadText?.let { sb.append(", ").append(it) }
+        if (s.departLeft) sb.append(", saindo da faixa pela esquerda")
+        if (s.departRight) sb.append(", saindo da faixa pela direita")
+        return sb.toString()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(frame)
+        framePending = false
+        super.onDetachedFromWindow()
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -164,43 +217,188 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val d = data ?: EMPTY
         val w = width.toFloat()
         val h = height.toFloat()
-        val pad = art.dp(if (w > h) 24f else 20f)
-        val gap = art.dp(14f)
+        val land = w >= h
+        val padX = art.dp(if (land) 24f else 20f)
+        val top = art.dp(12f)
         // linha de cima (v76): o botão pop-up na esquerda e, do lado, a hora e a temperatura, a viagem, o consumo real e a
-        // distância de casa (em 13/12 a linha tinha só a hora e o botão, e ficava vazia)
-        val headY = pad + art.dp(24f)
-        val bw = art.dp(124f)
-        val bh = art.dp(46f)
-        button.set(pad, headY - bh * 0.68f, pad + bw, headY - bh * 0.68f + bh)
+        // distância de casa
+        val headH = art.dp(46f)
+        val bw = art.dp(112f)
+        val bh = art.dp(44f)
+        button.set(padX, top + (headH - bh) / 2, padX + bw, top + (headH + bh) / 2)
         art.card(c, button, edge = art.ciano, background = art.bg)
         art.text(c, "pop-up", button.centerX(), button.centerY() + art.dp(7f), art.dp(20f), art.text, art.medium, Paint.Align.CENTER, bw - art.dp(16f))
-        infoLine(c, d, pad + bw + art.dp(22f), headY, w - pad)
-        val area = RectF(pad, pad + art.dp(48f), w - pad, h - pad)
-        if (w >= h) landscape(c, d, area, gap) else portrait(c, d, area, gap)
+        infoLine(c, d, button.right + art.dp(22f), button.centerY() + art.dp(7f), w - padX)
+        val area = RectF(padX, top + headH + art.dp(12f), w - padX, h - art.dp(12f))
+        if (land) landscape(c, d, area) else portrait(c, d, area)
+        // as faixas andando e a seta piscando: o próximo quadro (parado e sem seta, nada)
+        if (cena.nextFrameMs > 0 && !framePending) {
+            framePending = true
+            postDelayed(frame, cena.nextFrameMs)
+        }
     }
 
-    private fun landscape(c: Canvas, d: EstradaData, a: RectF, gap: Float) {
-        val bottomH = (a.height() - gap) * 0.32f
-        val topH = a.height() - gap - bottomH
-        val speedW = (a.width() - 2 * gap) * 0.40f
-        val tyresW = (a.width() - 2 * gap) * 0.25f
-        val engineW = a.width() - 2 * gap - speedW - tyresW
-        speedCard(c, d, RectF(a.left, a.top, a.left + speedW, a.top + topH))
-        tyresCard(c, d, RectF(a.left + speedW + gap, a.top, a.left + speedW + gap + tyresW, a.top + topH))
-        engineCard(c, d, RectF(a.right - engineW, a.top, a.right, a.top + topH))
-        smallCards(c, d, RectF(a.left, a.bottom - bottomH, a.right, a.bottom), cols = 4, gap = gap)
+    /** Deitada (a opção B): a visão com dois terços da largura e a coluna dos cartões na direita. */
+    private fun landscape(c: Canvas, d: EstradaData, a: RectF) {
+        val gap = art.dp(16f)
+        val viewW = (a.width() - gap) * 0.668f
+        view.set(a.left, a.top, a.left + viewW, a.bottom)
+        scene(c, d, view)
+        val col = RectF(view.right + gap, a.top, a.right, a.bottom)
+        val g = art.dp(12f)
+        val rem = col.height() - 3 * g
+        var y = col.top
+        fun next(f: Float): RectF = RectF(col.left, y, col.right, y + rem * f).also { y = it.bottom + g }
+        gearCard(c, d, next(0.188f))
+        energyCard(c, d, next(0.295f))
+        engineCard(c, d, next(0.231f))
+        homeCard(c, d, RectF(col.left, y, col.right, col.bottom))
     }
 
-    private fun portrait(c: Canvas, d: EstradaData, a: RectF, gap: Float) {
-        val speedH = a.height() * 0.28f
-        val midH = a.height() * 0.30f
-        speedCard(c, d, RectF(a.left, a.top, a.right, a.top + speedH))
-        val midTop = a.top + speedH + gap
-        val tyresW = (a.width() - gap) * 0.45f
-        tyresCard(c, d, RectF(a.left, midTop, a.left + tyresW, midTop + midH))
-        engineCard(c, d, RectF(a.left + tyresW + gap, midTop, a.right, midTop + midH))
-        smallCards(c, d, RectF(a.left, midTop + midH + gap, a.right, a.bottom), cols = 2, gap = gap)
+    /** Em pé: a visão em cima; embaixo a marcha e o motor lado a lado, a bateria e o tanque, e a casa. */
+    private fun portrait(c: Canvas, d: EstradaData, a: RectF) {
+        val g = art.dp(14f)
+        val viewH = min(a.height() * 0.50f, a.width() * 0.80f)
+        view.set(a.left, a.top, a.right, a.top + viewH)
+        scene(c, d, view)
+        val rest = RectF(a.left, view.bottom + g, a.right, a.bottom)
+        val rem = rest.height() - 2 * g
+        val row1 = rem * 0.30f
+        val row2 = rem * 0.36f
+        val half = (rest.width() - g) / 2
+        gearCard(c, d, RectF(rest.left, rest.top, rest.left + half, rest.top + row1))
+        engineCard(c, d, RectF(rest.left + half + g, rest.top, rest.right, rest.top + row1))
+        val y2 = rest.top + row1 + g
+        energyCard(c, d, RectF(rest.left, y2, rest.right, y2 + row2))
+        homeCard(c, d, RectF(rest.left, y2 + row2 + g, rest.right, rest.bottom))
     }
+
+    /** A cor da velocidade: branca; apagada sem leitura ou com a leitura parada (acima da máxima, só a plaquinha muda). */
+    internal fun speedColor(d: EstradaData): Int = if (d.speed == null || d.stale) art.dim else art.text
+
+    // ---------- a visão do carro ----------
+
+    private fun scene(c: Canvas, d: EstradaData, r: RectF) {
+        val s = d.scene ?: Cena(speed = d.speed?.toDouble())
+        val rad = art.dp(14f)
+        c.save()
+        clip.reset()
+        clip.addRoundRect(r, rad, rad, Path.Direction.CW)
+        c.clipPath(clip)
+        cena.draw(c, r, s, android.os.SystemClock.uptimeMillis(), moving = !d.stale && d.speed != null)
+        tyreNumbers(c, d)
+        laneWarning(c, s)
+        speedOverlay(c, d, r)
+        accOverlay(c, s, r)
+        c.restore()
+        edge.color = art.line
+        edge.strokeWidth = art.dp(1f)
+        val e = edge.strokeWidth / 2
+        c.drawRoundRect(r.left + e, r.top + e, r.right - e, r.bottom - e, rad, rad, edge)
+    }
+
+    /** A velocidade em cima, na esquerda, e embaixo dela a plaquinha da máxima com de onde veio. */
+    private fun speedOverlay(c: Canvas, d: EstradaData, r: RectF) {
+        val x0 = r.left + art.dp(26f)
+        val maxW = r.width() * 0.42f
+        val size = min(art.dp(84f), r.height() * 0.21f)
+        val base = r.top + art.dp(16f) + size * 0.80f
+        art.text(c, d.speed?.toString() ?: "--", x0 - size * 0.04f, base, size, speedColor(d), art.light, maxW = maxW)
+        val unitBase = base + size * 0.42f
+        val unitText = if (d.stale && d.speed != null) "km/h · leitura parada" else "km/h"
+        art.text(c, unitText, x0, unitBase, min(art.dp(18f), size * 0.22f), art.muted, art.regular, maxW = maxW)
+        val limit = d.limit ?: return
+        val radius = min(art.dp(31f), size * 0.37f)
+        val cy = unitBase + art.dp(14f) + radius
+        art.speedSign(c, x0 + radius, cy, radius, limit, !d.stale && Limite.over(d.speed, limit))
+        d.limitSource?.let {
+            art.text(c, "pelo $it", x0 + 2 * radius + art.dp(10f), cy + art.dp(5f), art.dp(13f), art.muted, art.regular, maxW = maxW - 2 * radius)
+        }
+    }
+
+    /** Em cima, na direita: o ACC (verde ativo com a velocidade programada, cinza esperando), a distância e o carro da frente. */
+    private fun accOverlay(c: Canvas, s: Cena, r: RectF) {
+        val xr = r.right - art.dp(20f)
+        var y = r.top + art.dp(18f)
+        if (s.accActive || s.accStandby) {
+            val label = if (s.accActive) "ACC" + (s.accSet?.takeIf { it in 1..250 }?.let { " $it" } ?: "") else "ACC"
+            val size = art.dp(20f)
+            art.fit(label, size, art.semibold, 0f)
+            val tw = art.paint.measureText(label)
+            val ch = size + art.dp(14f)
+            val box = RectF(xr - tw - art.dp(28f), y, xr, y + ch)
+            val rad = art.dp(8f)
+            if (s.accActive) {
+                chip.style = Paint.Style.FILL
+                chip.color = CenaArt.GREEN
+                c.drawRoundRect(box, rad, rad, chip)
+            } else {
+                chip.style = Paint.Style.STROKE
+                chip.strokeWidth = art.dp(1.5f)
+                chip.color = art.muted
+                c.drawRoundRect(box, rad, rad, chip)
+            }
+            art.text(c, label, box.centerX(), box.centerY() + size * 0.36f, size, if (s.accActive) CHIP_INK else art.muted, art.semibold, Paint.Align.CENTER)
+            y = box.bottom + art.dp(12f)
+        }
+        s.gap?.let { g ->
+            val bw = art.dp(24f)
+            val bh = art.dp(7f)
+            val gap = art.dp(5f)
+            var x = xr - 4 * bw - 3 * gap
+            art.text(c, "distância", x - art.dp(8f), y + bh, art.dp(14f), art.muted, art.regular, Paint.Align.RIGHT)
+            for (i in 0 until 4) {
+                chip.style = Paint.Style.FILL
+                chip.color = if (i < g) CenaArt.GREEN else CenaArt.BAR_OFF
+                c.drawRoundRect(x, y, x + bw, y + bh, bh / 2, bh / 2, chip)
+                x += bw + gap
+            }
+            y += bh + art.dp(14f)
+        }
+        val lead = s.leadText ?: return
+        val size = art.dp(14f)
+        val base = y + size * 0.8f
+        val word = s.lead?.let { Cena.LEAD_WORDS[it] }
+        if (word == null) {
+            art.text(c, lead, xr, base, size, art.muted, art.regular, Paint.Align.RIGHT)
+        } else {
+            val w = art.text(c, word, xr, base, size, art.text, art.medium, Paint.Align.RIGHT)
+            art.text(c, "carro à frente: ", xr - w, base, size, art.muted, art.regular, Paint.Align.RIGHT)
+        }
+    }
+
+    /** A pressão de cada pneu do lado da sua roda: os da frente na altura das lanternas, os de trás embaixo. */
+    private fun tyreNumbers(c: Canvas, d: EstradaData) {
+        val cb = cena.carBox
+        if (cb.isEmpty) return
+        val size = art.dp(17f)
+        val yFront = cb.top + cb.height() * 0.45f
+        val yRear = cb.bottom - cb.height() * 0.04f
+        for (i in 0..3) {
+            val t = d.tyres.getOrNull(i)?.let { CarState.psi(it).toString() } ?: "--"
+            val color = if (d.tyreAlerts.getOrElse(i) { false }) art.ambar else art.text
+            val leftSide = i % 2 == 0
+            art.text(
+                c, t, if (leftSide) cb.left - art.dp(10f) else cb.right + art.dp(10f), if (i < 2) yFront else yRear,
+                size, color, art.medium, if (leftSide) Paint.Align.RIGHT else Paint.Align.LEFT,
+            )
+        }
+        val warn = d.tyreAlerts.indexOfFirst { it }
+        val cap = if (warn >= 0) "atenção: pneu ${CarState.TYRE[warn]}" else "pneus em psi"
+        art.text(c, cap, view.left + art.dp(24f), view.bottom - art.dp(14f), art.dp(if (warn >= 0) 15f else 13f), if (warn >= 0) art.ambar else art.muted, art.regular, maxW = view.width() * 0.3f)
+    }
+
+    /** "saindo da faixa" do lado da linha que o carro está passando (o alerta de saída de faixa do carro). */
+    private fun laneWarning(c: Canvas, s: Cena) {
+        if (!s.departLeft && !s.departRight) return
+        val cb = cena.carBox
+        val y = cb.top + cb.height() * 0.33f
+        val size = art.dp(15f)
+        if (s.departLeft) art.text(c, "saindo da faixa", cb.left - art.dp(60f), y, size, art.ambar, art.medium, Paint.Align.RIGHT)
+        if (s.departRight) art.text(c, "saindo da faixa", cb.right + art.dp(60f), y, size, art.ambar, art.medium, Paint.Align.LEFT)
+    }
+
+    // ---------- a linha de cima ----------
 
     /** Um pedaço da linha de cima: o texto, a cor e se é número (mais forte). */
     private class Seg(val text: String, val color: Int, val strong: Boolean = false)
@@ -275,145 +473,120 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         }
     }
 
-    private fun speedCard(c: Canvas, d: EstradaData, r: RectF) {
-        art.card(c, r)
-        val s = d.speed?.toString() ?: "--"
-        val over = !d.stale && Limite.over(d.speed, d.limit)
-        val color = when {
-            d.speed == null || d.stale -> art.dim
-            over -> TelaArt.OVER_TEXT
-            else -> art.text
-        }
-        val unit = art.dp(26f)
-        val unitText = if (d.stale && d.speed != null) "km/h · leitura parada" else "km/h"
-        val limit = d.limit
-        if (limit == null) {
-            val size = min(r.height() * 0.62f, r.width() * 0.36f)
-            val base = r.centerY() + size * 0.30f - unit * 0.4f
-            art.text(c, s, r.centerX(), base, size, color, art.light, Paint.Align.CENTER, r.width() - art.dp(40f))
-            art.text(c, unitText, r.centerX(), base + unit * 1.7f, unit, art.muted, art.regular, Paint.Align.CENTER, r.width() - art.dp(40f))
-            return
-        }
-        // v79: a plaquinha da velocidade máxima na direita, na altura do número; o número no resto do cartão
-        val radius = min(r.height() * 0.21f, r.width() * 0.12f)
-        val signX = r.right - art.dp(24f) - radius
-        val left = RectF(r.left, r.top, signX - radius - art.dp(12f), r.bottom)
-        val size = min(r.height() * 0.62f, left.width() * 0.40f)
-        val base = r.centerY() + size * 0.30f - unit * 0.4f
-        art.text(c, s, left.centerX(), base, size, color, art.light, Paint.Align.CENTER, left.width() - art.dp(24f))
-        art.text(c, unitText, left.centerX(), base + unit * 1.7f, unit, art.muted, art.regular, Paint.Align.CENTER, left.width() - art.dp(24f))
-        val signY = base - size * 0.36f
-        art.speedSign(c, signX, signY, radius, limit, over)
-        d.limitSource?.let {
-            art.text(c, "pelo $it", signX, signY + radius + art.dp(26f), art.dp(17f), art.muted, art.regular, Paint.Align.CENTER, radius * 2.6f)
-        }
-    }
+    // ---------- a coluna dos cartões ----------
 
-    /** A marcha num cartão pequeno: P R N D lado a lado, a engatada grande (a ré em âmbar). */
+    /** A marcha: P R N D lado a lado, a engatada em ciano (a ré em âmbar). */
     private fun gearCard(c: Canvas, d: EstradaData, r: RectF) {
         art.card(c, r)
         val letters = listOf("P", "R", "N", "D").let { if (d.gear != null && d.gear !in it) it + d.gear else it }
-        val n = letters.size
-        val padX = art.dp(22f)
-        val step = (r.width() - 2 * padX) / n
-        val baseY = r.top + r.height() * 0.52f
+        val step = r.width() / letters.size
+        val size = min(art.dp(34f), r.height() * 0.5f)
         for ((i, l) in letters.withIndex()) {
             val on = l == d.gear
-            val color = if (on) (if (l == "R") art.ambar else art.ciano) else art.line
-            val size = min(r.height() * (if (on) 0.44f else 0.3f), step * 0.95f)
-            art.text(c, l, r.left + padX + step * (i + 0.5f), baseY, size, color, if (on) art.semibold else art.regular, Paint.Align.CENTER)
+            val color = if (on) (if (l == "R") art.ambar else art.ciano) else art.dim
+            art.text(c, l, r.left + step * (i + 0.5f), r.centerY() + size * 0.36f, size, color, if (on) art.semibold else art.medium, Paint.Align.CENTER)
         }
-        art.text(c, "marcha", r.left + padX, r.top + r.height() * 0.80f, min(art.dp(21f), r.height() * 0.15f), art.muted, art.regular, maxW = r.width() - 2 * padX)
     }
 
-    /** Os pneus no carrinho: cada pressão do lado da sua roda (em âmbar a que o carro marcar). */
-    private fun tyresCard(c: Canvas, d: EstradaData, r: RectF) {
-        val warnIndex = d.tyreAlerts.indexOfFirst { it }
-        art.card(c, r, edge = if (warnIndex >= 0) art.ambar else art.line)
-        val capH = art.dp(44f)
-        val box = RectF(r.left + art.dp(8f), r.top + art.dp(18f), r.right - art.dp(8f), r.bottom - capH)
-        // o carrinho é estreito (largura = 44% da altura): a altura cabe se sobrar lugar para os números dos lados
-        val numberSp = min(40f, box.height() / art.density * 0.16f)
-        val numW = art.dp(numberSp) * 1.3f
-        val maxH = (box.width() - 2 * (numW + art.dp(26f))) / 0.44f
-        val bodyH = min(box.height(), maxH).coerceAtLeast(art.dp(60f))
-        val inner = RectF(box.left, box.centerY() - bodyH / 2, box.right, box.centerY() + bodyH / 2)
-        car.drawTyres(c, inner, List(4) { d.tyres.getOrNull(it) }, List(4) { d.tyreAlerts.getOrElse(it) { false } }, numberSp)
-        val cap = if (warnIndex >= 0) "atenção: ${CarState.TYRE[warnIndex]}" else "pneus, em psi"
-        art.text(c, cap, r.centerX(), r.bottom - art.dp(18f), min(art.dp(20f), r.height() * 0.08f).coerceAtLeast(art.dp(16f)), if (warnIndex >= 0) art.ambar else art.muted, art.regular, Paint.Align.CENTER, r.width() - art.dp(16f))
+    /** A bateria e o tanque no mesmo cartão (como na aba Jarvis: bateria primeiro, o tanque com os litros). */
+    private fun energyCard(c: Canvas, d: EstradaData, r: RectF) {
+        art.card(c, r)
+        val padX = art.dp(22f)
+        val gap = art.dp(20f)
+        val half = (r.width() - 2 * padX - gap) / 2
+        val left = RectF(r.left + padX, r.top, r.left + padX + half, r.bottom)
+        val right = RectF(left.right + gap, r.top, r.right - padX, r.bottom)
+        block(c, left, d.battery?.let { "$it%" } ?: "--", art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""), art.muted, art.dp(40f), art.dp(14f))
+        block(c, right, d.fuel?.let { "$it%" } ?: "--", art.text, tankCaption(d), art.muted, art.dp(40f), art.dp(14f), extra = d.fuel?.let { " (" + CarState.liters(it) + ")" })
     }
 
+    /** "tanque · 834 km" pelo consumo real; com a autonomia ainda estimada, "tanque · 866 km (estimado)". */
+    internal fun tankCaption(d: EstradaData): String =
+        "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" + if (d.fuelRangeReal) "" else " (estimado)" } ?: "")
+
+    /** O motor a combustão: o desenho pequeno do motor, a rotação (laranja ligado) e o modo EV/HEV. */
     private fun engineCard(c: Canvas, d: EstradaData, r: RectF) {
         art.card(c, r)
         val on = if (d.stale) null else d.engineOn
         val rpm = if (d.stale) null else d.rpm
-        val textH = art.dp(76f)
-        val box = RectF(r.left + art.dp(24f), r.top + art.dp(22f), r.right - art.dp(24f), r.bottom - textH - art.dp(8f))
-        car.drawEngine(c, box, on, glowMax = min(box.width(), box.height()) * 0.55f)
-        val big = car.engineText(on, rpm)
-        art.text(c, big, r.centerX(), r.bottom - textH + art.dp(34f), art.dp(36f), car.engineTextColor(on), art.semibold, Paint.Align.CENTER, r.width() - art.dp(24f))
+        val padX = art.dp(22f)
+        val iw = min(art.dp(44f), r.height() * 0.5f)
+        val ih = iw * 36f / 40f
+        val color = car.engineTextColor(on)
+        engineIcon(c, RectF(r.left + padX, r.centerY() - ih / 2, r.left + padX + iw, r.centerY() + ih / 2), color)
         val mode = when (d.ev) { true -> "EV"; false -> "HEV"; null -> null }
         val what = when (on) {
             true -> "motor a combustão ligado"
             false -> "motor a combustão desligado"
             null -> "motor sem leitura"
         }
-        art.text(c, listOfNotNull(what, mode).joinToString(" · "), r.centerX(), r.bottom - art.dp(20f), art.dp(19f), art.muted, art.regular, Paint.Align.CENTER, r.width() - art.dp(24f))
+        val text = RectF(r.left + padX + iw + art.dp(16f), r.top, r.right - padX, r.bottom)
+        block(c, text, car.engineText(on, rpm), color, listOfNotNull(what, mode).joinToString(" · "), art.muted, art.dp(28f), art.dp(14f), art.semibold)
     }
 
-    private fun smallCards(c: Canvas, d: EstradaData, a: RectF, cols: Int, gap: Float) {
-        val rows = if (cols >= 4) 1 else 2
-        val cw = (a.width() - gap * (cols - 1)) / cols
-        val ch = (a.height() - gap * (rows - 1)) / rows
-        fun cell(i: Int) = RectF(a.left + (i % cols) * (cw + gap), a.top + (i / cols) * (ch + gap), a.left + (i % cols) * (cw + gap) + cw, a.top + (i / cols) * (ch + gap) + ch)
-
-        // v76: bateria e depois tanque, como na aba Jarvis; o tanque com os litros, entre parênteses
-        val bat = d.battery?.let { "$it%" } ?: "--"
-        stat(c, cell(0), bat, art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""))
-        val tank = d.fuel?.let { "$it%" } ?: "--"
-        stat(c, cell(1), tank, art.text, tankCaption(d), extra = d.fuel?.let { " (" + CarState.liters(it) + ")" })
-        gearCard(c, d, cell(2))
-        homeCard(c, d, cell(3))
-    }
-
-    /** "tanque · 834 km" pelo consumo real; com a autonomia da BYD (ainda medindo), "tanque · 866 km (BYD)". */
-    internal fun tankCaption(d: EstradaData): String =
-        "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" + if (d.fuelRangeReal) "" else " (estimado)" } ?: "")
-
-    /**
-     * Um cartão pequeno: o número grande em cima e a legenda embaixo. [extra] vai do lado do número, com metade do tamanho
-     * (os litros do tanque, como na aba Jarvis).
-     */
-    private fun stat(c: Canvas, r: RectF, big: String, color: Int, caption: String, captionColor: Int = art.muted, extra: String? = null) {
-        art.card(c, r)
-        val padX = art.dp(22f)
-        val size = min(r.height() * 0.40f, art.dp(60f))
-        val maxW = r.width() - 2 * padX
-        val baseY = r.top + r.height() * 0.50f
-        val bigW = art.text(c, big, r.left + padX, baseY, size, color, art.medium, maxW = maxW)
-        if (extra != null && maxW - bigW > art.dp(30f)) {
-            art.text(c, extra, r.left + padX + bigW, baseY, art.paint.textSize * 0.5f, color, art.medium, maxW = maxW - bigW)
+    /** O motor em linhas (o bloco, as duas tampas e as saídas), na cor do estado. */
+    private fun engineIcon(c: Canvas, r: RectF, color: Int) {
+        val sx = r.width() / 40f
+        val sy = r.height() / 36f
+        fun x(v: Float) = r.left + v * sx
+        fun y(v: Float) = r.top + v * sy
+        icon.color = color
+        icon.strokeWidth = 2.4f * sx
+        c.drawRoundRect(x(6f), y(10f), x(32f), y(30f), 3f * sx, 3f * sx, icon)
+        for (x0 in listOf(10f, 22f)) {
+            c.drawLine(x(x0), y(10f), x(x0), y(5f), icon)
+            c.drawLine(x(x0), y(5f), x(x0 + 8f), y(5f), icon)
+            c.drawLine(x(x0 + 8f), y(5f), x(x0 + 8f), y(10f), icon)
         }
-        art.text(c, caption, r.left + padX, r.top + r.height() * 0.80f, min(art.dp(21f), r.height() * 0.15f), captionColor, art.regular, maxW = maxW)
+        c.drawLine(x(2f), y(16f), x(6f), y(16f), icon)
+        c.drawLine(x(2f), y(24f), x(6f), y(24f), icon)
+        c.drawLine(x(32f), y(18f), x(38f), y(18f), icon)
     }
 
     private fun homeCard(c: Canvas, d: EstradaData, r: RectF) {
+        art.card(c, r)
         val home = d.homeKm
         val range = d.range
+        val inner = RectF(r.left + art.dp(22f), r.top, r.right - art.dp(22f), r.bottom)
+        fun show(big: String, color: Int, caption: String, capColor: Int = art.muted) =
+            block(c, inner, big, color, caption, capColor, art.dp(32f), art.dp(15f), art.semibold)
         when {
-            home == null -> stat(c, r, "--", art.muted, "casa não salva ou sem posição")
-            range == null -> stat(c, r, "${CarState.num(home)} km", art.text, "até em casa (sem autonomia agora)")
-            home <= 3 -> stat(c, r, "em casa", art.green, "a ${CarState.num(home)} km de casa")
+            home == null -> show("--", art.muted, "casa não salva ou sem posição")
+            range == null -> show("${CarState.num(home)} km", art.text, "até em casa (sem autonomia agora)")
+            home <= 3 -> show("em casa", art.green, "a ${CarState.num(home)} km de casa")
             // v81: "de sobra" só com folga de 10% (no mínimo 20 km); abaixo disso, no limite
             else -> when (Autonomia.state(range, home)) {
-                Autonomia.State.OK -> stat(c, r, "${CarState.num(range - home)} km", art.green, "de sobra até em casa")
-                Autonomia.State.TIGHT -> stat(c, r, "${CarState.num(range - home)} km", art.ambar, "no limite: abasteça no caminho", art.ambar)
-                Autonomia.State.SHORT -> stat(c, r, "faltam ${CarState.num(home - range)} km", art.ambar, "para chegar em casa: abasteça", art.ambar)
+                Autonomia.State.OK -> show("${CarState.num(range - home)} km", art.green, "de sobra até em casa")
+                Autonomia.State.TIGHT -> show("${CarState.num(range - home)} km", art.ambar, "no limite: abasteça no caminho", art.ambar)
+                Autonomia.State.SHORT -> show("faltam ${CarState.num(home - range)} km", art.ambar, "para chegar em casa: abasteça", art.ambar)
             }
         }
     }
 
+    /**
+     * O número grande e a legenda embaixo, os dois no meio da altura de [r] e encostados na esquerda. [extra] vai do
+     * lado do número, com metade do tamanho (os litros do tanque).
+     */
+    private fun block(
+        c: Canvas, r: RectF, big: String, color: Int, caption: String, capColor: Int, bigSize: Float, capSize: Float,
+        face: android.graphics.Typeface? = art.medium, extra: String? = null,
+    ) {
+        val bs = min(bigSize, r.height() * 0.38f)
+        val cs = min(capSize, r.height() * 0.17f)
+        val between = art.dp(8f)
+        val top = r.centerY() - (bs + between + cs) / 2
+        val bigBase = top + bs * 0.86f
+        val bigW = art.text(c, big, r.left, bigBase, bs, color, face, maxW = r.width())
+        if (extra != null && r.width() - bigW > art.dp(30f)) {
+            art.text(c, extra, r.left + bigW, bigBase, art.paint.textSize * 0.5f, color, face, maxW = r.width() - bigW)
+        }
+        art.text(c, caption, r.left, top + bs + between + cs * 0.86f, cs, capColor, art.regular, maxW = r.width())
+    }
+
     companion object {
         private val EMPTY = EstradaData("", null, null, false, null, null, null, null, null, null, null, null, List(4) { null }, List(4) { false }, null, null)
+
+        /** A letra do "ACC 115" no verde. */
+        const val CHIP_INK = 0xFF08281A.toInt()
     }
 }

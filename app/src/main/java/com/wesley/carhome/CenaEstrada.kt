@@ -1,0 +1,395 @@
+package com.wesley.carhome
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import kotlin.math.exp
+
+/**
+ * v90: o que a visão do carro (aba Estrada, a opção B que o Wesley escolheu em 14/12) mostra, das leituras do painel
+ * com o ACC ("painel cena"). O que cada número quer dizer saiu das capturas do ACC de 14/12 ([AccCaptura]).
+ */
+data class Cena(
+    /** km/h: as faixas andam nesse ritmo. */
+    val speed: Double? = null,
+    /** O ícone do ACC: 1 branco (ligado, esperando), 4 verde (ativo, controlando). */
+    val accColor: Int? = null,
+    /** A velocidade programada do ACC (km/h). */
+    val accSet: Int? = null,
+    /** A distância escolhida no volante, 1 a 4 (0 com o ACC não ativo). */
+    val accGap: Int? = null,
+    /** O carro da frente: 1 colado ... 5 longe; 6 = nenhum. Não é em metros: a central só dá o nível. */
+    val accLead: Int? = null,
+    /** A posição na faixa: 1 no meio, 2 saindo pela esquerda, 3 saindo pela direita (o alerta de saída de faixa). */
+    val lanePos: Int? = null,
+    /** A seta: 1 apagada, 2/3 esquerda (toque curto/longo), 4/5 direita. */
+    val turn: Int? = null,
+    /** O pisca: 6 = as duas setas (pisca-alerta). */
+    val flash: Int? = null,
+    /** A luz de freio: 1 acesa (3 apagada). */
+    val brake: Int? = null,
+    /** A luz de ré: 1 acesa (2 apagada). */
+    val reverse: Int? = null,
+) {
+    val accActive: Boolean get() = accColor == 4
+    val accStandby: Boolean get() = accColor == 1
+    val left: Boolean get() = turn == 2 || turn == 3 || flash == 6
+    val right: Boolean get() = turn == 4 || turn == 5 || flash == 6
+    val braking: Boolean get() = brake == 1
+    val reversing: Boolean get() = reverse == 1
+    val departLeft: Boolean get() = lanePos == 2
+    val departRight: Boolean get() = lanePos == 3
+
+    /** O carro da frente a desenhar (1 a 5), ou null (nenhum, ou sem leitura). */
+    val lead: Int? get() = accLead?.takeIf { it in 1..5 }
+
+    /** Quantas barras da distância acendem (1 a 4); null sem o ACC ativo. */
+    val gap: Int? get() = accGap?.takeIf { accActive && it in 1..4 }
+
+    /** O carro da frente em palavras ("perto"...), sem metros; null = sem leitura. */
+    val leadText: String? get() = when (accLead) {
+        null -> null
+        6 -> "sem carro à frente"
+        else -> LEAD_WORDS[accLead]?.let { "carro à frente: $it" }
+    }
+
+    companion object {
+        /**
+         * Onde o carro da frente aparece em cada nível, em metros depois das barras da distância: só para o desenho (a
+         * central dá o nível, não os metros; a BYD não publica quantos metros é cada um).
+         */
+        val LEAD_AFTER_M = mapOf(1 to 2.5, 2 to 7.0, 3 to 14.0, 4 to 23.0, 5 to 36.0)
+        val LEAD_WORDS = mapOf(1 to "muito perto", 2 to "perto", 3 to "a média distância", 4 to "longe", 5 to "muito longe")
+    }
+}
+
+/**
+ * Desenha a visão do carro: a estrada de três faixas em perspectiva, os traços andando no ritmo da velocidade, o carro
+ * da frente no nível que a central dá, as barras da distância do ACC, o alerta de saída de faixa e o nosso sedã branco
+ * visto de trás, com freio, setas, pisca-alerta e ré. O sedã é desenho nosso (de nenhum modelo de verdade), sem logo.
+ *
+ * Desenha só o que pedem: quem chama pede outro quadro em [nextFrameMs] (as faixas andando, a seta piscando, o carro
+ * da frente chegando no lugar); parado, sem seta, não redesenha.
+ */
+internal class CenaArt(private val art: TelaArt) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+
+    /** Metros andados, dentro de um traço mais o vão ([PATTERN_M]). */
+    private var phase = 0.0
+    private var lastAt = 0L
+    private var leadD = Double.NaN
+
+    /** Onde o sedã ficou no último desenho (para os números dos pneus em volta). */
+    val carBox = RectF()
+
+    /** Daqui a quantos ms pedir outro quadro; 0 = nada se mexe. */
+    var nextFrameMs = 0L
+        private set
+
+    /**
+     * A cena em [r]. [now] = relógio desde que a central ligou (ms); [moving] = a leitura está valendo (com ela parada,
+     * as faixas param).
+     */
+    fun draw(c: Canvas, r: RectF, s: Cena, now: Long, moving: Boolean) {
+        val dt = if (lastAt == 0L) 0.0 else (now - lastAt).coerceIn(0L, 200L) / 1000.0
+        lastAt = now
+        val v = if (moving) (s.speed ?: 0.0).coerceIn(0.0, 250.0) / 3.6 else 0.0
+        phase = (phase + v * dt) % PATTERN_M
+        val horizon = r.top + r.height() * 0.11f
+        val bottom = r.bottom
+        val depth = bottom - horizon
+        val cx = r.centerX()
+        // a faixa do carro tem 34,5% da largura embaixo (o desenho aprovado: 280 de 812)
+        val laneBottom = r.width() * 0.345f
+        val s0 = laneBottom / LANE_M.toFloat()
+        fun k(d: Double) = (D0 / (D0 + d)).toFloat()
+        fun y(d: Double) = horizon + depth * k(d)
+        fun x(m: Double, d: Double) = cx + (m * s0 * k(d)).toFloat()
+        /** A distância no chão que aparece na altura [py] da tela. */
+        fun dAt(py: Float): Double = D0 * depth / (py - horizon).coerceAtLeast(1f) - D0
+
+        // o nosso sedã: na beira de baixo, com três quartos da faixa (maior que a escala da estrada, como no desenho)
+        val carW = laneBottom * 0.75f
+        val sc = carW / SEDA_W
+        val carH = (SEDA_Y1 - SEDA_Y0) * sc
+        val left = cx - (SEDA_CX - SEDA_X0) * sc
+        val top = bottom - r.height() * 0.02f - carH
+        carBox.set(left, top, left + carW, top + carH)
+        /** Os carros na mesma escala exagerada do nosso (a largura do desenho sobre a largura de um carro de verdade). */
+        val carScale = carW / (CAR_WIDTH_M.toFloat() * s0)
+
+        p.style = Paint.Style.FILL
+        p.color = SKY
+        c.drawRect(r, p)
+        val far = 600.0
+        val edge = 1.5 * LANE_M
+        val half = 0.5 * LANE_M
+        quad(c, ROAD, x(-edge, 0.0), bottom, x(-edge, far), y(far), x(edge, far), y(far), x(edge, 0.0), bottom)
+        quad(c, OUR_LANE, x(-half, 0.0), bottom, x(-half, far), y(far), x(half, far), y(far), x(half, 0.0), bottom)
+        for (m in listOf(-edge, edge)) strip(c, EDGE, m, 0.0, far, 0.16, ::x, ::y)
+        // a nossa faixa: tracejada andando; a do alerta de saída de faixa, contínua em âmbar
+        for (side in listOf(-1, 1)) {
+            val m = side * half
+            if ((side < 0 && s.departLeft) || (side > 0 && s.departRight)) {
+                strip(c, art.ambar, m, 0.0, far, 0.3, ::x, ::y)
+            } else {
+                var start = -phase
+                while (start < 160.0) {
+                    val a = maxOf(start, 0.0)
+                    val b = minOf(start + DASH_M, 160.0)
+                    if (b > a) strip(c, LINE, m, a, b, 0.15, ::x, ::y)
+                    start += PATTERN_M
+                }
+            }
+        }
+        // as barras da distância do ACC, logo depois do teto do nosso carro (o chão mais perto fica escondido atrás dele)
+        val barsFrom = maxOf(dAt(top) + 1.0, 4.0)
+        val barsTo = barsFrom + 3 * BAR_STEP_M + BAR_M
+        s.gap?.let { g ->
+            val w = 0.42 * LANE_M
+            for (i in 0 until 4) {
+                val d = barsFrom + i * BAR_STEP_M
+                quad(c, if (i < g) GREEN else BAR_OFF, x(-w, d), y(d), x(-w, d + BAR_M), y(d + BAR_M), x(w, d + BAR_M), y(d + BAR_M), x(w, d), y(d))
+            }
+        }
+        // o carro da frente, depois das barras, chegando aos poucos no lugar do nível novo
+        val lead = s.lead
+        var settling = false
+        if (lead == null) {
+            leadD = Double.NaN
+        } else {
+            val target = barsTo + Cena.LEAD_AFTER_M.getValue(lead)
+            leadD = if (leadD.isNaN() || dt == 0.0) target else leadD + (target - leadD) * (1 - exp(-dt / 0.35))
+            settling = kotlin.math.abs(leadD - target) > 0.3
+            leadCar(c, cx, y(leadD), LEAD_WIDTH_M.toFloat() * s0 * k(leadD) * carScale)
+        }
+        val blinkOn = (now / BLINK_MS) % 2 == 0L
+        c.save()
+        c.translate(left - SEDA_X0 * sc, top - SEDA_Y0 * sc)
+        c.scale(sc, sc)
+        Seda.draw(c, p, s, blinkOn)
+        c.restore()
+        nextFrameMs = when {
+            v > 0.3 || settling -> FRAME_MS
+            s.left || s.right -> BLINK_FRAME_MS
+            else -> 0L
+        }
+    }
+
+    /** Uma faixa pintada no chão de [d1] a [d2] metros, com [wM] metros de largura, centrada em [m]. */
+    private fun strip(
+        c: Canvas, color: Int, m: Double, d1: Double, d2: Double, wM: Double,
+        x: (Double, Double) -> Float, y: (Double) -> Float,
+    ) {
+        quad(c, color, x(m - wM / 2, d1), y(d1), x(m - wM / 2, d2), y(d2), x(m + wM / 2, d2), y(d2), x(m + wM / 2, d1), y(d1))
+    }
+
+    private fun quad(c: Canvas, color: Int, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float, x4: Float, y4: Float) {
+        path.reset()
+        path.moveTo(x1, y1)
+        path.lineTo(x2, y2)
+        path.lineTo(x3, y3)
+        path.lineTo(x4, y4)
+        path.close()
+        p.style = Paint.Style.FILL
+        p.color = color
+        c.drawPath(path, p)
+    }
+
+    /** O carro da frente, de trás, simples e escuro: [cx] no meio, [by] a base, [w] a largura. */
+    private fun leadCar(c: Canvas, cx: Float, by: Float, w: Float) {
+        val h = w * 0.52f
+        p.style = Paint.Style.FILL
+        p.color = SHADOW
+        c.drawOval(cx - w * 0.58f, by - h * 0.10f, cx + w * 0.58f, by + h * 0.10f, p)
+        path.reset()
+        path.moveTo(cx - w * 0.36f, by - h * 0.62f)
+        path.lineTo(cx - w * 0.27f, by - h)
+        path.lineTo(cx + w * 0.27f, by - h)
+        path.lineTo(cx + w * 0.36f, by - h * 0.62f)
+        path.close()
+        p.color = LEAD_GLASS
+        c.drawPath(path, p)
+        p.color = LEAD_BODY
+        c.drawRoundRect(cx - w / 2, by - h * 0.66f, cx + w / 2, by - h * 0.02f, w * 0.1f, w * 0.1f, p)
+        p.color = TAIL
+        c.drawRoundRect(cx - w * 0.46f, by - h * 0.50f, cx - w * 0.28f, by - h * 0.40f, w * 0.03f, w * 0.03f, p)
+        c.drawRoundRect(cx + w * 0.28f, by - h * 0.50f, cx + w * 0.46f, by - h * 0.40f, w * 0.03f, w * 0.03f, p)
+    }
+
+    /** O nosso sedã branco, de trás (desenho próprio, nas medidas de um quadro 600 x 486). */
+    private object Seda {
+        private fun pathOf(d: String): Path = svgPath(d)
+
+        private val shadow = RectF(50f, 438f, 550f, 466f)
+        private val tyres = listOf(RectF(96f, 392f, 158f, 450f), RectF(442f, 392f, 504f, 450f))
+        private val mirrors = listOf(pathOf("M82 238 Q62 236 58 250 Q60 262 84 260 Z"), pathOf("M518 238 Q538 236 542 250 Q540 262 516 260 Z"))
+        private val cabin = pathOf("M150 252 Q160 176 214 160 Q300 146 386 160 Q440 176 450 252 Z")
+        private val glass = pathOf("M172 248 Q182 192 226 178 Q300 167 374 178 Q418 192 428 248 Z")
+        private val shine = pathOf("M196 226 Q300 200 404 226 L407 236 Q300 212 193 236 Z")
+        private val fin = pathOf("M288 152 Q300 130 312 152 Z")
+        private val body = pathOf("M90 250 Q300 236 510 250 Q526 252 528 272 L530 380 Q530 402 508 404 L92 404 Q70 402 70 380 L72 272 Q74 252 90 250 Z")
+        private val shoulder = pathOf("M73 304 Q300 294 527 304 L527 314 Q300 304 73 314 Z")
+        private val trunkLine = pathOf("M120 256 Q300 246 480 256")
+        private val lowLine = pathOf("M130 332 Q300 338 470 332")
+        private val clusterL = pathOf("M84 274 L168 276 Q176 278 172 288 L164 298 L86 296 Q78 294 78 286 Z")
+        private val clusterR = pathOf("M516 274 L432 276 Q424 278 428 288 L436 298 L514 296 Q522 294 522 286 Z")
+        private val bumper = pathOf("M72 364 Q300 374 528 364 L530 384 Q530 404 508 406 L92 406 Q70 404 70 384 Z")
+        private val arrowL = pathOf("M62 262 L30 290 L62 318 Z")
+        private val arrowR = pathOf("M538 262 L570 290 L538 318 Z")
+
+        fun draw(c: Canvas, p: Paint, s: Cena, blinkOn: Boolean) {
+            p.style = Paint.Style.FILL
+            p.color = SHADOW
+            c.drawOval(shadow, p)
+            p.color = TYRE
+            for (t in tyres) c.drawRoundRect(t, 12f, 12f, p)
+            p.color = WHITE_SHADE
+            for (m in mirrors) c.drawPath(m, p)
+            c.drawPath(cabin, p)
+            p.color = GLASS
+            c.drawPath(glass, p)
+            p.color = GLASS_SHINE
+            c.drawPath(shine, p)
+            p.color = GLASS
+            c.drawPath(fin, p)
+            p.color = WHITE
+            c.drawPath(body, p)
+            p.color = WHITE_BAND
+            c.drawPath(shoulder, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2f
+            p.color = PANEL_LINE
+            c.drawPath(trunkLine, p)
+            c.drawPath(lowLine, p)
+            p.style = Paint.Style.FILL
+            // a barra de luz de ponta a ponta e as lanternas: acesas sempre (como andando à noite), fortes no freio
+            val tail = if (s.braking) BRAKE else TAIL
+            p.color = tail
+            c.drawRoundRect(96f, 282f, 504f, 290f, 4f, 4f, p)
+            p.color = if (s.left && blinkOn) AMBER else tail
+            c.drawPath(clusterL, p)
+            p.color = if (s.right && blinkOn) AMBER else tail
+            c.drawPath(clusterR, p)
+            if (s.braking) {
+                p.color = BRAKE
+                c.drawRoundRect(270f, 170f, 330f, 177f, 3f, 3f, p)
+            }
+            p.color = PLATE
+            c.drawRoundRect(252f, 314f, 348f, 348f, 4f, 4f, p)
+            p.color = PLATE_BAND
+            c.drawRect(253f, 315f, 347f, 323f, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2f
+            p.color = PLATE_EDGE
+            c.drawRoundRect(252f, 314f, 348f, 348f, 4f, 4f, p)
+            p.style = Paint.Style.FILL
+            p.color = WHITE_LOW
+            c.drawPath(bumper, p)
+            p.color = DIFFUSER
+            c.drawRoundRect(180f, 386f, 420f, 398f, 6f, 6f, p)
+            p.color = REFLECTOR
+            c.drawRoundRect(100f, 372f, 140f, 378f, 3f, 3f, p)
+            c.drawRoundRect(460f, 372f, 500f, 378f, 3f, 3f, p)
+            if (s.reversing) {
+                p.color = REVERSE_LIGHT
+                c.drawRoundRect(196f, 384f, 256f, 400f, 6f, 6f, p)
+            }
+            if (blinkOn) {
+                p.color = AMBER
+                if (s.left) c.drawPath(arrowL, p)
+                if (s.right) c.drawPath(arrowR, p)
+            }
+        }
+    }
+
+    companion object {
+        /** Largura de uma faixa (m). */
+        const val LANE_M = 3.5
+        /** O traço e o vão das faixas na estrada (m): 4 de traço a cada 12. */
+        const val DASH_M = 4.0
+        const val PATTERN_M = 12.0
+        /** A perspectiva: a esta distância (m) a estrada está na metade do caminho até o horizonte. */
+        const val D0 = 8.0
+        /** As barras da distância do ACC: meio metro de espessura, uma a cada 2,5 m. */
+        const val BAR_M = 0.5
+        const val BAR_STEP_M = 2.5
+        /** A largura de um carro de verdade (o nosso e o da frente), para a escala do desenho. */
+        const val CAR_WIDTH_M = 1.9
+        const val LEAD_WIDTH_M = 1.85
+
+        const val FRAME_MS = 33L
+        const val BLINK_MS = 340L
+        const val BLINK_FRAME_MS = 120L
+
+        /** O quadro do desenho do sedã (sem a sombra embaixo e com os retrovisores). */
+        const val SEDA_X0 = 58f
+        const val SEDA_Y0 = 128f
+        const val SEDA_Y1 = 466f
+        const val SEDA_CX = 300f
+        const val SEDA_W = 484f
+
+        const val SKY = 0xFF0A111E.toInt()
+        const val ROAD = 0xFF14213A.toInt()
+        const val OUR_LANE = 0xFF17263F.toInt()
+        const val EDGE = 0xFF4A5C78.toInt()
+        const val LINE = 0xFFDCE6F2.toInt()
+        const val GREEN = 0xFF3BCB7A.toInt()
+        const val BAR_OFF = 0xFF2A3B57.toInt()
+        const val SHADOW = 0xFF05090F.toInt()
+        const val LEAD_BODY = 0xFF3A4658.toInt()
+        const val LEAD_GLASS = 0xFF1B2534.toInt()
+        const val TAIL = 0xFFE5484D.toInt()
+        const val BRAKE = 0xFFFF2E2E.toInt()
+        const val AMBER = 0xFFF5B841.toInt()
+        const val TYRE = 0xFF0F141C.toInt()
+        const val WHITE = 0xFFF5F8FB.toInt()
+        const val WHITE_SHADE = 0xFFEEF2F6.toInt()
+        const val WHITE_BAND = 0xFFE6ECF2.toInt()
+        const val WHITE_LOW = 0xFFDCE3EA.toInt()
+        const val PANEL_LINE = 0xFFCDD6E0.toInt()
+        const val GLASS = 0xFF1B2636.toInt()
+        const val GLASS_SHINE = 0xFF2A3A50.toInt()
+        const val PLATE = 0xFFF7F9FB.toInt()
+        const val PLATE_BAND = 0xFF1F5FAE.toInt()
+        const val PLATE_EDGE = 0xFF9AA6B4.toInt()
+        const val DIFFUSER = 0xFF2A3340.toInt()
+        const val REFLECTOR = 0xFFA8383C.toInt()
+        const val REVERSE_LIGHT = 0xFFFFFFFF.toInt()
+    }
+}
+
+/**
+ * Um caminho no formato do SVG, só com o que o desenho do sedã usa: M (move), L (linha), Q (curva) e Z (fecha), em
+ * coordenadas absolutas.
+ */
+internal fun svgPath(d: String): Path {
+    val path = Path()
+    val tokens = Regex("[MLQZmlqz]|-?\\d+(?:\\.\\d+)?").findAll(d).map { it.value }.toList()
+    var i = 0
+    var cmd = 'M'
+    fun num(): Float = tokens[i++].toFloat()
+    while (i < tokens.size) {
+        val t = tokens[i]
+        if (t.length == 1 && t[0].isLetter()) {
+            cmd = t[0].uppercaseChar()
+            i++
+            if (cmd == 'Z') {
+                path.close()
+                continue
+            }
+        }
+        when (cmd) {
+            'M' -> {
+                path.moveTo(num(), num())
+                cmd = 'L'
+            }
+            'L' -> path.lineTo(num(), num())
+            'Q' -> path.quadTo(num(), num(), num(), num())
+            else -> i++
+        }
+    }
+    return path
+}

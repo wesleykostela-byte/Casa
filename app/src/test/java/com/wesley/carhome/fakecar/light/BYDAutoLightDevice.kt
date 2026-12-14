@@ -13,8 +13,10 @@ class BYDAutoLightDevice private constructor() : AbsBYDAutoDevice() {
         LIGHT_RIGHT_TURN_SIGNAL -> FakeCar.turnRight
         else -> 0
     }
-    fun getTurnLightState(): Int = if (FakeCar.turnLeft == 1) 1 else if (FakeCar.turnRight == 1) 2 else 0
+    fun getTurnLightState(): Int = FakeCar.turnState ?: if (FakeCar.turnLeft == 1) 1 else if (FakeCar.turnRight == 1) 2 else 0
     fun getStopLightState(): Int = if (FakeCar.brake > 0) 1 else 3
+    fun getTurnLightFlashState(): Int = FakeCar.flash
+    fun getReversingLightState(): Int = FakeCar.reverseLight
 
     companion object {
         const val LIGHT_LOW_BEAM = 3

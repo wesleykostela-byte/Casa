@@ -59,6 +59,13 @@ object CarLive {
     private fun wanted(app: Context): Boolean =
         carOn && (KeepAlive.screenVisible || CarBubble.showing) && Config(app).carEnabled
 
+    /**
+     * v90: com a aba Estrada aberta na tela, o painel traz também o ACC, a faixa e as luzes para a visão do carro
+     * ("painel cena"); fora dela (o pop-up por cima do Waze, as outras abas), só o painel de sempre.
+     */
+    internal fun panelCommand(): String =
+        if (KeepAlive.screenVisible && Abas.current == Abas.ESTRADA) "painel cena" else "painel"
+
     private fun loop(app: Context) {
         var lastOk = SystemClock.elapsedRealtime()
         var stalled = false
@@ -72,7 +79,7 @@ object CarLive {
                 val t0 = SystemClock.elapsedRealtime()
                 var carMs = -1L
                 val ok = try {
-                    val r = CarLink.request(app, "painel", TIMEOUT_MS)
+                    val r = CarLink.request(app, panelCommand(), TIMEOUT_MS)
                     carMs = r.optLong("ms_carro", -1L)
                     val st = CarState(r)
                     val good = r.optBoolean("ok") && (st.speed != null || st.gear != null || st.engineRpm != null)

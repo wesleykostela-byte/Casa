@@ -14,6 +14,25 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 90
+
+A aba **Estrada** redesenhada na opção B, a que você escolheu:
+
+- **A visão do carro**, grande na esquerda, como a da Tesla:
+  - a estrada em perspectiva, com os traços da faixa andando no ritmo da velocidade (parado, ou com a leitura parada, eles param);
+  - o nosso sedã branco visto de trás, desenho próprio, sem logo. Ele acende a luz de freio, pisca a seta (e as duas no pisca-alerta) e acende a luz de ré, tudo pelo que o carro informa;
+  - o carro da frente, no nível que a central dá. Ele chega aos poucos quando o nível muda;
+  - o ACC: em verde com a velocidade programada quando está controlando, em cinza quando está em espera;
+  - as barras da distância escolhida no volante, no chão e no canto;
+  - "carro à frente: perto" (muito perto, perto, a média distância, longe, muito longe). Não aparece em metros: a central só dá o nível, e a BYD não publica quantos metros é cada um;
+  - o alerta de saída de faixa: a linha daquele lado fica âmbar e aparece "saindo da faixa";
+  - a pressão de cada pneu ao lado da sua roda.
+- **Em cima da visão:** a velocidade e a plaquinha da máxima.
+- **Na direita:** a marcha, a bateria e o tanque, o motor a combustão e quanto sobra para chegar em casa. Em pé, a visão fica em cima e os cartões embaixo.
+- **Acima da máxima a velocidade continua branca.** Só a plaquinha muda, e fica vermelha. Vale também para o pop-up.
+- **Mais leve fora da aba:** o ACC, a faixa e as luzes são lidos junto com o painel só com a aba Estrada aberta na tela. São nove perguntas a mais à central, uns 13 ms a cada meio segundo. Com a aba fechada, ou só o pop-up por cima do Waze, o painel fica como antes.
+- O ponto cego ainda não aparece: nenhum sinal dele foi achado até agora. A captura da v89 continua procurando.
+
 ## Novidades da versão 89
 
 Pelo registro de 14/12, 14h45 (a viagem até em casa e a garagem):

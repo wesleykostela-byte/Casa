@@ -90,11 +90,8 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         val speedTop = pad
         val speedH = art.dp(82f)
         val over = !d.stale && Limite.over(d.speed, d.limit)
-        val speedColor = when {
-            d.speed == null || d.stale -> art.dim
-            over -> TelaArt.OVER_TEXT
-            else -> art.text
-        }
+        // v90: a velocidade fica sempre branca; acima da máxima só a plaquinha muda (pedido do Wesley, 14/12)
+        val speedColor = if (d.speed == null || d.stale) art.dim else art.text
         val speedSize = art.dp(58f)
         val speedBase = speedTop + art.dp(58f)
         val speedW = art.text(c, d.speed?.toString() ?: "--", pad + art.dp(4f), speedBase, speedSize, speedColor, art.light, maxW = w * 0.62f)
