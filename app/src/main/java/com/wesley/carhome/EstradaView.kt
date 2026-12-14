@@ -316,7 +316,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         }
     }
 
-    /** Em cima, na direita: o ACC (verde ativo com a velocidade programada, cinza esperando), a distância e o carro da frente. */
+    /** Em cima, na direita: o ACC (verde ativo com a velocidade programada, cinza esperando) e a distância escolhida. */
     private fun accOverlay(c: Canvas, s: Cena, r: RectF) {
         val xr = r.right - art.dp(20f)
         var y = r.top + art.dp(18f)
@@ -355,16 +355,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             }
             y += bh + art.dp(14f)
         }
-        val lead = s.leadText ?: return
-        val size = art.dp(14f)
-        val base = y + size * 0.8f
-        val word = s.lead?.let { Cena.LEAD_WORDS[it] }
-        if (word == null) {
-            art.text(c, lead, xr, base, size, art.muted, art.regular, Paint.Align.RIGHT)
-        } else {
-            val w = art.text(c, word, xr, base, size, art.text, art.medium, Paint.Align.RIGHT)
-            art.text(c, "carro à frente: ", xr - w, base, size, art.muted, art.regular, Paint.Align.RIGHT)
-        }
+        // v91: o carro da frente fica só no desenho, com a faixa na cor do painel (o texto "carro à frente: perto" saiu:
+        // o painel não tem texto, e o "sem carro à frente" afirmava mais do que a central diz)
     }
 
     /**

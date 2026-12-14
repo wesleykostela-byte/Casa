@@ -39,12 +39,14 @@ object LogShare {
         } catch (e: Exception) {
             return "Não consegui preparar o arquivo: ${e.message}"
         }
+        // v91: sem o texto junto (o nome do arquivo já diz o que é). O Wesley recebe dois arquivos a cada registro, e o
+        // app aperta enviar uma vez só (registro de 14/12): o texto junto com o arquivo é o suspeito.
+        Registro.i("whatsapp", "arquivo para enviar: ${file.name} ($caption)")
         return open(app, cfg) { pkg ->
             Intent(Intent.ACTION_SEND)
                 .setPackage(pkg)
                 .setType("text/plain")
                 .putExtra(Intent.EXTRA_STREAM, uri)
-                .putExtra(Intent.EXTRA_TEXT, caption)
                 // o WhatsApp aceita o destino já escolhido assim (pula a lista de contatos)
                 .putExtra("jid", "$number@s.whatsapp.net")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

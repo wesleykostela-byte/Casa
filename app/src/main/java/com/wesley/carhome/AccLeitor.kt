@@ -135,6 +135,15 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
     private fun resolved(names: List<String>): List<Pair<String, Int>> =
         resolvedIds.getOrPut(names) { names.mapNotNull { n -> bus.featureId(n)?.let { n to it } } }
 
+    /**
+     * v91: uma função por número, pelo nome, como número (para a visão do carro no "painel cena"); null se a central não
+     * tem ou não respondeu.
+     */
+    internal fun feature(name: String): Int? {
+        val id = resolved(listOf(name)).firstOrNull()?.second ?: return null
+        return try { featureInt(devOf(name), id)?.toIntOrNull() } catch (e: Throwable) { null }
+    }
+
     private fun readFeature(out: JSONObject, name: String, id: Int) {
         val key = "id.$name"
         if (key in slow) return

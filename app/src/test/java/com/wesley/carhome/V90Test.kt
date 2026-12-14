@@ -49,7 +49,7 @@ class V90Test {
         FakeCar.accColor = 4
         FakeCar.accSetSpeed = 115
         FakeCar.accGap = 3
-        FakeCar.accDistance = 2
+        FakeCar.accDistance = 4
         FakeCar.lanePos = 2
         FakeCar.turnState = 4
         FakeCar.brake = 20
@@ -59,7 +59,7 @@ class V90Test {
         assertEquals(4, c.getInt("acc_cor"))
         assertEquals(115, c.getInt("acc_vel"))
         assertEquals(3, c.getInt("acc_dist"))
-        assertEquals(2, c.getInt("frente"))
+        assertEquals(4, c.getInt("frente"))
         assertEquals(2, c.getInt("faixa"))
         assertEquals(4, c.getInt("seta"))
         assertEquals(1, c.getInt("pisca"))
@@ -70,7 +70,7 @@ class V90Test {
         assertEquals(104.0, s.speed!!, 0.01)
         assertTrue(s.accActive)
         assertEquals(3, s.gap)
-        assertEquals(2, s.lead)
+        assertEquals(4, s.lead)
         assertTrue(s.departLeft)
         assertFalse(s.departRight)
         assertTrue(s.right)
@@ -83,7 +83,10 @@ class V90Test {
         assertNull(CarState(plain).scene)
     }
 
-    /** Os números da central em palavras e luzes: o ACC esperando não acende as barras; 6 = nenhum carro à frente. */
+    /**
+     * Os números da central em palavras e luzes: o ACC esperando não acende as barras. v91: o carro da frente só nas cores
+     * do painel (5 verde, 4 laranja, 3 vermelha); 1, 2 e 6 = o painel não mostra carro.
+     */
     @Test
     fun oQueCadaNumeroQuerDizer() {
         val standby = Cena(accColor = 1, accGap = 2, accLead = 6)
@@ -91,10 +94,12 @@ class V90Test {
         assertFalse(standby.accActive)
         assertNull("sem o ACC ativo, sem barras", standby.gap)
         assertNull("6 = nenhum carro", standby.lead)
-        assertEquals("sem carro à frente", standby.leadText)
+        assertNull(standby.leadText)
 
-        assertEquals("carro à frente: muito perto", Cena(accLead = 1).leadText)
-        assertEquals("carro à frente: perto", Cena(accLead = 2).leadText)
+        assertEquals("carro à frente: muito perto", Cena(accLead = 3).leadText)
+        assertEquals("carro à frente: distância segura", Cena(accLead = 5).leadText)
+        assertNull("o carro fantasma da v90", Cena(accLead = 2).leadText)
+        assertNull(Cena(accLead = 1).lead)
         assertNull(Cena().leadText)
         assertNull("fora da escala", Cena(accLead = 9).leadText)
 
@@ -145,9 +150,9 @@ class V90Test {
     @Test
     fun descricaoComOAcc() {
         val v = EstradaView(app)
-        val text = v.describe(data(104, 110, scene = Cena(accColor = 4, accSet = 115, accGap = 3, accLead = 2, lanePos = 2)))
+        val text = v.describe(data(104, 110, scene = Cena(accColor = 4, accSet = 115, accGap = 3, accLead = 4, lanePos = 2)))
         assertTrue(text, text.contains("ACC ativo em 115"))
-        assertTrue(text, text.contains("carro à frente: perto"))
+        assertTrue(text, text.contains("carro à frente: atenção à distância"))
         assertTrue(text, text.contains("saindo da faixa pela esquerda"))
         assertTrue(v.describe(data(90, null, scene = Cena(accColor = 1))).contains("ACC em espera"))
     }
@@ -184,12 +189,12 @@ class V90Test {
         val r = RectF(0f, 0f, 812f, 409f)
         art.draw(c, r, Cena(speed = 0.0, accLead = 5), 1_000L, moving = true)
         assertEquals(0L, art.nextFrameMs)
-        art.draw(c, r, Cena(speed = 0.0, accLead = 1), 1_033L, moving = true)
+        art.draw(c, r, Cena(speed = 0.0, accLead = 3), 1_033L, moving = true)
         assertEquals("ainda chegando", CenaArt.FRAME_MS, art.nextFrameMs)
         var t = 1_033L
         repeat(120) {
             t += 33L
-            art.draw(c, r, Cena(speed = 0.0, accLead = 1), t, moving = true)
+            art.draw(c, r, Cena(speed = 0.0, accLead = 3), t, moving = true)
         }
         assertEquals("chegou", 0L, art.nextFrameMs)
     }
@@ -213,7 +218,7 @@ class V90Test {
             .put("cena", JSONObject().put("acc_cor", 4).put("acc_vel", 100).put("acc_dist", 4).put("frente", 3))
         val s = CarState(r).scene!!
         assertEquals(4, s.gap)
-        assertEquals("carro à frente: a média distância", s.leadText)
+        assertEquals("carro à frente: muito perto", s.leadText)
         assertNull("sem a luz na leitura", s.turn)
         assertFalse(s.left || s.right || s.braking || s.reversing || s.departLeft || s.departRight)
     }

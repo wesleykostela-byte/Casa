@@ -19,7 +19,8 @@ import kotlin.math.roundToInt
  * - O geral é todos os quilômetros pelos litros (aí entra o EV, inclusive com a bateria carregada na tomada).
  * - Junta as últimas viagens, até uns 100 L, e a viagem de agora: o número acompanha o jeito de dirigir sem pular.
  * - v91: sem os trechos com o tanque cheio ([Viagem.FULL_PCT]): depois de encher, o ponteiro fica parado em cima por
- *   uns 100 km e a conta começava alta (em 14/12, 24 km/l de manhã e 15 no fim do dia).
+ *   uns 100 km e a conta começava alta (em 14/12, 24 km/l de manhã e 15 no fim do dia). E os litros de cada ponto vêm da
+ *   bomba ([Tanque]): em 14/12, 32,54 L para 73 pontos, e não os 35 L da conta de 0,48 por ponto.
  */
 object Consumo {
     /** Litros medidos para o número aparecer (um pouco mais de 10% do tanque). */
@@ -32,12 +33,25 @@ object Consumo {
     private const val WINDOW_LITERS = 100.0
     private const val MAX_TRIPS = 40
     private const val FILE = "consumo.json"
+    /** Até a v90, cada ponto do ponteiro valia 0,48 L (48 L por 100 pontos). */
+    private const val OLD_LPT = CarState.TANK_L / 100.0
 
     /**
      * Uma viagem terminada: quando acabou, quilômetros, quilômetros que a gasolina pagou e litros. [fuelKmKnown] = false
      * nas viagens de antes da v81, em que [hevKm] eram os km no modo HEV, com a bateria da tomada junto (v85).
      */
-    class Rec(val at: Long, val km: Double, val hevKm: Double, val liters: Double, val fuelKmKnown: Boolean = true)
+    class Rec(
+        val at: Long, val km: Double, val hevKm: Double, private val litersSaved: Double, val fuelKmKnown: Boolean = true,
+        /**
+         * v91: os pontos do ponteiro (null = só os litros, como os testes de antes) e se são abaixo do trecho cheio
+         * ([below]). Com eles, os litros seguem a conta da bomba de agora ([Tanque]): um abastecimento novo ajusta também
+         * as viagens guardadas.
+         */
+        val points: Double? = null,
+        val below: Boolean = false,
+    ) {
+        val liters: Double get() = points?.let { it * (if (below) Tanque.lptBelow else Tanque.lptAll) } ?: litersSaved
+    }
 
     /**
      * v85: a v81 saiu em 13/12/2026, 19:34 (hora de Rondônia/Mato Grosso). Uma viagem que terminou antes disso foi contada
@@ -67,7 +81,7 @@ object Consumo {
     fun onTripEnd(t: Viagem.Trip) {
         // v91: só o que vale para o consumo (sem os trechos de tanque cheio); a viagem toda com ele cheio não entra
         if (t.measuredKm < 1.0 && t.measuredLiters <= 0.0) return
-        val r = Rec(t.lastOnAt, t.measuredKm, t.measuredFuelKm, t.measuredLiters)
+        val r = Rec(t.lastOnAt, t.measuredKm, t.measuredFuelKm, t.measuredLiters, points = t.measuredPts, below = t.fullTracked)
         synchronized(lock) {
             val list = load()
             list += r
@@ -152,9 +166,13 @@ object Consumo {
                     val o = a.optJSONObject(i) ?: continue
                     // v81: os km da gasolina; antes da v81, os km no modo HEV (v85: e ficam marcadas como do jeito antigo)
                     val at = o.optLong("em")
+                    val liters = o.optDouble("litros", 0.0)
                     out += Rec(
-                        at, o.optDouble("km", 0.0), o.optDouble("km_gasolina", o.optDouble("km_hev", 0.0)), o.optDouble("litros", 0.0),
+                        at, o.optDouble("km", 0.0), o.optDouble("km_gasolina", o.optDouble("km_hev", 0.0)), liters,
                         fuelKmKnown = isNewer(o.has("km_gasolina"), at),
+                        // v91: antes, os litros eram os pontos vezes 0,48; agora os pontos seguem a conta da bomba
+                        points = if (o.has("pontos")) o.optDouble("pontos") else liters / OLD_LPT,
+                        below = o.optBoolean("abaixo_do_cheio", false),
                     )
                 }
             }
@@ -168,7 +186,11 @@ object Consumo {
         try {
             val a = JSONArray()
             // v85: as do jeito antigo continuam com "km_hev", para não virarem "da gasolina" ao regravar
-            list.forEach { a.put(JSONObject().put("em", it.at).put("km", it.km).put(if (it.fuelKmKnown) "km_gasolina" else "km_hev", it.hevKm).put("litros", it.liters)) }
+            list.forEach {
+                val o = JSONObject().put("em", it.at).put("km", it.km).put(if (it.fuelKmKnown) "km_gasolina" else "km_hev", it.hevKm).put("litros", it.liters)
+                it.points?.let { p -> o.put("pontos", p).put("abaixo_do_cheio", it.below) }
+                a.put(o)
+            }
             val tmp = File(d, "$FILE.tmp")
             tmp.writeText(a.toString())
             tmp.renameTo(File(d, FILE))

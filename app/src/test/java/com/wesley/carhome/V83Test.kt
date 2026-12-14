@@ -14,6 +14,17 @@ import org.robolectric.annotation.Config as RoboConfig
 @RunWith(RobolectricTestRunner::class)
 @RoboConfig(sdk = [34], application = Application::class)
 class V83Test {
+    /** v91: estes testes contam 0,48 L por ponto do ponteiro (a conta de antes da bomba, [Tanque]). */
+    @org.junit.Before
+    fun litrosPorPontoDeAntes() {
+        Tanque.forTest(0.48, 0.48)
+    }
+
+    @org.junit.After
+    fun litrosPorPontoDeVolta() {
+        Tanque.forgetForTest()
+    }
+
     @Test
     fun viagemQueComecouAntesDaAtualizacao() {
         // 263 km, tanque de 75% para 53% (10,56 L); a soma da v81 só pegou 3 pontos, mas a bateria caiu 51 desde a saída

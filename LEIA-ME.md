@@ -16,12 +16,17 @@ Os botões grandes na tela continuam lá como reserva.
 
 ## Novidades da versão 91
 
-O consumo real, conferido pelo registro de 14/12 (a volta para casa):
+Pelo registro de 14/12, 19h09, e pelas anotações do Wesley dirigindo (18h40 às 19h00):
 
-- **Por que caiu de uns 22 para uns 16 km/l:** depois de encher o tanque, o ponteiro ficou em 100% por uns 80 km e só chegou a 98% com uns 110 km. Esses km entravam na conta quase sem gasto, e o consumo começou o dia alto, chegando a 24 km/l. Quando o ponteiro voltou ao ritmo normal, a conta foi descendo até uns 15 km/l no fim da viagem. A conta seguia o ponteiro; o começo é que vinha alto demais.
-- **Pelo ponteiro, a viagem toda:** uns 540 km com 72 pontos do tanque (34,6 L), uns 15,6 km/l no geral. Tirando o trecho em que ele ficou parado em cima, uns 13 km/l, quase tudo a 110–120 km/h e com o ar ligado.
-- **Agora:** com o tanque cheio (98% ou mais), o consumo espera o ponteiro descer. Os km e os pontos desse trecho ficam fora da conta, e até lá vale o número das viagens anteriores. O registro anota quando o ponteiro sai do cheio e quantos km ficaram de fora.
-- A viagem que já estava em andamento termina com a conta antiga; as próximas começam do jeito novo.
+- **O carro da frente como o painel.** A central manda 5 para a faixa verde (distância segura), 4 para a laranja e 3 para a vermelha (muito perto). A tela agora mostra o carrinho verde com a faixa no chão nessa cor, com o ACC ligado ou não. Os outros números (1, 2 e 6) são o painel sem carro. A v90 tratava o 2 como "perto", e por isso aparecia o carro preto sem ninguém na frente. O texto "carro à frente" saiu.
+- **As linhas da faixa como o painel:** verdes quando a câmera vê a linha, apagadas quando não vê, e em âmbar quando o carro está cruzando (como às 18h51, com o volante vibrando).
+- **A seta de um toque** (a que pisca três vezes) agora pisca na tela. Ela só chega pelo sinal do pisca, que a v90 não olhava.
+- **O ponto cego** não aparece em nenhum sinal que o app consegue ler: nada mudou às 18h40 nem às 18h42, e a central só informa se ele está ligado ou com defeito.
+- **O consumo pelos litros da bomba.** Em 14/12 o tanque foi de 27% a 100% com 32,54 L. Pelo ponteiro, com 0,48 L por ponto, seriam 35 L. Na média são 0,446 L por ponto, e abaixo do cheio uns 0,40 L. Depois de encher, o ponteiro fica parado em cima enquanto o carro gasta uns 4,4 L. A conta agora:
+  - deixa de fora o trecho com o tanque cheio (98% ou mais), que fazia o número começar alto (24 km/l de manhã, 15 à tarde);
+  - usa os litros por ponto medidos na bomba. Pela bomba, a viagem de 14/12 fez uns 15 km/l só na gasolina e quase 17 contando a bateria.
+- **"Jarvis, abasteci 32,54 litros"**: falar os litros depois de encher o tanque ajusta a conta, com a média dos três últimos abastecimentos de cheio a cheio. Se falar antes de o ponteiro subir, ele guarda e usa quando subir. O abastecimento de hoje (27% a 100%) também vale: é só falar os litros depois de instalar.
+- **Registro pelo WhatsApp** sem o texto junto com o arquivo. O app aperta enviar uma vez só, então a suspeita dos dois arquivos é esse texto.
 
 ## Novidades da versão 90
 

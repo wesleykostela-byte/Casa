@@ -346,6 +346,8 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             val (dev, name) = where.split('.', limit = 2)
             int(dev, name)?.let { c.put(key, it) }
         }
+        // v91: as linhas da faixa que o painel pinta de verde (1 vista, 0 não, 3 cruzando), pelo número da função
+        for ((key, name) in SCENE_IDS) acc.feature(name)?.takeIf { it !in INVALID }?.let { c.put(key, it) }
         o.put("cena", c)
     }
 
@@ -778,6 +780,12 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             "pisca" to "light.getTurnLightFlashState",
             "freio" to "light.getStopLightState",
             "re" to "light.getReversingLightState",
+        )
+
+        /** v91: o que "painel cena" lê pelo número da função (a central não tem um get... para isso). */
+        val SCENE_IDS = listOf(
+            "linha_esq" to "ADAS_LEFT_LINE_TRACKING_STATUS",
+            "linha_dir" to "ADAS_RIGHT_LINE_TRACKING_STATUS",
         )
 
         private val TARGET_FEATURES = listOf(

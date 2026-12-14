@@ -17,6 +17,17 @@ import org.robolectric.annotation.Config as RoboConfig
 @RunWith(RobolectricTestRunner::class)
 @RoboConfig(sdk = [34], application = Application::class)
 class V78Test {
+    /** v91: estes testes contam 0,48 L por ponto do ponteiro (a conta de antes da bomba, [Tanque]). */
+    @org.junit.Before
+    fun litrosPorPontoDeAntes() {
+        Tanque.forTest(0.48, 0.48)
+    }
+
+    @org.junit.After
+    fun litrosPorPontoDeVolta() {
+        Tanque.forgetForTest()
+    }
+
     private val hour = 60 * 60_000L
     private val day = 24 * hour
 

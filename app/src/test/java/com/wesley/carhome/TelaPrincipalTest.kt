@@ -532,7 +532,8 @@ class TelaPrincipalTest {
 
     // v76: a linha de cima com a viagem e o consumo real, e o tanque pelo consumo real (36 L x 17,2 km/l = 619 km)
     // v90: a visão do carro com o ACC ativo em 115, a distância 3 e o carro da frente perto
-    private fun estradaExemplo(stale: Boolean = false, scene: Cena? = Cena(speed = 104.0, accColor = 4, accSet = 115, accGap = 3, accLead = 2, lanePos = 1, turn = 1, flash = 1, brake = 3, reverse = 2)) = EstradaData(
+    // v91: o carro da frente na faixa verde (5) e as duas linhas vistas pela câmera, como no painel
+    private fun estradaExemplo(stale: Boolean = false, scene: Cena? = Cena(speed = 104.0, accColor = 4, accSet = 115, accGap = 3, accLead = 5, lanePos = 1, turn = 1, flash = 1, brake = 3, reverse = 2, leftLine = 1, rightLine = 1)) = EstradaData(
         clock = "21:40", outside = 30, speed = 104, stale = stale, gear = "D", engineOn = true, rpm = 1850, ev = false,
         fuel = 75, fuelRange = 619, battery = 42, evRange = 25, tyres = listOf(241, 234, 241, 241),
         tyreAlerts = List(4) { false }, homeKm = 712, range = 644, fuelRangeReal = true,
@@ -594,7 +595,7 @@ class TelaPrincipalTest {
                 d.clock, d.outside, 84, true, "D", d.engineOn, d.rpm, d.ev, 9, 70, 12, 8,
                 listOf(241, 193, 241, 241), listOf(false, true, false, false), homeKm = 712, range = 78,
                 tripTime = "47 min", tripKm = 38, measuredL = 2.4, limit = 80, limitSource = "Waze",
-                scene = Cena(speed = 84.0, accColor = 4, accSet = 90, accGap = 2, accLead = 3),
+                scene = Cena(speed = 84.0, accColor = 4, accSet = 90, accGap = 2, accLead = 4, leftLine = 1, rightLine = 0),
             ),
         )
     }
@@ -613,16 +614,16 @@ class TelaPrincipalTest {
     @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaEstradaSaindoDaFaixa() = render("31-aba-estrada-saindo-da-faixa") { ui ->
         ui.showTab(Abas.ESTRADA)
-        ui.estrada.show(estradaCom(Cena(speed = 98.0, accColor = 1, accSet = 110, accGap = 0, accLead = 6, lanePos = 2)))
+        ui.estrada.show(estradaCom(Cena(speed = 98.0, accColor = 1, accSet = 110, accGap = 0, accLead = 6, lanePos = 2, leftLine = 1, rightLine = 0)))
     }
 
-    /** v90: freando com a seta da direita, o ACC desligado, o carro da frente muito perto e um pneu baixo. */
+    /** v90: freando com a seta da direita (v91: a de um toque, que só vem pelo pisca), o carro da frente muito perto (faixa vermelha) e um pneu baixo. */
     @Test
     @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaEstradaSetaEFreio() = render("32-aba-estrada-seta-e-freio") { ui ->
         ui.showTab(Abas.ESTRADA)
         ui.estrada.show(
-            estradaCom(Cena(speed = 61.0, accColor = 0, accLead = 1, turn = 4, flash = 1, brake = 1), limit = 60, speed = 61, alerts = listOf(false, false, false, true)),
+            estradaCom(Cena(speed = 61.0, accColor = 0, accLead = 3, turn = 1, flash = 4, brake = 1, leftLine = 1, rightLine = 1), limit = 60, speed = 61, alerts = listOf(false, false, false, true)),
         )
     }
 

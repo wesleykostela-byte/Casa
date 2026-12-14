@@ -1,8 +1,11 @@
 package com.wesley.carhome
 
 import android.app.Application
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -30,6 +33,13 @@ class V91Test {
         Viagem.forgetMemory()
         File(app.filesDir, "consumo.json").delete()
         Consumo.forgetMemory()
+        // as contas do trecho cheio abaixo usam 0,48 L por ponto; as da bomba esquecem isso
+        Tanque.forTest(0.48, 0.48)
+    }
+
+    @After
+    fun tearDown() {
+        Tanque.forgetForTest()
     }
 
     /** Leituras de minuto em minuto: o hodômetro e o tanque, como no carro. */
@@ -194,5 +204,148 @@ class V91Test {
         val full = Viagem.Trip(startedAt = 0L, lastOnAt = 1L, startOdo = 100, odo = 150, startFuel = 100, fuel = 99, segStartFuel = 100, fullFromKm = 0.0, fullFromFuelKm = 0.0, fullFromPct = 100)
         Consumo.onTripEnd(full)
         assertEquals(69.0 * 0.48, Consumo.real(null).liters, 0.001)
+    }
+
+    // ---------- os litros da bomba (14/12: 27% a 100% com 32,54 L) ----------
+
+    /** O que o Wesley fala no carro. Pergunta não é abastecimento, nem "deu 5 litros de água". */
+    @Test
+    fun litrosFaladosNaBomba() {
+        assertEquals(32.54, Tanque.litersSaid("Abasteci 32,54 litros")!!, 0.001)
+        assertEquals(32.54, Tanque.litersSaid("E acabei de abastecer e completar, deu 32,54 litros aqui.")!!, 0.001)
+        assertEquals(30.0, Tanque.litersSaid("Jarvis, coloquei 30 litros")!!, 0.001)
+        assertEquals(32.54, Tanque.litersSaid("abasteci, deu 32 vírgula 54 litros")!!, 0.001)
+        assertEquals(32.5, Tanque.litersSaid("completei com 32.5 L")!!, 0.001)
+        assertNull(Tanque.litersSaid("quanto deu 32 litros de gasolina?"))
+        assertNull(Tanque.litersSaid("deu 5 litros de água"))
+        assertNull(Tanque.litersSaid("abasteci 200 litros"))
+        assertNull(Tanque.litersSaid("abre o portão"))
+    }
+
+    /** Um tanque de 100% a 27%, com o abastecimento até 100% visto pelo ponteiro (leituras de minuto em minuto). */
+    private fun cheioAte27(): Pair<Viagem.Trip, Long> {
+        val t = Viagem.Trip(startedAt = 0L, lastOnAt = 0L)
+        var now = 1_797_240_000_000L
+        Viagem.fuelStep(t, 100, now)
+        for (pct in 99 downTo 27) {
+            now += 60_000L
+            Viagem.fuelStep(t, pct, now)
+        }
+        return t to now
+    }
+
+    private fun encher(t: Viagem.Trip, now: Long): Long {
+        // o salto vale quando a leitura seguinte confirma
+        Viagem.fuelStep(t, 100, now + 60_000L)
+        Viagem.fuelStep(t, 100, now + 120_000L)
+        return now + 120_000L
+    }
+
+    @Test
+    fun bombaAjustaOsLitrosPorPonto() {
+        Tanque.forgetForTest()
+        Tanque.init(app)
+        assertEquals(Tanque.LPT_ALL_DEFAULT, Tanque.lptAll, 0.0001)
+        val (t, now) = cheioAte27()
+        val at = encher(t, now)
+        assertEquals(1, t.refuels.size)
+        val said = Tanque.pump(app, 32.54, at + 5 * 60_000L)
+        assertTrue(said, said.startsWith("Anotei 32,54 litros do abastecimento de 27% para 100%"))
+        assertEquals(32.54 / 73, Tanque.lptAll, 0.0001)
+        assertEquals((32.54 - Tanque.FULL_BAND_L) / 70, Tanque.lptBelow, 0.0001)
+        // falar de novo não conta duas vezes
+        Tanque.pump(app, 32.54, at + 6 * 60_000L)
+        assertEquals(32.54 / 73, Tanque.lptAll, 0.0001)
+        // e a conta das viagens segue: 50 pontos abaixo do cheio são 50 x 0,40 L
+        val trip = Viagem.Trip(startedAt = 0L, lastOnAt = 0L, startFuel = 97, fuel = 47, segStartFuel = 97)
+        assertEquals(50 * (32.54 - Tanque.FULL_BAND_L) / 70, trip.measuredLiters, 0.001)
+        // guardado no aparelho
+        Tanque.reloadForTest()
+        assertEquals(32.54 / 73, Tanque.lptAll, 0.0001)
+    }
+
+    /** Os litros falados antes de o app ver o ponteiro subir (o carro desligado na bomba) entram quando ele sobe. */
+    @Test
+    fun litrosFaladosAntesDoPonteiroSubir() {
+        Tanque.forgetForTest()
+        Tanque.init(app)
+        val (t, now) = cheioAte27()
+        val said = Tanque.pump(app, 32.54, now + 30_000L)
+        assertTrue(said, said.contains("Assim que o ponteiro subir"))
+        assertEquals(Tanque.LPT_ALL_DEFAULT, Tanque.lptAll, 0.0001)
+        encher(t, now)
+        assertEquals(32.54 / 73, Tanque.lptAll, 0.0001)
+    }
+
+    /** De um tanque que não estava cheio, ou sem encher, os litros não ajustam a conta. */
+    @Test
+    fun abastecimentoQueNaoEncheNaoAjusta() {
+        Tanque.forgetForTest()
+        Tanque.init(app)
+        val t = Viagem.Trip(startedAt = 0L, lastOnAt = 0L)
+        var now = 1_797_240_000_000L
+        Viagem.fuelStep(t, 60, now)
+        for (pct in 59 downTo 30) {
+            now += 60_000L
+            Viagem.fuelStep(t, pct, now)
+        }
+        Viagem.fuelStep(t, 80, now + 60_000L)
+        Viagem.fuelStep(t, 80, now + 120_000L)
+        val said = Tanque.pump(app, 24.0, now + 5 * 60_000L)
+        assertTrue(said, said.startsWith("Anotei 24 litros."))
+        assertEquals(Tanque.LPT_ALL_DEFAULT, Tanque.lptAll, 0.0001)
+        assertEquals(Tanque.LPT_BELOW_DEFAULT, Tanque.lptBelow, 0.0001)
+    }
+
+    /** As viagens guardadas antes da v91 (litros a 0,48 por ponto) passam a seguir a conta da bomba. */
+    @Test
+    fun viagensGuardadasSeguemABomba() {
+        Tanque.forgetForTest()
+        Tanque.init(app)
+        File(app.filesDir, "consumo.json").writeText(
+            """[{"em":${Consumo.V81_AT + 1000},"km":275.0,"km_gasolina":205.0,"litros":10.56}]""",
+        )
+        Consumo.forgetMemory()
+        val r = Consumo.real(null)
+        assertEquals(22 * Tanque.LPT_ALL_DEFAULT, r.liters, 0.001)
+        assertEquals(205.0 / (22 * Tanque.LPT_ALL_DEFAULT), r.hevKmL!!, 0.01)
+    }
+
+    // ---------- a aba Estrada como o painel ----------
+
+    /** A seta de um toque só vem pelo pisca (2 esquerda, 4 direita) e fica piscando um pouco na tela. */
+    @Test
+    fun setaDeUmToque() {
+        assertTrue(Cena(turn = 1, flash = 2).left)
+        assertTrue(Cena(turn = 1, flash = 4).right)
+        assertFalse(Cena(turn = 1, flash = 4).left)
+        val art = CenaArt(TelaArt(app))
+        val c = android.graphics.Canvas(android.graphics.Bitmap.createBitmap(812, 409, android.graphics.Bitmap.Config.ARGB_8888))
+        val r = android.graphics.RectF(0f, 0f, 812f, 409f)
+        art.draw(c, r, Cena(speed = 0.0, turn = 1, flash = 4), 1_000L, moving = true)
+        assertEquals(CenaArt.BLINK_FRAME_MS, art.nextFrameMs)
+        art.draw(c, r, Cena(speed = 0.0, turn = 1, flash = 1), 1_800L, moving = true)
+        assertEquals("ainda piscando", CenaArt.BLINK_FRAME_MS, art.nextFrameMs)
+        art.draw(c, r, Cena(speed = 0.0, turn = 1, flash = 1), 2_300L, moving = true)
+        assertEquals(0L, art.nextFrameMs)
+    }
+
+    /** As linhas da faixa como o painel: 1 vista, 0 não vista, 3 sendo cruzada (o volante vibrou em 14/12, 18h51). */
+    @Test
+    fun linhasDaFaixa() {
+        assertTrue(Cena(rightLine = 3).departRight)
+        assertFalse(Cena(rightLine = 1).departRight)
+        assertTrue(Cena(lanePos = 2).departLeft)
+        assertFalse(Cena(leftLine = 0, rightLine = 0).departLeft)
+    }
+
+    /** "painel cena" traz as linhas da faixa pelo número da função. */
+    @Test
+    fun painelCenaComAsLinhas() {
+        com.wesley.carhome.fakecar.FakeCar.reset()
+        com.wesley.carhome.fakecar.FakeCar.features[828375052] = 1
+        val r = CarBus(CarContext(app), "com.wesley.carhome.fakecar.").handle(listOf("painel", "cena"))
+        val s = CarState(r).scene!!
+        assertEquals(r.toString(), 1, s.leftLine)
     }
 }

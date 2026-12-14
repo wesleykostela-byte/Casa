@@ -16,6 +16,17 @@ import org.robolectric.annotation.Config as RoboConfig
 @RunWith(RobolectricTestRunner::class)
 @RoboConfig(sdk = [34], application = Application::class)
 class V76Test {
+    /** v91: estes testes contam 0,48 L por ponto do ponteiro (a conta de antes da bomba, [Tanque]). */
+    @org.junit.Before
+    fun litrosPorPontoDeAntes() {
+        Tanque.forTest(0.48, 0.48)
+    }
+
+    @org.junit.After
+    fun litrosPorPontoDeVolta() {
+        Tanque.forgetForTest()
+    }
+
 
     /**
      * Uma viagem de 80 km pelo hodômetro, com o tanque de 80% para 76% (1,92 L) e 20 pontos da bateria gastos a 1 km por

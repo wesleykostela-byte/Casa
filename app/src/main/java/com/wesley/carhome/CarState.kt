@@ -58,6 +58,7 @@ class CarState(val json: JSONObject) {
         Cena(
             speed = speed, accColor = n("acc_cor"), accSet = n("acc_vel"), accGap = n("acc_dist"), accLead = n("frente"),
             lanePos = n("faixa"), turn = n("seta"), flash = n("pisca"), brake = n("freio"), reverse = n("re"),
+            leftLine = n("linha_esq"), rightLine = n("linha_dir"),
         )
     }
 
@@ -244,6 +245,9 @@ class CarState(val json: JSONObject) {
         fun num(n: Int): String = NumberFormat.getIntegerInstance(BR).format(n)
 
         fun dec(d: Double): String = String.format(BR, "%.1f", d)
+
+        /** Duas casas: "0,40", "32,54". */
+        fun dec2(d: Double): String = String.format(BR, "%.2f", d)
 
         /** Tanque do BYD King vendido no Brasil: 48 litros (ficha técnica da BYD Brasil e Webmotors, 12/12/2026). */
         const val TANK_L = 48.0

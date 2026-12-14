@@ -117,6 +117,8 @@ object Brain {
         Musica.parse(text)?.let { action -> return Answer(Musica.run(ctx, action), false) }
         // v87: "marca carro na frente" com a captura do ACC rodando: uma linha no arquivo dela, sem o Claude
         AccCaptura.mark(ctx, text)?.let { return Answer(it, false) }
+        // v91: "abasteci 32,54 litros": os litros da bomba ajustam a conta do tanque, sem o Claude
+        Tanque.answer(ctx, text)?.let { return Answer(it, false) }
         // "manda / pergunta / avisa pro Jarvis ..." vai direto para o WhatsApp, sem passar pelo Claude.
         // ("Jarvis, abre o portão" é com o próprio carro: o app também se chama Jarvis.)
         val fwd = FORWARD.find(text)
