@@ -14,6 +14,16 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 84
+
+- **A chave da inicialização automática da BYD é desligada assim que o carro parar em P.** Em 13/12, as atualizações das 20h18 e das 22h12 foram instaladas com o carro andando. Por segurança, o Jarvis só mexe na tela da BYD com o carro parado em P, e a conferência de cada minuto só tentava nos 10 minutos depois da atualização. Passado esse tempo, a chave ficava ligada até a próxima partida.
+  - Agora a conferência continua enquanto a chave não for desligada. Com o carro andando, ela só anota que vai tentar depois, sem mexer na tela; na primeira parada em P, desliga.
+- O registro de 13/12, 22h17, confirmou as correções da autonomia:
+  - a rota até em casa veio do serviço de rotas, com uns 540 km pela estrada, 1,2 vezes a linha reta;
+  - depois da v83, a média da gasolina caiu de 25,0 para 19,0 km/l;
+  - o abastecimento de 53% para 100% foi reconhecido;
+  - o mapa de Rondônia e Mato Grosso (3,2 MB) foi baixado em 14 segundos.
+
 ## Novidades da versão 83
 
 - **Correção do consumo da gasolina numa viagem que começou antes da atualização.** Em 13/12, às 21h, a tela dizia "chega com 80 km de sobra", parecido com a conta da BYD. A viagem tinha começado de manhã, antes da v81, e a soma da bateria só começou a contar na atualização. Assim, a queda da manhã, de 82% para 31%, ficou de fora, e a média da gasolina continuou inflada, em uns 24 a 25 km/l em vez de uns 19.

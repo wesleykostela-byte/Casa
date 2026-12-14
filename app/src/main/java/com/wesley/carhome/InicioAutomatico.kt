@@ -39,8 +39,6 @@ object InicioAutomatico {
     private const val AFTER_START_MS = 40_000L
     /** Tentativas que abriram a tela e não conseguiram por acaso, por versão (a segunda fica para a próxima partida). */
     const val MAX_TRIES = 2
-    /** As conferências de cada minuto tentam de novo só nestes minutos depois da atualização. */
-    private const val RETRY_WINDOW_MS = 10 * 60_000L
 
     private val running = AtomicBoolean(false)
     @Volatile private var handler: Handler? = null
@@ -212,22 +210,24 @@ object InicioAutomatico {
     }
 
     /**
-     * Tenta agora, se estiver pendente. As conferências de cada minuto do serviço fixo só tentam nos 10 minutos depois da
-     * atualização (para pegar o caso de o carro estar andando ou o volante parado na hora); depois, fica para a partida.
+     * Tenta agora, se estiver pendente. As conferências de cada minuto do serviço fixo tentam enquanto estiver pendente
+     * (v84): com o carro andando ou fora de P, a tentativa só anota "depois" e não mexe na tela. Antes eram só os 10
+     * minutos depois da atualização, e em 13/12 as duas atualizações foram instaladas com o carro andando: a chave ficou
+     * ligada até a próxima partida.
      */
     fun maybeRun(ctx: Context, why: String) {
         val app = ctx.applicationContext
         if (running.get() || !pending(app)) return
-        if (why == "conferência") {
-            val since = sinceUpdateMs(app)
-            if (since < AFTER_UPDATE_MS || since > RETRY_WINDOW_MS) return
-        }
+        if (why == "conferência" && !checkAllowed(sinceUpdateMs(app))) return
         bg().post {
             if (!pending(app)) return@post
             val r = run(app)
             record(app, r, why, manual = false)
         }
     }
+
+    /** A conferência de cada minuto pode tentar? Só depois dos primeiros 25 s da atualização (a tentativa da atualização vem antes). */
+    internal fun checkAllowed(sinceUpdateMs: Long): Boolean = sinceUpdateMs >= AFTER_UPDATE_MS
 
     /** Pelo botão em Configurações (fora da thread da tela). */
     fun runFromButton(ctx: Context): Result {
