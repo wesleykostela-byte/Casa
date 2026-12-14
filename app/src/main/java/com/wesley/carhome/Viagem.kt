@@ -44,6 +44,15 @@ object Viagem {
     private const val REFUEL_MERGE_MS = 10 * 60_000L
 
     /**
+     * v91: o tanque cheio. Depois de encher, o ponteiro fica parado em cima: em 14/12 ficou em 100% por uns 80 km de
+     * estrada e chegou a 98% com uns 110 km (2 pontos, 1 L, para uns 110 km), e daí desceu no ritmo normal (9 pontos nos
+     * 63 km seguintes). Os km com ele em [FULL_PCT] ou mais saíam de graça e o consumo começava a viagem em 24 km/l e
+     * terminava em 15. Agora esse trecho fica fora do consumo (os km e os pontos dele): a conta começa quando o ponteiro
+     * desce disso.
+     */
+    const val FULL_PCT = 98
+
+    /**
      * v85: antes disto (01/01/2026) o relógio da central ainda não acertou a hora (ela liga com a data de fábrica até
      * pegar a hora da rede ou do GPS). Uma leitura assim começava uma viagem com a data errada.
      */
@@ -85,6 +94,17 @@ object Viagem {
          * é contado a partir dele: com o carro ligado na bomba o ponteiro sobe aos poucos.
          */
         var segMinFuel: Int? = null,
+        /** v91: o que ficou fora do consumo por ser com o tanque cheio ([FULL_PCT]): km, km da gasolina e pontos do tanque. */
+        var fullKm: Double = 0.0,
+        var fullFuelKm: Double = 0.0,
+        var fullPts: Int = 0,
+        /**
+         * v91: o trecho cheio de agora (o ponteiro ainda em cima): os km, os km da gasolina e o tanque de quando começou.
+         * null = fora dele.
+         */
+        var fullFromKm: Double? = null,
+        var fullFromFuelKm: Double? = null,
+        var fullFromPct: Int? = null,
     ) {
         /** Quilômetros rodados: pelo hodômetro; sem ele, pela velocidade. */
         val km: Double get() {
@@ -135,6 +155,22 @@ object Viagem {
          */
         val fuelKm: Double get() = (km - batteryKm).coerceAtLeast(0.0)
 
+        /** v91: o trecho cheio ainda aberto (o ponteiro parado em cima): km, km da gasolina e pontos do tanque até agora. */
+        private val openKm: Double get() = fullFromKm?.let { (km - it).coerceAtLeast(0.0) } ?: 0.0
+        private val openFuelKm: Double get() = fullFromFuelKm?.let { (fuelKm - it).coerceAtLeast(0.0) } ?: 0.0
+        private val openPts: Int get() = fullFromPct?.let { f -> (f - (fuel ?: f)).coerceAtLeast(0) } ?: 0
+
+        /** v91: os km com o tanque cheio que ficaram fora do consumo (os fechados e o de agora). */
+        val fullTotalKm: Double get() = fullKm + openKm
+
+        /**
+         * O que vale para o consumo real (v91): os km, os km pagos pela gasolina e os litros, sem os trechos com o tanque
+         * cheio ([FULL_PCT]), em que o ponteiro não desce e os km saíam de graça.
+         */
+        val measuredKm: Double get() = (km - fullKm - openKm).coerceAtLeast(0.0)
+        val measuredFuelKm: Double get() = (fuelKm - fullFuelKm - openFuelKm).coerceAtLeast(0.0)
+        val measuredLiters: Double get() = (usedPct - fullPts - openPts).coerceAtLeast(0.0) * CarState.TANK_L / 100.0
+
         /** Parte do tempo ligado com o motor a combustão funcionando (0 a 1); null = o carro não informou. */
         val engineShare: Double? get() = if (engineKnownMs < 60_000L) null else engineMs.toDouble() / engineKnownMs
 
@@ -148,6 +184,8 @@ object Viagem {
             .put("km_ev", evKm).put("km_outros", otherKm).put("km_hev", hevKm)
             .put("bateria_gasta", batUsedPct).putOpt("bateria_anterior", batPrev).putOpt("km_por_ponto", kmPerPct)
             .putOpt("tanque_minimo", segMinFuel)
+            .put("cheio_km", fullKm).put("cheio_km_gasolina", fullFuelKm).put("cheio_pontos", fullPts)
+            .putOpt("cheio_desde_km", fullFromKm).putOpt("cheio_desde_km_gasolina", fullFromFuelKm).putOpt("cheio_desde_tanque", fullFromPct)
             .put("abastecimentos", JSONArray().apply {
                 refuels.forEach { put(JSONObject().put("em", it.at).put("de", it.fromPct).put("para", it.toPct)) }
             })
@@ -176,6 +214,9 @@ object Viagem {
                     batPrev = dbl("bateria_anterior"),
                     kmPerPct = dbl("km_por_ponto"),
                     segMinFuel = int("tanque_minimo"),
+                    fullKm = o.optDouble("cheio_km", 0.0), fullFuelKm = o.optDouble("cheio_km_gasolina", 0.0),
+                    fullPts = o.optInt("cheio_pontos", 0),
+                    fullFromKm = dbl("cheio_desde_km"), fullFromFuelKm = dbl("cheio_desde_km_gasolina"), fullFromPct = int("cheio_desde_tanque"),
                 )
             }
         }
@@ -396,6 +437,7 @@ object Viagem {
      *   (o ponteiro balança em subida e em curva: 53, 45, 53 virava um abastecimento de mentira e 4 L a mais);
      * - o abastecimento conta a partir do menor valor do trecho (com o carro ligado na bomba o ponteiro sobe aos poucos,
      *   20, 23, 26..., e de 3 em 3 pontos não era visto: o gasto do trecho sumia); dois em menos de 10 minutos são um só.
+     * v91: um trecho que começa com o tanque cheio ([FULL_PCT]) fica fora do consumo até o ponteiro descer disso.
      * Com a trava.
      */
     internal fun fuelStep(t: Trip, pct: Int, now: Long) {
@@ -407,6 +449,7 @@ object Viagem {
             t.segMinFuel = pct
             t.fuel = pct
             fuelDoubt = null
+            if (pct >= FULL_PCT) openFull(t, pct)
             return
         }
         if (kotlin.math.abs(pct - last) >= REFUEL_PTS) {
@@ -419,23 +462,56 @@ object Viagem {
         }
         fuelDoubt = null
         val segMin = minOf(t.segMinFuel ?: last, last)
+        val recent = t.refuels.lastOrNull()?.takeIf { now - it.at in 0 until REFUEL_MERGE_MS }
+        val segStart = t.segStartFuel ?: segMin
         if (pct >= segMin + REFUEL_PTS) {
             // abasteceu: o trecho gastou do começo dele até o menor valor
-            t.fuelUsedPct += ((t.segStartFuel ?: segMin) - segMin).coerceAtLeast(0)
-            val before = t.refuels.lastOrNull()
-            if (before != null && now - before.at in 0 until REFUEL_MERGE_MS) {
+            closeFull(t, segMin)
+            t.fuelUsedPct += (segStart - segMin).coerceAtLeast(0)
+            if (recent != null) {
                 // o mesmo abastecimento, o ponteiro ainda subindo
-                t.refuels[t.refuels.size - 1] = Refuel(before.at, before.fromPct, pct)
+                t.refuels[t.refuels.size - 1] = Refuel(recent.at, recent.fromPct, pct)
             } else {
                 t.refuels += Refuel(now, segMin, pct)
                 Registro.i("viagem", "abastecimento: o tanque foi de $segMin% para $pct%")
             }
             t.segStartFuel = pct
             t.segMinFuel = pct
+            if (pct >= FULL_PCT) openFull(t, pct)
+        } else if (recent != null && pct > segStart && segMin >= segStart) {
+            // v91: o ponteiro ainda subindo logo depois de abastecer, menos de 5 pontos de cada vez (nada gasto desde
+            // então): é o mesmo abastecimento, e o trecho começa daqui (senão, de 96% para 100%, o cheio não era visto)
+            t.refuels[t.refuels.size - 1] = Refuel(recent.at, recent.fromPct, pct)
+            t.segStartFuel = pct
+            t.segMinFuel = pct
+            if (pct >= FULL_PCT) {
+                if (t.fullFromPct == null) openFull(t, pct) else t.fullFromPct = pct
+            }
         } else {
             t.segMinFuel = minOf(segMin, pct)
+            if (t.fullFromPct != null && pct < FULL_PCT) closeFull(t, pct)
         }
         t.fuel = pct
+    }
+
+    /** v91: o trecho começa com o tanque cheio: daqui até o ponteiro descer de [FULL_PCT], nada entra no consumo. */
+    private fun openFull(t: Trip, pct: Int) {
+        t.fullFromKm = t.km
+        t.fullFromFuelKm = t.fuelKm
+        t.fullFromPct = pct
+    }
+
+    /** v91: o ponteiro desceu do cheio (ou abasteceu de novo): os km e os pontos do trecho cheio saem do consumo. */
+    private fun closeFull(t: Trip, pct: Int) {
+        val from = t.fullFromPct ?: return
+        val km = (t.km - (t.fullFromKm ?: t.km)).coerceAtLeast(0.0)
+        t.fullKm += km
+        t.fullFuelKm += (t.fuelKm - (t.fullFromFuelKm ?: t.fuelKm)).coerceAtLeast(0.0)
+        t.fullPts += (from - pct).coerceAtLeast(0)
+        t.fullFromKm = null
+        t.fullFromFuelKm = null
+        t.fullFromPct = null
+        Registro.i("viagem", "o ponteiro do tanque saiu do cheio ($from% para $pct%) depois de ${km.roundToInt()} km: esse trecho fica fora do consumo")
     }
 
     private fun ensureLoaded() {

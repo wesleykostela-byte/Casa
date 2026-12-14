@@ -14,6 +14,15 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 91
+
+O consumo real, conferido pelo registro de 14/12 (a volta para casa):
+
+- **Por que caiu de uns 22 para uns 16 km/l:** depois de encher o tanque, o ponteiro ficou em 100% por uns 80 km e só chegou a 98% com uns 110 km. Esses km entravam na conta quase sem gasto, e o consumo começou o dia alto, chegando a 24 km/l. Quando o ponteiro voltou ao ritmo normal, a conta foi descendo até uns 15 km/l no fim da viagem. A conta seguia o ponteiro; o começo é que vinha alto demais.
+- **Pelo ponteiro, a viagem toda:** uns 540 km com 72 pontos do tanque (34,6 L), uns 15,6 km/l no geral. Tirando o trecho em que ele ficou parado em cima, uns 13 km/l, quase tudo a 110–120 km/h e com o ar ligado.
+- **Agora:** com o tanque cheio (98% ou mais), o consumo espera o ponteiro descer. Os km e os pontos desse trecho ficam fora da conta, e até lá vale o número das viagens anteriores. O registro anota quando o ponteiro sai do cheio e quantos km ficaram de fora.
+- A viagem que já estava em andamento termina com a conta antiga; as próximas começam do jeito novo.
+
 ## Novidades da versão 90
 
 A aba **Estrada** redesenhada na opção B, a que você escolheu:

@@ -18,6 +18,8 @@ import kotlin.math.roundToInt
  *   82%, pagou uns 60 km e a conta deu 25 km/l em vez de uns 19. Nas telas continua "no HEV".
  * - O geral é todos os quilômetros pelos litros (aí entra o EV, inclusive com a bateria carregada na tomada).
  * - Junta as últimas viagens, até uns 100 L, e a viagem de agora: o número acompanha o jeito de dirigir sem pular.
+ * - v91: sem os trechos com o tanque cheio ([Viagem.FULL_PCT]): depois de encher, o ponteiro fica parado em cima por
+ *   uns 100 km e a conta começava alta (em 14/12, 24 km/l de manhã e 15 no fim do dia).
  */
 object Consumo {
     /** Litros medidos para o número aparecer (um pouco mais de 10% do tanque). */
@@ -63,8 +65,9 @@ object Consumo {
 
     /** Uma viagem acabou (outra começou, ou o botão Nova viagem): entra na conta. */
     fun onTripEnd(t: Viagem.Trip) {
-        if (t.km < 1.0 && t.liters <= 0.0) return
-        val r = Rec(t.lastOnAt, t.km, t.fuelKm, t.liters)
+        // v91: só o que vale para o consumo (sem os trechos de tanque cheio); a viagem toda com ele cheio não entra
+        if (t.measuredKm < 1.0 && t.measuredLiters <= 0.0) return
+        val r = Rec(t.lastOnAt, t.measuredKm, t.measuredFuelKm, t.measuredLiters)
         synchronized(lock) {
             val list = load()
             list += r
@@ -74,8 +77,9 @@ object Consumo {
         val real = real(null)
         Registro.i(
             "consumo",
-            "viagem entrou na conta: ${t.km.roundToInt()} km (${r.hevKm.roundToInt()} pagos pela gasolina, bateria ${CarState.dec(t.batUsed)} pontos), " +
-                "${CarState.dec(t.liters)} L. " + describe(real),
+            "viagem entrou na conta: ${r.km.roundToInt()} km (${r.hevKm.roundToInt()} pagos pela gasolina, bateria ${CarState.dec(t.batUsed)} pontos), " +
+                "${CarState.dec(r.liters)} L" + (if (t.fullTotalKm >= 1.0) " (fora ${t.fullTotalKm.roundToInt()} km com o tanque cheio)" else "") +
+                ". " + describe(real),
         )
     }
 
@@ -90,14 +94,15 @@ object Consumo {
         // v86: a viagem de agora só entra depois de gastar uns 5 pontos do tanque (2,4 L). Antes disso o tanque (em pontos
         // inteiros) e a conta da bateria pesam demais: em 14/12 o consumo medido foi de 19,5 a 24,3 km/l na primeira hora
         // da viagem e voltou a 19 depois, e a autonomia subiu 150 km à toa. Sem viagens anteriores, ela entra assim mesmo.
-        val current = trip?.takeIf { list.isEmpty() || it.liters >= CURRENT_MIN_LITERS }
+        // v91: da viagem de agora, só o que vale para o consumo (sem o trecho com o tanque cheio)
+        val current = trip?.takeIf { list.isEmpty() || it.measuredLiters >= CURRENT_MIN_LITERS }
         var km = list.sumOf { it.km }
         var hev = list.sumOf { it.hevKm }
         var liters = list.sumOf { it.liters }
         if (current != null) {
-            km += current.km
-            hev += current.fuelKm
-            liters += current.liters
+            km += current.measuredKm
+            hev += current.measuredFuelKm
+            liters += current.measuredLiters
         }
         val enough = liters >= MIN_LITERS
         // v85: o km/l da gasolina só com as viagens da v81 em diante quando elas (com a de agora) já bastam: as de antes
@@ -113,8 +118,8 @@ object Consumo {
         var hev = list.sumOf { it.hevKm }
         var liters = list.sumOf { it.liters }
         if (current != null) {
-            hev += current.fuelKm
-            liters += current.liters
+            hev += current.measuredFuelKm
+            liters += current.measuredLiters
         }
         // fora do que um King faz no HEV (uns 5 a 40 km/l), a conta está errada (tanque mal lido): não mostra
         return if (liters >= MIN_LITERS && hev >= MIN_HEV_KM) (hev / liters).takeIf { it in 3.0..60.0 } else null
