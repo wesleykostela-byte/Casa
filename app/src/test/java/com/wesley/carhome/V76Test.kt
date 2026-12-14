@@ -21,8 +21,8 @@ class V76Test {
      * Uma viagem de 80 km pelo hodômetro, com o tanque de 80% para 76% (1,92 L) e 20 pontos da bateria gastos a 1 km por
      * ponto: 20 km da bateria e 60 da gasolina (v81: a conta é pela bateria, não mais pelo modo HEV).
      */
-    private fun trip() = Viagem.Trip(
-        startedAt = 0L, lastOnAt = 0L, startOdo = 1000, odo = 1080, startFuel = 80, fuel = 76, segStartFuel = 80,
+    private fun trip(fuel: Int = 76) = Viagem.Trip(
+        startedAt = 0L, lastOnAt = 0L, startOdo = 1000, odo = 1080, startFuel = 80, fuel = fuel, segStartFuel = 80,
         evKm = 20.0, otherKm = 60.0, hevKm = 60.0, batUsedPct = 20.0, kmPerPct = 1.0,
     )
 
@@ -42,15 +42,20 @@ class V76Test {
         assertEquals(576, est.km)
         assertTrue(Consumo.describe(r), Consumo.describe(r).contains("medindo"))
 
-        // com uma viagem anterior (300 km, 240 no HEV, 14,4 L): HEV (240 + 60) / 16,32 L; geral 380 / 16,32 L
+        // com uma viagem anterior (300 km, 240 no HEV, 14,4 L). v86: a de agora (1,92 L, menos de 5 pontos do tanque) ainda
+        // não entra: HEV 240 / 14,4 L; geral 300 / 14,4 L
         val r2 = Consumo.compute(listOf(Consumo.Rec(0L, 300.0, 240.0, 14.4)), t)
-        assertEquals(300.0 / 16.32, r2.hevKmL!!, 0.001)
-        assertEquals(380.0 / 16.32, r2.overallKmL!!, 0.001)
+        assertEquals(240.0 / 14.4, r2.hevKmL!!, 0.001)
+        assertEquals(300.0 / 14.4, r2.overallKmL!!, 0.001)
         // o tanque com 75% (36 L) pelo consumo no HEV
-        assertEquals(Math.round(36.0 * 300.0 / 16.32).toInt(), Autonomia.tank(75, r2)!!.km)
+        assertEquals(Math.round(36.0 * 240.0 / 14.4).toInt(), Autonomia.tank(75, r2)!!.km)
         assertTrue(Autonomia.tank(75, r2)!!.measured)
         assertNull(Autonomia.tank(null, r2))
-        assertTrue(Consumo.describe(r2), Consumo.describe(r2).startsWith("consumo real: 18,4 km/l no HEV, 23,3 km/l no geral"))
+        assertTrue(Consumo.describe(r2), Consumo.describe(r2).startsWith("consumo real: 16,7 km/l no HEV, 20,8 km/l no geral"))
+        // com 5 pontos ou mais gastos, ela entra: (240 + 60) / (14,4 + 2,4); geral (300 + 80) / 16,8
+        val r3 = Consumo.compute(listOf(Consumo.Rec(0L, 300.0, 240.0, 14.4)), trip(fuel = 75))
+        assertEquals(300.0 / 16.8, r3.hevKmL!!, 0.001)
+        assertEquals(380.0 / 16.8, r3.overallKmL!!, 0.001)
     }
 
     @Test

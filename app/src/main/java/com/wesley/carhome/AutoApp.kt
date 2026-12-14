@@ -40,8 +40,8 @@ object AutoApp {
     /** Abre [pkg] e, depois de 5 s, volta para a tela de antes. Chame na thread da tela. */
     fun launch(app: Context, pkg: String, name: String, test: Boolean) {
         if (busy) return
-        val prev = WhatsAppSender.front
-        if (prev == pkg) {
+        val front = WhatsAppSender.front
+        if (front == pkg) {
             Registro.i(TAG, "o $name já está na tela: não abro de novo")
             return
         }
@@ -57,6 +57,9 @@ object AutoApp {
             return
         }
         busy = true
+        // v86: uma tela que a BYD abre sozinha (câmera) não é "a tela de antes": com o carro andando, volta para a tela
+        // inicial (em 13 e 14/12 o Jarvis voltaria para com.byd.avc depois do CamSam)
+        val prev = front?.takeUnless { transientScreen(it) }
         val back = when (prev) {
             null -> "a tela inicial"
             app.packageName -> "o Jarvis"
@@ -66,6 +69,12 @@ object AutoApp {
         Handler(Looper.getMainLooper()).postDelayed({
             try { goBack(app, prev, pkg) } finally { busy = false }
         }, SHOW_MS)
+    }
+
+    /** Telas de câmera e de visão do carro, que somem sozinhas com o carro andando: não se volta para elas. */
+    internal fun transientScreen(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p == "com.byd.avc" || p.contains("camera") || p.contains(".avm") || p.contains("panorama") || p.contains("360")
     }
 
     private fun goBack(app: Context, prev: String?, opened: String) {

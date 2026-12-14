@@ -29,8 +29,24 @@ object Registro {
     private val lock = Any()
     private val writer = Executors.newSingleThreadExecutor()
     private val stamp = SimpleDateFormat("dd/MM HH:mm:ss.SSS", Locale("pt", "BR"))
-    /** Percebe o relógio e o fuso da central mudando entre uma linha e outra (v85). */
-    private val clock = ClockWatch()
+    /** Percebe o relógio e o fuso da central mudando entre uma linha e outra (v85; v86: só pulos de 1 minuto ou mais). */
+    private val clock = ClockWatch(60_000L)
+
+    /**
+     * v86: a hora das linhas. Em 14/12 a central trocou de fuso (UTC-3 e UTC-4) umas dez vezes em três horas de estrada e
+     * pulou 11 s para lá e para cá a toda hora: com a hora do carro, as linhas iam e voltavam uma hora. Agora é a hora do
+     * carro quando o processo começou, andando pelo relógio desde que a central ligou, no fuso daquele momento (a linha
+     * "processo iniciado" diz qual). As mudanças do relógio e do fuso do carro continuam anotadas ("relógio").
+     */
+    @Volatile private var baseWall = System.currentTimeMillis()
+    @Volatile private var baseElapsed = android.os.SystemClock.elapsedRealtime()
+    private val baseZone: java.util.TimeZone = java.util.TimeZone.getDefault().clone() as java.util.TimeZone
+
+    /** A hora de uma linha do registro agora (veja [baseWall]). */
+    private fun logTime(): Long = baseWall + (android.os.SystemClock.elapsedRealtime() - baseElapsed)
+
+    /** O fuso das horas do registro neste processo, ex.: "UTC-4". */
+    fun zoneName(): String = ClockWatch.utc(baseZone.getOffset(baseWall))
 
     fun init(ctx: Context) {
         // antes de a central "desbloquear" o armazenamento não dá para gravar; tenta de novo depois
@@ -47,14 +63,9 @@ object Registro {
         try {
             Log.println(if (level == 'E') Log.ERROR else if (level == 'W') Log.WARN else Log.INFO, "$TAG/$tag", clean.take(3000))
         } catch (e: Throwable) { }
-        val time = System.currentTimeMillis()
-        // v85: o relógio ou o fuso da central mudou desde a linha anterior: uma linha antes desta, para o registro não
-        // parecer fora de ordem (em 13/12 as horas pulavam uma hora para trás e para a frente no mesmo processo)
-        val note = try {
-            clock.note(time, android.os.SystemClock.elapsedRealtime(), java.util.TimeZone.getDefault().getOffset(time))
-        } catch (e: Throwable) {
-            null
-        }
+        val time = logTime()
+        // v85: o relógio ou o fuso da central mudou desde a linha anterior: uma linha antes desta
+        val note = clockNote()
         try {
             writer.execute {
                 if (note != null) append(time, 'I', "relógio", note)
@@ -64,11 +75,36 @@ object Registro {
     }
 
     /** Grava na hora (usado quando o app vai cair: não dá para esperar a fila). */
-    fun now(level: Char, tag: String, msg: String) = append(System.currentTimeMillis(), level, tag, redact(msg))
+    fun now(level: Char, tag: String, msg: String) = append(logTime(), level, tag, redact(msg))
 
     /**
-     * Uma linha do registro com a hora no fuso de AGORA (v85): o formato criado no começo do processo guardava o fuso
-     * daquela hora, e depois de a central mudar de fuso as linhas saíam com a hora antiga.
+     * v86: confere agora o relógio e o fuso da central (o aviso do sistema de hora ou fuso trocados) e anota só se mudou de
+     * verdade. Antes o aviso virava uma linha a mais, junto com a do [ClockWatch].
+     */
+    fun checkClock() {
+        val note = clockNote() ?: return
+        val time = logTime()
+        try { writer.execute { append(time, 'I', "relógio", note) } } catch (e: Throwable) { }
+    }
+
+    /** A linha da mudança do relógio ou do fuso da central desde a última conferida (null = nada mudou). */
+    private fun clockNote(): String? = try {
+        val wall = System.currentTimeMillis()
+        val elapsed = android.os.SystemClock.elapsedRealtime()
+        val note = clock.note(wall, elapsed, java.util.TimeZone.getDefault().getOffset(wall))
+        // um pulo de horas (a central ligou com a data errada e acertou depois): as linhas passam a seguir a hora nova
+        if (note != null && kotlin.math.abs((wall - elapsed) - (baseWall - baseElapsed)) >= 6 * 3_600_000L) {
+            baseWall = wall
+            baseElapsed = elapsed
+        }
+        note
+    } catch (e: Throwable) {
+        null
+    }
+
+    /**
+     * Uma linha do registro com a hora no fuso [zone] (v86: o do começo do processo, com a hora andando pelo relógio desde
+     * que a central ligou; veja [baseWall]).
      */
     internal fun formatLine(time: Long, level: Char, tag: String, msg: String, zone: java.util.TimeZone): String {
         val text = msg.replace("\n", "\n        ")
@@ -88,7 +124,7 @@ object Registro {
                     old.delete()
                     f.renameTo(old)
                 }
-                File(d, FILE).appendText(formatLine(time, level, tag, msg, java.util.TimeZone.getDefault()) + "\n")
+                File(d, FILE).appendText(formatLine(time, level, tag, msg, baseZone) + "\n")
             } catch (e: Throwable) { }
         }
     }
@@ -380,7 +416,7 @@ class JarvisApp : Application() {
         Viagem.init(this)
         Guardar.init(this)
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
-        Registro.i("app", "processo iniciado (versão $version, Android ${Build.VERSION.RELEASE}/SDK ${Build.VERSION.SDK_INT})")
+        Registro.i("app", "processo iniciado (versão $version, Android ${Build.VERSION.RELEASE}/SDK ${Build.VERSION.SDK_INT}; horas do registro em ${Registro.zoneName()})")
         // v74: a central reabre o app depois de desligar o carro, às vezes sem o serviço fixo (13/12, 08:35: o app abriu e
         // nada rodou até a partida seguinte). Sobe ele: é o serviço fixo que confere o volante e o destrava já com o carro
         // desligado, para ele estar pronto na partida.

@@ -14,6 +14,15 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 86
+
+Pelo registro de 14/12, 10h23 (a v85 na volta para casa):
+
+- **"Para casa" vai para a casa salva.** Antes virava uma busca pela palavra "casa", e o Waze foi aberto para um lugar com esse nome em outro estado.
+- **Consumo no começo da viagem:** a viagem de agora só entra na conta do km/l depois de gastar uns 5 pontos do tanque. Antes, na primeira hora, o consumo medido foi de 19,5 a 24,3 km/l e a autonomia subiu uns 150 km à toa (depois voltou a 19).
+- **CamSam ao sair:** depois dos 5 s, o Jarvis não volta mais para a câmera da BYD; volta para a tela inicial.
+- **Registro:** a central trocou de fuso (UTC-3 e UTC-4) umas dez vezes em três horas de estrada, e as horas das linhas iam e voltavam. Agora as horas andam sempre para a frente (o fuso vai na linha "processo iniciado"), e cada troca de relógio ou fuso vira uma linha só. O motor ligando e desligando no HEV vira um resumo a cada 10 minutos (eram 217 linhas em 3 horas).
+
 ## Novidades da versão 85
 
 Auditoria completa do app depois do registro de 13/12, 22h17: cinco revisões em paralelo (o registro inteiro e o código, por partes). As correções:

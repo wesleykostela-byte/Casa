@@ -22,6 +22,8 @@ import kotlin.math.roundToInt
 object Consumo {
     /** Litros medidos para o número aparecer (um pouco mais de 10% do tanque). */
     const val MIN_LITERS = 5.0
+    /** A viagem de agora entra na conta do consumo a partir de tantos litros gastos (5 pontos do tanque de 48 L). */
+    private const val CURRENT_MIN_LITERS = 2.4
     /** Quilômetros pagos pela gasolina para o número do HEV aparecer. */
     private const val MIN_HEV_KM = 30.0
     /** As viagens antigas saem quando as mais novas já somam isto de litros. */
@@ -84,7 +86,11 @@ object Consumo {
     }
 
     /** A conta (separada para os testes). */
-    internal fun compute(list: List<Rec>, current: Viagem.Trip?): Real {
+    internal fun compute(list: List<Rec>, trip: Viagem.Trip?): Real {
+        // v86: a viagem de agora só entra depois de gastar uns 5 pontos do tanque (2,4 L). Antes disso o tanque (em pontos
+        // inteiros) e a conta da bateria pesam demais: em 14/12 o consumo medido foi de 19,5 a 24,3 km/l na primeira hora
+        // da viagem e voltou a 19 depois, e a autonomia subiu 150 km à toa. Sem viagens anteriores, ela entra assim mesmo.
+        val current = trip?.takeIf { list.isEmpty() || it.liters >= CURRENT_MIN_LITERS }
         var km = list.sumOf { it.km }
         var hev = list.sumOf { it.hevKm }
         var liters = list.sumOf { it.liters }

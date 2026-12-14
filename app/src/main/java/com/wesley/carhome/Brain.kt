@@ -986,7 +986,11 @@ object Brain {
         if (destination.isBlank()) return "Faltou o destino."
         // "o trabalho" salvo (v78): a rota certa, com o tempo de viagem
         if (cfg.work() != null && SaidaDeCasa.isWork(destination)) return SaidaDeCasa.openRoute(ctx, "navegar")
+        // v86: "casa" é a casa salva. Em 14/12, "para casa" virou uma busca pela palavra "casa" e o Waze foi aberto para um
+        // lugar com esse nome em outro estado.
+        val home = cfg.home()
         val first = if ((app ?: cfg.navApp).lowercase().contains("maps")) "maps" else "waze"
+        if (home != null && isHome(destination)) return navigateHome(home, first)
         val order = if (first == "waze") listOf("waze", "maps") else listOf("maps", "waze")
         for (which in order) {
             val message: String
@@ -1010,6 +1014,40 @@ object Brain {
             try {
                 ctx.startActivity(intent)
                 return message
+            } catch (e: ActivityNotFoundException) {
+                // tenta o outro app
+            }
+        }
+        return "Nem o Waze nem o Google Maps estão instalados na multimídia."
+    }
+
+    /**
+     * O destino é a casa? "casa", "minha casa", "pra casa", "voltar para casa", "home". "Casa da minha mãe" ou "Casa
+     * Bahia" não são.
+     */
+    internal fun isHome(destination: String): Boolean {
+        val w = plainWords(destination)
+        return w.any { it == "casa" || it == "home" } && w.all { it in HOME_WORDS }
+    }
+
+    private val HOME_WORDS = setOf(
+        "casa", "home", "minha", "a", "o", "para", "pra", "pro", "de", "em", "ir", "voltar", "volta", "ate", "rota",
+        "caminho", "nossa", "la", "me", "leva", "levar", "vamos", "bora",
+    )
+
+    /** Abre a navegação até a casa salva (as coordenadas não vão para o registro nem para a fala). */
+    private fun navigateHome(home: Pair<Double, Double>, first: String): String {
+        val ll = String.format(Locale.US, "%.6f,%.6f", home.first, home.second)
+        val order = if (first == "waze") listOf("waze", "maps") else listOf("maps", "waze")
+        for (which in order) {
+            val intent = if (which == "waze") {
+                Intent(Intent.ACTION_VIEW, Uri.parse("waze://?ll=$ll&navigate=yes")).setPackage("com.waze")
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$ll")).setPackage("com.google.android.apps.maps")
+            }
+            try {
+                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return if (which == "waze") "Navegação para casa iniciada no Waze." else "Rota para casa aberta no Google Maps."
             } catch (e: ActivityNotFoundException) {
                 // tenta o outro app
             }

@@ -151,7 +151,8 @@ object SaidaDeCasa {
             }
             val d = CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second)
             if (d > maxOf(cfg.homeRadius, 300)) {
-                Registro.i(TAG, "não fiz: o carro ligou a ${d.roundToInt()} m de casa")
+                // v86: em km a partir de 1 km (antes "a 457748 m de casa")
+                Registro.i(TAG, "não fiz: o carro ligou a " + (if (d >= 1_000) "${(d / 1000).roundToInt()} km" else "${d.roundToInt()} m") + " de casa")
                 notHomeFor = start
                 return
             }

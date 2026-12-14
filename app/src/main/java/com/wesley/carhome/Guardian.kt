@@ -19,7 +19,8 @@ class BootReceiver : BroadcastReceiver() {
             if (reason == CLOCK) {
                 // v85: anotado (antes era ignorado), uma linha curta: o relógio da central pula (12 e 13/12). Continua
                 // conferindo o volante, como antes (em 12/12, 17:12, foi assim que ele foi religado)
-                Registro.i("relógio", if (action == Intent.ACTION_TIMEZONE_CHANGED) "aviso do sistema: fuso horário mudou" else "aviso do sistema: hora ajustada")
+                // v86: só a mudança de verdade (o Registro confere o relógio e o fuso e escreve uma linha, se mudou)
+                Registro.checkClock()
                 KeepAlive.start(context, reason)
                 return
             }
