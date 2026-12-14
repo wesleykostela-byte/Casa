@@ -37,6 +37,20 @@ class TuyaClient(
     }
 
     private val http = Net.client(20)
+    /**
+     * v85: os comandos (POST) não são repetidos pelo cliente HTTP depois de uma falha de conexão: o pedido pode já ter
+     * chegado, e o mesmo botão abre e fecha o portão (uma repetição escondida faria o contrário).
+     */
+    private val httpCommands = http.newBuilder().retryOnConnectionFailure(false).build()
+
+    /**
+     * v85: diferença entre o relógio da Tuya e o da central (0 = iguais). A assinatura leva a hora; a central já pulou
+     * uma hora (12 e 13/12) e a Tuya recusa pedidos com a hora errada. Vem do campo "t" das respostas.
+     */
+    @Volatile private var clockOffset = 0L
+
+    /** v85: quando o pedido de token falhou por último (relógio desde que a central ligou; 0 = não falhou). */
+    @Volatile private var tokenFailAt = 0L
 
     @Volatile private var token: String? = null
     @Volatile private var tokenExpiresAt = 0L
@@ -55,8 +69,8 @@ class TuyaClient(
         return mac.doFinal(s.toByteArray()).joinToString("") { "%02X".format(it) }
     }
 
-    private fun request(method: String, path: String, body: String?, useToken: Boolean, log: Boolean = true): JSONObject {
-        val t = System.currentTimeMillis().toString()
+    private fun request(method: String, path: String, body: String?, useToken: Boolean, log: Boolean = true, retried: Boolean = false): JSONObject {
+        val t = (System.currentTimeMillis() + clockOffset).toString()
         val bodyStr = body ?: ""
         val stringToSign = "$method\n${sha256Hex(bodyStr)}\n\n$path"
         val accessToken = if (useToken) token.orEmpty() else ""
@@ -75,19 +89,27 @@ class TuyaClient(
         // o registro mostra o caminho e o corpo do comando, nunca cabeçalhos (chave, token, assinatura)
         val what = "$method ${path.substringBefore('?')}" + (if (body.isNullOrBlank()) "" else " $body")
         val started = System.currentTimeMillis()
+        val client = if (method == "GET") http else httpCommands
         try {
-            http.newCall(builder.build()).execute().use { resp ->
+            client.newCall(builder.build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 val ms = System.currentTimeMillis() - started
                 val json = try { JSONObject(text) } catch (e: Exception) {
                     Registro.w("tuya", "$what -> HTTP ${resp.code}, resposta inválida (${ms} ms)")
                     throw IOException("Resposta inválida da Tuya (HTTP ${resp.code})")
                 }
+                val offsetChanged = learnClock(json.optLong("t", 0L))
                 if (!json.optBoolean("success")) {
                     val code = json.optInt("code")
                     Registro.w("tuya", "$what -> ERRO $code ${json.optString("msg")} (${ms} ms)")
                     // token vencido: limpa para pedir outro na próxima chamada
                     if (code == 1010) dropToken()
+                    // v85: recusado pela hora (relógio da central errado): tenta uma vez com a hora da Tuya. Recusado = não
+                    // executado, então repetir um comando aqui é seguro.
+                    if (!retried && offsetChanged && isClockError(code, json.optString("msg"))) {
+                        Registro.i("tuya", "o relógio da central está ${clockOffset / 1000} s fora do da Tuya; repito com a hora certa")
+                        return request(method, path, body, useToken, log, retried = true)
+                    }
                     throw TuyaException(code, "Tuya: ${json.optString("msg")} (código $code)")
                 }
                 if (path.startsWith("/v1.0/token")) Registro.i("tuya", "$what -> ok, token novo (${ms} ms)")
@@ -104,6 +126,24 @@ class TuyaClient(
 
     class TuyaException(val code: Int, message: String) : IOException(message)
 
+    /**
+     * v85: guarda a diferença de relógio pela hora da resposta da Tuya ([serverT], em ms). Só conta a partir de 1 minuto
+     * (a demora da rede entra na conta). Devolve true se a diferença guardada mudou.
+     */
+    internal fun learnClock(serverT: Long, localNow: Long = System.currentTimeMillis()): Boolean {
+        if (serverT <= 0L) return false
+        val off = serverT - localNow
+        val next = if (kotlin.math.abs(off) > 60_000L) off else 0L
+        val changed = kotlin.math.abs(next - clockOffset) > 30_000L
+        if (changed) clockOffset = next
+        return changed
+    }
+
+    internal fun clockOffsetMs(): Long = clockOffset
+
+    private fun isClockError(code: Int, msg: String): Boolean =
+        code == 1013 || (msg.contains("time", ignoreCase = true) && msg.contains("invalid", ignoreCase = true))
+
     /** Para quem é o token guardado: o mesmo endereço, Access ID e Secret (do Secret, só um resumo). */
     internal fun tokenOwner(): String = baseUrl + "|" + clientId + "|" + sha256Hex(secret).take(12)
 
@@ -118,7 +158,19 @@ class TuyaClient(
             tokenExpiresAt = exp
             return
         }
-        val r = request("GET", "/v1.0/token?grant_type=1", null, useToken = false).getJSONObject("result")
+        // v85: o pedido de token falhou há pouco: quem estava esperando na fila não pede de novo (em 13/12 foram quatro
+        // pedidos em meio segundo; em 11/12, rajadas de 11 a 16 a cada 30 s)
+        val failed = tokenFailAt
+        if (failed != 0L && android.os.SystemClock.elapsedRealtime() - failed in 0 until TOKEN_RETRY_MS) {
+            throw IOException("Sem token da Tuya agora (o pedido falhou há poucos segundos)")
+        }
+        val r = try {
+            request("GET", "/v1.0/token?grant_type=1", null, useToken = false).getJSONObject("result")
+        } catch (e: Exception) {
+            tokenFailAt = android.os.SystemClock.elapsedRealtime()
+            throw e
+        }
+        tokenFailAt = 0L
         token = r.getString("access_token")
         tokenExpiresAt = System.currentTimeMillis() + (r.optLong("expire_time", 3600) - 60) * 1000
         try { keep?.put(KEEP_TOKEN, JSONObject().put("de", tokenOwner()).put("t", token).put("ate", tokenExpiresAt).toString()) } catch (e: Exception) { }
@@ -467,6 +519,8 @@ class TuyaClient(
         private const val KEEP_PROFILE = "perfil_"
         private const val PROFILE_KEEP_MS = 24 * 60 * 60_000L
         private const val PROFILE_SHORT_MS = 10 * 60_000L
+        /** v85: depois de um pedido de token que falhou, quanto esperar antes de pedir outro. */
+        private const val TOKEN_RETRY_MS = 20_000L
 
         fun isBool(type: String) = type.equals("Boolean", true) || type.equals("bool", true)
         fun isEnum(type: String) = type.equals("Enum", true)

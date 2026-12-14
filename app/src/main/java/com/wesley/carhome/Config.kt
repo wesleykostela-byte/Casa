@@ -762,6 +762,13 @@ class Config(ctx: Context) {
     }
 
     companion object {
+        /**
+         * v85: as mesmas preferências do app, para valores novos guardados fora desta classe (cada parte do app usa
+         * chaves com o próprio prefixo, ex.: "v85_mapa_..."). Assim várias partes mudam sem mexer neste arquivo.
+         */
+        fun prefsOf(ctx: Context): android.content.SharedPreferences =
+            ctx.applicationContext.getSharedPreferences("carhome", Context.MODE_PRIVATE)
+
         const val DEFAULT_MODEL = "claude-haiku-5-5"
         const val MIN_RADIUS = 50
         const val MAX_RADIUS = 50_000

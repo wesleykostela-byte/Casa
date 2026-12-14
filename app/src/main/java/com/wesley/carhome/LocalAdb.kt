@@ -10,6 +10,8 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Acesso ao ADB da própria central (porta 5555), para o que a tela de ajustes da BYD bloqueia. */
 object LocalAdb {
@@ -21,19 +23,35 @@ object LocalAdb {
         false
     }
 
-    /** Conecta, roda o bloco e desconecta. Lança exceção com mensagem em português se não der. */
+    /**
+     * Conecta, roda o bloco e desconecta. Lança exceção com mensagem em português se não der.
+     * v85: se o tempo acabar, a conexão é fechada na hora (antes ela ficava esperando, por exemplo o "Permitir depuração?"
+     * que ninguém tocou, e o bloco podia rodar minutos depois, quando alguém tocasse: um "fechar e reabrir o Jarvis" que já
+     * tinha dado errado acontecia do nada). A thread do ADB não segura o app aberto.
+     */
     fun <T> run(ctx: Context, timeoutSeconds: Long, block: (Dadb) -> T): T {
         if (!isOpen()) throw IllegalStateException("O ADB da central está desligado (porta 5555 fechada).")
-        val executor = Executors.newSingleThreadExecutor()
+        val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "adb-local").apply { isDaemon = true } }
+        val conn = AtomicReference<Dadb?>(null)
+        val expired = AtomicBoolean(false)
         try {
             val work = executor.submit(Callable {
                 val priv = File(ctx.filesDir, "adbkey")
                 val pub = File(ctx.filesDir, "adbkey.pub")
                 if (!priv.exists() || !pub.exists()) AdbKeyPair.generate(priv, pub)
-                Dadb.create("127.0.0.1", 5555, AdbKeyPair.read(priv, pub)).use { block(it) }
+                val adb = Dadb.create("127.0.0.1", 5555, AdbKeyPair.read(priv, pub))
+                conn.set(adb)
+                // o tempo acabou enquanto conectava: não roda nada
+                if (expired.get()) {
+                    try { adb.close() } catch (e: Throwable) { }
+                    throw IllegalStateException("o tempo do ADB acabou")
+                }
+                adb.use { block(it) }
             })
             return work.get(timeoutSeconds, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {
+            expired.set(true)
+            try { conn.get()?.close() } catch (x: Throwable) { }
             throw IllegalStateException("O ADB não respondeu. Apareceu \"Permitir depuração?\" na tela? Toque em Sempre permitir e tente de novo.")
         } catch (e: java.util.concurrent.ExecutionException) {
             throw IllegalStateException("Falha no ADB: ${e.cause?.message ?: e.cause}")
@@ -58,11 +76,14 @@ object LocalAdb {
             log.append("Notificações: ").append(r1.allOutput.trim().ifBlank { "ok" }).append('\n')
 
             val current = adb.shell("settings get secure enabled_accessibility_services").output.trim()
+            // v85: o nosso serviço em qualquer forma ("pacote/pacote.WhatsAppSender" ou "pacote/.WhatsAppSender"); antes só
+            // a forma longa saía da lista e a curta ficava junto da nova
+            val ours = current.split(':').map { it.trim() }.filter { it.startsWith("$pkg/") }
             val others = current.split(':').map { it.trim() }
-                .filter { it.isNotEmpty() && it != "null" && !it.equals(sender, ignoreCase = true) }
+                .filter { it.isNotEmpty() && it != "null" && !it.startsWith("$pkg/") }
             // Desliga e liga de novo o nosso serviço: é assim que o sistema passa a valer
             // as capacidades novas dele (ler teclas do volante, ver outros apps).
-            if (current.contains(sender, ignoreCase = true)) {
+            if (ours.isNotEmpty()) {
                 val off = if (others.isEmpty()) "''" else "'" + others.joinToString(":") + "'"
                 adb.shell("settings put secure enabled_accessibility_services $off 2>&1")
                 Thread.sleep(1500)
@@ -108,8 +129,12 @@ object LocalAdb {
         val pkg = ctx.packageName
         val sender = "$pkg/$pkg.WhatsAppSender"
         val listener = "$pkg/$pkg.JarvisListener"
+        // v85: se a primeira pergunta ao ADB demorar até depois do prazo, o fechar e reabrir não acontece mais (quem pediu
+        // já desistiu e anotou que não deu)
+        val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
         return run(ctx, 30) { adb ->
             val current = adb.shell("settings get secure enabled_accessibility_services").output.trim()
+            if (android.os.SystemClock.elapsedRealtime() > deadline) throw IllegalStateException("o ADB demorou demais; não fechei o app")
             val others = current.split(':').map { it.trim() }
                 .filter { it.isNotEmpty() && it != "null" && !it.startsWith("$pkg/") }
             val value = (others + sender).joinToString(":")
@@ -117,7 +142,9 @@ object LocalAdb {
                 "sleep 2",
                 "am force-stop $pkg",
                 "sleep 2",
-                "settings put secure enabled_accessibility_services \"$value\"",
+                // v85: entre aspas simples (o roteiro já está dentro de aspas simples: '\''): com aspas duplas, um "$" no
+                // nome do serviço de outro app (classe interna) era trocado pelo shell e estragava a lista
+                "settings put secure enabled_accessibility_services " + shellQuoteInner(value),
                 "settings put secure accessibility_enabled 1",
                 "sleep 3",
                 "cmd notification allow_listener $listener",
@@ -128,6 +155,13 @@ object LocalAdb {
             r.allOutput.trim().ifBlank { "o Jarvis vai fechar e voltar em uns 10 segundos" }
         }
     }
+
+    /**
+     * Um valor entre aspas simples DENTRO de um roteiro que já está entre aspas simples (`sh -c '...'`), v85: fecha a
+     * aspa de fora, põe uma aspa escapada, o valor e reabre: `'\''valor'\''`. O shell de dentro vê `'valor'` e não troca
+     * nada (nem o "$" de classes internas). Nomes de serviço não têm aspas simples; se tiverem, saem.
+     */
+    internal fun shellQuoteInner(value: String): String = "'\\''" + value.replace("'", "") + "'\\''"
 
     /** Junta o que o sistema sabe do serviço do volante, para mandar ao Claude analisar. */
     fun wheelReport(ctx: Context): String {
@@ -330,14 +364,23 @@ object LocalAdb {
         return sb.append('\n').toString()
     }
 
-    /** O D+ (app que outros projetos usam para ler o carro) responde aqui? Só pergunta se a porta está aberta. */
+    /**
+     * O D+ (app que outros projetos usam para ler o carro) responde aqui? Só pergunta se a porta está aberta. v85: direto
+     * pela porta (o Android bloqueia http sem criptografia no app, e a pergunta nem saía: "UnknownServiceException").
+     */
     private fun diPlusReport(): String {
         val sb = StringBuilder("== D+ (porta 8988) ==\n")
         try {
-            val req = okhttp3.Request.Builder().url("http://127.0.0.1:8988/").build()
-            Net.client(3, 3).newCall(req).execute().use { sb.append("respondeu ${it.code}\n") }
+            Socket().use { s ->
+                s.connect(InetSocketAddress("127.0.0.1", 8988), 3000)
+                s.soTimeout = 3000
+                s.getOutputStream().write("GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                s.getOutputStream().flush()
+                val first = java.io.BufferedReader(java.io.InputStreamReader(s.getInputStream(), Charsets.ISO_8859_1)).readLine()
+                sb.append("respondeu: ").append(first?.take(80) ?: "(conexão aberta, sem resposta)").append('\n')
+            }
         } catch (e: Exception) {
-            sb.append("sem resposta (${e.javaClass.simpleName})\n")
+            sb.append("sem resposta (${e.javaClass.simpleName}: ${e.message})\n")
         }
         return sb.append('\n').toString()
     }

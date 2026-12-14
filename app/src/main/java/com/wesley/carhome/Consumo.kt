@@ -29,8 +29,17 @@ object Consumo {
     private const val MAX_TRIPS = 40
     private const val FILE = "consumo.json"
 
-    /** Uma viagem terminada: quando acabou, quilômetros, quilômetros que a gasolina pagou e litros. */
-    class Rec(val at: Long, val km: Double, val hevKm: Double, val liters: Double)
+    /**
+     * Uma viagem terminada: quando acabou, quilômetros, quilômetros que a gasolina pagou e litros. [fuelKmKnown] = false
+     * nas viagens de antes da v81, em que [hevKm] eram os km no modo HEV, com a bateria da tomada junto (v85).
+     */
+    class Rec(val at: Long, val km: Double, val hevKm: Double, val liters: Double, val fuelKmKnown: Boolean = true)
+
+    /**
+     * v85: a v81 saiu em 13/12/2026, 19:34 (hora de Rondônia/Mato Grosso). Uma viagem que terminou antes disso foi contada
+     * do jeito antigo, mesmo que o arquivo já tenha sido regravado com "km_gasolina" pela v81.
+     */
+    internal const val V81_AT = 1_797_204_860_000L
 
     /**
      * O consumo de agora. [hevKmL] = km por litro só da gasolina (sem os km da bateria) e [overallKmL] = todos os km
@@ -85,10 +94,24 @@ object Consumo {
             liters += current.liters
         }
         val enough = liters >= MIN_LITERS
-        // fora do que um King faz no HEV (uns 5 a 40 km/l), a conta está errada (tanque mal lido): não mostra
-        val hevKmL = if (enough && hev >= MIN_HEV_KM) (hev / liters).takeIf { it in 3.0..60.0 } else null
+        // v85: o km/l da gasolina só com as viagens da v81 em diante quando elas (com a de agora) já bastam: as de antes
+        // contavam os km do modo HEV, com a bateria da tomada junto, e inflavam o número. Sem o bastante, todas.
+        val newer = list.filter { it.fuelKmKnown }
+        val hevKmL = fuelKmL(newer, current) ?: if (newer.size < list.size) fuelKmL(list, current) else null
         val overall = if (enough) (km / liters).takeIf { it in 3.0..999.0 } else null
         return Real(hevKmL, overall, liters, km, hev)
+    }
+
+    /** Km por litro só da gasolina destas viagens mais a de agora; null = poucos litros ou poucos km, ou fora do possível. */
+    private fun fuelKmL(list: List<Rec>, current: Viagem.Trip?): Double? {
+        var hev = list.sumOf { it.hevKm }
+        var liters = list.sumOf { it.liters }
+        if (current != null) {
+            hev += current.fuelKm
+            liters += current.liters
+        }
+        // fora do que um King faz no HEV (uns 5 a 40 km/l), a conta está errada (tanque mal lido): não mostra
+        return if (liters >= MIN_LITERS && hev >= MIN_HEV_KM) (hev / liters).takeIf { it in 3.0..60.0 } else null
     }
 
 
@@ -116,8 +139,12 @@ object Consumo {
                 val a = JSONArray(f.readText())
                 for (i in 0 until a.length()) {
                     val o = a.optJSONObject(i) ?: continue
-                    // v81: os km da gasolina; antes da v81, os km no modo HEV
-                    out += Rec(o.optLong("em"), o.optDouble("km", 0.0), o.optDouble("km_gasolina", o.optDouble("km_hev", 0.0)), o.optDouble("litros", 0.0))
+                    // v81: os km da gasolina; antes da v81, os km no modo HEV (v85: e ficam marcadas como do jeito antigo)
+                    val at = o.optLong("em")
+                    out += Rec(
+                        at, o.optDouble("km", 0.0), o.optDouble("km_gasolina", o.optDouble("km_hev", 0.0)), o.optDouble("litros", 0.0),
+                        fuelKmKnown = isNewer(o.has("km_gasolina"), at),
+                    )
                 }
             }
         } catch (e: Exception) { }
@@ -129,12 +156,16 @@ object Consumo {
         val d = dir ?: return
         try {
             val a = JSONArray()
-            list.forEach { a.put(JSONObject().put("em", it.at).put("km", it.km).put("km_gasolina", it.hevKm).put("litros", it.liters)) }
+            // v85: as do jeito antigo continuam com "km_hev", para não virarem "da gasolina" ao regravar
+            list.forEach { a.put(JSONObject().put("em", it.at).put("km", it.km).put(if (it.fuelKmKnown) "km_gasolina" else "km_hev", it.hevKm).put("litros", it.liters)) }
             val tmp = File(d, "$FILE.tmp")
             tmp.writeText(a.toString())
             tmp.renameTo(File(d, FILE))
         } catch (e: Exception) { }
     }
+
+    /** v85: a viagem guardada foi contada do jeito da v81 (km pagos pela gasolina)? Pelo campo e por quando acabou. */
+    internal fun isNewer(hasFuelKm: Boolean, at: Long): Boolean = hasFuelKm && at >= V81_AT
 
     /** Para os testes: esquece a memória (como o app reaberto). */
     internal fun forgetMemory() = synchronized(lock) { recs = null }

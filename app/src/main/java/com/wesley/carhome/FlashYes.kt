@@ -66,7 +66,9 @@ object FlashYes {
                     }
                 }
                 val v = try {
-                    val r = CarLink.request(app, "farol", 1500)
+                    // v85: 3 s (com 1,5 s, a central ocupada respondia tarde, e duas demoras seguidas reabriam o ajudante bem
+                    // na hora da resposta)
+                    val r = CarLink.request(app, "farol", 3000)
                     if (r.optBoolean("ok")) r.optInt("farol_alto", -1).takeIf { it >= 0 } else null
                 } catch (e: Exception) {
                     null

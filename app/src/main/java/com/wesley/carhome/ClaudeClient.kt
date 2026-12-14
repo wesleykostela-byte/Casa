@@ -29,12 +29,16 @@ class ClaudeClient(val apiKey: String, val model: String) {
     /** Pedido em andamento, para poder cancelar quando o usuário interrompe. */
     @Volatile private var currentCall: okhttp3.Call? = null
     @Volatile private var cancelled = false
+    /** v85: quem pediu desistiu? (a janelinha fechou, outra fala começou). Conferido a cada rodada e antes de cada ferramenta. */
+    @Volatile private var stopCheck: () -> Boolean = { false }
 
     /** Cancela a resposta que está chegando (o histórico desta fala é desfeito). */
     fun cancel() {
         cancelled = true
         try { currentCall?.cancel() } catch (e: Exception) { }
     }
+
+    private fun stopped(): Boolean = cancelled || try { stopCheck() } catch (e: Exception) { false }
 
     private val history = mutableListOf<JSONObject>()
 
@@ -46,8 +50,12 @@ class ClaudeClient(val apiKey: String, val model: String) {
 
     fun sameConfig(key: String, m: String) = key == apiKey && m == model
 
-    @Synchronized
-    fun reset() = history.clear()
+    /** v85: apagar a conversa não espera a resposta em andamento (antes a tela travava até ela terminar). */
+    @Volatile private var resetPending = false
+
+    fun reset() {
+        resetPending = true
+    }
 
     @Synchronized
     fun chat(
@@ -56,9 +64,16 @@ class ClaudeClient(val apiKey: String, val model: String) {
         system: Prompt,
         webSearch: Boolean,
         onText: ((String) -> Unit)? = null,
+        stop: () -> Boolean = { false },
         exec: (String, JSONObject) -> String,
     ): String {
+        if (resetPending) {
+            resetPending = false
+            history.clear()
+        }
         cancelled = false
+        stopCheck = stop
+        if (stopped()) throw IOException("Canceled")
         val snapshot = history.toList()
         try {
             return runTurn(userText, tools, system, webSearch, onText, exec)
@@ -108,6 +123,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
         var finished = false
 
         for (round in 0 until 6) {
+            if (stopped()) throw IOException("Canceled")
             val resp = try {
                 send(requestBody(system, tools, webSearch && !webSearchRefused), onText)
             } catch (e: IOException) {
@@ -137,6 +153,8 @@ class ClaudeClient(val apiKey: String, val model: String) {
                 val block = content.getJSONObject(i)
                 if (block.optString("type") == "tool_use") {
                     val name = block.getString("name")
+                    // v85: cancelado no meio: nenhuma ferramenta (portão, luz, janela) roda depois disso
+                    if (stopped()) throw IOException("Canceled")
                     toolRan = true
                     val out = exec(name, block.optJSONObject("input") ?: JSONObject())
                     actions.add("$name: $out")
@@ -153,7 +171,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
 
         // Resposta veio sem texto (ex.: o modelo pesquisou e parou, ou acabou o limite de rodadas):
         // pede uma última vez, sem ferramentas, o resumo do que encontrou.
-        if (spoken.isBlank()) {
+        if (spoken.isBlank() && !stopped()) {
             try {
                 if (history.last().optString("role") == "assistant") {
                     history.add(
@@ -296,7 +314,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
         } catch (e: IOException) {
             // a API recusou a marca do cache (ex.: formato mudou): segue sem cache nesta sessão, sem perder o pedido
             val m = e.message.orEmpty()
-            if (cacheRefused || cancelled || !m.startsWith("API 400") || !m.contains("cache", ignoreCase = true)) throw e
+            if (cacheRefused || stopped() || !m.startsWith("API 400") || !m.contains("cache", ignoreCase = true)) throw e
             cacheRefused = true
             Registro.w("claude", "a API recusou o cache ($m); sigo sem ele")
             return sendOnce(withoutCache(body), onText)
@@ -311,11 +329,11 @@ class ClaudeClient(val apiKey: String, val model: String) {
                 return if (onText == null) post(body)
                 else postStream(JSONObject(body.toString())) { t -> emitted = true; onText(t) }
             } catch (e: IOException) {
-                if (cancelled || emitted || attempt >= 2 || !transient(e)) throw e
+                if (stopped() || emitted || attempt >= 2 || !transient(e)) throw e
                 attempt++
                 Registro.w("claude", "falha passageira (${e.javaClass.simpleName}: ${e.message}); tentando de novo ($attempt)")
                 Thread.sleep(if (attempt == 1) 1200L else 3000L)
-                if (cancelled) throw e
+                if (stopped()) throw e
             }
         }
     }
@@ -332,7 +350,8 @@ class ClaudeClient(val apiKey: String, val model: String) {
             if (b.optString("type") == "thinking" && b.optString("thinking").isBlank()) { dropped++; continue }
             out.put(b)
         }
-        if (dropped > 0) Registro.w("claude", "tirei $dropped bloco(s) de raciocínio vazio(s) antes de continuar")
+        // v85: é o contorno esperado (não um problema): linha normal, não aviso
+        if (dropped > 0) Registro.i("claude", "tirei $dropped bloco(s) de raciocínio vazio(s) antes de continuar")
         return out
     }
 
@@ -383,6 +402,8 @@ class ClaudeClient(val apiKey: String, val model: String) {
             .build()
         val call = http.newCall(req)
         currentCall = call
+        // v85: cancelado entre uma chamada e outra: esta nem sai
+        if (stopped()) call.cancel()
         call.execute().use { r ->
             if (!r.isSuccessful) {
                 val text = r.body?.string().orEmpty()
@@ -469,6 +490,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
             .build()
         val call = http.newCall(req)
         currentCall = call
+        if (stopped()) call.cancel()
         call.execute().use { r ->
             val text = r.body?.string().orEmpty()
             if (!r.isSuccessful) {

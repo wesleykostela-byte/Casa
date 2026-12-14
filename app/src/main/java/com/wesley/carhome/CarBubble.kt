@@ -631,6 +631,15 @@ object CarBubble {
      * pequena, a aba de antes. Com o Jarvis na tela, a janelinha some (e volta quando ele sai da frente).
      */
     private fun openJarvis(app: Context, tab: Int?) {
+        // v85: com um envio pelo WhatsApp a caminho, abrir o Jarvis tirava o WhatsApp da frente e o Enviar não era apertado
+        // (13/12, 18:27: o registro não saiu)
+        if (LogShare.busy()) {
+            Registro.i("carro", "janelinha: não abri o Jarvis (um envio pelo WhatsApp está a caminho)")
+            try {
+                android.widget.Toast.makeText(app, "Esperando o WhatsApp enviar. Toque de novo daqui a pouco.", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) { }
+            return
+        }
         try {
             val intent = android.content.Intent(app, MainActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)

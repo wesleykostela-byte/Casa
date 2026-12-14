@@ -137,11 +137,38 @@ object Manutencao {
         val o = odo(app)
         val k = km ?: o ?: return "Ainda não li o hodômetro: diga com quantos km foi."
         if (o != null && k > o + 100) return "Com ${CarState.num(k)} km não pode ser: o carro está com ${CarState.num(o)} km."
-        val at = date?.let { parseDate(it) } ?: if (km == null) System.currentTimeMillis() else null
-        for (i in which) cfg.setMaint(i, k, at)
+        // v85: uma data que não deu para entender não vira "hoje" sem ninguém saber: pergunta de novo
+        val said = date?.trim()?.takeIf { it.isNotEmpty() }
+        val parsed = said?.let { spokenDate(it, System.currentTimeMillis()) ?: parseDate(it) }
+        if (said != null && parsed == null) return "Não entendi a data \"$said\". Diga a data assim: dia, mês e ano, por exemplo 10/06/2026."
+        for (i in which) cfg.setMaint(i, k, parsed ?: dateFor(i, cfg, k, km, o, System.currentTimeMillis()))
+        val at = cfg.maintAt(which.first())
         Registro.i("manutenção", "${which.joinToString { name(it) }} feita com $k km" + (at?.let { " em ${SimpleDateFormat("dd/MM/yyyy", br).format(Date(it))}" } ?: ""))
         val next = which.joinToString("; ") { phrase(due(plans(cfg).first { p -> p.item == it }, o ?: k), nextName(it)) }
         return "Anotado. $next."
+    }
+
+    /**
+     * v85: a data a guardar quando ele não disse a data. Sem os km ("troquei o óleo hoje"): hoje. Com os km iguais aos
+     * da última anotada (até 100 km de diferença): é a mesma, e a data dela fica (antes ela era apagada). Com os km
+     * perto do hodômetro de agora (até 300 km): foi agora há pouco, hoje. Fora isso: não sei (null), e a próxima conta
+     * só pelos km.
+     */
+    internal fun dateFor(item: String, cfg: Config, k: Int, kmSaid: Int?, odoNow: Int?, now: Long): Long? {
+        if (kmSaid == null) return now
+        val savedKm = cfg.maintKm(item)
+        val savedAt = cfg.maintAt(item)
+        if (savedKm != null && savedAt != null && kotlin.math.abs(savedKm - k) <= 100) return savedAt
+        if (odoNow != null && kotlin.math.abs(odoNow - k) <= 300) return now
+        return null
+    }
+
+    /** v85: "hoje", "ontem" e "anteontem" (o modelo às vezes manda a palavra em vez da data). */
+    internal fun spokenDate(s: String, now: Long): Long? = when (AbrirApp.norm(s.trim().lowercase(br))) {
+        "hoje" -> now
+        "ontem" -> now - 24 * 60 * 60_000L
+        "anteontem" -> now - 2 * 24 * 60 * 60_000L
+        else -> null
     }
 
     /** "10/12/2026" ou "10/12" (deste ano). */

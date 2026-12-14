@@ -29,6 +29,8 @@ object Registro {
     private val lock = Any()
     private val writer = Executors.newSingleThreadExecutor()
     private val stamp = SimpleDateFormat("dd/MM HH:mm:ss.SSS", Locale("pt", "BR"))
+    /** Percebe o relógio e o fuso da central mudando entre uma linha e outra (v85). */
+    private val clock = ClockWatch()
 
     fun init(ctx: Context) {
         // antes de a central "desbloquear" o armazenamento não dá para gravar; tenta de novo depois
@@ -46,11 +48,35 @@ object Registro {
             Log.println(if (level == 'E') Log.ERROR else if (level == 'W') Log.WARN else Log.INFO, "$TAG/$tag", clean.take(3000))
         } catch (e: Throwable) { }
         val time = System.currentTimeMillis()
-        try { writer.execute { append(time, level, tag, clean) } } catch (e: Throwable) { }
+        // v85: o relógio ou o fuso da central mudou desde a linha anterior: uma linha antes desta, para o registro não
+        // parecer fora de ordem (em 13/12 as horas pulavam uma hora para trás e para a frente no mesmo processo)
+        val note = try {
+            clock.note(time, android.os.SystemClock.elapsedRealtime(), java.util.TimeZone.getDefault().getOffset(time))
+        } catch (e: Throwable) {
+            null
+        }
+        try {
+            writer.execute {
+                if (note != null) append(time, 'I', "relógio", note)
+                append(time, level, tag, clean)
+            }
+        } catch (e: Throwable) { }
     }
 
     /** Grava na hora (usado quando o app vai cair: não dá para esperar a fila). */
     fun now(level: Char, tag: String, msg: String) = append(System.currentTimeMillis(), level, tag, redact(msg))
+
+    /**
+     * Uma linha do registro com a hora no fuso de AGORA (v85): o formato criado no começo do processo guardava o fuso
+     * daquela hora, e depois de a central mudar de fuso as linhas saíam com a hora antiga.
+     */
+    internal fun formatLine(time: Long, level: Char, tag: String, msg: String, zone: java.util.TimeZone): String {
+        val text = msg.replace("\n", "\n        ")
+        synchronized(lock) {
+            stamp.timeZone = zone
+            return "${stamp.format(Date(time))} $level [$tag] $text"
+        }
+    }
 
     private fun append(time: Long, level: Char, tag: String, msg: String) {
         val d = dir ?: return
@@ -62,8 +88,7 @@ object Registro {
                     old.delete()
                     f.renameTo(old)
                 }
-                val text = msg.replace("\n", "\n        ")
-                File(d, FILE).appendText("${stamp.format(Date(time))} $level [$tag] $text\n")
+                File(d, FILE).appendText(formatLine(time, level, tag, msg, java.util.TimeZone.getDefault()) + "\n")
             } catch (e: Throwable) { }
         }
     }
@@ -86,17 +111,42 @@ object Registro {
         return out
     }
 
+    /** Quanto do fim de cada arquivo a tela lê (v85: antes lia os dois arquivos inteiros, até 1,2 MB, na thread da tela). */
+    private const val TAIL_BYTES = 32 * 1024
+
     /** As últimas linhas do registro (para mostrar na tela). */
     fun tail(maxLines: Int = 120): String {
         val d = dir ?: return ""
         synchronized(lock) {
-            val lines = mutableListOf<String>()
-            for (name in listOf(OLD, FILE)) {
-                val f = File(d, name)
-                if (f.exists()) try { lines.addAll(f.readLines()) } catch (e: Throwable) { }
+            val cur = File(d, FILE)
+            val curLen = if (cur.exists()) cur.length() else 0L
+            var text = if (curLen > 0L) try { tailOf(cur, TAIL_BYTES) } catch (e: Throwable) { "" } else ""
+            // o arquivo atual é curto (acabou de ser trocado) e foi lido inteiro: completa com o fim do anterior
+            if (curLen < TAIL_BYTES && text.lines().count { it.isNotEmpty() } < maxLines) {
+                val old = File(d, OLD)
+                if (old.exists()) {
+                    val more = try { tailOf(old, TAIL_BYTES) } catch (e: Throwable) { "" }
+                    text = if (text.isEmpty()) more else more.trimEnd('\n') + "\n" + text
+                }
             }
-            return lines.takeLast(maxLines).joinToString("\n")
+            return text.trimEnd('\n').lines().takeLast(maxLines).joinToString("\n")
         }
+    }
+
+    /** O fim de [f], até [maxBytes], começando numa linha inteira (v85). */
+    internal fun tailOf(f: File, maxBytes: Int): String {
+        val len = f.length()
+        if (len <= 0L) return ""
+        val start = (len - maxBytes).coerceAtLeast(0L)
+        val bytes = java.io.RandomAccessFile(f, "r").use { raf ->
+            raf.seek(start)
+            val buf = ByteArray((len - start).toInt())
+            raf.readFully(buf)
+            buf
+        }
+        val text = String(bytes, Charsets.UTF_8)
+        // começou no meio de uma linha: ela fica de fora
+        return if (start > 0L) text.substringAfter('\n', "") else text
     }
 
     private const val CAR_REPORT = "diagnostico-do-carro.txt"
@@ -169,6 +219,16 @@ object Registro {
     private val STREET = Regex("(?i)\\b(rua|avenida|av\\.|alameda|travessa|praça)\\s+[^,;\\n)\"]{2,60}")
     private val DEVICE_ID = Regex("\\b[a-z0-9]{20,24}\\b")
 
+    /** "notificação de \"Fulano\" ignorada" (como as versões até a 84 guardavam): o nome de outra pessoa. */
+    private val OTHER_CHAT = Regex("notificação de \"[^\"]*\" ignorada")
+
+    /**
+     * A última leitura da localização para o cabeçalho do registro (v85): sem as coordenadas e sem endereço, que ficam só
+     * no aparelho (a linha guardada tem os dois, para a tela de Configurações).
+     */
+    internal fun locationLine(saved: String): String =
+        scrub(saved).replace(Regex("\\(posição\\)(\\s*,\\s*\\(posição\\))?"), "(posição conhecida)")
+
     /**
      * Tira do texto o que é pessoal (v70, para o "registro sem dados pessoais"): coordenadas, números de telefone,
      * nomes de rua e ids de aparelho da Tuya. Os números do carro, os horários e o resto ficam.
@@ -233,10 +293,12 @@ object Registro {
         sb.append("Voz embutida: ").append(cfg.embeddedVoice).append(" · modo live: ").append(cfg.liveMode)
             .append(" · sensibilidade: ").append(cfg.sensitivity).append(" · teclas: ").append(cfg.wakeKeyCodes).append('\n')
         sb.append("Última tecla: ").append(cfg.lastKeySeen).append('\n')
-        sb.append("Localização: ").append(if (noPersonal) "(omitida)" else cfg.lastLocation).append('\n')
+        // v85: nunca as coordenadas no registro (nem o endereço): só a hora, a precisão e de onde veio a leitura
+        sb.append("Localização: ").append(if (noPersonal) "(omitida)" else locationLine(cfg.lastLocation)).append('\n')
         sb.append("Posição em segundo plano: ").append(try { CarLocation.status(app) } catch (e: Throwable) { "?" }).append('\n')
         sb.append("WhatsApp: ").append(cfg.whatsappApp).append(" · em uso: ").append(cfg.whatsappSeen.ifBlank { "ainda não visto" }).append('\n')
-        sb.append("Jarvis do trabalho: ").append(cfg.lastJarvisEvent).append('\n')
+        // v85: sem o nome de outras conversas nem números (versões antigas guardavam o nome de quem mandou)
+        sb.append("Jarvis do trabalho: ").append(scrub(cfg.lastJarvisEvent).replace(OTHER_CHAT, "notificação de outra conversa ignorada")).append('\n')
         sb.append("\n== Registro do volante ==\n").append(cfg.guardLog.ifBlank { "(vazio)" }).append('\n')
         if (!systemReport.isNullOrBlank()) sb.append("\n== Sistema (pelo ADB) ==\n").append(systemReport.trim()).append('\n')
         sb.append("\n== Registro do app ==\n")
@@ -265,6 +327,43 @@ object Registro {
         synchronized(lock) {
             File(d, FILE).delete()
             File(d, OLD).delete()
+        }
+    }
+}
+
+/**
+ * Percebe o relógio e o fuso da central mudando (v85). Em 12 e 13/12 a hora do carro pulou uma hora para trás e para a
+ * frente (e uns 11 s) com o app aberto, e o registro parecia fora de ordem. A diferença entre o relógio do carro e o
+ * relógio desde que a central ligou fica igual enquanto ninguém mexe na hora: se ela muda mais que [thresholdMs], o
+ * relógio foi ajustado. [note] devolve a linha para o registro, ou null.
+ */
+internal class ClockWatch(private val thresholdMs: Long = 2_000L) {
+    private var lastOffset: Long? = null
+    private var lastZone: Int? = null
+
+    @Synchronized
+    fun note(wall: Long, elapsed: Long, zoneOffsetMs: Int): String? {
+        val offset = wall - elapsed
+        val prevOffset = lastOffset
+        val prevZone = lastZone
+        lastOffset = offset
+        lastZone = zoneOffsetMs
+        val parts = mutableListOf<String>()
+        if (prevOffset != null) {
+            val jump = offset - prevOffset
+            if (kotlin.math.abs(jump) > thresholdMs) parts += "relógio da central mudou ${if (jump > 0) "+" else "-"}${kotlin.math.abs(jump) / 1000} s"
+        }
+        if (prevZone != null && prevZone != zoneOffsetMs) parts += "fuso mudou de ${utc(prevZone)} para ${utc(zoneOffsetMs)}"
+        return if (parts.isEmpty()) null else parts.joinToString("; ")
+    }
+
+    companion object {
+        /** "UTC-4", "UTC+5:30". */
+        fun utc(offsetMs: Int): String {
+            val total = offsetMs / 60_000
+            val h = kotlin.math.abs(total / 60)
+            val m = kotlin.math.abs(total % 60)
+            return "UTC" + (if (total < 0) "-" else "+") + h + (if (m != 0) ":" + m.toString().padStart(2, '0') else "")
         }
     }
 }

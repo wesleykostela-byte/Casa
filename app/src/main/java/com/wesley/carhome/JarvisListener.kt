@@ -50,14 +50,11 @@ class JarvisListener : NotificationListenerService() {
         } catch (e: Exception) { }
     }
 
-    /** A notificação é da conversa com o Jarvis do trabalho (pelo nome do contato ou pelo número)? */
+    /** A notificação é da conversa com o Jarvis do trabalho (pelo número ou pelo nome exato do contato)? */
     private fun isJarvisChat(sbn: StatusBarNotification, cfg: Config): Boolean {
         val n = sbn.notification ?: return false
         val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val name = cfg.jarvisName
-        val digits = cfg.jarvisNumber.takeLast(8)
-        val ids = listOf(sbn.tag, sbn.key, n.shortcutId, title).joinToString(" ") { it.orEmpty() }.filter { it.isDigit() || it == ' ' }
-        return (name.isNotBlank() && title.contains(name, ignoreCase = true)) || (digits.length == 8 && ids.contains(digits))
+        return matchesJarvis(title, listOf(sbn.tag, sbn.key, n.shortcutId), cfg.jarvisName, cfg.jarvisNumber)
     }
 
     /** Guarda o botão "Responder" da conversa do Jarvis, para mandar recados sem abrir o WhatsApp. */
@@ -87,13 +84,18 @@ class JarvisListener : NotificationListenerService() {
         val extras = n.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
 
-        // Casa pelo nome do contato OU pelo número (o WhatsApp põe o número na etiqueta da notificação).
-        val digits = cfg.jarvisNumber.takeLast(8)
-        val ids = listOf(sbn.tag, sbn.key, n.shortcutId, title).joinToString(" ") { it.orEmpty() }.filter { it.isDigit() || it == ' ' }
-        val byName = title.contains(name, ignoreCase = true)
-        val byNumber = digits.length == 8 && ids.contains(digits)
-        if (!byName && !byNumber) {
-            cfg.lastJarvisEvent = stamp() + " notificação de \"" + title.take(30) + "\" ignorada (não é o contato do Jarvis)"
+        // Casa pelo número (o WhatsApp põe o número na etiqueta da notificação) OU pelo nome exato do contato. v85: antes
+        // valia qualquer conversa com "Jarvis" no nome (um grupo "Jarvis ..." era lido em voz alta e o Responder dele
+        // passava a receber os recados). O nome de outras conversas também não fica mais guardado.
+        if (!matchesJarvis(title, listOf(sbn.tag, sbn.key, n.shortcutId), name, cfg.jarvisNumber)) {
+            // v85: uma conversa com o nome do Jarvis no título, mas sem o número dele: fica anotado (sem o título), para
+            // dar para ver se as respostas do Jarvis do trabalho pararam de ser lidas por causa disso
+            if (title.contains(name, ignoreCase = true)) {
+                cfg.lastJarvisEvent = stamp() + " conversa com \"$name\" no nome, mas sem o número do Jarvis: ignorada"
+                Registro.w("whatsapp", "notificação de uma conversa com \"$name\" no nome, mas sem o número do Jarvis do trabalho: ignorada (se for ele, confira o número em Configurações)")
+            } else {
+                cfg.lastJarvisEvent = stamp() + " notificação de outra conversa ignorada (não é o contato do Jarvis)"
+            }
             return
         }
         captureReply(sbn)
@@ -125,18 +127,18 @@ class JarvisListener : NotificationListenerService() {
         // Com a janelinha de voz numa conversa, quem fala é ela (o microfone não pega a própria voz);
         // com a tela principal aberta, é a tela; senão, fala o próprio serviço.
         if (OverlayService.deliverExternal(line)) {
-            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" entregue à janelinha de voz"
+            cfg.lastJarvisEvent = stamp() + " resposta do Jarvis do trabalho entregue à janelinha de voz"
             Registro.i("whatsapp", "resposta do Jarvis do trabalho (${spoken.length} letras) entregue à janelinha de voz")
             return
         }
         val screen = onReply
         if (screen != null) {
-            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" entregue à tela do app para falar"
+            cfg.lastJarvisEvent = stamp() + " resposta do Jarvis do trabalho entregue à tela do app para falar"
             Registro.i("whatsapp", "resposta do Jarvis do trabalho (${spoken.length} letras) entregue à tela do app")
             main.post { screen.invoke(message, line) }
         } else {
             val v = voice()
-            cfg.lastJarvisEvent = stamp() + " resposta de \"" + title.take(30) + "\" falada pelo serviço (${v.info})"
+            cfg.lastJarvisEvent = stamp() + " resposta do Jarvis do trabalho falada pelo serviço (${v.info})"
             Registro.i("whatsapp", "resposta do Jarvis do trabalho (${spoken.length} letras) falada pelo serviço")
             if (v.ready) speak(line) else waiting = line
         }
@@ -153,6 +155,26 @@ class JarvisListener : NotificationListenerService() {
         private const val MAX_SPOKEN = 900
         /** O carro também se chama Jarvis: a voz deixa claro de quem é a mensagem. */
         const val SPOKEN_PREFIX = "Mensagem do Jarvis do trabalho: "
+
+        /** "Jarvis (3 mensagens)": o WhatsApp põe a contagem depois do nome quando há várias. */
+        private val COUNT_SUFFIX = Regex("\\s*\\(\\d+[^)]*\\)\\s*$")
+
+        /**
+         * A notificação é da conversa do Jarvis do trabalho (v85)? Pelo número ([number], os últimos 8 dígitos nas
+         * etiquetas [ids] ou no título) ou pelo título igual ao nome configurado ([name]), sem a contagem de mensagens.
+         * "Jarvis Equipe" ou um grupo "Jarvis: Fulano" não são mais o Jarvis.
+         */
+        internal fun matchesJarvis(title: String, ids: List<String?>, name: String, number: String): Boolean {
+            val digits = number.filter { it.isDigit() }.takeLast(8)
+            if (digits.length == 8) {
+                val all = (ids + title).joinToString(" ") { it.orEmpty() }.filter { it.isDigit() || it == ' ' }
+                if (all.contains(digits)) return true
+            }
+            val wanted = name.trim()
+            if (wanted.isEmpty()) return false
+            val shown = title.replace(COUNT_SUFFIX, "").trim()
+            return shown.equals(wanted, ignoreCase = true)
+        }
 
         /** A tela principal usa isto para mostrar e falar a resposta: (texto completo, frase a falar). */
         @Volatile var onReply: ((String, String) -> Unit)? = null

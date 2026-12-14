@@ -30,9 +30,21 @@ object CarLocation {
     data class Here(val lat: Double, val lon: Double, val city: String?, val region: String?, val street: String?)
 
     @Volatile private var latest: Location? = null
+    /** v85: a posição boa mais nova (GPS, até [GATE_ACCURACY_M] de precisão): a do portão e a guardada. */
+    @Volatile private var latestGood: Location? = null
     @Volatile private var tracking = false
     @Volatile private var lastHere: Here? = null
+    /** Quando [lastHere] foi visto: o relógio comum (para "de X minutos atrás") e o desde que a central ligou (v85: para a idade). */
     @Volatile private var lastHereAt = 0L
+    @Volatile private var lastHereMono = 0L
+    /** v85: onde o nome da cidade de [lastHere] foi descoberto (ele vale até uns 10 km dali). */
+    @Volatile private var namedLat = 0.0
+    @Volatile private var namedLon = 0.0
+    /** v85: a última consulta do nome ao Nominatim (relógio desde que a central ligou e onde foi). */
+    @Volatile private var reverseMono = 0L
+    @Volatile private var reverseLat = 0.0
+    @Volatile private var reverseLon = 0.0
+    /** Quando a última posição pedida não veio (relógio desde que a central ligou; v85: antes, o comum, que pula). */
     @Volatile private var lastFailAt = 0L
     @Volatile private var naming = false
     @Volatile private var appCtx: Context? = null
@@ -52,8 +64,33 @@ object CarLocation {
     private val exec = Executors.newCachedThreadPool()
     @Volatile private var cfg: Config? = null
 
-    /** Ritmo pedido agora ao GPS, em ms (0 = ainda não pediu). */
+    /** Ritmo pedido agora ao GPS, em ms (0 = ainda não pediu, ou parado com o carro desligado). */
     @Volatile private var gpsMs = 0L
+
+    /**
+     * v85: o GPS e a rede ficam parados com o carro desligado há 2 minutos (só o passivo continua): em 13/12 a central
+     * ficou acordada mais de uma hora depois de desligar, religando o GPS a cada 10 minutos numa garagem sem sinal. Volta
+     * na partida ([onCarStart]) ou na primeira leitura do carro ligado.
+     */
+    @Volatile private var paused = false
+    /** Desde quando as leituras do carro dizem desligado (relógio desde que a central ligou; 0 = ligado ou sem saber). */
+    @Volatile private var offSince = 0L
+    const val PAUSE_AFTER_OFF_MS = 2 * 60_000L
+
+    /** v85: a posição para o portão e a guardada só valem do GPS e com precisão de até isto. */
+    const val GATE_ACCURACY_M = 50f
+
+    /** v85: a última posição pedida em segundo plano por quem só tinha uma velha ([refreshSoon]). */
+    @Volatile private var refreshAt = 0L
+
+    /** v85: o nome do lugar continua valendo até esta distância de onde foi descoberto (sem nome novo). */
+    private const val NAME_KEEP_M = 10_000f
+    /** v85: o Nominatim é consultado no máximo a cada 10 minutos e 5 km (a regra de uso dele é de uma por segundo). */
+    private const val REVERSE_EVERY_MS = 10 * 60_000L
+    private const val REVERSE_EVERY_M = 5_000f
+
+    /** v85: o carro andou sem posição boa desde a guardada (fica no aparelho: a central fecha o app ao desligar). */
+    private const val MOVED_KEY = "v85_viagem_moved"
 
     /** O ritmo pela distância de casa ([rateFor]), sem a pressa da plaquinha de velocidade (0 = ainda não calculado). */
     @Volatile private var baseMs = 0L
@@ -141,7 +178,18 @@ object CarLocation {
     private fun ageMs(l: Location): Long =
         (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
 
-    private fun offer(l: Location) {
+    private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * Uma posição chegou (do acompanhamento ou de um pedido avulso). v85: tudo o que ela move (vigia de casa, plaquinha,
+     * tela) é feito na thread da tela, como eles esperam: os pedidos avulsos chegam em outras threads. [force] = entra nas
+     * contas mesmo em viagem (uma posição pedida de propósito).
+     */
+    private fun offer(l: Location, force: Boolean = false) {
+        if (Looper.myLooper() == Looper.getMainLooper()) offerNow(l, force) else main.post { offerNow(l, force) }
+    }
+
+    private fun offerNow(l: Location, force: Boolean) {
         val now = SystemClock.elapsedRealtime()
         lastOfferAt = now
         misses = 0
@@ -154,12 +202,18 @@ object CarLocation {
         }
         val cur = latest
         if (cur == null || ageMs(l) <= ageMs(cur) || (ageMs(l) - ageMs(cur) < 5_000 && l.accuracy < cur.accuracy)) latest = l
+        if (gateGood(l)) {
+            val g = latestGood
+            if (g == null || ageMs(l) <= ageMs(g)) latestGood = l
+        }
         // a posição boa mais nova fica guardada com o hodômetro, para a trava do portão sem GPS (v77)
         if (ageMs(l) < 60_000L) remember(l)
         // v79: a plaquinha de velocidade usa toda posição (ela mesma não faz nada sem a tela aparecendo)
         appCtx?.let { c -> try { Limite.onLocation(c, l) } catch (e: Exception) { } }
+        // v85: o lugar de agora (para a cidade na tela, a busca e o tempo) acompanha toda posição, com ou sem nome
+        try { noteHere(l) } catch (e: Exception) { }
         // viagem (50 km ou mais de casa): as contas só a cada 10 minutos ou a cada hora
-        if (lastUsedAt != 0L && !useNow(if (baseMs != 0L) baseMs else gpsMs, now - lastUsedAt)) return
+        if (!force && lastUsedAt != 0L && !useNow(if (baseMs != 0L) baseMs else gpsMs, now - lastUsedAt)) return
         lastUsedAt = now
         // chegando ou saindo de casa: o vigia decide se pergunta algo sobre o portão
         appCtx?.let { c ->
@@ -175,10 +229,31 @@ object CarLocation {
             } catch (e: Exception) { }
         }
         try { onMove?.invoke() } catch (e: Exception) { }
-        // andou mais de 1 km desde o último nome de cidade: atualiza o nome em segundo plano
+    }
+
+    /**
+     * v85: o lugar de agora acompanha a posição. Até a v84 ele só mudava quando o nome da cidade vinha, e nesta central o
+     * nome nunca vem pelo Android (as 38 posições do registro de 13/12 estavam "sem nome da cidade"): a busca, a cidade na
+     * tela e o tempo ficavam com o lugar do último pedido de voz, de até uma hora atrás. Parado no mesmo lugar, só renova a
+     * hora; andou 1 km, guarda a posição (com o nome de antes enquanto estiver a até 10 km de onde ele foi descoberto) e
+     * procura o nome em segundo plano.
+     */
+    private fun noteHere(l: Location) {
+        // a da rede com erro de quilômetros faria o lugar pular para lá e para cá
+        if (l.hasAccuracy() && l.accuracy > 200f) return
         val prev = lastHere
-        val ctx = appCtx
-        if (ctx != null && (prev == null || distanceM(prev.lat, prev.lon, l.latitude, l.longitude) > 1000)) refreshName(ctx, l)
+        val nowWall = System.currentTimeMillis()
+        val nowMono = SystemClock.elapsedRealtime()
+        if (prev != null && distanceM(prev.lat, prev.lon, l.latitude, l.longitude) < 1000f) {
+            lastHereAt = nowWall
+            lastHereMono = nowMono
+            return
+        }
+        val keep = keepsName(prev, l.latitude, l.longitude)
+        lastHere = Here(l.latitude, l.longitude, if (keep) prev?.city else null, if (keep) prev?.region else null, null)
+        lastHereAt = nowWall
+        lastHereMono = nowMono
+        appCtx?.let { refreshName(it, l) }
     }
 
     /** Descobre o nome do lugar sem ninguém esperar (o próximo pedido já sai com a cidade certa). */
@@ -188,11 +263,23 @@ object CarLocation {
         exec.execute {
             try {
                 val h = geocode(ctx, l)
-                if (h.city != null) { lastHere = h; lastHereAt = System.currentTimeMillis() }
+                // só fica se ainda for o lugar de agora (o carro pode ter andado enquanto o nome vinha)
+                val cur = lastHere
+                if (h.city != null && (cur == null || distanceM(cur.lat, cur.lon, h.lat, h.lon) < 1000f)) setNamed(h)
+            } catch (e: Exception) {
             } finally {
                 naming = false
             }
         }
+    }
+
+    /** Guarda o lugar com nome (e onde o nome foi descoberto). */
+    private fun setNamed(h: Here) {
+        lastHere = h
+        lastHereAt = System.currentTimeMillis()
+        lastHereMono = SystemClock.elapsedRealtime()
+        namedLat = h.lat
+        namedLon = h.lon
     }
 
     /**
@@ -215,11 +302,13 @@ object CarLocation {
             baseMs = base
             val gps = if (fast) minOf(base, FAST_MS) else base
             var any = false
-            for ((provider, minMs, minM) in listOf(
+            // v85: com o carro desligado (GPS parado), só o passivo
+            val wanted = if (paused) listOf(Triple(LocationManager.PASSIVE_PROVIDER, 0L, 0f)) else listOf(
                 Triple(LocationManager.PASSIVE_PROVIDER, 0L, 0f),
                 Triple(LocationManager.GPS_PROVIDER, gps, 0f),
                 Triple(LocationManager.NETWORK_PROVIDER, 60_000L, 100f),
-            )) {
+            )
+            for ((provider, minMs, minM) in wanted) {
                 try {
                     if (provider in lm.allProviders) {
                         lm.requestLocationUpdates(provider, minMs, minM, tracker, Looper.getMainLooper())
@@ -238,7 +327,7 @@ object CarLocation {
         gpsMs = ms
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         Handler(Looper.getMainLooper()).post {
-            if (!tracking || gpsMs != ms) return@post
+            if (!tracking || paused || gpsMs != ms) return@post
             try {
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, tracker, Looper.getMainLooper())
                 Registro.i("localização", rateText(ms))
@@ -281,8 +370,17 @@ object CarLocation {
     fun keepFresh(ctx: Context) {
         val app = ctx.applicationContext
         appCtx = app
-        if (!hasPermission(app) || freshening) return
+        if (!hasPermission(app)) return
         val now = SystemClock.elapsedRealtime()
+        // v85: andando sem posição boa, a guardada deixa de valer para o portão
+        noteMoving(app)
+        // v85: carro desligado há 2 minutos: o GPS para (e esta conferência também) até a partida
+        if (carOffLong(now)) {
+            pauseTracking(app)
+            return
+        }
+        if (paused) resumeTracking(app, "o carro ligou")
+        if (freshening) return
         // sem nenhuma posição desde que o app abriu ou o carro ligou: dá 45 s ao GPS e, se não vier, religa já na primeira
         // falta (até a v73 eram 3 faltas, uns 3 minutos: em 13/12 a primeira posição da partida das 09:51 só veio às 09:54)
         val waiting = waitingSince != 0L || lastOfferAt == 0L
@@ -342,7 +440,10 @@ object CarLocation {
         val app = ctx.applicationContext
         appCtx = app
         lastUsedAt = 0L
+        offSince = 0L
         if (!hasPermission(app)) return
+        // v85: o GPS parado com o carro desligado volta já
+        if (paused) resumeTracking(app, "a partida")
         waitingSince = SystemClock.elapsedRealtime()
         waitingFor = "o carro ligar"
         if (!tracking) startTracking(app)
@@ -358,6 +459,54 @@ object CarLocation {
                 freshening = false
             }
         }
+    }
+
+    /**
+     * v85: o carro está desligado há [PAUSE_AFTER_OFF_MS] ou mais? Pela leitura mais nova do carro, dos últimos 2 minutos;
+     * sem leitura (ou com as funções do carro desligadas em Configurações) não dá para saber, e o GPS continua.
+     */
+    private fun carOffLong(now: Long): Boolean {
+        val s = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxByOrNull { it.gotAt }
+        if (s == null || now - s.gotAt !in 0 until 2 * 60_000L || s.on != false) {
+            offSince = 0L
+            return false
+        }
+        if (offSince == 0L) offSince = now
+        return now - offSince >= PAUSE_AFTER_OFF_MS
+    }
+
+    /** v85: para o GPS e a rede com o carro desligado (o passivo fica: só recebe o que outros apps pedirem). */
+    @SuppressLint("MissingPermission")
+    private fun pauseTracking(app: Context) {
+        if (paused) return
+        paused = true
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        main.post {
+            try { lm.removeUpdates(tracker) } catch (e: Exception) { }
+            try {
+                if (LocationManager.PASSIVE_PROVIDER in lm.allProviders) {
+                    lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0L, 0f, tracker, Looper.getMainLooper())
+                }
+            } catch (e: Exception) { }
+            gpsMs = 0L
+        }
+        Registro.i("localização", "carro desligado há 2 minutos: GPS parado até a partida")
+    }
+
+    /** v85: o GPS de volta (a partida, ou uma leitura do carro ligado), esperando a primeira posição como na partida. */
+    private fun resumeTracking(app: Context, why: String) {
+        if (!paused) return
+        paused = false
+        waitingSince = SystemClock.elapsedRealtime()
+        waitingFor = why
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        main.post {
+            try { lm.removeUpdates(tracker) } catch (e: Exception) { }
+            tracking = false
+            gpsMs = 0L
+            startTracking(app)
+        }
+        Registro.i("localização", "GPS ligado de novo ($why)")
     }
 
     /** Para o registro: se o app pode ver a posição com o Jarvis atrás de outro app, e quando chegou a última. */
@@ -385,7 +534,11 @@ object CarLocation {
         }
         val age = if (lastOfferAt == 0L) "nenhuma ainda" else "${(SystemClock.elapsedRealtime() - lastOfferAt) / 1000} s atrás"
         return "localização ${if (hasPermission(app)) "liberada" else "SEM PERMISSÃO"}, em segundo plano ${if (bg) "liberada" else "NÃO liberada"}, " +
-            "acesso $mode, acompanhando ${if (tracking) "sim (GPS a cada ${if (gpsMs == 0L) "?" else "${gpsMs / 1000} s"})" else "não"}, última posição $age, serviço fixo em primeiro plano: " +
+            "acesso $mode, acompanhando ${when {
+                paused -> "só o passivo (GPS parado com o carro desligado)"
+                tracking -> "sim (GPS a cada ${if (gpsMs == 0L) "?" else "${gpsMs / 1000} s"})"
+                else -> "não"
+            }}, última posição $age, serviço fixo em primeiro plano: " +
             when (KeepAliveService.foreground) { true -> "sim"; false -> "NÃO"; null -> "?" }
     }
 
@@ -393,7 +546,10 @@ object CarLocation {
      * O último lugar com nome (sem esperar nada), se tiver até 10 minutos; em viagem, até o ritmo da posição mais 5
      * minutos (lá o nome só é atualizado a cada 10 minutos ou a cada hora). Para buscas de lugar e a barra de cima.
      */
-    fun recent(): Here? = lastHere?.takeIf { System.currentTimeMillis() - lastHereAt < maxOf(10 * 60_000L, gpsMs + 5 * 60_000L) }
+    fun recent(): Here? = lastHere?.takeIf {
+        // v85: pela idade no relógio desde que a central ligou (o comum pula uma hora); com o carro desligado, gpsMs = 0
+        SystemClock.elapsedRealtime() - lastHereMono < maxOf(10 * 60_000L, gpsMs + 5 * 60_000L)
+    }
 
     /** Posição com precisão (metros), idade e provedor: para decidir se o portão pode ser acionado. */
     data class Fix(val lat: Double, val lon: Double, val accuracy: Float, val ageMs: Long, val provider: String)
@@ -407,7 +563,11 @@ object CarLocation {
      */
     const val FRESH_GATE_MS = 120_000L
 
-    /** Quanto o carro pode ter andado, pelo hodômetro, desde a posição guardada (a leitura do hodômetro vem a cada minuto). */
+    /**
+     * Quanto o carro pode ter andado, pelo hodômetro, desde a posição guardada (a leitura do hodômetro vem a cada minuto).
+     * v85: continua 2 (o hodômetro guardado com a posição pode ser de até um minuto antes dela); o que fechou o buraco de
+     * andar 1 a 3 km sem GPS foi a marca de "andou" ([MOVED_KEY]) e o hodômetro de agora ter que ser lido de verdade.
+     */
     const val STILL_KM = 2
 
     /** Uma posição guardada no aparelho, com o hodômetro daquela hora (null = não lido). */
@@ -434,47 +594,195 @@ object CarLocation {
     @Volatile private var savedLat = 0.0
     @Volatile private var savedLon = 0.0
 
-    /** O hodômetro de agora: a leitura completa dos últimos 10 minutos ou, sem ela, o último lido (guardado). */
+    /** O hodômetro de agora, para guardar junto com a posição: a leitura completa dos últimos 10 minutos ou o último lido. */
     private fun currentOdo(): Int? {
         val mono = SystemClock.elapsedRealtime()
         CarLink.full?.takeIf { mono - it.gotAt < 10 * 60_000L }?.odometer?.let { return it }
         return appCtx?.let { Config(it).lastOdo.takeIf { o -> o >= 0 } }
     }
 
-    /** Guarda a posição boa (até 100 m de precisão) com o hodômetro: no máximo a cada 30 s, ou quando andou 100 m. */
+    /**
+     * v85: o hodômetro lido de verdade nos últimos 2 minutos, para confiar na posição guardada. Sem ele, não dá: o último
+     * guardado podia ser de antes de o carro andar.
+     */
+    private fun liveOdo(): Int? {
+        val mono = SystemClock.elapsedRealtime()
+        return CarLink.full?.takeIf { mono - it.gotAt in 0 until 2 * 60_000L }?.odometer
+    }
+
+    /**
+     * v85: a posição serve para o portão e para guardar como a do carro parado? Só do GPS (a da rede, por Wi-Fi ou
+     * antena, pode errar por quilômetros) e com a precisão informada de até [GATE_ACCURACY_M]. No registro, todas as
+     * posições do portão foram do GPS com 4 m.
+     */
+    internal fun gateGood(l: Location): Boolean =
+        l.hasAccuracy() && l.accuracy <= GATE_ACCURACY_M && l.provider != LocationManager.NETWORK_PROVIDER
+
+    /** Velocidade do carro agora, pela leitura mais nova dos últimos 30 s (null = sem leitura). */
+    private fun carSpeedNow(): Double? {
+        val mono = SystemClock.elapsedRealtime()
+        val s = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxByOrNull { it.gotAt } ?: return null
+        return if (mono - s.gotAt in 0 until 30_000L) s.speed else null
+    }
+
+    /**
+     * v85: o carro está andando (5 km/h ou mais) sem posição boa nos últimos 15 s: a guardada deixa de valer para o
+     * portão até chegar uma posição boa nova ([remember] apaga a marca). Antes, sem GPS logo na partida (em 13/12 a
+     * primeira posição levou 3 minutos), a tela dizia "a 0 m de casa" com o carro já a 1 ou 2 km.
+     */
+    private fun noteMoving(app: Context) {
+        val now = SystemClock.elapsedRealtime()
+        val fixAge = latestGood?.let { ageMs(it) }
+        // posição boa recente: o GPS está funcionando, não há o que marcar
+        if (fixAge != null && fixAge < 15_000L) {
+            movingNoFixSince = 0L
+            return
+        }
+        if (!movedWithoutFix(carSpeedNow(), fixAge)) return
+        // v85: só depois de uns 45 s andando sem GPS (uns 300 m na rua de casa). Saindo da garagem coberta, o "fecha o
+        // portão" logo depois da ré ainda vale pela guardada; o GPS da partida pode levar um minuto ou mais para voltar
+        if (movingNoFixSince == 0L || now < movingNoFixSince) {
+            movingNoFixSince = now
+            return
+        }
+        if (now - movingNoFixSince < MOVED_AFTER_MS) return
+        try {
+            val p = Config.prefsOf(app)
+            if (!p.getBoolean(MOVED_KEY, false)) p.edit().putBoolean(MOVED_KEY, true).commit()
+        } catch (e: Exception) { }
+    }
+
+    /** Desde quando o carro anda sem posição boa (0 = não está; relógio desde que a central ligou). */
+    @Volatile private var movingNoFixSince = 0L
+    /** Andando sem posição boa por tanto tempo, a guardada deixa de valer para o portão. */
+    private const val MOVED_AFTER_MS = 45_000L
+
+    /** v85: a regra da marca de "andou" (separada para os testes): 5 km/h ou mais e nenhuma posição boa nos últimos 15 s. */
+    internal fun movedWithoutFix(speedKmh: Double?, goodFixAgeMs: Long?): Boolean =
+        speedKmh != null && speedKmh >= 5.0 && (goodFixAgeMs == null || goodFixAgeMs >= 15_000L)
+
+    /**
+     * Guarda a posição boa com o hodômetro (v85: só do GPS e com até 50 m, como a do portão). Andando, no máximo a cada
+     * 30 s (com as posições do Waze, a cada segundo, ela era regravada a cada 100 m, uns 4 s na estrada); parado, quando
+     * mudou 20 m ou a cada 30 s. Uma posição boa nova apaga a marca de "andou".
+     */
     private fun remember(l: Location) {
-        if (l.hasAccuracy() && l.accuracy > 100f) return
+        if (!gateGood(l)) return
         val c = appCtx ?: return
         val now = SystemClock.elapsedRealtime()
-        if (savedMono != 0L && now - savedMono < 30_000L && distanceM(savedLat, savedLon, l.latitude, l.longitude) < 100f) return
+        if (savedMono != 0L && now - savedMono in 0 until 30_000L) {
+            val moving = (l.hasSpeed() && l.speed > 2f) || (carSpeedNow() ?: 0.0) >= 7.0
+            if (moving || distanceM(savedLat, savedLon, l.latitude, l.longitude) < 20f) return
+        }
         savedMono = now
         savedLat = l.latitude
         savedLon = l.longitude
         try {
-            Config(c).savedFix = formatSaved(Saved(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else -1f, System.currentTimeMillis(), currentOdo()))
+            Config(c).savedFix = formatSaved(Saved(l.latitude, l.longitude, l.accuracy, System.currentTimeMillis(), currentOdo()))
+            val p = Config.prefsOf(c)
+            if (p.getBoolean(MOVED_KEY, false)) p.edit().putBoolean(MOVED_KEY, false).apply()
         } catch (e: Exception) { }
     }
 
     /**
-     * A última posição guardada, se o carro não andou desde ela pelo hodômetro (até [STILL_KM]). Serve para a garagem
-     * coberta de casa, onde o GPS não pega: o carro chegou com GPS e não saiu do lugar. Null = não dá para confiar.
+     * A última posição guardada, se o carro não andou desde ela: pelo hodômetro lido agora (até [STILL_KM]) e sem a marca
+     * de "andou" (v85). Serve para a garagem coberta de casa, onde o GPS não pega: o carro chegou com GPS e não saiu do
+     * lugar. Null = não dá para confiar.
      */
     fun stillHere(ctx: Context): Fix? {
         val app = ctx.applicationContext
         appCtx = app
+        noteMoving(app)
+        if (moved(app)) return null
         val saved = parseSaved(Config(app).savedFix) ?: return null
-        if (!trust(saved, currentOdo())) return null
+        if (!trust(saved, liveOdo())) return null
         return Fix(saved.lat, saved.lon, saved.accuracy, (System.currentTimeMillis() - saved.at).coerceAtLeast(0L), "guardada (carro parado desde então)")
+    }
+
+    /** v85: a marca de que o carro andou sem posição boa desde a guardada. */
+    internal fun moved(ctx: Context): Boolean = try {
+        Config.prefsOf(ctx).getBoolean(MOVED_KEY, false)
+    } catch (e: Exception) {
+        false
     }
 
     /**
      * A posição para a trava do portão (v77): a nova (até 2 minutos) vale sempre; sem ela, a guardada, só se o carro não
-     * andou desde então ([stillHere]). Null = sem sinal e sem como confiar: o portão fica travado.
+     * andou desde então ([stillHere]). Null = sem sinal e sem como confiar: o portão fica travado. v85: só posição boa
+     * ([gateGood]): a da rede, que responde primeiro e pode errar por quilômetros, não abre o portão.
      */
+    @SuppressLint("MissingPermission")
     fun gateFix(ctx: Context, maxWaitMs: Long): Fix? {
-        val f = fix(ctx, maxWaitMs, freshMs = 10_000L)
-        if (f != null && f.ageMs <= FRESH_GATE_MS) return f
-        return stillHere(ctx)
+        val app = ctx.applicationContext
+        if (hasPermission(app)) {
+            startTracking(app)
+            val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
+            var best = newestGood(lm, providers)
+            if (best == null || ageMs(best) > 10_000L) {
+                val fresh = current(lm, providers.filter { it != LocationManager.NETWORK_PROVIDER }, maxWaitMs) { gateGood(it) }
+                if (fresh != null) {
+                    offer(fresh)
+                    best = fresh
+                }
+            }
+            if (best != null && ageMs(best) <= FRESH_GATE_MS) return toFix(best)
+        }
+        return stillHere(app)
+    }
+
+    /**
+     * v85: a posição para o portão sem esperar nada (os botões da tela e o vigia do portão): a boa de até 2 minutos ou a
+     * guardada com o carro parado desde ela. Null = o portão fica travado.
+     */
+    @SuppressLint("MissingPermission")
+    fun gateNow(ctx: Context): Fix? {
+        val app = ctx.applicationContext
+        if (hasPermission(app)) {
+            val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
+            newestGood(lm, providers)?.takeIf { ageMs(it) <= FRESH_GATE_MS }?.let { return toFix(it) }
+        }
+        return stillHere(app)
+    }
+
+    /** A posição boa mais nova entre a acompanhada e as últimas conhecidas de cada provedor (não espera nada). */
+    @SuppressLint("MissingPermission")
+    private fun newestGood(lm: LocationManager, providers: List<String>): Location? {
+        var best = latestGood
+        for (p in providers) {
+            if (p == LocationManager.NETWORK_PROVIDER) continue
+            val l = try { lm.getLastKnownLocation(p) } catch (e: Exception) { null } ?: continue
+            if (!gateGood(l)) continue
+            if (best == null || ageMs(l) < ageMs(best)) best = l
+        }
+        return best
+    }
+
+    /**
+     * v85: pede uma posição nova em segundo plano (no máximo uma por minuto) para quem só tem uma velha: longe de casa o
+     * GPS entrega uma posição a cada 10 minutos ou a cada hora, e a conta de "chega em casa?" usava ela. Não espera nada;
+     * a posição que vier entra nas contas e a tela redesenha.
+     */
+    @SuppressLint("MissingPermission")
+    fun refreshSoon(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        if (!hasPermission(app) || freshening) return
+        val now = SystemClock.elapsedRealtime()
+        if (refreshAt != 0L && now - refreshAt in 0 until 60_000L) return
+        refreshAt = now
+        freshening = true
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        exec.execute {
+            try {
+                val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
+                current(lm, providers, 15_000L)?.let { offer(it, force = true) }
+            } catch (e: Throwable) {
+            } finally {
+                freshening = false
+            }
+        }
     }
 
     private fun toFix(l: Location) =
@@ -537,9 +845,11 @@ object CarLocation {
         var best = newest(lm, providers)
         // 2) velha (mais de 2 min) ou nenhuma: pede uma nova a todos os provedores ao mesmo tempo
         //    (se acabou de falhar, por exemplo na garagem sem sinal de GPS, não faz esperar de novo)
-        if ((best == null || ageMs(best) > 2 * 60_000L) && System.currentTimeMillis() - lastFailAt > 60_000L) {
+        //    (v85: pelo relógio desde que a central ligou; o comum, voltando uma hora, segurava o pedido por uma hora)
+        val sinceFail = SystemClock.elapsedRealtime() - lastFailAt
+        if ((best == null || ageMs(best) > 2 * 60_000L) && (lastFailAt == 0L || sinceFail !in 0..60_000L)) {
             val fresh = current(lm, providers, maxWaitMs)
-            if (fresh != null) { offer(fresh); best = fresh } else lastFailAt = System.currentTimeMillis()
+            if (fresh != null) { offer(fresh); best = fresh } else lastFailAt = SystemClock.elapsedRealtime()
         }
         if (best == null || ageMs(best) > 15 * 60_000L) {
             val age = best?.let { ageMs(it) / 60_000 }
@@ -549,8 +859,7 @@ object CarLocation {
         }
         val l = best ?: return null
         val here = name(app, l)
-        lastHere = here
-        lastHereAt = System.currentTimeMillis()
+        rememberHere(here)
         val time = java.text.SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(java.util.Date())
         val age = ageMs(l) / 1000
         val tail = " (de ${if (age < 60) "$age s" else "${age / 60} min"} atrás, ${l.provider})" +
@@ -572,9 +881,10 @@ object CarLocation {
      */
     @SuppressLint("MissingPermission")
     fun lastKnown(ctx: Context): Pair<Here, Long>? {
-        lastHere?.let { return it to lastHereAt }
         val app = ctx.applicationContext
-        if (!hasPermission(app)) return null
+        // v85: o lugar da memória só com nome (sem nome, o daqui de baixo procura o nome)
+        val mem = lastHere?.takeIf { it.city != null }?.let { it to lastHereAt }
+        if (!hasPermission(app)) return mem
         val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
         val l = try { newest(lm, providers) } catch (e: Exception) { null }
@@ -590,15 +900,40 @@ object CarLocation {
             loc = Location("guardada").apply { latitude = saved.lat; longitude = saved.lon }
             at = saved.at
         } else {
-            return null
+            return mem
         }
+        // v85: o da memória vale se não for mais velho que a posição do sistema ou a guardada (um minuto de folga)
+        if (mem != null && mem.second >= at - 60_000L) return mem
         val h = try { name(app, loc) } catch (e: Exception) { Here(loc.latitude, loc.longitude, null, null, null) }
-        if (h.city != null && lastHere == null) {
-            lastHere = h
-            lastHereAt = at
-        }
+        if (h.city != null && lastHere?.city == null) setNamedAt(h, at)
         return h to at
     }
+
+    /** v85: guarda o lugar de um pedido; o nome conta como descoberto aqui só se ele mudou (ou nunca houve um). */
+    private fun rememberHere(h: Here) {
+        val prev = lastHere
+        if (h.city != null && (prev?.city != h.city || (namedLat == 0.0 && namedLon == 0.0))) {
+            setNamed(h)
+        } else {
+            lastHere = h
+            lastHereAt = System.currentTimeMillis()
+            lastHereMono = SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** v85: como [setNamed], com a hora de quando a posição foi vista ([at], relógio comum). */
+    private fun setNamedAt(h: Here, at: Long) {
+        val now = System.currentTimeMillis()
+        lastHere = h
+        lastHereAt = at
+        lastHereMono = SystemClock.elapsedRealtime() - (now - at).coerceIn(0L, 24 * 60 * 60_000L)
+        namedLat = h.lat
+        namedLon = h.lon
+    }
+
+    /** v85: o nome de [prev] ainda vale para ([lat], [lon])? Até 10 km de onde ele foi descoberto. */
+    private fun keepsName(prev: Here?, lat: Double, lon: Double): Boolean =
+        prev?.city != null && !(namedLat == 0.0 && namedLon == 0.0) && distanceM(namedLat, namedLon, lat, lon) < NAME_KEEP_M
 
     /** O último lugar com nome, de qualquer idade (para preferir resultados por perto numa busca); null = nenhum. */
     fun lastNamed(): Here? = lastHere
@@ -610,22 +945,29 @@ object CarLocation {
     private fun name(ctx: Context, l: Location): Here {
         val prev = lastHere
         val dist = prev?.let { distanceM(it.lat, it.lon, l.latitude, l.longitude) } ?: Float.MAX_VALUE
-        if (prev != null && dist < 1000) return prev.copy(lat = l.latitude, lon = l.longitude)
+        // v85: o nome de antes só vale até 10 km de onde foi descoberto (senão a cidade ia "andando" junto com o carro)
+        val keep = keepsName(prev, l.latitude, l.longitude)
+        val city = if (keep) prev?.city else null
+        val region = if (keep) prev?.region else null
+        if (prev != null && dist < 1000) return prev.copy(lat = l.latitude, lon = l.longitude, city = city, region = region)
         if (prev != null && dist < 5000) {
             refreshName(ctx, l)
-            return prev.copy(lat = l.latitude, lon = l.longitude, street = null)
+            return prev.copy(lat = l.latitude, lon = l.longitude, city = city, region = region, street = null)
         }
         val future = exec.submit<Here> { geocode(ctx, l) }
         return try {
             future.get(2500, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
             future.cancel(true)
-            // sem resposta do Geocoder: fica com a cidade anterior se ainda estiver perto
-            val near = prev != null && dist < 20_000
-            Here(l.latitude, l.longitude, if (near) prev?.city else null, if (near) prev?.region else null, null)
+            // sem resposta do nome: fica com a cidade anterior se ainda estiver perto de onde ela foi descoberta
+            Here(l.latitude, l.longitude, city, region, null)
         }
     }
 
+    /**
+     * O nome do lugar: pelo Android e, sem ele (esta central não tem o serviço de nomes: em 13/12 nenhuma posição teve
+     * nome), pelo Nominatim do mapa aberto (v85), no máximo a cada 10 minutos e 5 km, só a cidade e o estado.
+     */
     private fun geocode(ctx: Context, l: Location): Here {
         var city: String? = null
         var region: String? = null
@@ -641,7 +983,54 @@ object CarLocation {
                 }
             }
         } catch (e: Exception) { }
+        if (city == null && netNames && claimReverse(l.latitude, l.longitude)) {
+            try {
+                Geo.reverse(l.latitude, l.longitude)?.let { r ->
+                    city = r.city
+                    region = r.region
+                }
+            } catch (e: Exception) { }
+        }
         return Here(l.latitude, l.longitude, city, region, street)
+    }
+
+    /** v85: perguntar o nome ao Nominatim (nos testes, nunca: nada de internet neles). */
+    @Volatile internal var netNames = android.os.Build.FINGERPRINT != "robolectric"
+
+    /** Para os testes (v85): uma posição chegando, como a do GPS. */
+    internal fun offerForTest(l: Location) = offerNow(l, force = false)
+
+    /** Para os testes (v85): esquece o lugar e o nome (como o app reaberto). */
+    internal fun forgetPlaceForTest() {
+        lastHere = null
+        lastHereAt = 0L
+        lastHereMono = 0L
+        namedLat = 0.0
+        namedLon = 0.0
+        reverseMono = 0L
+        latest = null
+        latestGood = null
+    }
+
+    /** v85: pode perguntar o nome ao Nominatim agora? (e marca a pergunta) */
+    @Synchronized
+    private fun claimReverse(lat: Double, lon: Double): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (!reverseDue(reverseMono, reverseLat, reverseLon, now, lat, lon)) return false
+        reverseMono = now
+        reverseLat = lat
+        reverseLon = lon
+        return true
+    }
+
+    /**
+     * v85: a regra do Nominatim (separada para os testes): a primeira vez sempre; depois, só com 10 minutos E 5 km desde a
+     * última pergunta (parado no mesmo lugar, a cidade não muda; andando rápido, no máximo uma a cada 10 minutos).
+     */
+    internal fun reverseDue(lastMono: Long, lastLat: Double, lastLon: Double, now: Long, lat: Double, lon: Double): Boolean {
+        if (lastMono == 0L) return true
+        if (now - lastMono in 0 until REVERSE_EVERY_MS) return false
+        return distanceM(lastLat, lastLon, lat, lon) >= REVERSE_EVERY_M
     }
 
     fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
@@ -650,9 +1039,12 @@ object CarLocation {
         return r[0]
     }
 
-    /** Pede uma posição nova a todos os provedores ao mesmo tempo; devolve a primeira que chegar. */
+    /**
+     * Pede uma posição nova a todos os provedores ao mesmo tempo; devolve a primeira que chegar. v85: [accept] escolhe as
+     * que valem (o portão só aceita a do GPS com boa precisão).
+     */
     @SuppressLint("MissingPermission")
-    private fun current(lm: LocationManager, providers: List<String>, timeoutMs: Long): Location? {
+    private fun current(lm: LocationManager, providers: List<String>, timeoutMs: Long, accept: (Location) -> Boolean = { true }): Location? {
         val wanted = providers.filter { it != LocationManager.PASSIVE_PROVIDER }
         if (wanted.isEmpty()) return null
         val latch = CountDownLatch(1)
@@ -663,12 +1055,12 @@ object CarLocation {
             try {
                 if (Build.VERSION.SDK_INT >= 30) {
                     lm.getCurrentLocation(provider, null, exec) { loc ->
-                        if (loc != null && result == null) { result = loc; latch.countDown() }
+                        if (loc != null && result == null && accept(loc)) { result = loc; latch.countDown() }
                     }
                 } else {
                     val listener = object : LocationListener {
                         override fun onLocationChanged(location: Location) {
-                            if (result == null) { result = location; latch.countDown() }
+                            if (result == null && accept(location)) { result = location; latch.countDown() }
                         }
                         @Deprecated("Deprecated in Java")
                         override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}

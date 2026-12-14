@@ -48,9 +48,10 @@ class OverlayService : Service() {
     @Volatile private var thinkingNow = false
     /**
      * Falas que chegaram com a janelinha aberta, para falar na vez certa: respostas do Jarvis do
-     * trabalho e perguntas do próprio app (título, fala).
+     * trabalho e perguntas do próprio app (título, fala; [Ext.question] = pergunta que espera resposta).
      */
-    private val external = ArrayDeque<Pair<String, String>>()
+    private class Ext(val head: String, val line: String, val question: Boolean)
+    private val external = ArrayDeque<Ext>()
     @Volatile private var turn = 0
     private var lastActivity = 0L
     private var lastSpoken = ""
@@ -78,6 +79,9 @@ class OverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // v85: antes de tudo (no caminho do aviso, antes, o Brain nem era carregado: dois toques durante um aviso de
+        // pneu num processo novo davam "configure a chave" ou um erro)
+        try { Brain.reload(this) } catch (e: Throwable) { }
         val question = intent?.getStringExtra(EXTRA_ASK)
         val result = intent?.getStringExtra(EXTRA_SAY)
         if (result != null) {
@@ -95,8 +99,7 @@ class OverlayService : Service() {
             return START_NOT_STICKY
         }
         if (busy && question != null) {
-            questionUntil = System.currentTimeMillis() + QUESTION_MS
-            sayExternal("Jarvis", question)
+            sayExternal("Jarvis", question, isQuestion = true)
             return START_NOT_STICKY
         }
         if (busy) {
@@ -124,11 +127,9 @@ class OverlayService : Service() {
         busy = true
         lastActivity = System.currentTimeMillis()
         holdAudio()
-        Brain.reload(this)
         if (question != null) {
             // o app pergunta (ex.: chegando em casa): fala a pergunta e depois ouve a resposta
-            questionUntil = System.currentTimeMillis() + QUESTION_MS
-            external.addLast("Jarvis" to question)
+            external.addLast(Ext("Jarvis", question, question = true))
             speakExternal()
         } else {
             listen()
@@ -175,7 +176,9 @@ class OverlayService : Service() {
     // ---------- ouvir ----------
 
     private fun listen() {
-        if (!busy) return
+        // v85: nunca por cima de uma fala ou de uma resposta pensando (um listen() atrasado cortava um aviso e deixava a
+        // janelinha presa em "falando": nada mais era ouvido nem falado até fechar sozinha em 10 minutos)
+        if (!busy || speakingNow || thinkingNow) return
         // chegou resposta do Jarvis do trabalho enquanto ela falava ou pensava: fala antes de ouvir
         if (external.isNotEmpty()) { speakExternal(); return }
         show("🎤  Pode falar", if (askingNow()) answerHint() else if (live) "Toque aqui para encerrar." else if (System.currentTimeMillis() < followUpUntil) "Pode responder." else "")
@@ -210,7 +213,14 @@ class OverlayService : Service() {
                 return
             }
             lastActivity = System.currentTimeMillis()
-            if (isGoodbye(text)) { Registro.i("janelinha", "despedida: \"$text\""); sayAndClose("Até mais."); return }
+            // v85: com uma pergunta do app no ar, "pode fechar", "fecha" ou "deixa" são a resposta, não despedida
+            val answersQuestion = askingNow() && Brain.repliesToQuestion(text)
+            if (!answersQuestion && isGoodbye(text)) {
+                Registro.i("janelinha", "despedida: \"$text\"")
+                if (Brain.hasQuestion()) Brain.cancelPending("despedida")
+                sayAndClose("Até mais.")
+                return
+            }
             Bipe.heard(this@OverlayService)
             think(text)
         }
@@ -225,7 +235,7 @@ class OverlayService : Service() {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> keepListeningOrClose(error)
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
                     // o reconhecedor ainda estava fechando a vez anterior: tenta de novo daqui a pouco
-                    if (retries++ < 4) main.postDelayed({ listen() }, 500) else keepListeningOrClose(error)
+                    if (retries++ < 4) main.postDelayed({ if (canListen()) listen() }, 500) else keepListeningOrClose(error)
                 }
                 else -> {
                     show("Microfone", MainActivity.speechError(error).replace("Toque no microfone quando quiser falar.", "Chame de novo quando quiser."))
@@ -243,8 +253,14 @@ class OverlayService : Service() {
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    /** Uma pergunta do app ainda espera resposta (e ainda está no tempo de insistir)? */
-    private fun askingNow(): Boolean = System.currentTimeMillis() < questionUntil && Brain.hasQuestion()
+    /**
+     * Uma pergunta do app ainda espera resposta por voz (e ainda está no tempo de insistir)? v85: pela voz, não pelo
+     * minuto do sinal de luz (depois de uma fala qualquer a pergunta é gasta e um "sim" já não faz nada).
+     */
+    private fun askingNow(): Boolean = System.currentTimeMillis() < questionUntil && Brain.voicePending()
+
+    /** Pode começar a ouvir agora (nada falando, pensando ou já ouvindo)? Para as tentativas marcadas para depois. */
+    private fun canListen(): Boolean = busy && !speakingNow && !thinkingNow && !listeningNow
 
     private fun answerHint(): String =
         if (Config(this).gateFlashYes) "Diga sim ou não, ou dê um sinal de luz alta para sim." else "Diga sim ou não."
@@ -258,13 +274,13 @@ class OverlayService : Service() {
         val limit = Config(this).liveSilenceSeconds * 1000L
         if (askingNow()) {
             show(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada" else "Não entendi", answerHint())
-            main.postDelayed({ if (busy && !speakingNow) listen() }, 400)
+            main.postDelayed({ if (canListen()) listen() }, 400)
         } else if (live && System.currentTimeMillis() - lastActivity < limit) {
-            main.postDelayed({ listen() }, 250)
+            main.postDelayed({ if (canListen()) listen() }, 250)
         } else if (System.currentTimeMillis() < followUpUntil) {
             // v80: o Jarvis perguntou algo (ex.: qual dos lugares): continua ouvindo a resposta por até 20 s
             show(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada" else "Não entendi", "Pode responder, ou toque para encerrar.")
-            main.postDelayed({ if (busy && !speakingNow) listen() }, 400)
+            main.postDelayed({ if (canListen()) listen() }, 400)
         } else {
             show("Até mais", "")
             main.postDelayed(hide, 700)
@@ -272,7 +288,10 @@ class OverlayService : Service() {
     }
 
 
-    /** A frase inteira é uma despedida? ("fecha o portão" não é; "fecha" sozinho, "valeu Jarvis" e "tchau" são.) */
+    /**
+     * A frase inteira é uma despedida? ("fecha o portão" não é; "fecha" sozinho, "valeu Jarvis" e "tchau" são.) v85: "fecha a
+     * janela" é a janela do carro (vai para o Claude); a desta tela é "a janelinha".
+     */
     private fun isGoodbye(text: String): Boolean {
         val t = text.lowercase()
             .replace(Regex("[.,!?;:]"), " ")
@@ -306,7 +325,7 @@ class OverlayService : Service() {
         io.execute {
             Brain.overlayMode = true
             val answer = try {
-                Brain.answer(text) { delta ->
+                Brain.answer(text, stop = { turn != myTurn || !busy }) { delta ->
                     main.post {
                         if (turn != myTurn || !busy) return@post
                         feeder.add(delta)
@@ -361,8 +380,9 @@ class OverlayService : Service() {
             followUp = false
             followUpUntil = System.currentTimeMillis() + FOLLOW_UP_MS
         }
-        if (closeAfterSpeech) main.postDelayed(hide, 1200)
-        else main.postDelayed({ if (busy && !speakingNow) listen() }, 150)
+        // v85: uma pergunta do app que chegou no meio (ex.: o portão na chegada) é ouvida, mesmo numa vez que ia fechar
+        if (closeAfterSpeech && !askingNow()) main.postDelayed(hide, 1200)
+        else main.postDelayed({ if (canListen()) listen() }, 150)
     }
 
     /** Você falou por cima (ou deu dois toques): a voz para, a resposta em andamento é cancelada, e ela ouve. */
@@ -379,9 +399,9 @@ class OverlayService : Service() {
     }
 
     /** Fala que chegou com a janelinha aberta: se ela está ouvindo, para de ouvir e fala. */
-    private fun sayExternal(head: String, line: String) {
+    private fun sayExternal(head: String, line: String, isQuestion: Boolean = false) {
         if (!busy) return
-        external.addLast(head to line)
+        external.addLast(Ext(head, line, isQuestion))
         // pensando ou falando: fala quando a vez atual terminar
         if (speakingNow || thinkingNow) return
         if (listeningNow) {
@@ -395,9 +415,16 @@ class OverlayService : Service() {
     }
 
     private fun speakExternal() {
-        val (head, line) = external.removeFirstOrNull() ?: return
-        show(head, line.removePrefix(JarvisListener.SPOKEN_PREFIX))
+        val item = external.removeFirstOrNull() ?: return
+        val line = item.line
+        show(item.head, line.removePrefix(JarvisListener.SPOKEN_PREFIX))
         lastActivity = System.currentTimeMillis()
+        if (item.question) {
+            // v85: o tempo de insistir conta de quando a pergunta é falada (antes, de quando chegou: uma resposta longa
+            // na frente gastava quase todo o tempo), e depois dela a janelinha ouve, mesmo numa vez que ia fechar
+            questionUntil = System.currentTimeMillis() + QUESTION_MS
+            closeAfterSpeech = false
+        }
         if (voice?.speak(line, UTT, flush = true) == true) speakingNow = true
         else main.postDelayed({ onSpeechDone() }, (2000 + line.length * 50L).coerceAtMost(12_000))
     }
@@ -407,7 +434,8 @@ class OverlayService : Service() {
         questionUntil = 0L
         turn++
         thinkingNow = false
-        external.clear()
+        // v85: as perguntas na fila já não valem; uma resposta do Jarvis do trabalho que já chegou é falada depois do resultado
+        external.removeAll { it.question }
         if (listeningNow) {
             listeningNow = false
             try { recognizer?.cancel() } catch (e: Exception) { }
@@ -422,7 +450,9 @@ class OverlayService : Service() {
         show("Jarvis", text)
         closeAfterSpeech = true
         val spoke = voice?.speak(text, UTT, flush = true) == true
-        if (!spoke) main.postDelayed(hide, 900)
+        // v85: marcada como falando (antes não era: um erro atrasado do reconhecedor cortava o resultado e voltava a ouvir)
+        if (spoke) speakingNow = true
+        else main.postDelayed(hide, 900)
     }
 
     // ---------- música ----------
@@ -573,7 +603,7 @@ class OverlayService : Service() {
 
         private val GOODBYE = Regex(
             "^(?:(?:ok|tá|ta|beleza|certo)\\s+)?(?:tchau(?:\\s+tchau)?|at[eé]\\s+(?:mais|logo)|valeu|" +
-                "(?:muito\\s+)?obrigad[oa]|brigad[oa]|pode\\s+fechar|fecha(?:r)?(?:\\s+a\\s+janela)?|" +
+                "(?:muito\\s+)?obrigad[oa]|brigad[oa]|pode\\s+fechar|fecha(?:r)?(?:\\s+a\\s+janelinha)?|" +
                 "encerra(?:r)?(?:\\s+a\\s+conversa)?|s[oó]\\s+isso|[eé]\\s+s[oó]\\s+isso|por\\s+enquanto\\s+[eé]\\s+s[oó]|" +
                 "nada(?:\\s+n[aã]o)?|deixa(?:\\s+pra\\s+l[aá])?|cancela(?:r)?|para|pare|chega)$"
         )
@@ -622,10 +652,7 @@ class OverlayService : Service() {
         fun ask(ctx: Context, question: String) {
             val s = instance
             if (s != null && s.busy) {
-                s.main.post {
-                    s.questionUntil = System.currentTimeMillis() + QUESTION_MS
-                    s.sayExternal("Jarvis", question)
-                }
+                s.main.post { s.sayExternal("Jarvis", question, isQuestion = true) }
                 return
             }
             val intent = Intent(ctx, OverlayService::class.java).putExtra(EXTRA_ASK, question)

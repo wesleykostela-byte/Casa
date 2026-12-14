@@ -774,12 +774,15 @@ class SettingsActivity : AppCompatActivity() {
     private fun fillRoutine() {
         cbWeekly.isChecked = cfg.weeklyOn
         cbMaintWarn.isChecked = cfg.maintWarn
+        // v85: o que foi mostrado, para salvar só o que você mudou (uma mudança pela voz com esta tela aberta não é desfeita)
+        maintShown.clear()
         etReviewKm.setText(cfg.maintKm(Manutencao.REVISAO)?.toString() ?: "")
         etReviewDate.setText(cfg.maintAt(Manutencao.REVISAO)?.let { dateFmt.format(java.util.Date(it)) } ?: "")
         etOilKm.setText(cfg.maintKm(Manutencao.OLEO)?.toString() ?: "")
         etOilDate.setText(cfg.maintAt(Manutencao.OLEO)?.let { dateFmt.format(java.util.Date(it)) } ?: "")
         etOilEvery.setText(cfg.oilEveryKm.toString())
         etRotationKm.setText(cfg.maintKm(Manutencao.RODIZIO)?.toString() ?: "")
+        for (f in listOf(etReviewKm, etReviewDate, etOilKm, etOilDate, etRotationKm)) maintShown[f.id] = f.text.toString()
         etRotationEvery.setText(cfg.rotationEveryKm.toString())
         cbDepart.isChecked = cfg.departOn
         etDepartFrom.setText(cfg.departFrom)
@@ -816,13 +819,30 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /** A última de um item da manutenção: km (vazio = não sei) e data (vazio = não sei; inválida = mantém a anterior). */
+    /** O texto de cada campo da manutenção quando a tela foi preenchida (id do campo -> texto). */
+    private val maintShown = HashMap<Int, String>()
+
     private fun saveMaint(km: EditText, date: EditText?, item: String) {
-        val k = km.text.toString().filter { it.isDigit() }.toIntOrNull()
+        // a tela ainda não foi preenchida: nada a salvar
+        if (maintShown.isEmpty()) return
         val oldK = cfg.maintKm(item)
         val oldD = cfg.maintAt(item)
+        val kmChanged = maintShown[km.id] != km.text.toString()
+        val dateChanged = date != null && maintShown[date.id] != date.text.toString()
+        // v85: nada mudou na tela: não grava (mantém o que a voz tiver mudado nesse meio tempo)
+        if (!kmChanged && !dateChanged) return
+        val digits = km.text.toString().filter { it.isDigit() }
+        val k = when {
+            !kmChanged -> oldK
+            digits.isEmpty() -> null
+            else -> digits.toIntOrNull()?.takeIf { it in 0..2_000_000 } ?: run {
+                Toast.makeText(this, "A quilometragem de ${Manutencao.name(item)} não parece certa. Mantive a anterior.", Toast.LENGTH_LONG).show()
+                oldK
+            }
+        }
         val text = date?.text?.toString()?.trim().orEmpty()
         val d = when {
-            date == null -> oldD
+            date == null || !dateChanged -> oldD
             text.isEmpty() -> null
             else -> Manutencao.parseDate(text) ?: run {
                 Toast.makeText(this, "A data de ${Manutencao.name(item)} precisa ser dd/mm/aaaa. Mantive a anterior.", Toast.LENGTH_LONG).show()

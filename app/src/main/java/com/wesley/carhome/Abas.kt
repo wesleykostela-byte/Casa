@@ -52,6 +52,8 @@ internal class TelaArt(private val ctx: Context) {
     private val cardEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** v85: as medidas da letra da plaquinha, reaproveitadas a cada desenho (o pop-up redesenha a cada 2 s). */
+    private val signMetrics = Paint.FontMetrics()
 
     /** Um cartão: fundo do painel, cantos arredondados e contorno. */
     fun card(c: Canvas, r: RectF, edge: Int = line, background: Int = panel) {
@@ -96,7 +98,8 @@ internal class TelaArt(private val ctx: Context) {
         fit(s, radius * (if (s.length >= 3) 0.86f else 1.06f), semibold, radius * (if (over) 1.5f else 1.24f))
         paint.textAlign = Paint.Align.CENTER
         paint.color = if (over) SIGN_WHITE else SIGN_INK
-        val fm = paint.fontMetrics
+        val fm = signMetrics
+        paint.getFontMetrics(fm)
         c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2, paint)
     }
 

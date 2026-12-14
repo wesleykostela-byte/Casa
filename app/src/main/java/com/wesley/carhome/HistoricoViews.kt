@@ -28,6 +28,13 @@ private fun TelaArt.emptyCard(c: Canvas, r: RectF, title: String, lines: List<St
     }
 }
 
+/**
+ * v85: onde começa um texto de largura [tw] centrado em [cx], sem sair de [lo]..[hi]. Mais largo que o espaço, começa
+ * em [lo] (antes, o coerceIn com o fim antes do começo derrubava o desenho).
+ */
+internal fun labelLeft(cx: Float, tw: Float, lo: Float, hi: Float): Float =
+    (cx - tw / 2).coerceIn(lo, maxOf(lo, hi - tw))
+
 /** O que a aba Última hora mostra. */
 class UltimaHoraData(val samples: List<UltimaHora.Sample>, val now: Long)
 
@@ -108,7 +115,7 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
             val size = art.dp(18f)
             art.fit(text, size, face, 0f)
             val tw = art.paint.measureText(text)
-            val left = (cx - tw / 2).coerceIn(plot.left, plot.right - tw)
+            val left = labelLeft(cx, tw, plot.left, plot.right)
             val right = left + tw
             if (taken.any { left < it.second + art.dp(12f) && right > it.first - art.dp(12f) }) return
             taken += left to right
@@ -254,6 +261,8 @@ class PneusView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val path = Path()
+    /** v85: o tracejado do mínimo, criado uma vez (antes, um novo a cada desenho). */
+    private val dashEffect by lazy { DashPathEffect(floatArrayOf(art.dp(6f), art.dp(5f)), 0f) }
 
     fun show(d: PneusData) {
         data = d
@@ -351,7 +360,7 @@ class PneusView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         d.minPsi?.let { m ->
             dash.color = art.ambar
             dash.strokeWidth = art.dp(1.2f)
-            dash.pathEffect = DashPathEffect(floatArrayOf(art.dp(6f), art.dp(5f)), 0f)
+            dash.pathEffect = dashEffect
             c.drawLine(r.left, y(m.toDouble()), r.right, y(m.toDouble()), dash)
         }
         if (pts.isEmpty()) return

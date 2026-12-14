@@ -15,6 +15,13 @@ internal object EngineLog {
         line(s, full)?.let { Registro.i("carro", it) }
     }
 
+    /** Para os testes: como o app recém-aberto (nada anotado ainda). */
+    @Synchronized
+    internal fun forget() {
+        lastShort = null
+        lastFull = null
+    }
+
     /** A linha do registro, se algo mudou desde a última (null = nada novo). */
     @Synchronized
     internal fun line(s: CarState, full: Boolean): String? {
@@ -23,7 +30,9 @@ internal object EngineLog {
         if (!j.has("modo_energia") && s.engineRpm == null) return null
         val turning = (s.engineRpm ?: 0) > 0
         val short = "${v("modo_energia")}|${s.evMode}|$turning|${j.optBoolean("motor_sem_sinal")}"
-        val fullKey = if (full) "$short|${v("motor_estado")}|${v("gerando")}|${v("estado_energia")}" else null
+        // v85: sem o "estado de energia" na conta do que mudou: ele troca quase a cada minuto (0, 2, 5: a bateria dando ou
+        // recebendo energia) e em 13/12 fez 432 das ~1.070 linhas do dia. Ele continua escrito quando a linha sai.
+        val fullKey = if (full) "$short|${v("motor_estado")}|${v("gerando")}" else null
         val changed = short != lastShort || (fullKey != null && fullKey != lastFull)
         lastShort = short
         if (fullKey != null) lastFull = fullKey

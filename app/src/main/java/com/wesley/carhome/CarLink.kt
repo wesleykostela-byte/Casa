@@ -185,7 +185,9 @@ object CarLink {
             val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine() ?: return null
             return JSONObject(line)
         } catch (e: java.net.SocketTimeoutException) {
-            slow++
+            // v85: só um prazo de verdade (vigia, comandos) conta como "o carro demorou"; um prazo curto de propósito (o
+            // sinal de luz a cada 150 ms, o painel) não reabre o ajudante no meio da pergunta do portão
+            if (countsAsSlow(timeoutMs)) slow++
             throw CarException("O carro demorou demais para responder.")
         } catch (e: Exception) {
             return null
@@ -276,9 +278,21 @@ object CarLink {
         return remember(cmd, r, "app")
     }
 
-    private fun versionCode(ctx: Context): Long = try {
-        PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(ctx.packageName, 0))
-    } catch (e: Exception) {
-        0L
+    /** Prazo a partir do qual uma demora conta para reabrir o ajudante (v85). */
+    const val SLOW_TIMEOUT_MS = 5_000
+
+    /** Uma resposta que não veio dentro de [timeoutMs] conta como "o carro demorou"? Só com prazos de 5 s ou mais (v85). */
+    internal fun countsAsSlow(timeoutMs: Int): Boolean = timeoutMs >= SLOW_TIMEOUT_MS
+
+    /** A versão do app: não muda com o processo aberto (atualizar fecha o app), então é lida uma vez só (v85). */
+    @Volatile private var cachedVersion = 0L
+
+    private fun versionCode(ctx: Context): Long {
+        cachedVersion.takeIf { it > 0L }?.let { return it }
+        return try {
+            PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(ctx.packageName, 0)).also { cachedVersion = it }
+        } catch (e: Exception) {
+            0L
+        }
     }
 }

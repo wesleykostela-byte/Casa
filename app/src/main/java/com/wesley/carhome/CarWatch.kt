@@ -19,30 +19,66 @@ object CarWatch {
     private const val WARN_GAP_MS = 5 * 60_000L
 
     private var thread: HandlerThread? = null
-    private var handler: Handler? = null
+    @Volatile private var handler: Handler? = null
     @Volatile private var wasOn: Boolean? = null
     @Volatile private var lastFullAt = 0L
     @Volatile private var lastWarnAt = 0L
     @Volatile private var noPowerLogged = false
     @Volatile private var fails = 0
     @Volatile private var lastOdo = -1
+    /** Estava parado em P na leitura anterior (null = ainda não sei); para a chave da BYD na hora de parar (v85). */
+    @Volatile private var wasParked: Boolean? = null
+    /** Quando o "carro ligado" foi guardado no disco pela última vez (v85). */
+    @Volatile private var seenOnSavedAt = 0L
+
+    @Volatile private var appCtx: Context? = null
+    /** A conferência é sempre este mesmo objeto: nunca há duas na fila (v85, por causa do [checkNow]). */
+    private val tickRunnable = Runnable { appCtx?.let { tick(it) } }
+    /** O painel pediu para conferir já (viu o carro desligar) enquanto uma conferência rodava. */
+    @Volatile private var checkSoon = false
 
     fun start(ctx: Context) {
         if (thread != null) return
         val app = ctx.applicationContext
+        appCtx = app
         val t = HandlerThread("vigia-carro").also { it.start() }
         thread = t
-        handler = Handler(t.looper).also { h ->
-            // central recém-ligada: deixa ela terminar de ligar antes de abrir o ajudante; acordando (ou o app reaberto
-            // para destravar o volante), começa em 1 s e com a leitura curta, para a ré em casa já ser vista (registro
-            // de 11/12, 21:33: ligou o carro e já engatou a ré). A leitura completa fica para uns 10 s depois.
-            val justBooted = android.os.SystemClock.elapsedRealtime() < 3 * 60_000L
-            lastFullAt = android.os.SystemClock.elapsedRealtime() - SLOW_MS + 10_000L
-            h.postDelayed({ tick(app) }, if (justBooted) 20_000L else 1_000L)
+        handler = Handler(t.looper)
+        // central recém-ligada: deixa ela terminar de ligar antes de abrir o ajudante; acordando (ou o app reaberto
+        // para destravar o volante), começa em 1 s e com a leitura curta, para a ré em casa já ser vista (registro
+        // de 11/12, 21:33: ligou o carro e já engatou a ré). A leitura completa fica para uns 10 s depois.
+        val justBooted = android.os.SystemClock.elapsedRealtime() < 3 * 60_000L
+        lastFullAt = android.os.SystemClock.elapsedRealtime() - SLOW_MS + 10_000L
+        schedule(if (justBooted) 20_000L else 1_000L)
+    }
+
+    /** Agenda a próxima conferência (tirando a que estiver na fila: uma só por vez). */
+    private fun schedule(delayMs: Long) {
+        val h = handler ?: return
+        synchronized(this) {
+            h.removeCallbacks(tickRunnable)
+            h.postDelayed(tickRunnable, if (checkSoon) 0L else delayMs)
+        }
+    }
+
+    /**
+     * Confere o carro agora (v85): o painel (a cada meio segundo) viu o carro desligar. A BYD fecha o app uns 2 s depois
+     * de desligar o carro e o vigia (a cada 5 s) perdia o desligar: em 13/12 o "carro desligado" só foi visto em 3 das 9
+     * vezes, e o aviso de janela aberta não vinha.
+     */
+    fun checkNow(ctx: Context) {
+        if (appCtx == null) appCtx = ctx.applicationContext
+        val h = handler ?: return
+        synchronized(this) {
+            checkSoon = true
+            h.removeCallbacks(tickRunnable)
+            h.post(tickRunnable)
         }
     }
 
     private fun tick(app: Context) {
+        // esta conferência atende um pedido de "conferir já" que tenha chegado antes dela
+        checkSoon = false
         // a velocidade, a rotação, a bateria e o tanque da tela e da janelinha vêm do CarLive (a cada meio segundo)
         var next = FAST_MS
         try {
@@ -101,9 +137,50 @@ object CarWatch {
                 next = SLOW_MS
             }
         }
-        CarLive.poke(app)
-        handler?.postDelayed({ tick(app) }, next)
+        try { CarLive.poke(app) } catch (e: Exception) { }
+        schedule(next)
     }
+
+    /** Tanto tempo depois de o carro ser visto ligado, a primeira leitura "desligado" do app reaberto conta como desligar (v85). */
+    const val RESTART_OFF_MS = 90_000L
+
+    /**
+     * O app reabriu (a BYD fecha o app ao desligar o carro) e a primeira leitura diz desligado: o carro estava ligado há
+     * pouco ([seenOnAt], pelo relógio desde que a central ligou)? Então foi desligado agora e o aviso vale (v85).
+     */
+    internal fun offAfterRestart(was: Boolean?, on: Boolean, seenOnAt: Long, now: Long): Boolean =
+        was == null && !on && KeepAlive.recentWithin(seenOnAt, now, RESTART_OFF_MS)
+
+    /** Parado em P (menos de 3 km/h), pela marcha e velocidade; null = sem a marcha. */
+    internal fun parkedNow(gear: String?, speed: Double?): Boolean? = if (gear == null) null else gear == "P" && (speed ?: 0.0) < 3.0
+
+    /** Acabou de parar em P (antes andando ou fora de P)? A primeira leitura do app não conta. */
+    internal fun justParked(before: Boolean?, now: Boolean?): Boolean = before == false && now == true
+
+    @Volatile private var lastParkedTrigger = 0L
+
+    /**
+     * Parou em P (pelo vigia ou pelo painel): a chave da inicialização automática da BYD, se ficou pendente depois de uma
+     * atualização, só pode ser desligada assim (v85; em 13/12 a única parada em P, no posto, passou sem conferir). No
+     * máximo uma vez a cada 10 s, mesmo vista pelos dois.
+     */
+    internal fun onParked(app: Context) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(this) {
+            if (KeepAlive.recentWithin(lastParkedTrigger, now, 10_000L)) return
+            lastParkedTrigger = now
+        }
+        try { InicioAutomatico.maybeRun(app, "parou em P") } catch (e: Throwable) { }
+    }
+
+    private fun seenOnAt(app: Context): Long = try { Config.prefsOf(app).getLong(KEY_SEEN_ON, 0L) } catch (e: Exception) { 0L }
+
+    private fun clearSeenOn(app: Context) {
+        seenOnSavedAt = 0L
+        try { Config.prefsOf(app).edit().remove(KEY_SEEN_ON).commit() } catch (e: Exception) { }
+    }
+
+    private const val KEY_SEEN_ON = "v85_serv_carro_visto_ligado"
 
     private fun check(app: Context, cfg: Config, s: CarState) {
         val on = s.on
@@ -114,15 +191,33 @@ object CarWatch {
             }
             return
         }
-        val was = wasOn
+        val now = android.os.SystemClock.elapsedRealtime()
+        var was = wasOn
+        // v85: a BYD fechou o app logo depois de desligar o carro, antes de o vigia ver: a primeira leitura do app reaberto
+        // diz desligado, e o carro estava ligado há menos de 90 s. Vale como o desligar (uma vez só).
+        if (was == null && !on && offAfterRestart(was, on, seenOnAt(app), now)) {
+            was = true
+            Registro.i("carro", "o carro foi desligado enquanto a central fechava o app (visto ao reabrir)")
+        }
         wasOn = on
         FlashWatch.carOn = on
         CarLive.carOn = on
         CarBubble.car(app, on)
+        // v85: ligado, guardado no disco (no máximo a cada 20 s) para o desligar não se perder quando a BYD fechar o app
+        if (on && !KeepAlive.recentWithin(seenOnSavedAt, now, 20_000L)) {
+            seenOnSavedAt = now
+            try { Config.prefsOf(app).edit().putLong(KEY_SEEN_ON, now).apply() } catch (e: Exception) { }
+        }
+        // v85: parou em P agora (a chave da BYD de inicialização automática, se ficou pendente)
+        val parked = parkedNow(s.gear, s.speed)
+        if (justParked(wasParked, parked)) onParked(app)
+        if (parked != null) wasParked = parked
         // v78: a saída de casa confere uns 20 s depois de ligar
         if (on && was != true) SaidaDeCasa.carOn(app)
         if (!on) SaidaDeCasa.carOff()
         if (was == true && !on) {
+            // primeiro apaga o "ligado" do disco: se a BYD fechar o app agora, o app reaberto não avisa de novo
+            clearSeenOn(app)
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
             if (cfg.carWarnOff) warn(app, s)
         }

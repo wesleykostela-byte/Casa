@@ -42,8 +42,8 @@ class MainActivity : AppCompatActivity() {
     private var firstOpen = true
     private var listenRequested = false
 
-    /** Pedido em andamento: respostas de pedidos anteriores (cancelados) são ignoradas. */
-    private var turn = 0
+    /** Pedido em andamento: respostas de pedidos anteriores (cancelados) são ignoradas. Lido também fora da tela (v85). */
+    @Volatile private var turn = 0
     private var thinking = false
     private var speaking = false
     private var reopenAfter = false
@@ -106,7 +106,7 @@ class MainActivity : AppCompatActivity() {
 
     /** De quanto em quanto tempo ler o portão agora (veja [tick]). */
     private fun gateEveryMs(): Long {
-        if (gate?.moving == true || System.currentTimeMillis() - Brain.lastCommandAt < 60_000L) return 3_000L
+        if (gate?.moving == true || System.currentTimeMillis() - Brain.lastCommandAt in 0 until 60_000L) return 3_000L
         val d = homeDistanceM() ?: return 30_000L
         return gateEveryMs(d, gate?.state == GateInfo.State.CLOSED)
     }
@@ -128,6 +128,9 @@ class MainActivity : AppCompatActivity() {
             if (resumed && now - lastMoveRender >= 900L) {
                 lastMoveRender = now
                 renderGate()
+                // v85: a plaquinha da aba Estrada anda com a posição (antes só com a leitura do carro: se ela parava, o
+                // limite velho ficava na tela até uns 30 s além do prazo)
+                if (Abas.current == Abas.ESTRADA) renderTabs()
             }
         }
     }
@@ -720,7 +723,8 @@ class MainActivity : AppCompatActivity() {
         val home = cfg.home() ?: return null to false
         // v77: sem posição nova (até 2 min), só vale a guardada se o carro não andou desde então; sem nenhuma, trava (em
         // 13/12, num estacionamento coberto a 700 km de casa, a tela liberava os botões e escondia o Liberar de longe)
-        val fix = CarLocation.lastFix(this)?.takeIf { it.ageMs <= CarLocation.FRESH_GATE_MS } ?: CarLocation.stillHere(this)
+        // v85: só posição boa do GPS (a da rede não libera os botões do portão)
+        val fix = CarLocation.gateNow(this)
             ?: return "Sem sinal de GPS: o portão fica travado até a posição voltar." to true
         val d = CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
         if (d <= cfg.homeRadius) return "A ${Fmt.shortDistance(d)} de casa." to false
@@ -857,8 +861,16 @@ class MainActivity : AppCompatActivity() {
         when {
             listening -> stopListening()
             thinking -> {
+                // v85: o toque cancela de verdade: a resposta em andamento é descartada e nenhuma ferramenta roda depois
+                // (antes, durante a espera do GPS ou de uma ferramenta, o cancelamento se perdia)
+                turn++
+                thinking = false
                 Brain.claude?.cancel()
                 voice.stop()
+                speaking = false
+                reopenAfter = false
+                setOrb(OrbView.Mode.IDLE)
+                showExchange(null, "Tudo bem, parei.", muted = true)
             }
             speaking || voice.speaking() -> {
                 voice.stop()
@@ -987,21 +999,30 @@ class MainActivity : AppCompatActivity() {
             stream?.add(sentence)
         }
         lifecycleScope.launch {
-            val a = withContext(Dispatchers.IO) {
-                try {
-                    Brain.answer(text) { delta ->
-                        handler.post {
-                            if (turn != myTurn) return@post
-                            feeder.add(delta)
-                            shown.append(delta)
-                            showExchange(s, SentenceFeeder.forScreen(shown.toString()), muted = false)
+            val a = try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        Brain.answer(text, stop = { turn != myTurn || isDestroyed }) { delta ->
+                            handler.post {
+                                if (turn != myTurn) return@post
+                                feeder.add(delta)
+                                shown.append(delta)
+                                showExchange(s, SentenceFeeder.forScreen(shown.toString()), muted = false)
+                            }
                         }
+                    } catch (e: Throwable) {
+                        Brain.Answer(Brain.friendlyError(e), false)
                     }
-                } catch (e: Throwable) {
-                    Brain.Answer(Brain.friendlyError(e), false)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // v85: a tela fechou no meio (ex.: girou): a fala em fluxo termina, em vez de segurar o som por até 2 minutos
+                try { stream?.end() } catch (e2: Exception) { }
+                throw e
             }
-            if (turn != myTurn) return@launch
+            if (turn != myTurn) {
+                try { stream?.end() } catch (e: Exception) { }
+                return@launch
+            }
             thinking = false
             // v80: terminou com pergunta ("Qual você quer?"): volta a ouvir, mesmo sem o modo conversa
             reopenAfter = !a.leftApp && (Brain.cfg.conversationMode || Brain.asksBack(a.text))

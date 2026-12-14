@@ -42,6 +42,8 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private var data: ViagemData? = null
     private val button = RectF()
     private val bar = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** v85: o recorte da barra EV × HEV, reaproveitado (antes, um caminho novo a cada desenho). */
+    private val barClip = android.graphics.Path()
 
     /** Toque em "Nova viagem". */
     var onNewTrip: (() -> Unit)? = null
@@ -206,8 +208,9 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
             val evKm = (km * share).roundToInt()
             val split = barR.left + barR.width() * share.toFloat()
             c.save()
-            val clip = android.graphics.Path().apply { addRoundRect(barR, rad, rad, android.graphics.Path.Direction.CW) }
-            c.clipPath(clip)
+            barClip.reset()
+            barClip.addRoundRect(barR, rad, rad, android.graphics.Path.Direction.CW)
+            c.clipPath(barClip)
             bar.color = art.ciano
             c.drawRect(barR.left, barR.top, split, barR.bottom, bar)
             bar.color = HEV

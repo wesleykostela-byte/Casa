@@ -3,6 +3,7 @@ package com.wesley.carhome
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
@@ -62,12 +63,14 @@ object GateAuto {
         if (gear == null) return mem to Act.NONE
         // engatou a ré em casa: começa uma saída
         if (gear == "R" && prev != "R" && distanceM != null && distanceM <= atHomeM) {
-            val ask = askOpen && now - m.askedOpenAt > REASK_GAP_MS
+            // v85: "nunca perguntou" (0) vale como pode perguntar: com o relógio desde que a central ligou, nos primeiros
+            // 2 minutos depois de ligar a conta "agora menos zero" era pequena e a ré logo na partida não perguntava
+            val ask = askOpen && (m.askedOpenAt == 0L || now - m.askedOpenAt !in 0..REASK_GAP_MS)
             mem = mem.copy(reverseAt = now, askedCloseAt = 0L, askedOpenAt = if (ask) now else m.askedOpenAt)
             return mem to (if (ask) Act.ASK_OPEN else Act.NONE)
         }
         if (mem.reverseAt == 0L) return mem to Act.NONE
-        if (now - mem.reverseAt > SESSION_MS) return Mem(lastGear = gear, askedOpenAt = mem.askedOpenAt) to Act.NONE
+        if (now - mem.reverseAt !in 0..SESSION_MS) return Mem(lastGear = gear, askedOpenAt = mem.askedOpenAt) to Act.NONE
         if (!askClose || mem.askedCloseAt != 0L) return mem to Act.NONE
         // depois da ré, engatou o D (ou S/M, para a frente): pergunta uma vez
         val forward = gear == "D" || gear == "S" || gear == "M"
@@ -82,11 +85,18 @@ object GateAuto {
     @Volatile private var fastUntil = 0L
     private val exec = Executors.newSingleThreadExecutor()
 
+    /**
+     * v85: as horas da saída de casa (ré, perguntas, ler rápido, fechar depois) vão pelo relógio desde que a central
+     * ligou: o relógio da central já voltou uma hora (12 e 13/12), e com o relógio comum uma conta negativa segurava o
+     * volante ou adiava o "fechar" por uma hora. A [Mem] fica só na memória, então a troca não perde nada.
+     */
+    private fun mono(): Long = SystemClock.elapsedRealtime()
+
     /** true perto de casa: o vigia do carro lê a cada segundo em vez de a cada 5 s. */
-    fun wantsFast(): Boolean = System.currentTimeMillis() < fastUntil
+    fun wantsFast(): Boolean = mono() < fastUntil
 
     /** Perguntou "quer que eu feche?" há menos de [ms] (a pergunta de saída de casa não repete). */
-    fun askedCloseWithin(ms: Long): Boolean = mem.askedCloseAt != 0L && System.currentTimeMillis() - mem.askedCloseAt < ms
+    fun askedCloseWithin(ms: Long): Boolean = mem.askedCloseAt != 0L && mono() - mem.askedCloseAt in 0 until ms
 
     /** Quando o "sim" para fechar vai mandar o comando (esperando o portão terminar de abrir); 0 = nada marcado. */
     @Volatile private var closeAt = 0L
@@ -96,7 +106,7 @@ object GateAuto {
      * null: de ré, saindo de casa esperando o D, ou com o fechamento do portão marcado para daqui a pouco.
      */
     fun holdWheelReset(): String? {
-        val now = System.currentTimeMillis()
+        val now = mono()
         if (closeAt != 0L && now < closeAt + 10_000L) return "o portão vai fechar daqui a pouco"
         val m = mem
         if (m.lastGear == "R") return "carro de ré"
@@ -107,7 +117,7 @@ object GateAuto {
     /** Cada leitura do carro passa por aqui (na linha do vigia do carro). */
     fun onCar(ctx: Context, cfg: Config, s: CarState) {
         val app = ctx.applicationContext
-        val now = System.currentTimeMillis()
+        val now = mono()
         if (s.on == false) {
             synchronized(lock) { mem = Mem(askedOpenAt = mem.askedOpenAt) }
             return
@@ -121,7 +131,8 @@ object GateAuto {
         }
         // posição de mais de 2 min não serve para dizer onde o carro está agora; sem sinal (garagem coberta), vale a guardada
         // se o carro não andou desde ela, pelo hodômetro (v77)
-        val fix = CarLocation.lastFix(app)?.takeIf { it.ageMs < CarLocation.FRESH_GATE_MS } ?: CarLocation.stillHere(app)
+        // v85: só posição boa do GPS (a da rede pode errar por quilômetros)
+        val fix = CarLocation.gateNow(app)
         val d = fix?.let { CarLocation.distanceM(home.first, home.second, it.lat, it.lon) }
         if (d != null && d <= FAST_ZONE_M) fastUntil = now + 20_000L
         val atHome = minOf(AT_HOME_M, cfg.homeRadius.toFloat())
@@ -150,7 +161,7 @@ object GateAuto {
                 !Brain.gateConfigured() -> "portão não configurado"
                 st == GateInfo.State.OFFLINE || st == GateInfo.State.NOT_SET -> "portão ${st?.name}"
                 // abrir logo depois de o Jarvis mandar: ele ainda está andando
-                !close && now - Brain.lastCommandAt < TRAVEL_MS -> "o Jarvis acabou de acionar o portão"
+                !close && now - Brain.lastCommandAt in 0 until TRAVEL_MS -> "o Jarvis acabou de acionar o portão"
                 !close && Brain.openedByMeWithin(2 * 60_000L) -> "o Jarvis abriu há menos de 2 minutos"
                 close && st == GateInfo.State.CLOSED -> "o portão está fechado (pelo sensor ou marcado à mão)"
                 close && st == GateInfo.State.CLOSING -> "o portão já está fechando"
@@ -173,9 +184,11 @@ object GateAuto {
 
     /** "Sim" para fechar: fecha já, ou assim que o portão terminar de abrir (sem parar no meio). */
     private fun closeWhenStopped(app: Context): String {
-        val wait = TRAVEL_MS - (System.currentTimeMillis() - Brain.lastCommandAt)
+        // v85: com o relógio da central voltando, a conta dava uma espera de uma hora (e o portão fecharia do nada depois)
+        val since = System.currentTimeMillis() - Brain.lastCommandAt
+        val wait = if (since in 0 until TRAVEL_MS) TRAVEL_MS - since else 0L
         if (wait <= 0) return Brain.doGate(close = true, origin = "fechar depois da ré")
-        closeAt = System.currentTimeMillis() + wait
+        closeAt = mono() + wait
         Thread({
             try {
                 Thread.sleep(wait)

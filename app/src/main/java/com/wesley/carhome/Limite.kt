@@ -111,6 +111,21 @@ object Limite {
         return out
     }
 
+    /**
+     * v85: a Overpass avisa tempo esgotado ou falta de memória com HTTP 200 e um "remark" ("runtime error: Query timed
+     * out..."), com as vias faltando ou pela metade. Devolve o motivo (sem nada da consulta) ou null se a resposta vale.
+     */
+    internal fun overpassError(json: String): String? {
+        val remark = try { JSONObject(json).optString("remark") } catch (e: Exception) { return null }
+        val r = remark.lowercase(Locale.ROOT)
+        return when {
+            r.isBlank() -> null
+            r.contains("timeout") || r.contains("timed out") -> "Overpass: tempo esgotado no servidor"
+            r.contains("error") || r.contains("out of memory") -> "Overpass: erro no servidor"
+            else -> null
+        }
+    }
+
     /** Rumo de A para B em graus (0 = norte, 90 = leste), com x para o leste e y para o norte. */
     private fun bearing(ax: Double, ay: Double, bx: Double, by: Double): Double {
         val b = Math.toDegrees(atan2(bx - ax, by - ay))
@@ -157,6 +172,10 @@ object Limite {
             var d = Double.MAX_VALUE
             var segBearing = 0.0
             for (i in 0 until xs.size - 1) {
+                // v85: dois pontos iguais seguidos (a Overpass às vezes manda) não têm rumo: davam "norte"
+                val sx = xs[i + 1] - xs[i]
+                val sy = ys[i + 1] - ys[i]
+                if (sx * sx + sy * sy <= 1e-6) continue
                 val di = segDist(px, py, xs[i], ys[i], xs[i + 1], ys[i + 1])
                 if (di < d) {
                     d = di
@@ -203,21 +222,34 @@ object Limite {
     /** Um texto da tela do Waze, com os ids da view e dos pais ("speedometer/limit_value"). */
     class Node(val ids: String, val text: String, val desc: String)
 
-    private val NUMBER = Regex("(?<!\\d)(\\d{2,3})(?!\\d)")
-    private val SPEED_WORDS = Regex("(?i)limit|velocidade m[aá]xima|max(imum)? speed")
+    /** v85: um texto que é só a velocidade ("80", "80 km/h"). */
+    private val SPEED_ONLY = Regex("^\\s*(\\d{2,3})\\s*(?:km/?h|kph)?\\s*$", RegexOption.IGNORE_CASE)
+    /** v85: o número logo depois da palavra ("limite 80", "Speed limit: 60"), não o primeiro número do texto. */
+    private val AFTER_WORD = Regex("(?i)(?:limite?|velocidade m[aá]xima|max(?:imum)? speed)\\D{0,25}(\\d{2,3})(?!\\d)")
 
     /**
-     * O limite na tela do Waze: o número numa view cujo id (ou o de um pai) fala de limite ("speed_limit"...), ou numa
-     * descrição de acessibilidade com "limite"/"limit". Null = não achou (o Waze pode mostrar só quando passa do limite).
+     * O limite na tela do Waze, nesta ordem:
+     *  1. uma view cujo PRÓPRIO id fala de limite ("speedLimitText") com o texto só de número;
+     *  2. uma view dentro de um pai cujo id fala de limite ("speed_limit/value") com o texto só de número;
+     *  3. uma descrição de acessibilidade (ou texto) com "limite"/"limit": o número logo depois da palavra.
+     * v85 (auditoria de 13/12): antes valia o primeiro número de qualquer texto debaixo de um id com "limit" e o primeiro
+     * número de uma descrição com "limite" ("Velocidade 72 km/h, limite 80" dava 72, a velocidade do carro; "Radar a
+     * 100 m, limite 60" dava 100). Null = não achou (o Waze pode mostrar só quando passa do limite).
      */
     internal fun wazeLimit(nodes: List<Node>): Int? {
-        fun num(s: String): Int? = NUMBER.find(s)?.groupValues?.get(1)?.toInt()?.takeIf { it in 10..150 }
+        fun speedOf(s: String): Int? = SPEED_ONLY.find(s)?.groupValues?.get(1)?.toInt()?.takeIf { it in 10..150 }
+        fun afterWord(s: String): Int? = AFTER_WORD.find(s)?.groupValues?.get(1)?.toInt()?.takeIf { it in 10..150 }
         for (n in nodes) {
-            if (n.ids.lowercase(Locale.ROOT).contains("limit")) (num(n.text) ?: num(n.desc))?.let { return it }
+            val own = n.ids.substringAfterLast('/').lowercase(Locale.ROOT)
+            if (own.contains("limit")) (speedOf(n.text) ?: speedOf(n.desc))?.let { return it }
         }
         for (n in nodes) {
-            if (SPEED_WORDS.containsMatchIn(n.desc)) num(n.desc)?.let { return it }
-            if (SPEED_WORDS.containsMatchIn(n.text)) num(n.text)?.let { return it }
+            val parents = n.ids.lowercase(Locale.ROOT).split('/').dropLast(1)
+            if (parents.any { it.contains("limit") }) (speedOf(n.text) ?: speedOf(n.desc))?.let { return it }
+        }
+        for (n in nodes) {
+            afterWord(n.desc)?.let { return it }
+            afterWord(n.text)?.let { return it }
         }
         return null
     }
@@ -274,9 +306,40 @@ object Limite {
     @Volatile private var wazeBusy = false
     @Volatile private var wazeLastTry = 0L
 
-    @Volatile private var prevLat = Double.NaN
-    @Volatile private var prevLon = Double.NaN
     @Volatile private var movingUntil = 0L
+
+    /**
+     * v85: espera um pouco antes de trocar o ritmo do GPS (liga depois de 2 s, desliga depois de 20 s): trocar de aba,
+     * o pop-up abrir e fechar e o anda-e-para da cidade davam umas 56 linhas por dia no registro, cada uma pedindo o GPS
+     * de novo.
+     */
+    internal class Hysteresis(private val onAfterMs: Long, private val offAfterMs: Long) {
+        var on = false
+            private set
+        private var since = -1L
+
+        @Synchronized
+        fun feed(want: Boolean, now: Long): Boolean {
+            if (want == on) {
+                since = -1L
+                return on
+            }
+            if (since < 0L || now < since) since = now
+            if (now - since >= (if (want) onAfterMs else offAfterMs)) {
+                on = want
+                since = -1L
+            }
+            return on
+        }
+
+        @Synchronized
+        fun reset() {
+            on = false
+            since = -1L
+        }
+    }
+
+    private val fastGate = Hysteresis(onAfterMs = 2_000L, offAfterMs = 20_000L)
 
     // estatística para o registro (a cada 10 minutos de uso)
     @Volatile private var statsAt = 0L
@@ -305,24 +368,95 @@ object Limite {
         return null
     }
 
+    /**
+     * v85: a posição serve para achar a via? Só com a precisão informada e de até 50 m (a da rede, de centenas de metros,
+     * caía na rua do lado), e só se for nova: o GPS passivo entrega de novo as posições que o próprio app pediu.
+     * [nanos] = a hora da posição pelo relógio desde que a central ligou (0 = não informada).
+     */
+    internal fun usableFix(hasAccuracy: Boolean, accuracy: Float, nanos: Long, lastNanos: Long): Boolean =
+        hasAccuracy && accuracy in 0f..MAX_ACCURACY_M && (nanos <= 0L || nanos > lastNanos)
+
+    private const val MAX_ACCURACY_M = 50f
+
+    /**
+     * v85: o rumo do carro para escolher a via. O do GPS, andando a mais de 2 m/s; senão, o do caminho desde a posição
+     * anterior, só com o carro andando (5 km/h ou mais pelo painel; sem painel, pelo GPS), de uma posição de até 10 s
+     * atrás e a 8 m ou mais (a anterior fica até o carro andar 8 m). Parado, vale o último rumo bom por 20 s. Antes,
+     * parado no semáforo, o GPS pulando 8 m dava um rumo qualquer, e a rua atravessada podia ganhar da via do carro.
+     */
+    internal class HeadingTracker {
+        private var pLat = Double.NaN
+        private var pLon = Double.NaN
+        private var pAt = 0L
+        private var last: Double? = null
+        private var lastAt = 0L
+
+        /** [carKmh] = a velocidade do painel (null = sem leitura); [gpsSpeedMs] = a do GPS, em m/s (null = não veio). */
+        @Synchronized
+        fun update(lat: Double, lon: Double, now: Long, gpsBearing: Double?, gpsSpeedMs: Double?, carKmh: Double?): Double? {
+            val moving: Boolean? = carKmh?.let { it >= MOVING_KMH } ?: gpsSpeedMs?.let { it * 3.6 >= MOVING_KMH }
+            var h: Double? = null
+            if (moving != false && gpsBearing != null && gpsSpeedMs != null && gpsSpeedMs > GPS_BEARING_MS) h = gpsBearing
+            if (!pLat.isNaN() && (now - pAt > PREV_MAX_MS || now < pAt)) pLat = Double.NaN
+            if (pLat.isNaN()) {
+                pLat = lat
+                pLon = lon
+                pAt = now
+            } else {
+                val dx = (lon - pLon) * 111_320.0 * cos(Math.toRadians(lat))
+                val dy = (lat - pLat) * 110_540.0
+                if (hypot(dx, dy) >= STEP_M) {
+                    if (h == null && moving != false) h = Math.toDegrees(atan2(dx, dy)).let { if (it < 0) it + 360.0 else it }
+                    pLat = lat
+                    pLon = lon
+                    pAt = now
+                }
+            }
+            if (h != null) {
+                last = h
+                lastAt = now
+                return h
+            }
+            val l = last ?: return null
+            return if (now - lastAt in 0..KEEP_MS) l else null
+        }
+
+        @Synchronized
+        fun reset() {
+            pLat = Double.NaN
+            pLon = Double.NaN
+            pAt = 0L
+            last = null
+            lastAt = 0L
+        }
+
+        companion object {
+            const val MOVING_KMH = 5.0
+            const val GPS_BEARING_MS = 2.0
+            const val PREV_MAX_MS = 10_000L
+            const val STEP_M = 8.0
+            const val KEEP_MS = 20_000L
+        }
+    }
+
+    private val headings = HeadingTracker()
+    @Volatile private var lastNanos = 0L
+
     /** Uma posição nova (do [CarLocation], a cada 1 ou 2 s com a plaquinha na tela). Chamado na thread da tela. */
     fun onLocation(ctx: Context, l: Location) {
         if (!wanted()) return
+        // v85: posição imprecisa (rede) ou repetida não serve
+        val nanos = l.elapsedRealtimeNanos
+        if (!usableFix(l.hasAccuracy(), l.accuracy, nanos, lastNanos)) return
+        if (nanos > 0L) lastNanos = nanos
         val now = SystemClock.elapsedRealtime()
         val lat = l.latitude
         val lon = l.longitude
         // a velocidade: a maior entre a do GPS e a do painel (a do passivo, vinda do Waze, às vezes vem sem velocidade)
-        val carSpeed = CarLink.live?.takeIf { SystemClock.elapsedRealtime() - it.gotAt < 5_000L }?.speed ?: 0.0
-        val speedKmh = maxOf(if (l.hasSpeed()) l.speed * 3.6 else 0.0, carSpeed)
-        // o rumo: o do GPS andando; senão, o do caminho desde a posição anterior (se andou 8 m ou mais)
-        var heading: Double? = if (l.hasBearing() && l.hasSpeed() && l.speed > 3f) l.bearing.toDouble() else null
-        if (heading == null && !prevLat.isNaN()) {
-            val dx = (lon - prevLon) * 111_320.0 * cos(Math.toRadians(lat))
-            val dy = (lat - prevLat) * 110_540.0
-            if (hypot(dx, dy) >= 8.0) heading = Math.toDegrees(atan2(dx, dy)).let { if (it < 0) it + 360.0 else it }
-        }
-        prevLat = lat
-        prevLon = lon
+        val carKmh = CarLink.live?.takeIf { now - it.gotAt < 5_000L }?.speed
+        val gpsMs = if (l.hasSpeed()) l.speed.toDouble() else null
+        val speedKmh = maxOf((gpsMs ?: 0.0) * 3.6, carKmh ?: 0.0)
+        val heading = headings.update(lat, lon, now, if (l.hasBearing()) l.bearing.toDouble() else null, gpsMs, carKmh)
         // v81: o mapa guardado no carro primeiro; sem ele agora (sem internet na primeira passagem), o servidor de antes
         val off = try { MapaLimites.area(ctx, lat, lon) } catch (e: Exception) { null }
         val a: Area?
@@ -377,7 +511,10 @@ object Limite {
                             .header("User-Agent", "JarvisCarro/1.0 (app pessoal de carro)").build()
                         http.newCall(req).execute().use { resp ->
                             if (resp.isSuccessful) {
-                                body = resp.body?.string()
+                                val t = resp.body?.string()
+                                // v85: tempo esgotado no servidor vem com 200 e um aviso: a resposta vem vazia ou pela metade
+                                val err = t?.let { overpassError(it) }
+                                if (err != null) lastErr = err else body = t
                             } else {
                                 lastErr = "HTTP ${resp.code}"
                             }
@@ -419,7 +556,8 @@ object Limite {
         val now = SystemClock.elapsedRealtime()
         val want = wanted()
         if ((speed ?: 0.0) >= 5.0) movingUntil = now + 60_000L
-        CarLocation.setFast(app, want && now < movingUntil)
+        // v85: com folga para ligar e desligar (o registro não enche de trocas de ritmo do GPS)
+        CarLocation.setFast(app, fastGate.feed(want && now < movingUntil, now))
         if (!want) return
         if (CarBubble.popupShowing && !KeepAlive.screenVisible && !wazeBusy && now - wazeLastTry >= WAZE_EVERY_MS) {
             wazeLastTry = now
@@ -483,6 +621,7 @@ object Limite {
 
     /** A leitura rápida parou (tela fechada ou carro desligado): GPS no ritmo de sempre. */
     fun idle(ctx: Context) {
+        fastGate.reset()
         CarLocation.setFast(ctx.applicationContext, false)
     }
 
@@ -494,8 +633,9 @@ object Limite {
         wazeKmh = null
         mapAt = 0L
         wazeAt = 0L
-        prevLat = Double.NaN
-        prevLon = Double.NaN
+        lastNanos = 0L
+        headings.reset()
+        fastGate.reset()
     }
 
     /** Para os testes: o limite do mapa e do Waze, como se tivessem acabado de ser lidos. */

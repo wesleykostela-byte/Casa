@@ -64,6 +64,9 @@ object CarLive {
         var stalled = false
         var lastError = ""
         var parked = false
+        // v85: o desligar já avisado ao vigia nesta volta, e se estava parado em P (para a chave da BYD)
+        var offPoked = false
+        var parkedForStart: Boolean? = null
         try {
             while (wanted(app)) {
                 val t0 = SystemClock.elapsedRealtime()
@@ -74,7 +77,20 @@ object CarLive {
                     val st = CarState(r)
                     val good = r.optBoolean("ok") && (st.speed != null || st.gear != null || st.engineRpm != null)
                     if (!good) lastError = r.optString("problema").ifBlank { r.optString("erro") }.ifBlank { "sem números do carro" }
-                    if (good) parked = isParked(st.gear, st.speed)
+                    if (good) {
+                        parked = isParked(st.gear, st.speed)
+                        // v85: o carro desligou: o vigia (a cada 5 s) confere já, antes de a BYD fechar o app (uns 2 s depois)
+                        if (st.on == false && carOn && !offPoked) {
+                            offPoked = true
+                            CarWatch.checkNow(app)
+                        } else if (st.on == true) {
+                            offPoked = false
+                        }
+                        // v85: parou em P agora: a chave da BYD de inicialização automática, se ficou pendente
+                        val p = CarWatch.parkedNow(st.gear, st.speed)
+                        if (CarWatch.justParked(parkedForStart, p)) CarWatch.onParked(app)
+                        if (p != null) parkedForStart = p
+                    }
                     good
                 } catch (e: Exception) {
                     lastError = e.message ?: e.javaClass.simpleName

@@ -1,6 +1,7 @@
 package com.wesley.carhome
 
 import android.content.Context
+import android.os.Looper
 import android.os.SystemClock
 import kotlin.math.roundToInt
 
@@ -54,12 +55,38 @@ object Autonomia {
         return Calc(t, evRange, range, home)
     }
 
-    /** Até em casa pela estrada, de onde o carro está. */
+    /**
+     * v85: uma posição mais velha que isto não é "onde o carro está" para a conta de casa. Longe de casa o GPS entrega
+     * uma posição a cada 10 minutos ou a cada hora (pedido do Wesley, 12/12), e a conta usava a de até uma hora atrás:
+     * a 100 km/h, até 100 km de diferença.
+     */
+    const val FRESH_FIX_MS = 2 * 60_000L
+
+    /**
+     * Até em casa pela estrada, de onde o carro está. v85: com a posição velha, pede uma nova (fora da thread da tela, a
+     * voz espera até 4 s; na tela, em segundo plano, e ela redesenha quando chegar) e, enquanto não vem, a conta sai
+     * como estimativa, com a idade da posição.
+     */
     fun homeEst(ctx: Context): CasaRota.Est? {
         val app = ctx.applicationContext
         val home = Config(app).home() ?: return null
-        val fix = CarLocation.lastFix(app) ?: return null
-        return CasaRota.km(app, home, fix.lat, fix.lon)
+        var fix = CarLocation.lastFix(app) ?: return null
+        if (fix.ageMs > FRESH_FIX_MS) {
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                val fresh = try { CarLocation.fix(app, 4_000L, freshMs = FRESH_FIX_MS) } catch (e: Exception) { null }
+                if (fresh != null && fresh.ageMs < fix.ageMs) fix = fresh
+            } else {
+                CarLocation.refreshSoon(app)
+            }
+        }
+        return homeEstFor(app, home, fix)
+    }
+
+    /** A conta de casa para esta posição (separada para os testes): velha, sem perguntar a rota e marcada como estimativa. */
+    internal fun homeEstFor(app: Context, home: Pair<Double, Double>, fix: CarLocation.Fix): CasaRota.Est {
+        if (fix.ageMs <= FRESH_FIX_MS) return CasaRota.km(app, home, fix.lat, fix.lon)
+        val e = CasaRota.km(app, home, fix.lat, fix.lon, canAsk = false)
+        return CasaRota.Est(e.km, measured = false, staleMin = (fix.ageMs / 60_000L).toInt())
     }
 
     /** Para o registro e a voz: a conta inteira, sem posição. */
@@ -71,7 +98,13 @@ object Autonomia {
         } ?: run { parts += "tanque sem leitura" }
         c.evKm?.let { parts += "bateria ${CarState.num(it)} km" }
         val total = c.range?.let { "autonomia ${CarState.num(it)} km" } ?: "autonomia desconhecida"
-        val home = c.home?.let { h -> "casa a ${CarState.num(h.km)} km " + if (h.measured) "pela rota" else "(linha reta × 1,3)" }
+        val home = c.home?.let { h ->
+            "casa a ${CarState.num(h.km)} km " + when {
+                h.staleMin != null -> "(estimativa: posição de ${h.staleMin} min atrás)"
+                h.measured -> "pela rota"
+                else -> "(linha reta × 1,3)"
+            }
+        }
         val verdict = when (c.state) {
             State.OK -> "sobram ${CarState.num(c.range!! - c.home!!.km)} km"
             State.TIGHT -> "no limite: sobram só ${CarState.num(c.range!! - c.home!!.km)} km"
@@ -86,7 +119,11 @@ object Autonomia {
         val home = c.home ?: return null
         val range = c.range ?: return null
         if (home.km <= 3) return null
-        val how = if (home.measured) "pela estrada" else "pela estrada, numa estimativa"
+        val how = when {
+            home.staleMin != null -> "pela estrada, numa estimativa com a posição de ${home.staleMin} minutos atrás"
+            home.measured -> "pela estrada"
+            else -> "pela estrada, numa estimativa"
+        }
         return when (c.state) {
             State.OK -> "Até em casa são uns ${CarState.num(home.km)} km $how. Dá para chegar sem abastecer, com uns ${CarState.num(range - home.km)} km de sobra."
             State.TIGHT -> "Até em casa são uns ${CarState.num(home.km)} km $how. Está no limite: sobram só uns ${CarState.num(range - home.km)} km, melhor abastecer no caminho."
@@ -100,7 +137,8 @@ object Autonomia {
         val cfg = Config(app)
         if (!CarBubble.carIsOn) return
         val now = System.currentTimeMillis()
-        if (now - cfg.autonomyLoggedAt < LOG_EVERY_MS) return
+        // (v85: o relógio da central que voltou uma hora não segura a linha por uma hora)
+        if (now - cfg.autonomyLoggedAt in 0 until LOG_EVERY_MS) return
         val full = CarLink.full?.takeIf { SystemClock.elapsedRealtime() - it.gotAt < 10 * 60_000L } ?: return
         cfg.autonomyLoggedAt = now
         val real = try { Consumo.real(Viagem.current(app)) } catch (e: Exception) { null }

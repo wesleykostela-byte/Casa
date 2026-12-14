@@ -63,15 +63,54 @@ object Brain {
         else -> "Pronto."
     }
 
-    /** Entende uma fala e devolve a resposta a ser dita. */
-    fun answer(text: String, onText: ((String) -> Unit)? = null): Answer {
-        Registro.i("pedido", "\"$text\"")
-        val a = answerInner(text, onText)
-        Registro.i("resposta", "\"${a.text}\"" + (if (a.screen != a.text) " · tela: \"${a.screen}\"" else "") + (if (a.leftApp) " · saiu do app" else ""))
+    /**
+     * Entende uma fala e devolve a resposta a ser dita. [stop] diz se quem pediu desistiu (janelinha fechada, outra fala):
+     * aí nenhuma ferramenta roda mais nesta vez (v85: antes um toque para cancelar durante a espera do GPS se perdia, e o
+     * portão e a luz eram acionados com a conversa já fechada).
+     */
+    fun answer(text: String, stop: () -> Boolean = { false }, onText: ((String) -> Unit)? = null): Answer {
+        Registro.i("pedido", "\"${askedForLog(text)}\"")
+        val work = java.util.concurrent.atomic.AtomicBoolean(false)
+        val a = answerInner(text, onText, stop, work)
+        // v85: a resposta que fala do trabalho (endereço) fica só na tela, como a da ferramenta já ficava (v78)
+        val said = if (work.get()) "(resposta sobre o trabalho, guardada só na tela)"
+        else "\"${forLog(a.text)}\"" + (if (a.screen != a.text) " · tela: \"${forLog(a.screen)}\"" else "")
+        Registro.i("resposta", said + (if (a.leftApp) " · saiu do app" else ""))
         return a
     }
 
-    private fun answerInner(text: String, onText: ((String) -> Unit)?): Answer {
+    /**
+     * v85: o que vai para o registro: sem coordenadas e sem o nome salvo do trabalho (o endereço). Antes só a linha
+     * da ferramenta trabalho_e_saida escondia o endereço; o pedido e a resposta iam inteiros.
+     */
+    internal fun forLog(s: String, work: List<String> = workNamesForLog()): String {
+        var t = s.replace(COORD_PAIR, "<coordenadas>").replace(COORD_ONE, "$1 <coordenada>")
+        for (w in work) {
+            val name = w.trim()
+            if (name.length >= 4) t = t.replace(name, "<trabalho>", ignoreCase = true)
+        }
+        return t
+    }
+
+    /** O pedido para o registro: um endereço do trabalho falado ("o trabalho fica na rua tal, 123") não vai. */
+    internal fun askedForLog(text: String, work: List<String> = workNamesForLog()): String {
+        if (WORK_WORD.containsMatchIn(text) && ADDRESS_HINT.containsMatchIn(text)) return "(pedido com o endereço do trabalho; não vai para o registro)"
+        return forLog(text, work)
+    }
+
+    private fun workNamesForLog(): List<String> = try {
+        val c = cfg
+        listOf(c.workName).filter { it.isNotBlank() } + c.workName.split(',').map { it.trim() }.filter { it.length >= 6 && it.any { ch -> ch.isDigit() } }
+    } catch (e: Throwable) {
+        emptyList()
+    }
+
+    private val COORD_PAIR = Regex("-?\\d{1,3}[.,]\\d{3,}\\s*[,;/]?\\s+-?\\d{1,3}[.,]\\d{3,}|-?\\d{1,3}\\.\\d{3,}\\s*,\\s*-?\\d{1,3}\\.\\d{3,}")
+    private val COORD_ONE = Regex("(?i)\\b(lat(?:itude)?|lon(?:gitude)?|lng)\\s*[:=]?\\s*-?\\d{1,3}[.,]\\d{3,}")
+    private val WORK_WORD = Regex("(?i)\\btrabalho\\b|\\bservi[çc]o\\b|\\bempresa\\b")
+    private val ADDRESS_HINT = Regex("(?i)endere[çc]o|\\brua\\b|\\bavenida\\b|\\bav\\b|\\btravessa\\b|\\brodovia\\b|\\bestrada\\b|\\bquadra\\b|\\blote\\b|\\bn[úu]mero\\b|\\d{2,}")
+
+    private fun answerInner(text: String, onText: ((String) -> Unit)?, stop: () -> Boolean, work: java.util.concurrent.atomic.AtomicBoolean): Answer {
         // resposta a uma pergunta do próprio app ("quer que eu abra o portão?"): sim ou não resolvemos aqui
         confirmAnswer(text)?.let { return it }
         // "próxima música", "volta a música", "pausa a música": direto, sem esperar o Claude
@@ -89,20 +128,29 @@ object Brain {
         val c = claude ?: return Answer("Configure a chave da API do Claude em Configurações.", false)
         // a posição já costuma estar pronta (o app acompanha o GPS); se não, espera no máximo 2,5 s
         val here = try { CarLocation.get(ctx, 2500) } catch (e: Throwable) { null }
+        // v85: desistiram enquanto a posição chegava (toque na janelinha): não começa a conversa
+        if (stop()) return Answer("Tudo bem, parei.", false)
         // v80: sem posição nova (estacionamento coberto), a última conhecida, com a hora: a cidade ajuda a busca
         val before = if (here == null) try { CarLocation.lastKnown(ctx) } catch (e: Throwable) { null } else null
         c.city = here?.city ?: before?.first?.city
         c.region = here?.region ?: before?.first?.region
         var leftApp = false
         val reply = try {
-            c.chat(text, buildTools(), systemPrompt(here, before), cfg.webSearch, onText) { name, args ->
+            c.chat(text, buildTools(), systemPrompt(here, before), cfg.webSearch, onText, stop) { name, args ->
                 if (name == "navegar" || name == "escolher_no_mapa" || name == "enviar_ao_jarvis") leftApp = true
                 if (name == "trabalho_e_saida" && args.optString("acao") == "rota") leftApp = true
                 if (name == "resumo_da_semana" && args.optBoolean("enviar", false)) leftApp = true
+                // v78/v85: "abre o Jarvis" leva para a tela do app: a janelinha não fica ouvindo por cima dela
+                if (name == "abrir_app" && Regex("(?i)j[aá]rvis").containsMatchIn(args.optString("nome"))) leftApp = true
+                if (name == "trabalho_e_saida") work.set(true)
                 execTool(name, args)
             }
         } catch (e: Exception) {
-            Registro.e("claude", "a conversa falhou", e)
+            if (stop() || e.message.orEmpty().contains("Canceled", true)) {
+                Registro.i("claude", "conversa cancelada")
+            } else {
+                Registro.e("claude", "a conversa falhou", e)
+            }
             friendlyError(e)
         }
         return splitAnswer(reply, leftApp)
@@ -152,8 +200,21 @@ object Brain {
      * Aciona o portão pela Tuya (módulo do portão no Smart Life, ou um relé Wi-Fi).
      * Com a casa salva em Configurações, só aciona com o carro perto dela.
      */
-    fun doGate(close: Boolean, origin: String = "voz"): String {
+    fun doGate(close: Boolean, origin: String = "voz"): String = synchronized(gateLock) { doGateLocked(close, origin) }
+
+    /**
+     * v85: um comando de portão por vez (voz, tela, sinal de luz e a pergunta da ré podiam chegar juntos e apertar o
+     * botão duas vezes, ou gastar um comando de longe a mais). Trava própria: a do objeto é a do [reload], chamado
+     * na thread da tela.
+     */
+    private val gateLock = Any()
+
+    /** O comando já foi mandado à Tuya nesta vez (uma falha de rede depois disso pode ter acionado o portão). */
+    @Volatile private var commandSent = false
+
+    private fun doGateLocked(close: Boolean, origin: String): String {
         farCommand = false
+        commandSent = false
         cmdOrigin = origin
         homeCheck(close)?.let { why ->
             PortaoLog.refused(close, origin, if (why.contains("localização")) "sem a localização do carro" else "longe de casa")
@@ -168,6 +229,7 @@ object Brain {
             val exact = if (close) cfg.gateCloseValue else cfg.gateOpenValue
             if (exact.isNotBlank()) {
                 Registro.i("portão", "${if (close) "fechar" else "abrir"}: valor configurado ${cfg.gateCode}=$exact")
+                commandSent = true
                 t.send(id, cfg.gateCode, parseValue(exact))
                 markCommand(close)
                 return done
@@ -200,6 +262,7 @@ object Brain {
             }
             if (control != null) {
                 Registro.i("portão", "comando ${control.code}=${if (close) "close" else "open"}")
+                commandSent = true
                 t.send(id, control.code, if (close) "close" else "open")
                 markCommand(close)
                 return done
@@ -214,6 +277,7 @@ object Brain {
                 (p.props.map { it.code } + p.funcs.map { it.code }).any { it.lowercase() in SENSOR_CODES }
             val mode = cfg.gateMode.let { if (it == "auto") (if (garage) "abre_fecha" else "pulso") else it }
             Registro.i("portão", "comando $code no modo $mode")
+            commandSent = true
             when (mode) {
                 "abre_fecha" -> t.send(id, code, !close)
                 "alternar" -> {
@@ -232,6 +296,13 @@ object Brain {
             }
             if (msg.contains("offline", true) || msg.contains("2001")) {
                 return "O módulo do portão está desconectado da internet."
+            }
+            // v85: o comando saiu e a resposta não veio (tempo esgotado no meio): pode ter acionado. Conta como comando,
+            // para um "abre" repetido logo em seguida não apertar o botão de novo (o mesmo botão abre e fecha).
+            if (commandSent && e is java.io.InterruptedIOException) {
+                Registro.w("portão", "mandei o comando, mas a Tuya não respondeu a tempo (${e.javaClass.simpleName})")
+                markCommand(close)
+                return "Mandei o comando, mas a Tuya não confirmou. Confira o portão antes de pedir de novo."
             }
             if (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException) {
                 return "Estou sem internet para falar com o portão agora."
@@ -263,7 +334,8 @@ object Brain {
         val pos = manual ?: gatePos(fca, fcf)
         val now = System.currentTimeMillis()
         // o mesmo pedido há pouco e o portão ainda indo: acionar de novo faria ele parar no meio
-        val sameRecently = lastCommandClose == close && now - lastCommandAt < TRAVEL_MS
+        // v85: com o relógio da central voltando uma hora, a diferença negativa não conta como "há pouco"
+        val sameRecently = lastCommandClose == close && now - lastCommandAt in 0 until TRAVEL_MS
         val goingThatWay = (sameRecently && now - lastCommandAt < 6_000L) || (sameRecently && pos != null && pos != Pos.CLOSED)
         // "aberto" aqui vem dos dois sensores desligados (o de aberto deste módulo nunca avisou), e o módulo não avisa
         // quando o portão é fechado pelo controle (registro de 11/12, 19h19 a 20h19): só recusa "abrir" se o sensor de
@@ -340,16 +412,27 @@ object Brain {
                 "Por segurança, ele fica travado. Se precisar mesmo, toque em Liberar de longe, embaixo dos botões do portão, e digite o PIN."
         }
         val d = CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
+        // v85: uma posição imprecisa (rede de celular ou Wi-Fi, centenas de metros) não libera o portão: o centro dela
+        // pode cair perto de casa com o carro longe
+        val vague = fix.accuracy > MAX_GATE_ACCURACY_M
         Registro.i(
             "portão",
             "distância de casa: ${d.roundToInt()} m (limite $radius m; posição de ${fix.ageMs / 1000} s atrás, " +
-                "precisão ${fix.accuracy.roundToInt()} m, ${fix.provider})" + (if (d > radius) ": não aciono" else ""),
+                "precisão ${fix.accuracy.roundToInt()} m, ${fix.provider})" +
+                (if (vague) ": posição imprecisa, não aciono" else if (d > radius) ": não aciono" else ""),
         )
+        if (vague) {
+            return "Não $verb o portão: a posição do carro está imprecisa agora (uns ${fix.accuracy.roundToInt()} metros) e não dá " +
+                "para ter certeza de que você está perto de casa. Tente de novo em instantes."
+        }
         if (d <= radius) return null
         return "Não $verb o portão: você está a ${Fmt.spokenDistance(d)} de casa, e por segurança ele só " +
             "${if (close) "fecha" else "abre"} a até ${Fmt.spokenDistance(radius.toFloat())}. " +
             "Se precisar mesmo, toque em Liberar de longe, embaixo dos botões do portão, e digite o PIN: aí ele abre e fecha daqui por 5 minutos."
     }
+
+    /** Precisão máxima de uma posição para acionar o portão (o GPS dá 5 a 20 m; a rede, centenas). */
+    const val MAX_GATE_ACCURACY_M = 100f
 
     // ---------- portão liberado de longe ----------
 
@@ -361,7 +444,11 @@ object Brain {
     @Volatile private var farCommand = false
 
     /** Comandos de longe que ainda restam (0 = não está liberado). */
-    fun remoteLeft(): Int = if (System.currentTimeMillis() < cfg.gateRemoteUntil) cfg.gateRemoteLeft.coerceAtLeast(0) else 0
+    fun remoteLeft(): Int {
+        // v85: vale só até 5 minutos à frente (com o relógio da central voltando, a liberação duraria uma hora a mais)
+        val left = cfg.gateRemoteUntil - System.currentTimeMillis()
+        return if (left in 1..REMOTE_MS) cfg.gateRemoteLeft.coerceAtLeast(0) else 0
+    }
 
     /**
      * Libera o portão de longe com o PIN cadastrado em Configurações: 2 comandos em 5 minutos. Não aciona
@@ -408,6 +495,7 @@ object Brain {
         val cur = state[code]
         val on = cur == true || cur?.toString().equals("true", ignoreCase = true)
         Registro.i("portão", "acionando $code: $cur -> ${!on} (um comando só)")
+        commandSent = true
         t.send(id, code, !on)
     }
 
@@ -597,7 +685,7 @@ object Brain {
 
     /** O próprio Jarvis mandou abrir há menos de [ms] (e não mandou fechar depois)? */
     fun openedByMeWithin(ms: Long): Boolean =
-        !lastCommandClose && lastCommandAt > 0L && System.currentTimeMillis() - lastCommandAt < ms
+        !lastCommandClose && lastCommandAt > 0L && System.currentTimeMillis() - lastCommandAt in 0 until ms
 
     /** De onde veio o pedido em andamento (para o histórico do portão): voz, tela, pergunta ao chegar... */
     @Volatile private var cmdOrigin = "voz"
@@ -766,7 +854,7 @@ object Brain {
             return GateInfo(GateInfo.State.OPEN, since)
         }
         // não está fechado (e o sensor de aberto não confirma): andando, aberto, ou parado no meio
-        val recentCommand = now - lastCommandAt < TRAVEL_MS
+        val recentCommand = now - lastCommandAt in 0 until TRAVEL_MS
         val leftRecently = since != null && now - since < TRAVEL_MS
         val state = when {
             recentCommand -> if (lastCommandClose) GateInfo.State.CLOSING else GateInfo.State.OPENING
@@ -798,7 +886,7 @@ object Brain {
         }
         return try {
             val now = System.currentTimeMillis()
-            if (now - onlineAt > 5 * 60_000L) {
+            if (now - onlineAt !in 0..5 * 60_000L) {
                 online = try { t.details(id, log = false).online } catch (e: Exception) { online }
                 onlineAt = now
             }
@@ -839,7 +927,7 @@ object Brain {
             val fca = st["${trigger}_fca"] as? Boolean
             val fcf = st["${trigger}_fcf"] as? Boolean
             val pos = gatePos(fca, fcf)
-            val moving = System.currentTimeMillis() - lastCommandAt < TRAVEL_MS
+            val moving = System.currentTimeMillis() - lastCommandAt in 0 until TRAVEL_MS
             when {
                 fca == null || fcf == null -> "O módulo não informou a posição do portão."
                 pos == null -> "Ainda não sei ler os sensores do portão. Depois que eu abrir ou fechar o portão uma vez, eu aprendo."
@@ -942,7 +1030,7 @@ object Brain {
     }
 
     fun doSendJarvis(message: String): String {
-        Registro.i("whatsapp", "recado para o Jarvis do trabalho: \"${message.take(300)}\"")
+        Registro.i("whatsapp", "recado para o Jarvis do trabalho: \"${forLog(message.take(300))}\"")
         WhatsAppSender.returnToApp = !overlayMode
         if (message.isBlank()) return "Faltou a mensagem para o Jarvis."
         val number = cfg.jarvisNumber
@@ -970,7 +1058,11 @@ object Brain {
                 // não está instalado: tenta o outro
             }
         }
-        if (!opened) return "O WhatsApp não está instalado na multimídia."
+        if (!opened) {
+            // v85: nada abriu: o "Enviar" não fica armado (antes ficava até 45 s pronto para qualquer conversa)
+            WhatsAppSender.disarm()
+            return "O WhatsApp não está instalado na multimídia."
+        }
         if (!auto) return "Deixei a mensagem escrita no WhatsApp, mas o envio automático não está funcionando agora. Toque em enviar."
         // espera até 25 s pela resposta; o serviço continua tentando até 45 s se o WhatsApp demorar
         return if (WhatsAppSender.awaitSent(25_000))
@@ -1091,9 +1183,44 @@ object Brain {
     fun hasQuestion(): Boolean {
         val now = System.currentTimeMillis()
         val f = flashable
-        if (f != null && !f.done.get() && now - f.at < FlashYes.WINDOW_MS) return true
+        if (f != null && !f.done.get() && now - f.at in 0 until FlashYes.WINDOW_MS) return true
+        return voicePending()
+    }
+
+    /**
+     * v85: a próxima fala ainda responde a pergunta? (Qualquer outra fala gasta a pergunta, como antes; o sinal de luz
+     * alta continua valendo pelo minuto dele.) A janelinha usa isto para insistir em "diga sim ou não": antes ela
+     * insistia o minuto inteiro, mesmo depois de a pergunta já ter sido gasta, e um "sim" depois não fazia nada.
+     */
+    fun voicePending(): Boolean {
+        val p = pending ?: return false
+        return !p.done.get() && System.currentTimeMillis() - p.at in 0 until 90_000L
+    }
+
+    /**
+     * v85: a fala responde a pergunta pendente (sim ou não, do jeito que [classifyReply] entende)? A janelinha confere
+     * isto antes de tratar a fala como despedida: "pode fechar" e "fecha a janela" eram tomados por "tchau", a
+     * janelinha fechava e o portão (ou a janela) ficava aberto.
+     */
+    fun repliesToQuestion(text: String): Boolean {
+        val p = pending ?: return false
+        if (!voicePending()) return false
+        return classifyReply(text, p.close, objectsFor(p.question)) != Reply.OTHER
+    }
+
+    /**
+     * v85: desiste da pergunta pendente (despedida com a pergunta no ar): nem a voz nem o sinal de luz alta acionam
+     * depois. Antes, "tchau" ou "deixa" fechavam a janelinha e o sinal de luz continuava armado por um minuto.
+     */
+    fun cancelPending(why: String) {
         val p = pending
-        return p != null && !p.done.get() && now - p.at < 90_000L
+        val f = flashable
+        val q = (p ?: f)?.takeIf { !it.done.get() }?.question
+        p?.done?.set(true)
+        f?.done?.set(true)
+        pending = null
+        flashable = null
+        if (q != null) Registro.i("pergunta", "\"$q\" -> deixada de lado ($why)")
     }
 
     /** Número da pergunta que ainda espera um sinal de luz (0 = nenhuma). */
@@ -1115,38 +1242,92 @@ object Brain {
     private fun confirmAnswer(text: String): Answer? {
         val p = pending ?: return null
         pending = null
-        if (p.done.get() || System.currentTimeMillis() - p.at > 90_000L) return null
-        val t = text.lowercase(Locale("pt", "BR"))
-            .replace(Regex("[.,!?;:]"), " ")
-            .replace(Regex("\\bj[aá]rvis\\b"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        val verb = if (p.close) Regex("^(fech[ea]|fechar)\\b") else Regex("^(abr[ea]|abrir)\\b")
-        val opposite = if (p.close) Regex("\\babr") else Regex("\\bfech")
-        return when {
-            opposite.containsMatchIn(t) -> null
-            NO.containsMatchIn(t) -> {
+        if (p.done.get() || System.currentTimeMillis() - p.at !in 0..90_000L) return null
+        return when (classifyReply(text, p.close, objectsFor(p.question))) {
+            Reply.NO -> {
                 if (!p.done.compareAndSet(false, true)) return null
                 if (flashable === p) flashable = null
-                Registro.i("pergunta", "\"${p.question}\" -> não (\"$text\")")
+                Registro.i("pergunta", "\"${p.question}\" -> não (\"${forLog(text)}\")")
                 try { p.onNo?.invoke() } catch (e: Exception) { }
                 Answer("Tudo bem.", false)
             }
-            YES.containsMatchIn(t) || verb.containsMatchIn(t) -> {
+            Reply.YES -> {
                 // o sinal de luz pode ter respondido no mesmo instante: a ação nunca roda duas vezes
                 if (!p.done.compareAndSet(false, true)) return null
                 if (flashable === p) flashable = null
-                Registro.i("pergunta", "\"${p.question}\" -> sim (\"$text\")")
+                Registro.i("pergunta", "\"${p.question}\" -> sim (\"${forLog(text)}\")")
                 Answer(p.action(), false)
             }
-            else -> null
+            Reply.OTHER -> {
+                Registro.i("pergunta", "\"${p.question}\" -> a fala não era sim nem não; segue como pedido normal")
+                null
+            }
         }
     }
 
-    private val NO = Regex("^(n[aã]o|negativo|agora n[aã]o|deixa|nem|melhor n[aã]o|dispenso|precisa n[aã]o|pode deixar)\\b")
-    private val YES = Regex(
-        "^(sim|pode|quero|isso|claro|por favor|ok|okay|beleza|manda|positivo|uhum|aham|t[aá] bom|com certeza|vai|bora|faz isso)\\b"
+    enum class Reply { YES, NO, OTHER }
+
+    /**
+     * v85: a fala é um sim, um não, ou outra coisa? Só vale uma resposta curta, feita só de palavras de resposta e do
+     * assunto da pergunta: "sim", "pode", "pode fechar", "abre o portão, por favor", "claro que sim" (sim); "não",
+     * "agora não", "deixa aberto", "pode deixar", "não precisa" (não). Antes bastava a primeira palavra: com a pergunta
+     * do portão no ar, "abre o Spotify", "pode tocar uma música" ou "vai pra casa da minha mãe" acionavam o portão.
+     * O verbo contrário ("abre" na pergunta de fechar) e qualquer palavra fora disso seguem o caminho normal.
+     */
+    internal fun classifyReply(text: String, close: Boolean, objects: Set<String> = GATE_WORDS): Reply {
+        val words = plainWords(text)
+        if (words.isEmpty() || words.size > 9) return Reply.OTHER
+        val verbs = if (close) CLOSE_VERBS else OPEN_VERBS
+        val opposite = if (close) OPEN_VERBS else CLOSE_VERBS
+        if (words.any { it in opposite }) return Reply.OTHER
+        if (words.any { it in NEGATIVE }) {
+            // "não, pode abrir" e "não, sim" ficam para o caminho normal (dá para entender dos dois jeitos)
+            if ("sim" in words || ("pode" in words && words.any { it in verbs })) return Reply.OTHER
+            return if (words.all { it in NO_OK || it in verbs || it in objects }) Reply.NO else Reply.OTHER
+        }
+        val hasYes = words.any { it in YES_WORDS || it in verbs }
+        return if (hasYes && words.all { it in YES_WORDS || it in FILLER || it in verbs || it in objects }) Reply.YES else Reply.OTHER
+    }
+
+    /** As palavras da fala, sem acento, pontuação e "Jarvis" ("Pode, Jarvis! Abre aí." -> pode, abre, ai). */
+    internal fun plainWords(text: String): List<String> {
+        val noAccents = java.text.Normalizer.normalize(text.lowercase(Locale("pt", "BR")), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+        return noAccents.replace(Regex("[^a-z0-9 ]"), " ")
+            .split(' ')
+            .filter { it.isNotBlank() && it != "jarvis" && it != "jarvi" }
+    }
+
+    /** O assunto da pergunta, pelas palavras dela: a janela do carro, a rota, ou o portão. */
+    internal fun objectsFor(question: String): Set<String> {
+        val q = plainWords(question)
+        return when {
+            q.any { it == "janela" || it == "janelas" } -> WINDOW_WORDS
+            q.any { it == "rota" || it == "waze" } -> ROUTE_WORDS
+            else -> GATE_WORDS
+        }
+    }
+
+    private val OPEN_VERBS = setOf("abre", "abra", "abrir", "abrindo")
+    private val CLOSE_VERBS = setOf("fecha", "feche", "fechar", "fechando")
+    private val YES_WORDS = setOf(
+        "sim", "pode", "quero", "isso", "claro", "ok", "okay", "beleza", "manda", "positivo", "uhum", "aham", "ta",
+        "vai", "bora", "faz", "certeza", "certo", "confirmo", "confirma", "perfeito", "show", "yes",
     )
+    private val FILLER = setOf(
+        "por", "favor", "mesmo", "ai", "la", "ja", "entao", "e", "que", "pra", "pro", "para", "mim", "agora", "logo",
+        "rapido", "rapidinho", "obrigado", "obrigada", "valeu", "brigado", "opa", "ah", "oi", "ue", "uai", "hum", "bom",
+        "com", "ver", "ser", "eu", "voce", "senhor", "cara", "pfv", "pf", "sim",
+    )
+    private val NEGATIVE = setOf("nao", "nem", "negativo", "dispenso", "deixa", "deixar", "cancela", "cancelar", "nada", "nenhum")
+    private val NO_OK = NEGATIVE + setOf(
+        "precisa", "agora", "obrigado", "obrigada", "valeu", "brigado", "pra", "la", "pode", "melhor", "assim", "mesmo",
+        "ta", "bom", "por", "enquanto", "quero", "e", "isso", "aberto", "aberta", "fechado", "fechada", "como", "esta",
+        "ja", "eu", "que", "comigo", "depois", "hoje", "ainda", "cara", "senhor", "obg", "claro", "de", "jeito", "abro", "fecho",
+    )
+    internal val GATE_WORDS = setOf("o", "a", "os", "as", "ele", "ela", "portao", "portoes", "garagem", "de", "da", "do", "casa")
+    internal val WINDOW_WORDS = setOf("o", "a", "os", "as", "ela", "elas", "janela", "janelas", "vidro", "vidros", "do", "da", "carro", "todas", "tudo")
+    internal val ROUTE_WORDS = setOf("o", "a", "ela", "rota", "waze", "caminho", "trabalho", "pro", "pra", "para", "no", "na", "do", "mapa")
 
     // ---------- ferramentas do Claude ----------
 
@@ -1189,7 +1370,12 @@ object Brain {
                     optBool(args, "recircular"),
                     args.optString("lado").ifBlank { null },
                 )
-                "porta_malas" -> CarVoice.trunk(ctx, args.optString("acao", "abrir") != "fechar")
+                // v85: sem "acao" não abre (antes o padrão era abrir)
+                "porta_malas" -> when (args.optString("acao")) {
+                    "abrir" -> CarVoice.trunk(ctx, true)
+                    "fechar" -> CarVoice.trunk(ctx, false)
+                    else -> "Não ficou claro se é para abrir ou fechar o porta-malas."
+                }
                 // pela voz não libera: precisa do PIN, digitado na tela
                 "liberar_portao_de_longe" -> "Liberar o portão de longe é só pela tela, com o PIN: toque em Liberar de longe, embaixo dos botões do portão."
                 "controlar_musica" -> Musica.run(ctx, args.optString("acao"))
@@ -1209,8 +1395,8 @@ object Brain {
             Registro.e("ferramenta", "$name falhou", e)
             "Erro: ${e.message}"
         }
-        // o endereço do trabalho não vai para o registro (v78)
-        val shown = if (name == "trabalho_e_saida") "$name ${args.optString("acao")} -> (resposta guardada só na tela)" else "$name $args -> $result"
+        // o endereço do trabalho não vai para o registro (v78); v85: nem coordenadas ou o nome do trabalho em outras ferramentas
+        val shown = if (name == "trabalho_e_saida") "$name ${args.optString("acao")} -> (resposta guardada só na tela)" else forLog("$name $args -> $result")
         Registro.i("ferramenta", "$shown (${System.currentTimeMillis() - started} ms)")
         return result
     }

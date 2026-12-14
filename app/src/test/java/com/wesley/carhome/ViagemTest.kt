@@ -86,9 +86,11 @@ class ViagemTest {
         assertEquals(90.0, t.startBattery!!, 0.01)
         assertEquals(60.0, t.battery!!, 0.01)
 
-        // parada para abastecer (carro desligado 20 min) e volta com o tanque cheio
+        // parada para abastecer (carro desligado 20 min) e volta com o tanque cheio (v85: o salto do ponteiro vale quando a
+        // leitura seguinte confirma)
         read(60, on = false)
         read(20 * 60, speed = 0.0, ev = false, rpm = 0, odo = 1004, fuel = 100)
+        read(60, speed = 0.0, ev = false, rpm = 0, odo = 1004, fuel = 100)
         val after = Viagem.current(app)!!
         assertEquals(1, after.refuels.size)
         assertEquals(78, after.refuels[0].fromPct)

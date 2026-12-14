@@ -14,6 +14,22 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 85
+
+Auditoria completa do app depois do registro de 13/12, 22h17: cinco revisões em paralelo (o registro inteiro e o código, por partes). As correções:
+
+- **Respostas às perguntas do Jarvis.** "Pode fechar", "fecha" e "deixa" eram tomados como despedida: a janelinha fechava e o portão (ou a janela) ficava aberto. Agora, com uma pergunta no ar, isso é a resposta. E só vale como "sim" uma resposta curta ("sim", "pode", "abre o portão, por favor"): antes bastava a primeira palavra, e "abre o Spotify" ou "pode tocar uma música" com a pergunta do portão no ar acionavam o portão. "Tchau" com uma pergunta no ar desiste dela (nem o sinal de luz aciona depois). "Fecha a janela" agora é a janela do carro; a da tela é "fecha a janelinha".
+- **Janelinha de voz:** uma tentativa de ouvir atrasada podia cortar um aviso e deixar a janelinha presa até fechar sozinha; uma pergunta que chegava numa resposta que ia fechar era falada e a janelinha fechava sem ouvir; tocar para cancelar durante a espera do GPS não cancelava (o portão e a luz eram acionados depois). Corrigidos.
+- **Inicialização automática da BYD:** sem leitura do carro, a tentativa ia em frente e podia abrir a tela da BYD por cima do Waze com o carro andando. Agora só com uma leitura de agora dizendo parado em P. E tenta também quando o volante volta e quando o carro para em P (em 13/12 a parada no posto passou sem tentativa, e o Jarvis ficou fora do ar das 20h20 às 22h12). **Dica:** depois de instalar uma versão nova, deixe o carro em P uns 10 segundos antes de sair ou de desligar.
+- **Autonomia:** a conta de "chega em casa?" podia usar uma posição de até uma hora atrás. Agora pede uma nova; enquanto não vem, mostra como estimativa, com a idade. Leituras erradas do carro (tanque ou hodômetro zerado, um pulo no hodômetro, o ponteiro balançando) não estragam mais a viagem e o consumo.
+- **Portão:** só com posição do GPS (até 50 m); a da rede, que pode errar por quilômetros, não abre. A posição guardada da garagem deixa de valer depois de uns 45 s andando sem GPS. Um comando de cada vez; um comando que saiu e não teve resposta conta como mandado (repetir logo em seguida fecharia o portão). A hora da Tuya é corrigida se o relógio da central pular.
+- **Mapa de velocidades:** quando o mapa do mês for trocado no GitHub, o app percebe e baixa o índice novo (antes ficaria baixando sem parar, sem plaquinha). Nada é guardado sem conferir; a área da cidade grande é montada fora da tela; posições imprecisas não escolhem a rua errada; a leitura do limite no Waze pega o número certo.
+- **Desligar o carro:** o aviso de janela aberta se perdia porque a BYD fecha o app 2 s depois de desligar. Agora o painel avisa o vigia na hora, e o app reaberto ainda avisa.
+- **Relógio da central pulando uma hora:** o destravar do volante, o fechar o portão depois da ré, a liberação de longe e o registro não se confundem mais (o registro anota "relógio mudou" e usa o fuso de agora).
+- **Serviços:** a leitura das telas dos outros apps (Waze, WhatsApp, BYD) saiu da thread da tela; um erro na saída de casa não derruba o app; o "Enviar" do WhatsApp não fica armado depois de uma falha; o religar do volante que nunca funcionou saiu e o que funciona vem antes.
+- **Privacidade:** o registro não leva mais coordenadas, o endereço do trabalho (nem no pedido e na resposta) nem o nome de outras conversas do WhatsApp; o arquivo compartilhado só dá acesso à pasta do registro.
+- **Outros:** a cidade aparece mesmo sem o serviço de nomes do Android (pelo mapa aberto); "Cáceres, MT" vira a cidade, não a rua; o resumo da semana não sai duas vezes no primeiro domingo nem conta a mesma viagem duas vezes, e volta para o Waze depois de mandar; o GPS para com o carro desligado; menos linhas repetidas no registro.
+
 ## Novidades da versão 84
 
 - **A chave da inicialização automática da BYD é desligada assim que o carro parar em P.** Em 13/12, as atualizações das 20h18 e das 22h12 foram instaladas com o carro andando. Por segurança, o Jarvis só mexe na tela da BYD com o carro parado em P, e a conferência de cada minuto só tentava nos 10 minutos depois da atualização. Passado esse tempo, a chave ficava ligada até a próxima partida.

@@ -104,11 +104,22 @@ object Semana {
         )
     }
 
-    /** Os últimos 7 dias até [now]. */
+    /** Os últimos 7 dias até [now] (pela voz: a viagem de agora entra). */
     fun lastWeek(ctx: Context, now: Long = System.currentTimeMillis()): Week {
         init(ctx)
         val current = try { Viagem.current(ctx) } catch (e: Exception) { null }
         return synchronized(lock) { week(load(), current, now - 7 * DAY_MS, now + 1) }
+    }
+
+    /**
+     * v85: a semana fechada que termina no domingo às 18h [due] (o resumo automático). Cada viagem entra uma vez só, na
+     * semana em que terminou: em 13/12 o resumo das 20h15 saiu no meio da viagem, com parte dela, e a janela de "7 dias
+     * até agora" do domingo seguinte a contaria de novo inteira.
+     */
+    fun closedWeek(ctx: Context, due: Long): Week {
+        init(ctx)
+        val current = try { Viagem.current(ctx) } catch (e: Exception) { null }
+        return synchronized(lock) { week(load(), current, due - 7 * DAY_MS, due) }
     }
 
     private val br = Locale("pt", "BR")
@@ -157,11 +168,14 @@ object Semana {
         return sb.toString().trim()
     }
 
-    /** O resumo de agora, com o consumo real, os pneus e a próxima revisão. */
-    fun summaryText(ctx: Context, now: Long = System.currentTimeMillis()): String {
+    /**
+     * O resumo de agora, com o consumo real, os pneus e a próxima revisão. [due] (v85) = o domingo às 18h da semana
+     * fechada (o resumo automático); null = os últimos 7 dias até agora (pela voz).
+     */
+    fun summaryText(ctx: Context, now: Long = System.currentTimeMillis(), due: Long? = null): String {
         val app = ctx.applicationContext
         val cfg = Config(app)
-        val w = lastWeek(app, now)
+        val w = if (due != null) closedWeek(app, due) else lastWeek(app, now)
         val real = try { Consumo.real(Viagem.current(app)) } catch (e: Exception) { null }
         val extra = mutableListOf<String>()
         try { PneusLog.weekLine(app)?.let { extra += it } } catch (e: Exception) { }
@@ -186,17 +200,42 @@ object Semana {
     /** Falta mandar o desta semana? ([sentFor] = o domingo do último mandado). */
     internal fun due(now: Long, sentFor: Long): Boolean = sentFor < dueSince(now)
 
+    /**
+     * v85: nada mandado ainda (o app recém-instalado ou com os dados apagados). O primeiro resumo não sai na hora: o desta
+     * semana fica como mandado e o primeiro vai no domingo seguinte. Em 13/12 saiu um às 13h12, logo depois de instalar a
+     * v78 (o "da semana passada"), e outro depois das 18h do mesmo domingo, quase iguais.
+     */
+    internal fun firstRun(sentFor: Long): Boolean = sentFor <= 0L
+
+    /** v85: a resposta do envio diz que ele não foi (aí a semana não fica como mandada). */
+    internal fun sendFailed(r: String): Boolean =
+        r.startsWith("Não consegui") || r.startsWith("O WhatsApp não está") || r.startsWith("Coloque o seu número") ||
+            r == LogShare.BUSY_TEXT
+
     @Volatile private var sending = false
+
+    /** v85: depois de um envio que falhou, espera isto para tentar de novo (relógio desde que a central ligou). */
+    @Volatile private var retryAfter = 0L
+    private const val RETRY_MS = 30 * 60_000L
 
     /**
      * Manda o resumo, se for a hora: depois do domingo 18h e ainda não mandado; com o carro ligado e parado em P, sem
-     * conversa aberta e sem a saída de casa falando. Chamado pela conferência de cada minuto.
+     * conversa aberta e sem a saída de casa falando. Chamado pela conferência de cada minuto. v85: a semana fechada (até
+     * o domingo às 18h) e, se o envio falhar na hora, a semana volta a faltar e tenta de novo em 30 minutos.
      */
     fun maybeSend(ctx: Context) {
         val app = ctx.applicationContext
         val cfg = Config(app)
         val now = System.currentTimeMillis()
-        if (!cfg.weeklyOn || sending || !LogShare.configured(app) || LogShare.busy() || !due(now, cfg.weeklySentFor)) return
+        if (!cfg.weeklyOn || sending) return
+        val sentFor = cfg.weeklySentFor
+        if (firstRun(sentFor)) {
+            cfg.weeklySentFor = dueSince(now)
+            Registro.i("resumo da semana", "primeira vez: o primeiro resumo vai no próximo domingo, depois das 18h")
+            return
+        }
+        if (!LogShare.configured(app) || LogShare.busy() || !due(now, sentFor)) return
+        if (retryAfter != 0L && SystemClock.elapsedRealtime() < retryAfter) return
         // ligado há 2 minutos (não na partida, quando a saída de casa e o volante estão acontecendo)
         if (!CarBubble.carIsOn || SaidaDeCasa.onForMs() < 2 * 60_000L) return
         if (SaidaDeCasa.busy() || OverlayService.running || Brain.hasQuestion()) return
@@ -204,15 +243,25 @@ object Semana {
         if (SystemClock.elapsedRealtime() - s.gotAt > 60_000L || s.gear != "P" || (s.speed ?: 0.0) >= 1.0) return
         if (!WhatsAppSender.isRunning()) return
         sending = true
-        cfg.weeklySentFor = dueSince(now)
+        val week = dueSince(now)
+        cfg.weeklySentFor = week
         Thread({
+            var ok = false
             try {
-                val text = summaryText(app, now)
-                val r = LogShare.sendText(app, text, WHAT)
-                Registro.i("resumo da semana", "mandado ao WhatsApp: $r")
+                val text = summaryText(app, now, due = week)
+                // v85: depois de mandar, volta para onde você estava (o Waze), sem puxar o Jarvis por cima
+                val r = LogShare.sendText(app, text, WHAT, returnToApp = false)
+                ok = !sendFailed(r)
+                if (ok) Registro.i("resumo da semana", "mandado ao WhatsApp: $r")
+                else Registro.w("resumo da semana", "não foi: $r (tento de novo em 30 minutos)")
             } catch (e: Exception) {
-                Registro.w("resumo da semana", "não consegui mandar: ${e.javaClass.simpleName}: ${e.message}")
+                Registro.w("resumo da semana", "não consegui mandar: ${e.javaClass.simpleName}: ${e.message} (tento de novo em 30 minutos)")
             } finally {
+                if (!ok) {
+                    // a semana volta a faltar (só se nada marcou outra nesse meio tempo)
+                    if (cfg.weeklySentFor == week) cfg.weeklySentFor = sentFor
+                    retryAfter = SystemClock.elapsedRealtime() + RETRY_MS
+                }
                 sending = false
             }
         }, "resumo-semana").start()
@@ -226,7 +275,14 @@ object Semana {
         if (!LogShare.configured(app)) return "$text\n(Para mandar no WhatsApp, coloque o seu número em Configurações > Acessos e registro.)"
         if (LogShare.busy()) return "$text\n(${LogShare.BUSY_TEXT})"
         val r = LogShare.sendText(app, text, WHAT)
+        // v85: mandado pela voz, o desta semana (se ainda faltava) fica como mandado: não sai outro sozinho
+        if (!sendFailed(r)) markSentByVoice(Config(app), System.currentTimeMillis())
         return "$text\n($r)"
+    }
+
+    /** v85: o resumo foi pela voz: se o desta semana ainda faltava, fica como mandado. */
+    internal fun markSentByVoice(cfg: Config, now: Long) {
+        if (due(now, cfg.weeklySentFor)) cfg.weeklySentFor = dueSince(now)
     }
 
     private fun load(): MutableList<Rec> {

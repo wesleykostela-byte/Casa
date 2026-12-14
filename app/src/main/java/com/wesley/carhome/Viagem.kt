@@ -30,6 +30,25 @@ object Viagem {
     private const val MAX_GAP_MS = 30_000L
     private const val FILE = "viagem.json"
 
+    /**
+     * v85: o hodômetro não anda mais que isto por minuto entre duas leituras (300 km/h, com folga); mais que isso é
+     * leitura errada. A folga fixa cobre a leitura em km inteiros, de minuto em minuto.
+     */
+    private const val ODO_KM_PER_MIN = 5.0
+    private const val ODO_SLACK_KM = 2.0
+    /** v85: leituras seguidas que precisam concordar para valer um hodômetro que voltou ou pulou. */
+    private const val ODO_CONFIRM = 3
+    /** v85: o tanque mudou tanto assim de uma leitura para a outra: só vale quando a seguinte confirmar. */
+    private const val FUEL_CONFIRM_PTS = 2
+    /** v85: abastecimentos com menos que isto entre eles são um só (o ponteiro subindo aos poucos com o carro ligado). */
+    private const val REFUEL_MERGE_MS = 10 * 60_000L
+
+    /**
+     * v85: antes disto (01/01/2026) o relógio da central ainda não acertou a hora (ela liga com a data de fábrica até
+     * pegar a hora da rede ou do GPS). Uma leitura assim começava uma viagem com a data errada.
+     */
+    internal const val CLOCK_FLOOR = 1_767_225_600_000L
+
     class Refuel(val at: Long, val fromPct: Int, val toPct: Int)
 
     /** O estado da viagem. Os números só mudam pelo [Viagem] (com a trava dele). */
@@ -61,6 +80,11 @@ object Viagem {
         var batPrev: Double? = null,
         /** Quantos km cada ponto de % da bateria dá, medido pela autonomia elétrica da BYD (null = ainda não medido). */
         var kmPerPct: Double? = null,
+        /**
+         * v85: o menor valor do tanque no trecho desde o último abastecimento (null = ainda não visto). O abastecimento
+         * é contado a partir dele: com o carro ligado na bomba o ponteiro sobe aos poucos.
+         */
+        var segMinFuel: Int? = null,
     ) {
         /** Quilômetros rodados: pelo hodômetro; sem ele, pela velocidade. */
         val km: Double get() {
@@ -123,6 +147,7 @@ object Viagem {
             .put("ligado_ms", onMs).put("motor_ms", engineMs).put("motor_conhecido_ms", engineKnownMs)
             .put("km_ev", evKm).put("km_outros", otherKm).put("km_hev", hevKm)
             .put("bateria_gasta", batUsedPct).putOpt("bateria_anterior", batPrev).putOpt("km_por_ponto", kmPerPct)
+            .putOpt("tanque_minimo", segMinFuel)
             .put("abastecimentos", JSONArray().apply {
                 refuels.forEach { put(JSONObject().put("em", it.at).put("de", it.fromPct).put("para", it.toPct)) }
             })
@@ -150,6 +175,7 @@ object Viagem {
                     batUsedPct = o.optDouble("bateria_gasta", 0.0),
                     batPrev = dbl("bateria_anterior"),
                     kmPerPct = dbl("km_por_ponto"),
+                    segMinFuel = int("tanque_minimo"),
                 )
             }
         }
@@ -164,6 +190,22 @@ object Viagem {
     private var prev: Sample? = null
     private var savedAt = 0L
     @Volatile private var dir: File? = null
+
+    /** v85: quando entrou o último hodômetro aceito (relógio desde que a central ligou; 0 = nesta abertura, nenhum). */
+    private var odoMono = 0L
+    /** v85: o hodômetro fora do esperado esperando confirmação, e quantas leituras seguidas já concordaram com ele. */
+    private var odoDoubt: Int? = null
+    private var odoDoubtHits = 0
+    /** v85: o tanque que mudou demais de uma leitura para a outra, esperando a próxima confirmar. */
+    private var fuelDoubt: Int? = null
+
+    /** Esquece as leituras em dúvida (viagem nova, app reaberto). Com a trava. */
+    private fun forgetDoubts() {
+        odoMono = 0L
+        odoDoubt = null
+        odoDoubtHits = 0
+        fuelDoubt = null
+    }
 
     /** Avisada a cada mudança (a tela redesenha). */
     @Volatile var listener: (() -> Unit)? = null
@@ -190,6 +232,7 @@ object Viagem {
             trip?.let { Consumo.onTripEnd(it); Semana.onTripEnd(it) }
             trip = null
             prev = null
+            forgetDoubts()
             try { dir?.let { File(it, FILE).delete() } } catch (e: Exception) { }
         }
         Registro.i("viagem", "viagem apagada pelo botão Nova viagem")
@@ -215,6 +258,9 @@ object Viagem {
                 }
                 return
             }
+            // v85: o relógio da central ainda sem a hora certa (acabou de ligar): a leitura não entra, senão a viagem
+            // começava ou acabava pela data de fábrica
+            if (now < CLOCK_FLOOR) return
             var t = trip
             // (o relógio do carro às vezes volta uma hora: só um intervalo maior que 6 horas para a frente recomeça)
             if (t == null || now - t.lastOnAt > RESET_MS) {
@@ -228,11 +274,14 @@ object Viagem {
                 t = Trip(startedAt = now, lastOnAt = now)
                 trip = t
                 prev = null
+                forgetDoubts()
                 Registro.i("viagem", "viagem nova (o carro ligou depois de mais de 6 horas desligado, ou a primeira)")
             }
+            // tempo desde a última leitura com o carro ligado (para o hodômetro, quando o app acabou de abrir)
+            val sinceOnMs = now - t.lastOnAt
             // mais de 5 minutos sem leitura ligada (o app fechado no carro desligado): a bateria recomeça a contar daqui,
             // para uma carga na tomada nesse meio tempo não entrar como gasto negativo
-            if (now - t.lastOnAt > BATTERY_GAP_MS) t.batPrev = null
+            if (sinceOnMs > BATTERY_GAP_MS) t.batPrev = null
             val p = prev
             if (p != null) {
                 val dt = s.gotAt - p.mono
@@ -254,11 +303,7 @@ object Viagem {
             prev = Sample(s.gotAt, s.speed, s.engineOn, s.evMode)
             t.lastOnAt = now
             if (full) {
-                s.odometer?.let { o ->
-                    // hodômetro que volta (outra leitura, outro carro?) não estraga a conta: recomeça dali
-                    if (t.startOdo == null || (t.odo != null && o < t.odo!!)) t.startOdo = o - (t.km.roundToInt().takeIf { t.odo != null } ?: 0)
-                    t.odo = o
-                }
+                s.odometer?.let { o -> odoStep(t, o, s.gotAt, sinceOnMs) }
                 s.fuel?.let { fuelStep(t, it, now) }
                 s.battery?.let { b -> batteryStep(t, b, s.evRange) }
             }
@@ -291,20 +336,104 @@ object Viagem {
         return (r / (pct - BATTERY_RESERVE_PCT)).takeIf { it in 0.6..2.0 }
     }
 
-    /** O tanque numa leitura completa: soma o gasto e reconhece um abastecimento (subiu [REFUEL_PTS] pontos ou mais). */
+    /**
+     * O hodômetro numa leitura completa (v85). Zero não vale. Voltar, ou pular mais do que o carro anda desde a última
+     * leitura aceita (5 km por minuto, mais 2 km de folga), não entra: espera mais duas leituras seguidas que concordem
+     * com ele e aí a conta segue dali, sem contar o salto. Antes, um zero no meio (11464, 0, 11465) virava uma viagem de
+     * 11 mil km, e um hodômetro que voltava recomeçava a conta. [mono] = o relógio da central na leitura; [sinceOnMs] =
+     * o tempo desde a leitura ligada anterior (vale quando o app acabou de abrir e ainda não tem a hora do último
+     * hodômetro). Devolve se a leitura entrou. Com a trava.
+     */
+    internal fun odoStep(t: Trip, o: Int, mono: Long, sinceOnMs: Long): Boolean {
+        if (o <= 0) return false
+        val last = t.odo
+        if (t.startOdo == null || last == null) {
+            if (t.startOdo == null) t.startOdo = o
+            t.odo = o
+            odoMono = mono
+            odoDoubt = null
+            odoDoubtHits = 0
+            return true
+        }
+        val minutes = when {
+            odoMono != 0L && mono >= odoMono -> (mono - odoMono) / 60_000.0
+            sinceOnMs in 0..RESET_MS -> sinceOnMs / 60_000.0
+            else -> null
+        }
+        val delta = o - last
+        val plausible = delta >= 0 && (minutes == null || delta <= ODO_SLACK_KM + ODO_KM_PER_MIN * minutes)
+        if (plausible) {
+            t.odo = o
+            odoMono = mono
+            odoDoubt = null
+            odoDoubtHits = 0
+            return true
+        }
+        val d = odoDoubt
+        if (d != null && o >= d && o - d <= ODO_SLACK_KM) {
+            odoDoubt = o
+            odoDoubtHits++
+        } else {
+            odoDoubt = o
+            odoDoubtHits = 1
+            Registro.w("viagem", "leitura do hodômetro fora do esperado ($last para $o km): fica de fora até se confirmar")
+        }
+        if (odoDoubtHits < ODO_CONFIRM) return false
+        // três leituras seguidas concordam: é o hodômetro de agora; a conta continua dali, sem o salto
+        t.startOdo = o - t.km.roundToInt()
+        t.odo = o
+        odoMono = mono
+        odoDoubt = null
+        odoDoubtHits = 0
+        Registro.w("viagem", "o hodômetro foi de $last para $o km e se confirmou: a conta da viagem segue dali, sem o salto")
+        return true
+    }
+
+    /**
+     * O tanque numa leitura completa: soma o gasto e reconhece os abastecimentos. v85:
+     * - zero (ou mais de 100) não vale: é o carro sem ler o tanque;
+     * - uma mudança de [REFUEL_PTS] pontos ou mais de uma leitura para a seguinte só entra quando a próxima confirmar
+     *   (o ponteiro balança em subida e em curva: 53, 45, 53 virava um abastecimento de mentira e 4 L a mais);
+     * - o abastecimento conta a partir do menor valor do trecho (com o carro ligado na bomba o ponteiro sobe aos poucos,
+     *   20, 23, 26..., e de 3 em 3 pontos não era visto: o gasto do trecho sumia); dois em menos de 10 minutos são um só.
+     * Com a trava.
+     */
     internal fun fuelStep(t: Trip, pct: Int, now: Long) {
+        if (pct <= 0 || pct > 100) return
         val last = t.fuel
         if (t.startFuel == null || last == null) {
             t.startFuel = t.startFuel ?: pct
             t.segStartFuel = pct
+            t.segMinFuel = pct
             t.fuel = pct
+            fuelDoubt = null
             return
         }
-        if (pct >= last + REFUEL_PTS) {
-            t.fuelUsedPct += ((t.segStartFuel ?: last) - last).coerceAtLeast(0)
-            t.refuels += Refuel(now, last, pct)
+        if (kotlin.math.abs(pct - last) >= REFUEL_PTS) {
+            val d = fuelDoubt
+            if (d == null || kotlin.math.abs(pct - d) > FUEL_CONFIRM_PTS) {
+                // primeira leitura do salto: espera a próxima
+                fuelDoubt = pct
+                return
+            }
+        }
+        fuelDoubt = null
+        val segMin = minOf(t.segMinFuel ?: last, last)
+        if (pct >= segMin + REFUEL_PTS) {
+            // abasteceu: o trecho gastou do começo dele até o menor valor
+            t.fuelUsedPct += ((t.segStartFuel ?: segMin) - segMin).coerceAtLeast(0)
+            val before = t.refuels.lastOrNull()
+            if (before != null && now - before.at in 0 until REFUEL_MERGE_MS) {
+                // o mesmo abastecimento, o ponteiro ainda subindo
+                t.refuels[t.refuels.size - 1] = Refuel(before.at, before.fromPct, pct)
+            } else {
+                t.refuels += Refuel(now, segMin, pct)
+                Registro.i("viagem", "abastecimento: o tanque foi de $segMin% para $pct%")
+            }
             t.segStartFuel = pct
-            Registro.i("viagem", "abastecimento: o tanque foi de $last% para $pct%")
+            t.segMinFuel = pct
+        } else {
+            t.segMinFuel = minOf(segMin, pct)
         }
         t.fuel = pct
     }
@@ -340,6 +469,7 @@ object Viagem {
         loaded = false
         prev = null
         savedAt = 0L
+        forgetDoubts()
     }
 
     fun summaryLine(t: Trip): String =

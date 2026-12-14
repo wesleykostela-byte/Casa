@@ -55,9 +55,19 @@ class V81Test {
     /** O dia 13/12 refeito: 263 km, tanque de 75% para 53% e a bateria da tomada de 82% para 31%. */
     @Test
     fun bateriaDaTomadaNaoViraGasolina() {
-        read(0, speed = 50.0, odo = 11201, fuel = 75, battery = 82.0, evRange = 80)
-        read(20, speed = 50.0, odo = 11300, fuel = 70, battery = 60.0, evRange = 50)
-        read(20, speed = 50.0, odo = 11464, fuel = 53, battery = 31.0, evRange = 10)
+        // v85: leituras de minuto em minuto, como no carro (o hodômetro não pula 99 km em 20 s, e o tanque desce aos poucos)
+        var odo = 11201
+        fun fuelAt(o: Int) = 75 - Math.round(22.0 * (o - 11201) / 263).toInt()
+        fun driveTo(target: Int, battery: Double, evRange: Int) {
+            while (odo < target) {
+                odo = minOf(target, odo + 2)
+                val last = odo == target
+                read(60, speed = 120.0, odo = odo, fuel = fuelAt(odo), battery = if (last) battery else null, evRange = if (last) evRange else null)
+            }
+        }
+        read(0, speed = 120.0, odo = 11201, fuel = 75, battery = 82.0, evRange = 80)
+        driveTo(11300, 60.0, 50)
+        driveTo(11464, 31.0, 10)
         val t = Viagem.current(app)!!
         assertEquals(263.0, t.km, 0.001)
         assertEquals(51.0, t.batUsedPct, 0.001)

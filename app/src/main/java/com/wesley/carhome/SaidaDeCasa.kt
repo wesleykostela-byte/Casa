@@ -182,6 +182,16 @@ object SaidaDeCasa {
 
         // 3. a rota para o trabalho
         if (cfg.departRoute && cfg.work() != null) {
+            // v85: uma pergunta do portão no ar (abrir na ré, fechar no D) vem antes: espera ela ser respondida. Antes esta
+            // pergunta tomava o lugar dela, o "sim" abria o Waze e o portão ficava aberto.
+            val waited = waitForOtherQuestions()
+            if (waited != null) {
+                Registro.i(TAG, "sem a pergunta da rota: $waited")
+                parts += "Se quiser a rota para o trabalho, é só pedir."
+                val text = parts.joinToString(" ")
+                Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
+                return
+            }
             parts += QUESTION
             val text = parts.joinToString(" ")
             Brain.askConfirm(QUESTION, close = false) { openRoute(app, "saída de casa") }
@@ -191,6 +201,23 @@ object SaidaDeCasa {
             if (cfg.departRoute) Registro.i(TAG, "sem a pergunta da rota: o trabalho não está salvo")
             val text = parts.joinToString(" ")
             Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
+        }
+    }
+
+    /**
+     * Espera (até 1 minuto) não haver outra pergunta do app no ar nem o portão esperando o D depois da ré. Devolve null
+     * quando pode perguntar, ou o motivo de não ter perguntado.
+     */
+    private fun waitForOtherQuestions(): String? {
+        val end = SystemClock.elapsedRealtime() + 60_000L
+        while (true) {
+            val why = when {
+                Brain.hasQuestion() -> "outra pergunta do app ainda estava no ar"
+                GateAuto.holdWheelReset() != null -> "o portão ainda esperava a saída de casa"
+                else -> return null
+            }
+            if (SystemClock.elapsedRealtime() >= end) return why
+            try { Thread.sleep(2_000L) } catch (e: InterruptedException) { return why }
         }
     }
 
@@ -300,7 +327,10 @@ object SaidaDeCasa {
     }
 
     private fun readEtaLater(app: Context) {
-        Thread({ readEta(app) }, "tempo-waze").start()
+        // v85: um erro na leitura da tela do Waze não derruba o app (era uma linha solta, sem proteção)
+        Thread({
+            try { readEta(app) } catch (e: Throwable) { Registro.w(TAG, "leitura do tempo no Waze falhou: ${e.javaClass.simpleName}") }
+        }, "tempo-waze").start()
     }
 
     /** Espera o Waze calcular a rota e lê o tempo de viagem (até uns 30 s). */

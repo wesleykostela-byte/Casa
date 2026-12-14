@@ -214,25 +214,41 @@ object InicioAutomatico {
      * (v84): com o carro andando ou fora de P, a tentativa só anota "depois" e não mexe na tela. Antes eram só os 10
      * minutos depois da atualização, e em 13/12 as duas atualizações foram instaladas com o carro andando: a chave ficou
      * ligada até a próxima partida.
+     *
+     * v85: também quando o serviço do volante volta e quando o carro para em P (em 13/12 a única parada em P, no posto,
+     * passou sem tentativa: o volante estava travado e a conferência seguinte já pegou o carro andando; desligado com a
+     * chave ligada, o Jarvis ficou fora do ar das 20h20 às 22h12). Pode ser chamada à vontade: sai rápido se não estiver
+     * pendente, e só mexe na tela com uma leitura do carro de agora dizendo parado em P.
      */
     fun maybeRun(ctx: Context, why: String) {
         val app = ctx.applicationContext
         if (running.get() || !pending(app)) return
-        if (why == "conferência" && !checkAllowed(sinceUpdateMs(app))) return
+        if (why != "depois da atualização" && !checkAllowed(sinceUpdateMs(app))) return
+        // depois de uma tentativa que falhou por acaso, espera uns minutos (antes a seguinte vinha no minuto seguinte e as
+        // duas tentativas da versão se gastavam em dois minutos)
+        val failed = lastFailAt
+        if (failed != 0L && SystemClock.elapsedRealtime() - failed in 0 until RETRY_AFTER_FAIL_MS) return
         bg().post {
             if (!pending(app)) return@post
-            val r = run(app)
+            val r = run(app, manual = false)
             record(app, r, why, manual = false)
         }
     }
 
-    /** A conferência de cada minuto pode tentar? Só depois dos primeiros 25 s da atualização (a tentativa da atualização vem antes). */
-    internal fun checkAllowed(sinceUpdateMs: Long): Boolean = sinceUpdateMs >= AFTER_UPDATE_MS
+    /** Depois de uma tentativa que falhou, quanto esperar antes da próxima automática. */
+    private const val RETRY_AFTER_FAIL_MS = 5 * 60_000L
+    @Volatile private var lastFailAt = 0L
+
+    /**
+     * A tentativa automática pode vir agora? Só depois dos primeiros 25 s da atualização (a tentativa da atualização vem
+     * antes). v85: com o relógio da central voltando (a hora da atualização "no futuro"), pode.
+     */
+    internal fun checkAllowed(sinceUpdateMs: Long): Boolean = sinceUpdateMs !in 0 until AFTER_UPDATE_MS
 
     /** Pelo botão em Configurações (fora da thread da tela). */
     fun runFromButton(ctx: Context): Result {
         val app = ctx.applicationContext
-        val r = run(app)
+        val r = run(app, manual = true)
         record(app, r, "botão em Configurações", manual = true)
         return r
     }
@@ -255,6 +271,7 @@ object InicioAutomatico {
         when (r.kind) {
             Kind.DONE, Kind.IMPOSSIBLE, Kind.STOPPED -> cfg.autoStartVersion = v
             Kind.FAILED -> {
+                lastFailAt = SystemClock.elapsedRealtime()
                 val n = triesFor(cfg.autoStartTries, v) + 1
                 cfg.autoStartTries = "$v:$n"
                 lastTry = n >= MAX_TRIES
@@ -281,16 +298,38 @@ object InicioAutomatico {
 
     // ---------- o trabalho ----------
 
-    /** Por que não dá para abrir a tela da BYD agora (null = dá). */
-    internal fun blockedNow(): String? {
+    /**
+     * Por que não dá para abrir a tela da BYD agora (null = dá). v85: a tentativa automática só vai com uma leitura do
+     * carro de agora (até 15 s) dizendo parado (com a velocidade lida) e em P, ou desligado. Antes, sem leitura (funções
+     * do carro desligadas, ajudante fora do ar, leitura sem velocidade) ela ia em frente e podia abrir a tela da BYD por
+     * cima do Waze com o carro andando. Pelo botão em Configurações ([manual]) basta não haver leitura dizendo o contrário.
+     */
+    internal fun blockedNow(manual: Boolean = false): String? {
         if (OverlayService.running || Brain.hasQuestion()) return "a janelinha de voz está aberta"
-        val s = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxByOrNull { it.gotAt }
-        if (s != null && SystemClock.elapsedRealtime() - s.gotAt < 2 * 60_000L) {
+        if (!manual && LogShare.busy()) return "estou mandando uma mensagem pelo WhatsApp"
+        return blockedBy(listOfNotNull(CarLink.live, CarLink.quick, CarLink.full), SystemClock.elapsedRealtime(), manual)
+    }
+
+    /** A parte de [blockedNow] que olha as leituras do carro (separada para os testes). */
+    internal fun blockedBy(readings: List<CarState>, now: Long, manual: Boolean): String? {
+        val s = readings
+            .filter { it.speed != null || it.gear != null || it.on != null }
+            .maxByOrNull { it.gotAt }
+        val fresh = s != null && now - s.gotAt in 0 until FRESH_READING_MS
+        if (s != null && fresh) {
             if ((s.speed ?: 0.0) >= 3.0) return "o carro está andando (só com ele parado em P)"
             if (s.on == true && s.gear != null && s.gear != "P") return "o carro não está em P (só com ele parado em P)"
         }
+        if (manual) return null
+        if (s == null || !fresh) return "sem leitura do carro agora (só com ele parado em P)"
+        if (s.on == false && (s.speed ?: 0.0) < 3.0) return null
+        if (s.speed == null) return "o carro não informou a velocidade agora (só com ele parado em P)"
+        if (s.gear != "P") return "o carro não informou que está em P (só com ele parado em P)"
         return null
     }
+
+    /** Até que idade uma leitura do carro vale para a tentativa automática. */
+    private const val FRESH_READING_MS = 15_000L
 
     /** A tela da BYD a abrir: a de início do app, ou a única tela aberta a outros apps. */
     internal fun findScreen(pm: PackageManager): ComponentName? {
@@ -311,14 +350,14 @@ object InicioAutomatico {
     }
 
     /** Faz a conferência inteira (fora da thread da tela). Uma de cada vez. */
-    private fun run(app: Context): Result {
+    private fun run(app: Context, manual: Boolean): Result {
         if (!running.compareAndSet(false, true)) return Result(Kind.LATER, "já estou conferindo a chave")
         try {
             val pm = app.packageManager
             val installed = try { pm.getPackageInfo(BYD_PKG, 0); true } catch (e: Exception) { false }
             if (!installed) return Result(Kind.IMPOSSIBLE, "esta central não tem a tela da BYD de inicialização automática")
             if (!WhatsAppSender.isRunning()) return Result(Kind.LATER, "o serviço do volante está parado (é ele que toca na tela)")
-            blockedNow()?.let { return Result(Kind.LATER, it) }
+            blockedNow(manual)?.let { return Result(Kind.LATER, it) }
             val screen = findScreen(pm)
                 ?: return Result(Kind.IMPOSSIBLE, "não achei como abrir a tela da BYD (telas: ${describeActivities(pm)})")
             val label = (try { app.applicationInfo.loadLabel(pm).toString().trim() } catch (e: Exception) { "" }).ifBlank { "Jarvis" }

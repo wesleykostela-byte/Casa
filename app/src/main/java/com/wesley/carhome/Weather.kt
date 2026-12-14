@@ -51,7 +51,8 @@ object Weather {
     fun forCar(lat: Double, lon: Double, place: String?, maxAgeMs: Long = MAX_AGE_MS): Forecast {
         val c = cached()
         val now = System.currentTimeMillis()
-        if (c != null && stillGood(c, lat, lon, now) && now - c.at < maxAgeMs) return c
+        // (v85: idade negativa, do relógio que voltou, não conta como nova)
+        if (c != null && stillGood(c, lat, lon, now) && now - c.at in 0 until maxAgeMs) return c
         // o nome do lugar só é reaproveitado bem perto (a 20 km já pode ser outra cidade)
         val near = c != null && CarLocation.distanceM(c.lat, c.lon, lat, lon) < 5000f
         return keep(download(lat, lon), lat, lon, place ?: (if (near) c?.place else null))
@@ -102,18 +103,26 @@ object Weather {
     /** Busca a previsão para um ponto (sem guardar). */
     fun fetch(lat: Double, lon: Double, place: String?): Forecast = parse(download(lat, lon, place), lat, lon, place)
 
+    /**
+     * O endereço do pedido (separado para os testes). v85: a posição vai com 2 casas (uns 1 km, o bastante para o tempo)
+     * e o fuso é o da central, não o do lugar ("auto"): os dias da previsão começam à meia-noite do fuso de quem lê, e
+     * "Hoje" na tela é o hoje da central.
+     */
+    internal fun url(lat: Double, lon: Double, zone: String = java.util.TimeZone.getDefault().id): String = String.format(
+        Locale.US,
+        "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f" +
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m" +
+            "&hourly=temperature_2m,precipitation_probability,weather_code" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum" +
+            "&timezone=%s&timeformat=unixtime&forecast_days=7",
+        lat, lon, java.net.URLEncoder.encode(zone.ifBlank { "auto" }, "UTF-8"),
+    )
+
     private fun download(lat: Double, lon: Double, place: String? = null): JSONObject {
-        val url = String.format(
-            Locale.US,
-            "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f" +
-                "&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m" +
-                "&hourly=temperature_2m,precipitation_probability,weather_code" +
-                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum" +
-                "&timezone=auto&timeformat=unixtime&forecast_days=7",
-            lat, lon,
-        )
-        val req = Request.Builder().url(url).header("User-Agent", "JarvisCarro/1.0 (app pessoal de carro)").build()
-        val started = System.currentTimeMillis()
+        val req = Request.Builder().url(url(lat, lon)).header("User-Agent", "JarvisCarro/1.0 (app pessoal de carro)").build()
+        // v85: a duração pelo relógio desde que a central ligou (o comum pulou uma hora no meio de um pedido em 13/12:
+        // "3596100 ms" numa chamada que leva no máximo 10 s)
+        val started = android.os.SystemClock.elapsedRealtime()
         http.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw java.io.IOException("o serviço do tempo respondeu ${resp.code}")
@@ -123,7 +132,7 @@ object Weather {
                 "tempo",
                 "previsão de ${place ?: "onde o carro está"}: " +
                     (if (c != null) "${temp(c.optDouble("temperature_2m"))}, ${describe(c.optInt("weather_code", -1))} " else "") +
-                    "(${System.currentTimeMillis() - started} ms)",
+                    "(${android.os.SystemClock.elapsedRealtime() - started} ms)",
             )
             return o
         }

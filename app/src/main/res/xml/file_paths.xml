@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  v85: só a pasta do registro a mandar (filesDir/compartilhar, onde Registro.export grava). Antes o app inteiro ("."
+  de filesDir e da pasta externa) podia ser pedido por este endereço, inclusive a chave do ADB da central (adbkey).
+-->
 <paths>
-    <external-files-path name="externo" path="." />
-    <files-path name="interno" path="." />
+    <files-path name="compartilhar" path="compartilhar/" />
 </paths>
