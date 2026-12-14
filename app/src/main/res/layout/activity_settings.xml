@@ -339,6 +339,10 @@
             android:id="@+id/cbWarnTyres"
             style="@style/Check"
             android:text="Ao ligar o carro, avisar por voz pneu com pressão baixa ou vazando (pelo alerta do próprio carro)" />
+        <CheckBox
+            android:id="@+id/cbAccCapture"
+            style="@style/Check"
+            android:text="Gravar os dados do ACC e dos sensores com o carro andando (teste para a tela tipo Tesla; vai no registro enviado)" />
         <TextView
             style="@style/Label"
             android:text="Preço do litro do combustível, em reais (para o custo na aba Viagem; vazio = sem custo)" />

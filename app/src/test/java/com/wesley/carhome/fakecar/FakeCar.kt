@@ -34,12 +34,19 @@ object FakeCar {
     var tempOnlyFromVoice = false
     /** O carro aceita os comandos das janelas, mas elas não se mexem. */
     var windowsStuck = false
+    /** v87: o ACC e a assistência (velocidade programada, distância, faixas, TJA) e os sensores de estacionamento. */
+    var accSpeed = 110
+    var accDistance = 3
+    var lane = 0
+    var tja = 0
+    var radar = intArrayOf(255, 1200, 800, 255)
     val calls = mutableListOf<String>()
 
     fun reset() {
         windows = IntArray(4); doors = IntArray(6); power = 3; speed = 0.0; gear = 1; highBeam = 0; lowBeam = 0; engineRpm = 0; energyMode = 2
         acOn = 0; acTemp = 22; acTempPassenger = 22; fan = 3; mode = 1; cycle = 0; outside = 31; separate = 0
         tempOnlyFromVoice = false; windowsStuck = false
+        accSpeed = 110; accDistance = 3; lane = 0; tja = 0; radar = intArrayOf(255, 1200, 800, 255)
         calls.clear()
     }
 
@@ -72,6 +79,13 @@ class BYDAutoFeatureIds {
     class Setting {
         companion object {
             const val SET_VOICE_CTRL_BACK_DOOR_SET = 1125122080
+        }
+    }
+
+    class Adas {
+        companion object {
+            const val ADAS_ACC_TARGET_DISTANCE = 1342177300
+            const val ADAS_LANE_LINE_LEFT = 1342177301
         }
     }
 }

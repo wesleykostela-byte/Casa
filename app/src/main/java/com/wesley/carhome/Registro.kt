@@ -45,6 +45,18 @@ object Registro {
     /** A hora de uma linha do registro agora (veja [baseWall]). */
     private fun logTime(): Long = baseWall + (android.os.SystemClock.elapsedRealtime() - baseElapsed)
 
+    /**
+     * v87: a hora de agora como a das linhas do registro (o mesmo relógio e o mesmo fuso), para outro arquivo bater com
+     * ele (a captura do ACC). O padrão "HH:mm:ss.S" sai com décimos de segundo.
+     */
+    fun clockText(pattern: String = "HH:mm:ss.S"): String {
+        val tenths = pattern.endsWith(".S")
+        val f = SimpleDateFormat(if (tenths) pattern.removeSuffix(".S") + ".SSS" else pattern, Locale("pt", "BR"))
+        f.timeZone = baseZone
+        val text = f.format(Date(logTime()))
+        return if (tenths) text.dropLast(2) else text
+    }
+
     /** O fuso das horas do registro neste processo, ex.: "UTC-4". */
     fun zoneName(): String = ClockWatch.utc(baseZone.getOffset(baseWall))
 
@@ -354,6 +366,13 @@ object Registro {
         try {
             val car = File(app.filesDir, CAR_REPORT)
             if (car.exists()) out.appendText("\n== Último diagnóstico do carro ==\n" + clean(car.readText()) + "\n")
+        } catch (e: Throwable) { }
+        // v87: o que a central tem para o ACC (uma vez por versão) e a captura com o carro andando (o fim do arquivo)
+        try {
+            AccCaptura.catalogText(app)?.let { out.appendText("\n== ACC: o que a central tem ==\n" + clean(it) + "\n") }
+        } catch (e: Throwable) { }
+        try {
+            AccCaptura.shareText(app)?.let { out.appendText("\n== Captura do ACC (o fim do arquivo) ==\n" + clean(it) + "\n") }
         } catch (e: Throwable) { }
         return out
     }

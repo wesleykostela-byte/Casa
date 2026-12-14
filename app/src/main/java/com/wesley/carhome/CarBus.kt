@@ -79,7 +79,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     /** A instância de uma parte do carro ("ac", "bodywork"...), ou null (o motivo fica em [problems]). */
     fun device(name: String): Any? {
         instances[name]?.let { return it }
-        val cls = DEVICES[name] ?: return null
+        val cls = DEVICES[name] ?: AccLeitor.ACC_DEVICES[name] ?: return null
         failedAt[name]?.let { if (SystemClock.elapsedRealtime() - it < RETRY_MS) return null }
         return try {
             val c = Class.forName(base + cls)
@@ -326,12 +326,7 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     fun panel(): JSONObject {
         val t0 = SystemClock.elapsedRealtime()
         val o = JSONObject().put("lido_em", System.currentTimeMillis())
-        o.putOpt("energia", int("bodywork", "getPowerLevel")?.takeIf { it in 0..10 })
-        o.putOpt("velocidade", dbl("speed", "getCurrentSpeed")?.takeIf { it in 0.0..300.0 })
-        int("gearbox", "getGearboxAutoModeType")?.let { g ->
-            o.put("marcha_cod", g)
-            o.putOpt("marcha", gearName(g))
-        }
+        basics(o)
         engineRpm(o)
         energyMode(o)
         o.putOpt("bateria", dbl("statistic", "getElecPercentageValue")?.takeIf { it in 0.0..100.0 })
@@ -339,6 +334,19 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         o.put("ms_carro", SystemClock.elapsedRealtime() - t0)
         return o
     }
+
+    /** Ligado, velocidade e marcha (o começo do painel; v87: também na leitura do ACC). */
+    internal fun basics(o: JSONObject) {
+        o.putOpt("energia", int("bodywork", "getPowerLevel")?.takeIf { it in 0..10 })
+        o.putOpt("velocidade", dbl("speed", "getCurrentSpeed")?.takeIf { it in 0.0..300.0 })
+        int("gearbox", "getGearboxAutoModeType")?.let { g ->
+            o.put("marcha_cod", g)
+            o.putOpt("marcha", gearName(g))
+        }
+    }
+
+    /** v87: o ACC, a assistência e os sensores (só leitura; veja [AccLeitor]). */
+    private val acc by lazy { AccLeitor(this, base) }
 
     /**
      * A rotação do motor a combustão (0 = desligado). 8191, o maior número que o sinal comporta, quer dizer "o motor
@@ -634,6 +642,8 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
      * Executa um pedido: "ler", "resumo", "painel" (o que a tela mostra a cada meio segundo), "janelas 0,1 fechar",
      * "janelas 0 pct 30", "ar liga", "ar temp 22", "ar temp 22 1", "ar vento 3", "ar auto", "ar recircula sim",
      * "portamalas abre", "catalogo", "farol" (só a luz alta). Devolve sempre um JSON com "ok".
+     * v87, só leitura: "acc [parte.metodo ...]" (ACC e sensores, a cada segundo na captura), "acc_tudo <parte>" e
+     * "acc_catalogo" (veja [AccLeitor]).
      */
     fun handle(parts: List<String>): JSONObject {
         val cmd = parts.firstOrNull().orEmpty()
@@ -645,6 +655,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
                 "painel" -> panel().put("ok", true)
                 "catalogo" -> JSONObject().put("ok", true).put("texto", catalog())
                 "farol" -> highBeam()
+                "acc" -> acc.periodic(a)
+                "acc_tudo" -> acc.all(a.firstOrNull().orEmpty())
+                "acc_catalogo" -> JSONObject().put("ok", true).put("texto", acc.catalog())
                 "janelas" -> {
                     val which = a.getOrNull(0).orEmpty().split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..3 }.distinct()
                     if (which.isEmpty()) return bad("quais janelas?")

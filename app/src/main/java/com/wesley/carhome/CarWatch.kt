@@ -123,6 +123,8 @@ object CarWatch {
                 if (s.hasData) {
                     try { GateAuto.onCar(app, cfg, s) } catch (e: Exception) { }
                     try { AutoApp.onCar(app, cfg, s) } catch (e: Exception) { }
+                    // v87: andando, a captura do ACC (a cada segundo, numa linha própria)
+                    try { AccCaptura.onCar(app, cfg, s) } catch (e: Exception) { }
                     // perto de casa: a cada segundo, para a ré abrir o portão na hora
                     if (GateAuto.wantsFast()) next = 1_000L
                 }

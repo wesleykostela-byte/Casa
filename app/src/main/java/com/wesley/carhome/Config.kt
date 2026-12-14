@@ -258,6 +258,14 @@ class Config(ctx: Context) {
         set(v) = putFlag("car_warn_off", v)
 
     /**
+     * v87: com o carro andando, gravar os dados do ACC, da assistência e dos sensores num arquivo à parte, que vai no
+     * registro enviado ([AccCaptura]). Para descobrir o que cada número quer dizer antes da tela "tipo Tesla".
+     */
+    var accCapture: Boolean
+        get() = flag("acc_capture", true)
+        set(v) = putFlag("acc_capture", v)
+
+    /**
      * Senha do ajudante do carro: gerada no primeiro uso e só vale dentro da central (o ajudante só
      * escuta em 127.0.0.1). Impede que outro app da central mande comandos ao carro por ele.
      */

@@ -307,6 +307,24 @@ object LocalAdb {
         } catch (e: Exception) {
             sb.append("falhou: ").append(e.message).append('\n')
         }
+        // v87: o ACC, a assistência e os sensores: nomes, constantes e os valores de agora (só leitura; veja AccLeitor)
+        try {
+            val acc = CarLink.request(ctx, "acc_catalogo", 25_000)
+            sb.append("ACC e sensores:\n").append(acc.optString("texto").take(120_000)).append('\n')
+            for (dev in AccLeitor.FULL_DEVICES) {
+                val r = CarLink.request(ctx, "acc_tudo $dev", 25_000)
+                val v = r.optJSONObject("valores")
+                sb.append("valores de ").append(dev)
+                if (v == null) {
+                    sb.append(": ").append(r.optString("problema").ifBlank { r.optString("erro") }).append('\n')
+                } else {
+                    sb.append(" (").append(r.optLong("ms_carro")).append(" ms): ")
+                        .append(v.keys().asSequence().joinToString(" ") { k -> k.substringAfter('.') + "=" + v.optString(k) }).append('\n')
+                }
+            }
+        } catch (e: Exception) {
+            sb.append("ACC: falhou: ").append(e.message).append('\n')
+        }
         sb.append("registro do ajudante:\n").append(CarLink.helperLog(ctx).takeLast(3000)).append("\n\n")
         return sb.toString()
     }

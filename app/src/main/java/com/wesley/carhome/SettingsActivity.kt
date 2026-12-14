@@ -40,6 +40,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbCarEnabled: CheckBox
     private lateinit var etGatePin: EditText
     private lateinit var cbCarWarnOff: CheckBox
+    private lateinit var cbAccCapture: CheckBox
     private lateinit var cbWarnFuel: CheckBox
     private lateinit var cbWarnTyres: CheckBox
     private lateinit var cbBeep: CheckBox
@@ -126,6 +127,7 @@ class SettingsActivity : AppCompatActivity() {
         cbCarEnabled = findViewById(R.id.cbCarEnabled)
         etGatePin = findViewById(R.id.etGatePin)
         cbCarWarnOff = findViewById(R.id.cbCarWarnOff)
+        cbAccCapture = findViewById(R.id.cbAccCapture)
         cbWarnFuel = findViewById(R.id.cbWarnFuel)
         cbWarnTyres = findViewById(R.id.cbWarnTyres)
         cbBeep = findViewById(R.id.cbBeep)
@@ -741,6 +743,7 @@ class SettingsActivity : AppCompatActivity() {
         etGatePin.setText("")
         etGatePin.hint = if (cfg.hasGatePin()) "PIN cadastrado. Digite outro para trocar." else "Nenhum PIN cadastrado"
         cbCarWarnOff.isChecked = cfg.carWarnOff
+        cbAccCapture.isChecked = cfg.accCapture
         cbWarnFuel.isChecked = cfg.warnFuel
         etFuelPrice.setText(cfg.fuelPrice)
         etTyreMin.setText(cfg.tyreMinPsi)
@@ -979,6 +982,7 @@ class SettingsActivity : AppCompatActivity() {
         savePin()
         cfg.carEnabled = cbCarEnabled.isChecked
         cfg.carWarnOff = cbCarWarnOff.isChecked
+        cfg.accCapture = cbAccCapture.isChecked
         cfg.warnFuel = cbWarnFuel.isChecked
         cfg.fuelPrice = etFuelPrice.text.toString().let { t -> if (t.isBlank() || Viagem.price(t) != null) t else cfg.fuelPrice }
         cfg.tyreMinPsi = etTyreMin.text.toString().trim().let { t -> if (t.isBlank() || t.toIntOrNull()?.let { it in 10..80 } == true) t else cfg.tyreMinPsi }

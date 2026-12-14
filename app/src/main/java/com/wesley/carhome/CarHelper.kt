@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicReference
  *   CLASSPATH=<apk> app_process /system/bin --nice-name=jarvis_carro com.wesley.carhome.CarHelper <porta> <senha> <versão>
  */
 object CarHelper {
-    private val LOGGED = setOf("janelas", "ar", "portamalas", "catalogo")
+    private val LOGGED = setOf("janelas", "ar", "portamalas", "catalogo", "acc_catalogo")
 
     @JvmStatic
     fun main(args: Array<String>) {

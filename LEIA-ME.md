@@ -14,6 +14,18 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 87
+
+Primeiro passo da tela "tipo Tesla" (o carro, as faixas, o carro da frente e os sensores em volta):
+
+- **Captura do ACC.** Com o carro andando, o Jarvis lê a cada segundo o que a central recebe do ACC e da assistência ao motorista: velocidade programada, distância, linhas da faixa, estados do LKA/TJA, ponto cego e outros. Abaixo de 20 km/h, lê também os sensores de estacionamento. Grava num arquivo à parte só o que muda, com a hora e a velocidade, e o arquivo vai no fim do registro enviado. É só leitura: nenhum comando vai ao carro. Se a central pesar, o ritmo cai para uma leitura a cada 2 s.
+- Até a v86, o diagnóstico só listava os nomes dessas funções (get2in1AccDistance, getLaneLineState, getTJAState, getAllRadarObstacleDistances...). Os valores nunca tinham sido lidos. O que cada número quer dizer vai sair da captura.
+- **"Marca ..."**: com a captura rodando, "Jarvis, marca carro na frente" vira uma linha no arquivo, na hora certa, sem passar pelo Claude. Ajuda a casar cada número com o que aconteceu na estrada.
+- O diagnóstico do carro (em Configurações) também traz o catálogo do ACC: os métodos, as constantes e os valores de agora.
+- Para desligar: Configurações → "Gravar os dados do ACC e dos sensores".
+
+**Como testar:** numa estrada, ligue o ACC com um carro à frente e mude a distância (+/−). Passe por trechos com e sem faixa pintada, deixe um carro passar pelo ponto cego e, devagar, chegue perto de alguma coisa com os sensores. Depois, "Enviar registro para o Claude".
+
 ## Novidades da versão 86
 
 Pelo registro de 14/12, 10h23 (a v85 na volta para casa):
