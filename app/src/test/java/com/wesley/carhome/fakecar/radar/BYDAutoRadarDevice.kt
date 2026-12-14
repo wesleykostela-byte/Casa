@@ -9,6 +9,8 @@ class BYDAutoRadarDevice private constructor() : AbsBYDAutoDevice() {
     override fun getType(): Int = 1030
 
     fun getAllRadarObstacleDistances(): IntArray = FakeCar.radar.copyOf()
+    fun getAllRadarDistance(): IntArray = FakeCar.radar.copyOf()
+    fun getAllRadarProbeStates(): IntArray = IntArray(FakeCar.radar.size) { if (FakeCar.radar[it] < 100) 3 else 1 }
     fun getAllStatus(): IntArray = intArrayOf(0)
     fun getRadarManufacture(): Int = 7
     fun getRadarObstacleDistance(area: Int): Int = FakeCar.radar.getOrElse(area) { 0 }

@@ -14,6 +14,18 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 89
+
+Pelo registro de 14/12, 14h45 (a viagem até em casa e a garagem):
+
+- **Confirmado:**
+  - a seta: esquerda ou direita, toque curto ou longo;
+  - o freio (luz e quanto o pedal foi pisado), o acelerador e a ré;
+  - os sensores de estacionamento: a distância em cm (150 quer dizer nada perto) e a cor de cada um, como na garagem às 14h44 (50 e 60 cm, amarelo);
+  - o alerta de saída de faixa: a posição do carro na faixa (no meio, saindo pela esquerda, saindo pela direita) mudou umas dez vezes na estrada, quase sempre sem seta.
+- **Corrigido:** a v88 pedia as funções por número no tipo errado e a central respondia "falhou" em todas. O catálogo mostrou o tipo certo: com ele, a linha esquerda da faixa respondeu "1" na estrada. Agora a captura lê a cada segundo as linhas da faixa (esquerda e direita), o ângulo do volante, o giro do carro e os alertas mais prováveis do ponto cego. Outras 46 funções de estado da assistência são lidas em rodízio, para achar o que muda quando um carro passa do lado.
+- **Mais leve:** as chaves de ajuste da assistência (LKS, BSD, AEB...) não mudaram em 3 horas e saíram da leitura de cada segundo; continuam nas leituras completas. A seta "pela luz" vinha sempre 0 e saiu.
+
 ## Novidades da versão 88
 
 Pelo registro de 14/12, 12h59 (a primeira captura do ACC, 23 minutos de estrada):

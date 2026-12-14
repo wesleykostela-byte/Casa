@@ -37,17 +37,19 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
         return list
     }
 
-    /** O que a captura lê a cada segundo: o ACC e as faixas do painel, a assistência e, devagar, os sensores de estacionamento. */
+    /**
+     * O que a captura lê a cada segundo (v89, pelo registro de 14/12 14h45): só o que muda dirigindo. O ACC e a posição na
+     * faixa do painel, as luzes (setas, freio, ré, pisca-alerta), os pedais e, devagar, os sensores de estacionamento. Os
+     * da assistência (LKS, BSD, AEB...) são chaves de ajuste e não mudaram em 3 horas: ficam nas leituras completas.
+     */
     internal fun periodicSet(speedKmh: Double?): List<Pair<String, List<Method>>> {
         val out = ArrayList<Pair<String, List<Method>>>()
-        out += "instrument" to readers("instrument").filter { PANEL_ACC.containsMatchIn(it.name) }
-        out += "adas" to readers("adas").filter { it.name != "getAllStatus" }
-        // v88: seta, pisca-alerta, luz de freio e ré; pedais (o que só aparece por um instante não pega na leitura completa)
+        out += "instrument" to readers("instrument").filter { it.name in PANEL_LIVE }
         out += "light" to readers("light").filter { it.name in LIGHT_LIVE }
         out += "speed" to readers("speed").filter { it.name in SPEED_LIVE }
         // os sensores de estacionamento só funcionam até uns 10 km/h (manual do King): acima disso não pergunta
         if (speedKmh == null || speedKmh < RADAR_MAX_KMH) {
-            out += "radar" to readers("radar").filter { it.name.startsWith("getAll") && it.name != "getAllStatus" }
+            out += "radar" to readers("radar").filter { it.name in RADAR_LIVE }
         }
         return out
     }
@@ -69,7 +71,6 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
             val names = list.toSet()
             readInto(values, dev, readers(dev).filter { it.name in names })
         }
-        turnLights(values)
         readFeatures(values)
         o.put("valores", values)
         if (slow.isNotEmpty()) o.put("lentos", JSONArray(slow.toList()))
@@ -107,40 +108,56 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
         }
     }
 
-    /** v88: as setas pela luz (getLightStatus com o número da seta, como a luz alta do "sinal de luz"). */
-    private fun turnLights(out: JSONObject) {
-        for ((label, name) in TURN_LIGHTS) {
-            val key = "light.getLightStatus($label)"
-            if (key in slow) continue
-            val id = bus.const("light", name, Int.MIN_VALUE)
-            if (id == Int.MIN_VALUE) continue
-            val t0 = SystemClock.elapsedRealtime()
-            out.put(key, show(bus.call("light", "getLightStatus", id)))
-            if (SystemClock.elapsedRealtime() - t0 >= SLOW_MS) slow += key
+    /**
+     * Funções por número que nenhum método get... entrega neste carro (as linhas da faixa, o ponto cego, o volante, o
+     * giro do carro...), pelo "get" genérico das partes: get(números, int.class). Chave "id.NOME", valor = o intValue da
+     * resposta. As de [FAST_IDS] a cada segundo; as de [SCAN_IDS] em rodízio, [SCAN_PER_READ] por leitura, para achar o
+     * que muda (o ponto cego, por exemplo) sem pesar. Só leitura.
+     *
+     * v89: a v88 pedia Integer.class e a central devolvia "falhou" (-2147482648) em todas; com int.class vem o valor certo
+     * (conferido no catálogo de 14/12 contra getLKSMode, getBSDState, get2in1AccDistance...).
+     */
+    private fun readFeatures(out: JSONObject) {
+        for ((name, id) in resolved(FAST_IDS)) readFeature(out, name, id)
+        val scan = resolved(SCAN_IDS)
+        if (scan.isEmpty()) return
+        repeat(minOf(SCAN_PER_READ, scan.size)) {
+            val (name, id) = scan[scanAt % scan.size]
+            scanAt = (scanAt + 1) % scan.size
+            readFeature(out, name, id)
         }
     }
 
-    /**
-     * v88: funções por número que nenhum método get... entrega neste carro (as linhas da faixa, o ponto cego, o volante,
-     * o giro do carro...), pelo "get" genérico das partes do carro: get(números, tipo). Só leitura. Chave "id.NOME".
-     */
-    private fun readFeatures(out: JSONObject) {
-        for ((dev, names) in FEATURE_PROBES) {
-            for (name in names) {
-                val key = "id.$name"
-                if (key in slow) continue
-                val id = bus.featureId(name) ?: continue
-                val t0 = SystemClock.elapsedRealtime()
-                val text = try {
-                    compact(genericGet(dev, id, Int::class.javaObjectType) ?: continue)
-                } catch (e: Throwable) {
-                    "!" + CarBus.describe(e).substringBefore(':').trim()
-                }
-                if (SystemClock.elapsedRealtime() - t0 >= SLOW_MS) slow += key
-                out.put(key, text)
-            }
+    private var scanAt = 0
+    private val resolvedIds = HashMap<List<String>, List<Pair<String, Int>>>()
+
+    /** Os nomes que esta central tem, com o número (uma vez por processo). */
+    private fun resolved(names: List<String>): List<Pair<String, Int>> =
+        resolvedIds.getOrPut(names) { names.mapNotNull { n -> bus.featureId(n)?.let { n to it } } }
+
+    private fun readFeature(out: JSONObject, name: String, id: Int) {
+        val key = "id.$name"
+        if (key in slow) return
+        val t0 = SystemClock.elapsedRealtime()
+        val text = try {
+            featureInt(devOf(name), id) ?: return
+        } catch (e: Throwable) {
+            "!" + CarBus.describe(e).substringBefore(':').trim()
         }
+        if (SystemClock.elapsedRealtime() - t0 >= SLOW_MS) slow += key
+        out.put(key, text)
     }
+
+    /** O valor de uma função por número pedido como int (o intValue da resposta), ou null se a parte não abriu. */
+    private fun featureInt(dev: String, id: Int): String? {
+        val r = genericGet(dev, id, Int::class.javaPrimitiveType!!) ?: return null
+        val f = intField.getOrPut(r.javaClass) {
+            try { r.javaClass.getField("intValue") } catch (e: Throwable) { null }
+        }
+        return if (f != null) show(f.get(r)) else compact(r)
+    }
+
+    private val intField = HashMap<Class<*>, java.lang.reflect.Field?>()
 
     /** get(int[], Class) de uma parte do carro (null se ela não abriu ou não tem o método). */
     private fun genericGet(dev: String, id: Int, type: Class<*>): Any? {
@@ -154,32 +171,31 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
     private val generic = HashMap<Class<*>, Method?>()
 
     /**
-     * Para o catálogo (uma vez por versão): cada função por número lida com cada tipo, e as de valor conhecido ao lado do
-     * método get... que já sabemos ler, para descobrir que tipo pedir e que campo da resposta traz o valor.
+     * Para o catálogo (uma vez por versão, no começo dele para não ser cortado): cada função por número pedida como int e
+     * como Integer, e as de valor conhecido ao lado do método get... que já sabemos ler.
      */
     private fun featureProbe(sb: StringBuilder) {
-        sb.append("# leitura por número (v88)\n")
+        sb.append("# leitura por número (int = o que a captura usa; Integer = como a v88 pedia)\n")
+        fun both(dev: String, n: Int): String {
+            val asInt = try { featureInt(dev, n) } catch (e: Throwable) { "!" + CarBus.describe(e).take(60) }
+            val asInteger = try { show(genericGet(dev, n, Int::class.javaObjectType)?.let { r -> intField[r.javaClass]?.get(r) ?: compact(r) }) } catch (e: Throwable) { "!" + CarBus.describe(e).take(60) }
+            return "int=$asInt Integer=$asInteger"
+        }
         for ((dev, name, getter) in CONTROLS) {
             val n = bus.featureId(name) ?: continue
-            sb.append("controle ").append(name).append('=').append(n).append(" (").append(dev).append('.').append(getter).append("=")
-                .append(show(bus.call(dev, getter))).append("): ")
-            sb.append(TYPES.joinToString(" | ") { t -> t.simpleName + "→" + try { show(genericGet(dev, n, t)) } catch (e: Throwable) { "!" + CarBus.describe(e).take(60) } })
-            sb.append('\n')
+            sb.append("controle ").append(name).append('=').append(n).append(" (").append(dev).append('.').append(getter).append('=')
+                .append(show(bus.call(dev, getter))).append("): ").append(both(dev, n)).append('\n')
         }
-        for ((dev, names) in FEATURE_PROBES) {
-            for (name in names) {
-                val n = bus.featureId(name)
-                if (n == null) {
-                    sb.append(name).append(": não existe\n")
-                    continue
-                }
-                sb.append(name).append('=').append(n).append(" (").append(dev).append("): ")
-                sb.append(TYPES.joinToString(" | ") { t -> t.simpleName + "→" + try { show(genericGet(dev, n, t)) } catch (e: Throwable) { "!" + CarBus.describe(e).take(60) } })
-                sb.append('\n')
+        for (name in FAST_IDS + SCAN_IDS) {
+            val n = bus.featureId(name)
+            if (n == null) {
+                sb.append(name).append(": não existe\n")
+                continue
             }
+            sb.append(name).append('=').append(n).append(": ").append(both(devOf(name), n)).append('\n')
         }
-        // as classes do valor e do ouvinte genérico (para ouvir os eventos do carro em vez de perguntar a cada segundo)
-        for (cls in listOf("BYDAutoEventValue", "IBYDAutoListener", "IBYDAutoEvent", "AbsBYDAutoDevice")) {
+        // as classes do valor e do ouvinte genérico (para um dia ouvir os eventos do carro em vez de perguntar)
+        for (cls in listOf("BYDAutoEventValue", "IBYDAutoListener", "IBYDAutoEvent")) {
             val c = try { Class.forName(base + cls) } catch (e: Throwable) { null }
             if (c == null) {
                 sb.append("classe ").append(cls).append(": não existe\n")
@@ -199,6 +215,11 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
      */
     fun catalog(): String {
         val sb = StringBuilder()
+        try {
+            featureProbe(sb)
+        } catch (e: Throwable) {
+            sb.append("leitura por número: ").append(CarBus.describe(e)).append('\n')
+        }
         for ((name, cls) in ACC_DEVICES) {
             val c = try { Class.forName(base + cls) } catch (e: Throwable) { null }
             if (c == null) {
@@ -245,11 +266,6 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
         } catch (e: Throwable) {
             sb.append("BYDAutoFeatureIds: ").append(CarBus.describe(e)).append('\n')
         }
-        try {
-            featureProbe(sb)
-        } catch (e: Throwable) {
-            sb.append("leitura por número: ").append(CarBus.describe(e)).append('\n')
-        }
         return sb.toString().take(MAX_CATALOG)
     }
 
@@ -276,35 +292,60 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
             "speed" to "speed.BYDAutoSpeedDevice",
         )
 
-        /** v88: da luz, a cada segundo: seta, pisca-alerta, luz de freio e ré. */
+        /**
+         * v89: do painel, a cada segundo. O que mudou dirigindo em 14/12: ACC (cor 1 branco = em espera, 4 verde = ativo),
+         * velocidade programada, distância escolhida (0 desligado, 1 a 4), carro da frente (6 nenhum ... 1 colado), aviso
+         * (3 ativou, 2 cancelou, 4 não ativou) e a posição do carro na faixa (1 no meio, 2 saindo pela esquerda, 3 pela
+         * direita: o alerta de saída de faixa). As faixas e o desvio vieram sem sinal, mas ficam (podem vir com o LKA).
+         */
+        internal val PANEL_LIVE = setOf(
+            "get2in1AccDistance", "get2in1AccTextPrompt", "get2in1AccTimeDistance", "get2in1BodyPosition", "getACCIndicateLightColor",
+            "getACCIndicateLightState", "getAccCruisingSpeed", "getAccCruisingSpeedValue", "getPCWAlarmInstruction", "getLaneLineState",
+            "getLaneLineColor", "getDeviationState",
+        )
+
+        /** Da luz, a cada segundo: seta (1 apagada, 2/3 esquerda, 4/5 direita), pisca, freio (1 aceso, 3 apagado), ré, pisca-alerta. */
         internal val LIGHT_LIVE = setOf("getTurnLightState", "getTurnLightFlashState", "getStopLightState", "getDoubleFlashLightState", "getReversingLightState")
 
-        /** v88: os pedais (0 a 100). */
+        /** Os pedais (0 a 100). */
         internal val SPEED_LIVE = setOf("getAccelerateDeepness", "getBrakeDeepness")
 
-        /** v88: as setas pelo número da luz (constantes da parte da luz). */
-        internal val TURN_LIGHTS = listOf("seta esquerda" to "LIGHT_LEFT_TURN_SIGNAL", "seta direita" to "LIGHT_RIGHT_TURN_SIGNAL")
+        /** Os sensores de estacionamento: distância em cm (150 = nada) e cor (1 livre, 2 verde, 3 amarelo, 4 vermelho), áreas 1 a 9. */
+        internal val RADAR_LIVE = setOf("getAllRadarDistance", "getAllRadarProbeStates")
 
-        /**
-         * v88: funções por número lidas a cada segundo (nomes de BYDAutoFeatureIds no diagnóstico de 14/12): as linhas da
-         * faixa, o ponto cego e os alertas, o reconhecimento de placas, o volante e o giro do carro. As de valor conhecido
-         * (LKS, distância do ACC) servem de conferência.
-         */
-        internal val FEATURE_PROBES = linkedMapOf(
-            "adas" to listOf(
-                "ADAS_LEFT_LINE_TRACKING_STATUS", "ADAS_RIGHT_LINE_TRACKING_STATUS", "ADAS_LANE_OFFSET_KEY",
-                "ADAS_BSD_STATE", "ADAS_BSD_STATE_HAL", "ADAS_DOW_WARN_LEFT", "ADAS_DOW_WARN_RIGHT", "ADAS_SDW_STATE",
-                "ADAS_ACUTE_WARNING_STATE", "ADAS_VOICE_WARN_STATE", "ADAS_PCW_PRE_WARNING", "ADAS_PCW_LATENT_WARNING",
-                "ADAS_AEB_ACTIVE", "ADAS_TJA_ICA_STATE", "ADAS_SLA_STATE_1", "ADAS_SLA_STATE_2",
-                "ADAS_SLR_STATUS_5R13V", "ADAS_SLR_STATUS_5R1V_HAL", "ADAS_FCW_LEVEL_STATUS_HAL", "ADAS_LKS_MODE",
-            ),
-            "instrument" to listOf(
-                "INSTRUMENT_DD_LANE_LINE_STATE", "INSTRUMENT_DD_LANE_LINE_COLOR", "INSTRUMENT_DD_DEVIATION_STATE",
-                "INSTRUMENT_DD_GAP_DETECTION", "INSTRUMENT_DD_PCW_SAFE_DIST_ALARM_INSTRUCTION", "INSTRUMENT_2IN1_ACC_DISTANCE",
-            ),
-            "bodywork" to listOf("BODYWORK_STEERING_WHEEL_ANGEL", "BODYWORK_STEERING_WHEEL_SPEED"),
-            "sensor" to listOf("SENSOR_YAW_RATE_SIGNAL"),
+        /** v89: funções por número a cada segundo: as linhas da faixa, o volante, o giro do carro e os alertas mais prováveis. */
+        internal val FAST_IDS = listOf(
+            "ADAS_LEFT_LINE_TRACKING_STATUS", "ADAS_RIGHT_LINE_TRACKING_STATUS", "BODYWORK_STEERING_WHEEL_ANGEL", "SENSOR_YAW_RATE_SIGNAL",
+            "ADAS_BSD_STATE_HAL", "ADAS_DOW_WARN_LEFT", "ADAS_DOW_WARN_RIGHT", "ADAS_SDW_STATE", "ADAS_ACUTE_WARNING_STATE",
+            "ADAS_PCW_PRE_WARNING", "ADAS_FCW_LEVEL_STATUS_HAL", "ADAS_AEB_ACTIVE", "ADAS_TJA_ICA_STATE", "ADAS_SLR_STATUS_5R1V_HAL",
         )
+
+        /** v89: as outras funções de estado da assistência, em rodízio, para achar o que muda dirigindo (ex.: o ponto cego). */
+        internal val SCAN_IDS = listOf(
+            "ADAS_ABS_ACTIVE", "ADAS_AEB_ERROR", "ADAS_AEB_STATE", "ADAS_AVH_STATE", "ADAS_AVM_APA_ABORT_REASON", "ADAS_AVM_APA_ACTIVE",
+            "ADAS_AVM_APA_AUTOSEARCH_STATE", "ADAS_AVM_APA_INTERACTIVE_HINT", "ADAS_AVM_APA_INTERACTIVE_HINT_BS", "ADAS_AVM_APA_SUSPEND",
+            "ADAS_BSD_STATE", "ADAS_CMD_HDC_STATE", "ADAS_EBD_ACTIVE", "ADAS_ESP_ACTIVE_STATE", "ADAS_ESP_STATE", "ADAS_FCW_BRAK_ERROR",
+            "ADAS_FCW_ERROR", "ADAS_FCW_LEVEL_STATUS", "ADAS_HMA_STATE", "ADAS_HMA_STATE_HAL", "ADAS_IBOOSTER_STATE",
+            "ADAS_PCW_LATENT_WARNING", "ADAS_PCW_STATE", "ADAS_PEB_STATUS_SIGNAL", "ADAS_REVERSING_RADAR_SYS_STATE",
+            "ADAS_SDW_STATUS_FEEDBACK", "ADAS_SLA_STATE", "ADAS_SLA_STATE_1", "ADAS_SLA_STATE_2", "ADAS_SLR_STATUS_5R13V",
+            "ADAS_TCS_ACTIVE", "ADAS_VDC_ACTIVE", "ADAS_VOICE_WARN_STATE", "ADAS_LANE_OFFSET_KEY",
+            "INSTRUMENT_2IN1_ACC_WORK_INTERFACE", "INSTRUMENT_DD_ACC_SPEED", "INSTRUMENT_DD_DEVIATION_STATE", "INSTRUMENT_DD_GAP_DETECTION",
+            "INSTRUMENT_DD_LANE_LINE_STATE", "INSTRUMENT_DD_LANE_LINE_COLOR", "INSTRUMENT_DD_PCW_SAFE_DIST_ALARM_INSTRUCTION",
+            "INSTRUMENT_LANE_ASSISTANCE_SYSTEM", "BODYWORK_STEERING_WHEEL_SPEED", "SENSOR_YAW_RATE_STATUS", "RADAR_MR_OBSTACLE_DIS",
+            "RADAR_MR_SONDE_STATUS",
+        )
+
+        /** Quantas do rodízio por leitura (com 46 nomes, cada uma volta a cada ~5 s). */
+        const val SCAN_PER_READ = 10
+
+        /** A parte do carro de cada função por número, pelo começo do nome. */
+        internal fun devOf(name: String): String = when {
+            name.startsWith("INSTRUMENT_") -> "instrument"
+            name.startsWith("BODYWORK_") -> "bodywork"
+            name.startsWith("SENSOR_") -> "sensor"
+            name.startsWith("RADAR_") -> "radar"
+            else -> "adas"
+        }
 
         /** v88: funções por número com o método get... de valor conhecido (parte, nome, método), para conferir a leitura. */
         internal val CONTROLS = listOf(
@@ -314,12 +355,6 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
             Triple("instrument", "INSTRUMENT_2IN1_ACC_DISTANCE", "get2in1AccDistance"),
             Triple("instrument", "INSTRUMENT_2IN1_ACC_TIME_DISTANCE", "get2in1AccTimeDistance"),
             Triple("instrument", "INSTRUMENT_DD_ACC_CRUISING_SPEED", "getAccCruisingSpeedValue"),
-        )
-
-        /** Os tipos tentados no get genérico (no catálogo). */
-        private val TYPES: List<Class<*>> = listOf(
-            Int::class.javaObjectType, Int::class.javaPrimitiveType!!, Double::class.javaObjectType, Float::class.javaObjectType,
-            IntArray::class.java, ByteArray::class.java,
         )
 
         /** Campos de hora ou contagem na resposta: mudam a cada leitura sem dizer nada. */
@@ -360,12 +395,6 @@ class AccLeitor(private val bus: CarBus, private val base: String) {
 
         /** As que a captura lê inteiras de vez em quando (todas as de [ACC_DEVICES]). */
         val FULL_DEVICES: List<String> get() = ACC_DEVICES.keys.toList()
-
-        /** Do painel, a cada segundo: o que tem cara de ACC, piloto, faixa, alvo, distância ou assistência. */
-        internal val PANEL_ACC = Regex(
-            "Acc|ACC|Cruis|Lane|Line|Gap|Deviation|Target|Front(?!Fog)|Obstacle|Distance|TJA|LKA|LDW|LKS|ICC|AEB|FCW|PCW|BSD|BodyPosition|Spacing|" +
-                "Blind|ADAS|Adas|Radar|Assist|Follow|Vehicle|Object|SpeedLimit|TSR|Collision|Steer|Pilot|Hands",
-        )
 
         /** Funções por número com nome de assistência ao motorista (para o catálogo). */
         internal val ADAS_FEATURES = Regex(

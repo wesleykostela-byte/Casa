@@ -70,9 +70,14 @@ abstract class AbsBYDAutoDevice {
 
     protected open fun onSet(featureId: Int, value: Int): Int = -10011
 
-    /** O "get" genérico por número (v88), como o da central: devolve um valor com campos públicos (e a hora). */
-    fun get(ids: IntArray, type: Class<*>): FakeEventValue =
-        FakeEventValue(FakeCar.features[ids.firstOrNull() ?: 0] ?: -10011, if (type == Double::class.javaObjectType) 1.5 else 0.0, System.nanoTime())
+    /**
+     * O "get" genérico por número (v88), como o da central: devolve um valor com campos públicos (e a hora). Como no
+     * carro (catálogo de 14/12), pedido com Integer.class vem "falhou" (-2147482648); com int.class, o valor.
+     */
+    fun get(ids: IntArray, type: Class<*>): FakeEventValue {
+        val v = if (type == Int::class.javaObjectType) -2147482648 else FakeCar.features[ids.firstOrNull() ?: 0] ?: -10011
+        return FakeEventValue(v, if (type == Double::class.javaObjectType) 1.5 else 0.0, System.nanoTime())
+    }
 }
 
 /** O valor de um evento da central, de mentira (v88). */
@@ -101,6 +106,7 @@ class BYDAutoFeatureIds {
             const val ADAS_LANE_LINE_LEFT = 1342177301
             const val ADAS_LEFT_LINE_TRACKING_STATUS = 828375052
             const val ADAS_LKS_MODE = 828375054
+            const val ADAS_ESP_STATE = 828375100
         }
     }
 

@@ -38,7 +38,7 @@ class V87Test {
     }
 
     @Test
-    fun accLeOAccEAAssistenciaSemMandarNada() {
+    fun accLeOAccSemMandarNada() {
         FakeCar.speed = 87.0
         val r = bus().handle(listOf("acc"))
         assertTrue(r.toString(), r.getBoolean("ok"))
@@ -46,17 +46,11 @@ class V87Test {
         assertEquals("110", v["instrument.getAccCruisingSpeed"])
         assertEquals("3", v["instrument.get2in1AccDistance"])
         assertEquals("0", v["instrument.getLaneLineState"])
-        assertEquals("0", v["adas.getTJAState"])
-        assertEquals("2", v["adas.getLKSMode"])
-        assertEquals("false", v["adas.getActive"])
-        assertEquals("!IllegalStateException", v["adas.getBroken"])
-        // a lista vai separada por espaço e com até 3 casas (no registro sem dados pessoais, "1,2345" viraria coordenada)
-        assertEquals("[1.5 12.346]", v["adas.getCSTData"])
-        assertEquals("Hint{code=0 text=\"faixa\"}", v["adas.getInterActiveHint"])
+        // v89: as chaves de ajuste da assistência não vão a cada segundo (nunca mudaram dirigindo), só na leitura completa
+        assertFalse(v.keys.any { it.startsWith("adas.") })
         // o que não é do ACC no painel não entra a cada segundo; o de telefone nunca entra
         assertFalse(v.containsKey("instrument.getBatteryPercent"))
         assertFalse(v.keys.any { it.contains("Call") })
-        assertFalse(v.containsKey("adas.getAllStatus"))
         // andando a 87 km/h os sensores de estacionamento não são lidos
         assertFalse(v.keys.any { it.startsWith("radar.") })
         // velocidade e marcha vêm junto, como no painel
@@ -67,10 +61,27 @@ class V87Test {
     }
 
     @Test
+    fun leituraCompletaDaAssistencia() {
+        val v = values(bus().handle(listOf("acc_tudo", "adas")))
+        assertEquals("0", v["adas.getTJAState"])
+        assertEquals("2", v["adas.getLKSMode"])
+        assertEquals("false", v["adas.getActive"])
+        assertEquals("!IllegalStateException", v["adas.getBroken"])
+        // a lista vai separada por espaço e com até 3 casas (no registro sem dados pessoais, "1,2345" viraria coordenada)
+        assertEquals("[1.5 12.346]", v["adas.getCSTData"])
+        assertEquals("Hint{code=0 text=\"faixa\"}", v["adas.getInterActiveHint"])
+        assertEquals("[1 2 3]", v["adas.getAllStatus"])
+        assertTrue(FakeCar.calls.none { it.startsWith("set") })
+    }
+
+    @Test
     fun sensoresDeEstacionamentoSoDevagar() {
         FakeCar.speed = 6.0
+        FakeCar.radar = intArrayOf(50, 150, 150, 60)
         val v = values(bus().handle(listOf("acc")))
-        assertEquals("[255 1200 800 255]", v["radar.getAllRadarObstacleDistances"])
+        assertEquals("[50 150 150 60]", v["radar.getAllRadarDistance"])
+        assertEquals("[3 1 1 3]", v["radar.getAllRadarProbeStates"])
+        assertFalse(v.containsKey("radar.getAllRadarObstacleDistances"))
         assertFalse(v.containsKey("radar.getRadarManufacture"))
         assertFalse(v.containsKey("radar.getAllStatus"))
     }

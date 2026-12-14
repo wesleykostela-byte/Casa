@@ -44,31 +44,45 @@ class V88Test {
         FakeCar.brake = 30
         FakeCar.features[828375052] = 2
         FakeCar.features[300941320] = -45
+        FakeCar.features[828375100] = 7
         val v = values(bus().handle(listOf("acc")))
-        assertEquals("1", v["light.getLightStatus(seta direita)"])
-        assertEquals("0", v["light.getLightStatus(seta esquerda)"])
         assertEquals("2", v["light.getTurnLightState"])
         assertEquals("1", v["light.getStopLightState"])
         assertEquals("30", v["speed.getBrakeDeepness"])
         assertEquals("0", v["speed.getAccelerateDeepness"])
-        // a hora que vem na resposta fica de fora (mudaria a cada leitura); o zero também
-        assertEquals("{intValue=2}", v["id.ADAS_LEFT_LINE_TRACKING_STATUS"])
-        assertEquals("{intValue=-45}", v["id.BODYWORK_STEERING_WHEEL_ANGEL"])
-        assertEquals("{intValue=-10011}", v["id.ADAS_LKS_MODE"])
+        // v89: pedido como int (como Integer o carro devolve "falhou"), e só o número
+        assertEquals("2", v["id.ADAS_LEFT_LINE_TRACKING_STATUS"])
+        assertEquals("-45", v["id.BODYWORK_STEERING_WHEEL_ANGEL"])
+        // do rodízio: esta central de mentira só tem uma, então vem já na primeira leitura
+        assertEquals("7", v["id.ADAS_ESP_STATE"])
+        // a seta pela luz (getLightStatus) vinha sempre 0 no carro: saiu
+        assertFalse(v.keys.any { it.startsWith("light.getLightStatus") })
         // nome que esta central não tem: nada
         assertFalse(v.containsKey("id.ADAS_BSD_STATE_HAL"))
         assertTrue(FakeCar.calls.none { it.startsWith("set") })
     }
 
     @Test
+    fun rodizioPassaPorTodas() {
+        // com mais nomes que o rodízio por leitura, cada um aparece em alguma das próximas leituras
+        val b = bus()
+        val seen = HashSet<String>()
+        repeat(6) { seen += values(b.handle(listOf("acc"))).keys.filter { it.startsWith("id.") } }
+        assertTrue(seen.toString(), seen.containsAll(listOf("id.ADAS_LEFT_LINE_TRACKING_STATUS", "id.BODYWORK_STEERING_WHEEL_ANGEL", "id.ADAS_ESP_STATE")))
+    }
+
+    @Test
     fun catalogoTrazALeituraPorNumero() {
         FakeCar.features[828375054] = 1
+        FakeCar.features[828375052] = 2
         val cat = bus().handle(listOf("acc_catalogo")).getString("texto")
-        assertTrue(cat, cat.contains("# leitura por número"))
-        assertTrue(cat, cat.contains("controle ADAS_LKS_MODE=828375054 (adas.getLKSMode=2): Integer→FakeEventValue{"))
-        assertTrue(cat, cat.contains("Double→FakeEventValue{doubleValue=1.5 intValue=1"))
+        // a sondagem vem no começo (a v88 ficou cortada no fim)
+        assertTrue(cat, cat.startsWith("# leitura por número"))
+        assertTrue(cat, cat.contains("controle ADAS_LKS_MODE=828375054 (adas.getLKSMode=2): int=1 Integer=-2147482648"))
+        assertTrue(cat, cat.contains("ADAS_LEFT_LINE_TRACKING_STATUS=828375052: int=2 Integer=-2147482648"))
         assertTrue(cat, cat.contains("ADAS_BSD_STATE_HAL: não existe"))
         assertTrue(cat, cat.contains("classe BYDAutoEventValue: não existe"))
+        assertTrue(cat, cat.contains("# instrument"))
         assertTrue(FakeCar.calls.none { it.startsWith("set") })
     }
 
