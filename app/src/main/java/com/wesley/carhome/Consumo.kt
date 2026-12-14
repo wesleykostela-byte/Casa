@@ -63,7 +63,7 @@ object Consumo {
         val real = real(null)
         Registro.i(
             "consumo",
-            "viagem entrou na conta: ${t.km.roundToInt()} km (${r.hevKm.roundToInt()} pagos pela gasolina, bateria ${CarState.dec(t.batUsedPct)} pontos), " +
+            "viagem entrou na conta: ${t.km.roundToInt()} km (${r.hevKm.roundToInt()} pagos pela gasolina, bateria ${CarState.dec(t.batUsed)} pontos), " +
                 "${CarState.dec(t.liters)} L. " + describe(real),
         )
     }

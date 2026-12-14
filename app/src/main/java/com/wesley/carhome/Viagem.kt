@@ -90,8 +90,20 @@ object Viagem {
             return if (total < 0.05) 0.0 else km * (hevKm / total).coerceIn(0.0, 1.0)
         }
 
+        /**
+         * Os pontos de bateria que contam como gastos (v83): o maior entre a soma feita com o carro ligado ([batUsedPct])
+         * e a queda desde o começo da viagem. A soma só existe desde a v81. Numa viagem que começou antes da atualização,
+         * como a de 13/12, a queda da manhã (82% para 31%) ficava de fora, e o consumo da gasolina continuava inflado,
+         * parecido com o da BYD. Com carga na tomada no meio da viagem, a soma é maior que a queda e vale a soma.
+         */
+        val batUsed: Double get() {
+            val s = startBattery ?: return batUsedPct
+            val b = battery ?: return batUsedPct
+            return maxOf(batUsedPct, s - b)
+        }
+
         /** Os km que a bateria pagou (v81): os pontos gastos vezes os km por ponto. Negativo = o motor guardou na bateria. */
-        val batteryKm: Double get() = batUsedPct * (kmPerPct ?: DEFAULT_KM_PER_PCT)
+        val batteryKm: Double get() = batUsed * (kmPerPct ?: DEFAULT_KM_PER_PCT)
 
         /**
          * Os km que a gasolina pagou (v81): todos menos os que a bateria pagou. É a base do consumo real: na viagem de

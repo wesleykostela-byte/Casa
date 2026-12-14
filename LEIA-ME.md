@@ -14,6 +14,13 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 83
+
+- **Correção do consumo da gasolina numa viagem que começou antes da atualização.** Em 13/12, às 21h, a tela dizia "chega com 80 km de sobra", parecido com a conta da BYD. A viagem tinha começado de manhã, antes da v81, e a soma da bateria só começou a contar na atualização. Assim, a queda da manhã, de 82% para 31%, ficou de fora, e a média da gasolina continuou inflada, em uns 24 a 25 km/l em vez de uns 19.
+  - Agora o desconto usa o maior entre a soma feita com o carro ligado e a queda da bateria desde o começo da viagem.
+  - Com carga na tomada no meio da viagem, vale a soma, que é a maior.
+- O número em verde "km/l no HEV" no topo da aba Estrada é o mesmo que entra na conta do tanque.
+
 ## Novidades da versão 82
 
 - **O mapa de velocidades de Rondônia e Mato Grosso fica guardado inteiro no aparelho** (pedido do Wesley em 13/12). Ele é baixado sozinho depois da atualização, com o carro ligado e com internet. São uns 3,4 MB, 1.624 quadradinhos, em uns 45 pedidos. Com ele, a plaquinha funciona sem internet nesses dois estados.
