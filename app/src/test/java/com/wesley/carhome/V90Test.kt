@@ -166,10 +166,14 @@ class V90Test {
         assertEquals(0L, art.nextFrameMs)
         art.draw(c, r, Cena(speed = 0.0, turn = 2), 1_100L, moving = true)
         assertEquals(CenaArt.BLINK_FRAME_MS, art.nextFrameMs)
-        // o sedã fica embaixo, no meio, com três quartos da faixa
+        // o sedã fica embaixo, no meio, com três quartos da faixa (282 de 812 deitada, como no desenho aprovado)
         assertTrue(art.carBox.toString(), art.carBox.bottom <= r.bottom && art.carBox.top > r.height() * 0.5f)
         assertEquals(r.centerX(), art.carBox.centerX(), 2f)
-        assertEquals(812f * 0.345f * 0.75f, art.carBox.width(), 1f)
+        assertEquals(409f * 0.69f * 0.75f, art.carBox.width(), 1f)
+        // em pé a visão é mais alta: a faixa e o carro ficam mais largos que pela regra de deitada
+        val tall = RectF(0f, 0f, 680f, 485f)
+        art.draw(c, tall, Cena(speed = 0.0), 1_200L, moving = true)
+        assertEquals(680f * 0.42f * 0.75f, art.carBox.width(), 1f)
     }
 
     /** O carro da frente muda de nível aos poucos (pede quadros até chegar no lugar). */

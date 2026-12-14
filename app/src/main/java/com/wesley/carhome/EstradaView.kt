@@ -367,25 +367,41 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         }
     }
 
-    /** A pressão de cada pneu do lado da sua roda: os da frente na altura das lanternas, os de trás embaixo. */
+    /**
+     * A pressão de cada pneu do lado da sua roda (os da frente na altura das lanternas, os de trás embaixo), cada uma
+     * numa plaquinha escura para não sumir em cima das linhas da faixa. Embaixo, na esquerda, "pneus em psi" ou qual
+     * pneu o carro marcou.
+     */
     private fun tyreNumbers(c: Canvas, d: EstradaData) {
         val cb = cena.carBox
         if (cb.isEmpty) return
         val size = art.dp(17f)
+        val padX = art.dp(6f)
+        val padY = art.dp(4f)
         val yFront = cb.top + cb.height() * 0.45f
         val yRear = cb.bottom - cb.height() * 0.04f
+        var rearLeft = cb.left
         for (i in 0..3) {
             val t = d.tyres.getOrNull(i)?.let { CarState.psi(it).toString() } ?: "--"
             val color = if (d.tyreAlerts.getOrElse(i) { false }) art.ambar else art.text
-            val leftSide = i % 2 == 0
-            art.text(
-                c, t, if (leftSide) cb.left - art.dp(10f) else cb.right + art.dp(10f), if (i < 2) yFront else yRear,
-                size, color, art.medium, if (leftSide) Paint.Align.RIGHT else Paint.Align.LEFT,
-            )
+            art.fit(t, size, art.medium, 0f)
+            val tw = art.paint.measureText(t)
+            val x = if (i % 2 == 0) cb.left - art.dp(12f) - tw else cb.right + art.dp(12f)
+            val y = if (i < 2) yFront else yRear
+            val pill = RectF(x - padX, y - size * 0.70f - padY, x + tw + padX, y + padY)
+            chip.style = Paint.Style.FILL
+            chip.color = PILL
+            c.drawRoundRect(pill, art.dp(6f), art.dp(6f), chip)
+            art.text(c, t, x, y, size, color, art.medium)
+            if (i == 2) rearLeft = pill.left
         }
         val warn = d.tyreAlerts.indexOfFirst { it }
         val cap = if (warn >= 0) "atenção: pneu ${CarState.TYRE[warn]}" else "pneus em psi"
-        art.text(c, cap, view.left + art.dp(24f), view.bottom - art.dp(14f), art.dp(if (warn >= 0) 15f else 13f), if (warn >= 0) art.ambar else art.muted, art.regular, maxW = view.width() * 0.3f)
+        val x0 = view.left + art.dp(24f)
+        art.text(
+            c, cap, x0, view.bottom - art.dp(14f), art.dp(if (warn >= 0) 15f else 13f), if (warn >= 0) art.ambar else art.muted,
+            art.regular, maxW = (rearLeft - art.dp(14f) - x0).coerceAtLeast(art.dp(40f)),
+        )
     }
 
     /** "saindo da faixa" do lado da linha que o carro está passando (o alerta de saída de faixa do carro). */
@@ -588,5 +604,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
 
         /** A letra do "ACC 115" no verde. */
         const val CHIP_INK = 0xFF08281A.toInt()
+
+        /** O fundo dos números dos pneus em cima da estrada. */
+        const val PILL = 0xD90A111E.toInt()
     }
 }

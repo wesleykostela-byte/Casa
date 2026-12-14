@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import kotlin.math.exp
+import kotlin.math.min
 
 /**
  * v90: o que a visão do carro (aba Estrada, a opção B que o Wesley escolheu em 14/12) mostra, das leituras do painel
@@ -101,8 +102,9 @@ internal class CenaArt(private val art: TelaArt) {
         val bottom = r.bottom
         val depth = bottom - horizon
         val cx = r.centerX()
-        // a faixa do carro tem 34,5% da largura embaixo (o desenho aprovado: 280 de 812)
-        val laneBottom = r.width() * 0.345f
+        // a faixa do carro embaixo: 282 de 812 deitada (o desenho aprovado); em pé, a visão é mais alta e a faixa (e o
+        // carro) fica mais larga
+        val laneBottom = min(r.width() * 0.42f, r.height() * 0.69f)
         val s0 = laneBottom / LANE_M.toFloat()
         fun k(d: Double) = (D0 / (D0 + d)).toFloat()
         fun y(d: Double) = horizon + depth * k(d)
@@ -160,7 +162,8 @@ internal class CenaArt(private val art: TelaArt) {
         if (lead == null) {
             leadD = Double.NaN
         } else {
-            val target = barsTo + Cena.LEAD_AFTER_M.getValue(lead)
+            // depois das barras do ACC; sem elas, logo depois do teto (o "muito perto" fica perto mesmo)
+            val target = (if (s.gap != null) barsTo else barsFrom) + Cena.LEAD_AFTER_M.getValue(lead)
             leadD = if (leadD.isNaN() || dt == 0.0) target else leadD + (target - leadD) * (1 - exp(-dt / 0.35))
             settling = kotlin.math.abs(leadD - target) > 0.3
             leadCar(c, cx, y(leadD), LEAD_WIDTH_M.toFloat() * s0 * k(leadD) * carScale)
@@ -237,8 +240,9 @@ internal class CenaArt(private val art: TelaArt) {
         private val clusterL = pathOf("M84 274 L168 276 Q176 278 172 288 L164 298 L86 296 Q78 294 78 286 Z")
         private val clusterR = pathOf("M516 274 L432 276 Q424 278 428 288 L436 298 L514 296 Q522 294 522 286 Z")
         private val bumper = pathOf("M72 364 Q300 374 528 364 L530 384 Q530 404 508 406 L92 406 Q70 404 70 384 Z")
-        private val arrowL = pathOf("M62 262 L30 290 L62 318 Z")
-        private val arrowR = pathOf("M538 262 L570 290 L538 318 Z")
+        // as setas do lado do vidro, acima dos números dos pneus
+        private val arrowL = pathOf("M140 176 L106 204 L140 232 Z")
+        private val arrowR = pathOf("M460 176 L494 204 L460 232 Z")
 
         fun draw(c: Canvas, p: Paint, s: Cena, blinkOn: Boolean) {
             p.style = Paint.Style.FILL
@@ -265,7 +269,12 @@ internal class CenaArt(private val art: TelaArt) {
             c.drawPath(trunkLine, p)
             c.drawPath(lowLine, p)
             p.style = Paint.Style.FILL
-            // a barra de luz de ponta a ponta e as lanternas: acesas sempre (como andando à noite), fortes no freio
+            // a barra de luz de ponta a ponta e as lanternas: acesas sempre (como andando à noite), fortes e com brilho em
+            // volta no freio
+            if (s.braking) {
+                p.color = BRAKE_GLOW
+                c.drawRoundRect(80f, 264f, 520f, 308f, 20f, 20f, p)
+            }
             val tail = if (s.braking) BRAKE else TAIL
             p.color = tail
             c.drawRoundRect(96f, 282f, 504f, 290f, 4f, 4f, p)
@@ -341,8 +350,9 @@ internal class CenaArt(private val art: TelaArt) {
         const val SHADOW = 0xFF05090F.toInt()
         const val LEAD_BODY = 0xFF3A4658.toInt()
         const val LEAD_GLASS = 0xFF1B2534.toInt()
-        const val TAIL = 0xFFE5484D.toInt()
-        const val BRAKE = 0xFFFF2E2E.toInt()
+        const val TAIL = 0xFFBF3A40.toInt()
+        const val BRAKE = 0xFFFF3B3B.toInt()
+        const val BRAKE_GLOW = 0x55FF3B3B
         const val AMBER = 0xFFF5B841.toInt()
         const val TYRE = 0xFF0F141C.toInt()
         const val WHITE = 0xFFF5F8FB.toInt()
