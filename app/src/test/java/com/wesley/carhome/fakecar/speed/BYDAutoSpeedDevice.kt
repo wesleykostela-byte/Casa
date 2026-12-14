@@ -7,6 +7,8 @@ import com.wesley.carhome.fakecar.FakeCar
 class BYDAutoSpeedDevice private constructor() : AbsBYDAutoDevice() {
     override fun getType(): Int = 1006
     fun getCurrentSpeed(): Double = FakeCar.speed
+    fun getBrakeDeepness(): Int = FakeCar.brake
+    fun getAccelerateDeepness(): Int = 0
 
     companion object {
         private var instance: BYDAutoSpeedDevice? = null

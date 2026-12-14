@@ -9,12 +9,18 @@ class BYDAutoLightDevice private constructor() : AbsBYDAutoDevice() {
     fun getLightStatus(light: Int): Int = when (light) {
         LIGHT_HIGH_BEAM -> FakeCar.highBeam
         LIGHT_LOW_BEAM -> FakeCar.lowBeam
+        LIGHT_LEFT_TURN_SIGNAL -> FakeCar.turnLeft
+        LIGHT_RIGHT_TURN_SIGNAL -> FakeCar.turnRight
         else -> 0
     }
+    fun getTurnLightState(): Int = if (FakeCar.turnLeft == 1) 1 else if (FakeCar.turnRight == 1) 2 else 0
+    fun getStopLightState(): Int = if (FakeCar.brake > 0) 1 else 3
 
     companion object {
         const val LIGHT_LOW_BEAM = 3
         const val LIGHT_HIGH_BEAM = 4
+        const val LIGHT_LEFT_TURN_SIGNAL = 6
+        const val LIGHT_RIGHT_TURN_SIGNAL = 7
         private var instance: BYDAutoLightDevice? = null
 
         @JvmStatic

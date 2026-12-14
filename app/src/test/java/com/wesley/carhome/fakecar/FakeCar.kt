@@ -40,6 +40,11 @@ object FakeCar {
     var lane = 0
     var tja = 0
     var radar = intArrayOf(255, 1200, 800, 255)
+    /** v88: setas (1 acesa), pedal do freio e as funções por número (número -> valor) do get genérico. */
+    var turnLeft = 0
+    var turnRight = 0
+    var brake = 0
+    var features = HashMap<Int, Int>()
     val calls = mutableListOf<String>()
 
     fun reset() {
@@ -47,6 +52,7 @@ object FakeCar {
         acOn = 0; acTemp = 22; acTempPassenger = 22; fan = 3; mode = 1; cycle = 0; outside = 31; separate = 0
         tempOnlyFromVoice = false; windowsStuck = false
         accSpeed = 110; accDistance = 3; lane = 0; tja = 0; radar = intArrayOf(255, 1200, 800, 255)
+        turnLeft = 0; turnRight = 0; brake = 0; features = HashMap()
         calls.clear()
     }
 
@@ -63,7 +69,14 @@ abstract class AbsBYDAutoDevice {
     }
 
     protected open fun onSet(featureId: Int, value: Int): Int = -10011
+
+    /** O "get" genérico por número (v88), como o da central: devolve um valor com campos públicos (e a hora). */
+    fun get(ids: IntArray, type: Class<*>): FakeEventValue =
+        FakeEventValue(FakeCar.features[ids.firstOrNull() ?: 0] ?: -10011, if (type == Double::class.javaObjectType) 1.5 else 0.0, System.nanoTime())
 }
+
+/** O valor de um evento da central, de mentira (v88). */
+class FakeEventValue(@JvmField val intValue: Int, @JvmField val doubleValue: Double, @JvmField val timestamp: Long)
 
 /** Os números das funções, em grupos (como na central nova). */
 class BYDAutoFeatureIds {
@@ -86,6 +99,20 @@ class BYDAutoFeatureIds {
         companion object {
             const val ADAS_ACC_TARGET_DISTANCE = 1342177300
             const val ADAS_LANE_LINE_LEFT = 1342177301
+            const val ADAS_LEFT_LINE_TRACKING_STATUS = 828375052
+            const val ADAS_LKS_MODE = 828375054
+        }
+    }
+
+    class Instrument {
+        companion object {
+            const val INSTRUMENT_2IN1_ACC_DISTANCE = 592445453
+        }
+    }
+
+    class Body {
+        companion object {
+            const val BODYWORK_STEERING_WHEEL_ANGEL = 300941320
         }
     }
 }

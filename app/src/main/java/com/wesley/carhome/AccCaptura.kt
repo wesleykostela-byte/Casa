@@ -314,17 +314,41 @@ internal class AccSessao {
             last.putAll(values)
             return listOf(head(time, speed, gear) + "valores no começo (${values.size}):") + group(values)
         }
+        // v88: a cada [WINDOW] leituras recomeça a conta de mudanças de cada valor
+        if (++windowReadings > WINDOW) {
+            windowReadings = 1
+            changeCount.clear()
+        }
         val changed = ArrayList<String>()
+        val quieted = ArrayList<String>()
         for ((k, v) in values) {
             val before = last[k]
-            if (before == null) changed += "$k = $v (novo)"
-            else if (before != v) changed += "$k: $before -> $v"
             last[k] = v
+            if (before == null) {
+                changed += "$k = $v (novo)"
+                continue
+            }
+            if (before == v || k in muted) continue
+            // muda quase a cada segundo (acelerômetro, pedal no manual): para de ir aqui, vai só nas leituras completas
+            val n = (changeCount[k] ?: 0) + 1
+            changeCount[k] = n
+            if (n >= MUTE_CHANGES) {
+                muted += k
+                quieted += k
+            }
+            changed += "$k: $before -> $v"
         }
         if (changed.isEmpty()) return emptyList()
         changeLines++
-        return wrap(head(time, speed, gear), changed)
+        val out = wrap(head(time, speed, gear), changed)
+        return if (quieted.isEmpty()) out
+        else out + "$time | mudam o tempo todo, deixam de ir a cada segundo: ${quieted.joinToString(", ")}"
     }
+
+    /** Valores que mudam o tempo todo e deixaram de ir a cada segundo (v88). */
+    val muted = LinkedHashSet<String>()
+    private val changeCount = HashMap<String, Int>()
+    private var windowReadings = 0
 
     /**
      * Uma leitura completa de uma parte do carro: na primeira, todos os valores; depois, o que mudou desde a anterior. O
@@ -360,7 +384,8 @@ internal class AccSessao {
 
     fun summary(why: String): String =
         "captura do ACC parou ($why): $readings leituras, $changeLines com mudança, $marks marcas, ${last.size} valores, " +
-            "média de ${avgMs()} ms no carro" + if (watch.isNotEmpty()) ", ${watch.size} lidos a mais" else ""
+            "média de ${avgMs()} ms no carro" + (if (watch.isNotEmpty()) ", ${watch.size} lidos a mais" else "") +
+            if (muted.isNotEmpty()) ", ${muted.size} calados" else ""
 
     private fun avgMs(): Long = if (msCount == 0) -1L else msSum / msCount
 
@@ -396,10 +421,14 @@ internal class AccSessao {
         const val MAX_WATCH = 30
         private const val MAX_LINE = 900
 
+        /** v88: um valor que mudou tantas vezes em [WINDOW] leituras deixa de ir a cada segundo. */
+        const val MUTE_CHANGES = 40
+        const val WINDOW = 60
+
         /** Contadores, relógios, médias e cargas: mudam sozinhos e não dizem nada do ACC. */
         internal val NO_WATCH = Regex(
             "Journey|Mileage|Time|Hour|Minute|Second|Average|Consum|Percent|Charg|Energ|Ener[yg]|Fuel|Battery|Power|Temp|" +
-                "Brightness|Backlight|Countdown|Appointment|Odometer|Total",
+                "Brightness|Backlight|Countdown|Appointment|Odometer|Total|AxValue|Slope|CurrentSpeed|Gateway|Humidity|LightIntensity",
         )
     }
 }

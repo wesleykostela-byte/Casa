@@ -14,6 +14,24 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 88
+
+Pelo registro de 14/12, 12h59 (a primeira captura do ACC, 23 minutos de estrada):
+
+- **O que já deu para entender:**
+  - o ACC ligado ou ativo, pela cor do ícone: branco é em espera, verde é controlando;
+  - a velocidade programada;
+  - o nível de distância escolhido no volante (1 a 4);
+  - o carro da frente, numa escala de 6 (nenhum) até 1 (colado). O carro da frente aparece mesmo com o ACC desligado, como no teste das 12h56.
+- **O que faltava e agora é lido a cada segundo:**
+  - a seta e o pisca-alerta, a luz de freio e a ré;
+  - os pedais;
+  - a posição do carro na faixa;
+  - pelo número das funções da central: as linhas da faixa (esquerda e direita), o ponto cego e os alertas, o reconhecimento de placas, o ângulo do volante e o giro do carro.
+
+  Pelos métodos de antes, as faixas vinham sempre "sem sinal".
+- **Menos barulho:** um valor que muda quase todo segundo, como o acelerômetro, deixa de ir a cada segundo e fica só nas leituras completas. Antes ele enchia a captura.
+
 ## Novidades da versão 87
 
 Primeiro passo da tela "tipo Tesla" (o carro, as faixas, o carro da frente e os sensores em volta):
