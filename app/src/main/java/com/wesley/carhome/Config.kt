@@ -467,6 +467,18 @@ class Config(ctx: Context) {
         Registro.i("localização", logLine)
     }
 
+    // ---------- v82 ----------
+
+    /** Guardar no aparelho o mapa de velocidades de Rondônia e Mato Grosso inteiro ([MapaLimites]). */
+    var limitRegionWanted: Boolean
+        get() = flag("limit_region_wanted", true)
+        set(v) = putFlag("limit_region_wanted", v)
+
+    /** A data do mapa (gerado em, ms) da região já guardada; 0 = nenhuma. */
+    var limitRegionBuilt: Long
+        get() = s("limit_region_built", "0").toLongOrNull() ?: 0L
+        set(v) = putNow("limit_region_built", v.toString())
+
     // ---------- v81 ----------
 
     /** A última rota até em casa ([CasaRota]): "relação,lat,lon,quando" (posição a uns 1 km). */

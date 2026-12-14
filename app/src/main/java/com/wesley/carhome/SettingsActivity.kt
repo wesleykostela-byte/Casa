@@ -215,6 +215,11 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
         findViewById<Button>(R.id.btnAutoStart).setOnClickListener { fixAutoStart() }
         findViewById<Button>(R.id.btnWeeklyNow).setOnClickListener { sendWeekly() }
+        findViewById<Button>(R.id.btnLimitMap).setOnClickListener {
+            cfg.limitRegionWanted = true
+            MapaLimites.maybeDownloadRegion(this, force = true)
+            showLimitMap(30)
+        }
         findViewById<Button>(R.id.btnWorkHere).setOnClickListener { saveWorkHere() }
         findViewById<Button>(R.id.btnDepartTest).setOnClickListener {
             save()
@@ -786,6 +791,14 @@ class SettingsActivity : AppCompatActivity() {
         workShownText = workShown()
         etWork.setText(workShownText)
         showRoutine()
+        showLimitMap(0)
+    }
+
+    /** v82: como está o mapa de velocidades guardado; [repeat] = quantas vezes atualizar de 2 em 2 s (baixando). */
+    private fun showLimitMap(repeat: Int) {
+        val tv = findViewById<TextView>(R.id.tvLimitMap) ?: return
+        tv.text = try { MapaLimites.status(this) } catch (e: Exception) { "" }
+        if (repeat > 0) tv.postDelayed({ if (!isFinishing) showLimitMap(repeat - 1) }, 2_000)
     }
 
     /** O trabalho no campo: o endereço achado no mapa ou as coordenadas. */

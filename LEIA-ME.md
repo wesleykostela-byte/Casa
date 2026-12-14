@@ -14,6 +14,14 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 82
+
+- **O mapa de velocidades de Rondônia e Mato Grosso fica guardado inteiro no aparelho** (pedido do Wesley em 13/12). Ele é baixado sozinho depois da atualização, com o carro ligado e com internet. São uns 3,4 MB, 1.624 quadradinhos, em uns 45 pedidos. Com ele, a plaquinha funciona sem internet nesses dois estados.
+  - O APK não muda de tamanho, porque o mapa não vai dentro dele. O Brasil inteiro daria 51 MB; fora de RO e MT, continuam vindo só os quadradinhos por onde o carro passa, de poucos KB cada.
+  - Quando sai o mapa do mês, os dois estados são baixados de novo.
+  - Em Configurações, a seção "Mapa de velocidades" mostra como está e tem o botão "Baixar agora".
+- Como está o mapa, medido em 13/12/2026: 1,15 milhão de vias, 486 mil com limite. Perto de Cuiabá e Cáceres, as BRs (trunk) têm limite em 87% a 100% do comprimento; as estradas menores (tertiary), quase nada.
+
 ## Novidades da versão 81
 
 Correções da viagem de volta de Cuiabá (13/12). Na saída, a tela disse "280 km de sobra"; duas horas depois, "falta combustível".

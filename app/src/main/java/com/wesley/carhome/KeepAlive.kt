@@ -46,6 +46,8 @@ class KeepAliveService : Service() {
             try { Manutencao.maybeWarn(this@KeepAliveService) } catch (e: Exception) { }
             // v81: a conta da autonomia no registro a cada 30 minutos com o carro ligado
             try { Autonomia.maybeLog(this@KeepAliveService) } catch (e: Exception) { }
+            // v82: o mapa de velocidades de Rondônia e Mato Grosso guardado inteiro (uma vez por mapa novo)
+            try { MapaLimites.maybeDownloadRegion(this@KeepAliveService) } catch (e: Exception) { }
             handler.postDelayed(this, 60_000)
         }
     }

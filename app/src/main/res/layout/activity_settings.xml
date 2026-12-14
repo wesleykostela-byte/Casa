@@ -382,6 +382,20 @@
             android:text="Testar: abrir agora e voltar"
             android:textAllCaps="false" />
 
+        <TextView style="@style/Section" android:text="Mapa de velocidades" />
+        <TextView
+            style="@style/Label"
+            android:text="A plaquinha de velocidade máxima usa um mapa guardado no aparelho (do OpenStreetMap, atualizado todo mês). Rondônia e Mato Grosso ficam guardados inteiros (uns 3,4 MB), para funcionar sem internet; fora deles, o Jarvis baixa só os pedaços por onde o carro passa." />
+        <TextView
+            android:id="@+id/tvLimitMap"
+            style="@style/Label" />
+        <Button
+            android:id="@+id/btnLimitMap"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Baixar agora o mapa de Rondônia e Mato Grosso"
+            android:textAllCaps="false" />
+
         <TextView style="@style/Section" android:text="Resumo da semana e manutenção" />
         <CheckBox
             android:id="@+id/cbWeekly"

@@ -213,7 +213,10 @@ object MapaLimites {
         return Result(Status.READY, a)
     }
 
-    private fun tileFile(id: Int, idx: Index): File? = dir?.let { File(it, "q_${idx.builtAt}_$id.gz") }
+    /** O quadradinho no aparelho: o da região baixada (RO e MT) ou o baixado na passagem. */
+    private fun tileFile(id: Int, idx: Index): File? = dir?.let { d ->
+        File(d, "r_${idx.builtAt}_$id.gz").takeIf { it.exists() } ?: File(d, "q_${idx.builtAt}_$id.gz")
+    }
 
     private fun loadIndexAsync() {
         if (indexBusy) return
@@ -233,7 +236,9 @@ object MapaLimites {
                             idx = parseIndex(all) ?: throw IOException("índice do mapa incompleto")
                             f.writeBytes(all)
                             // os quadradinhos do mapa antigo saem (o nome leva a data do mapa)
-                            d.listFiles()?.filter { it.name.startsWith("q_") && !it.name.startsWith("q_${built}_") }?.forEach { it.delete() }
+                            d.listFiles()?.filter {
+                                (it.name.startsWith("q_") && !it.name.startsWith("q_${built}_")) || (it.name.startsWith("r_") && !it.name.startsWith("r_${built}_"))
+                            }?.forEach { it.delete() }
                             Registro.i("limite", "mapa de velocidades: índice novo com $n quadradinhos")
                         } else {
                             f.setLastModified(System.currentTimeMillis())
@@ -339,7 +344,144 @@ object MapaLimites {
         val idx = index
         val built = idx?.let { java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale("pt", "BR")).format(java.util.Date(it.builtAt)) }
         return (if (idx != null) "mapa de $built, ${idx.entries.size} quadradinhos" else "índice ainda não baixado") +
-            "; ${files.size} guardados no aparelho (${CarState.dec(mb)} MB)" + (lastError?.let { "; último erro: $it" } ?: "")
+            "; ${files.size} guardados na passagem (${CarState.dec(mb)} MB); " + regionStatus(ctx) + (lastError?.let { "; último erro: $it" } ?: "")
+    }
+
+    // ---------- a região guardada inteira (v82: Rondônia e Mato Grosso, pedido do Wesley em 13/12) ----------
+
+    /**
+     * Retângulos que cobrem Mato Grosso e Rondônia (pegam um pouco dos vizinhos): sul, norte, oeste, leste. No mapa de
+     * 13/12/2026, os dois juntos deram 1.624 quadradinhos e 3,4 MB.
+     */
+    private val REGION = listOf(
+        doubleArrayOf(-18.05, -7.35, -61.65, -50.20),
+        doubleArrayOf(-13.70, -7.95, -66.85, -59.75),
+    )
+    const val REGION_NAME = "Rondônia e Mato Grosso"
+    private const val REGION_GROUP_MAX = 1_500_000L
+    private const val REGION_FAIL_WAIT_MS = 10 * 60_000L
+
+    private val regionWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "mapa-regiao").apply { isDaemon = true } }
+    @Volatile private var regionBusy = false
+    @Volatile private var regionFailedAt = 0L
+    @Volatile private var regionDone = 0
+    @Volatile private var regionTotal = 0
+
+    /** Os quadradinhos da região que existem no mapa (em ordem). */
+    internal fun regionTiles(idx: Index): List<Int> {
+        val out = sortedSetOf<Int>()
+        for (b in REGION) {
+            val r0 = tileId(b[0], 0.0) / COLS
+            val r1 = tileId(b[1], 0.0) / COLS
+            val c0 = tileId(0.0, b[2]) % COLS
+            val c1 = tileId(0.0, b[3]) % COLS
+            for (r in r0..r1) for (c in c0..c1) {
+                val t = r * COLS + c
+                if (idx.entries.containsKey(t)) out += t
+            }
+        }
+        return out.toList()
+    }
+
+    /**
+     * Junta em pedidos os quadradinhos que estão um atrás do outro no arquivo (uma faixa de cada vez, até 1,5 MB por
+     * pedido): uns 45 pedidos para os dois estados, em vez de 1.600.
+     */
+    internal fun groups(idx: Index, tiles: List<Int>): List<List<Int>> {
+        val sorted = tiles.mapNotNull { t -> idx.entries[t]?.let { t to it } }.sortedBy { it.second.offset }
+        val out = mutableListOf<MutableList<Int>>()
+        var end = -1L
+        var start = 0L
+        for ((t, e) in sorted) {
+            val cur = out.lastOrNull()
+            if (cur != null && e.offset == end && e.offset + e.length - start <= REGION_GROUP_MAX) {
+                cur += t
+            } else {
+                out += mutableListOf(t)
+                start = e.offset
+            }
+            end = e.offset + e.length
+        }
+        return out
+    }
+
+    /**
+     * Chamado a cada minuto (pela conferência): se a região ainda não está guardada para o mapa de agora, baixa em
+     * segundo plano. Depois de uma falha (sem internet), tenta de novo em 10 minutos. [force] = pelo botão.
+     */
+    fun maybeDownloadRegion(ctx: Context, force: Boolean = false) {
+        val app = ctx.applicationContext
+        init(app)
+        val cfg = Config(app)
+        if (!cfg.limitRegionWanted || regionBusy || noNetwork) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && regionFailedAt != 0L && now - regionFailedAt < REGION_FAIL_WAIT_MS) return
+        val idx = index ?: run {
+            if (force || !failedRecently()) loadIndexAsync()
+            return
+        }
+        if (!force && cfg.limitRegionBuilt == idx.builtAt) return
+        downloadRegion(app, idx)
+    }
+
+    private fun downloadRegion(app: Context, idx: Index) {
+        regionBusy = true
+        regionWorker.execute {
+            val t0 = SystemClock.elapsedRealtime()
+            try {
+                val d = dir ?: return@execute
+                val all = regionTiles(idx)
+                regionTotal = all.size
+                val todo = all.filter { !File(d, "r_${idx.builtAt}_$it.gz").exists() }
+                regionDone = all.size - todo.size
+                if (todo.isNotEmpty()) Registro.i("limite", "baixando o mapa de velocidades de $REGION_NAME: ${todo.size} quadradinhos")
+                var bytes = 0L
+                for (g in groups(idx, todo)) {
+                    val first = idx.entries[g.first()]!!
+                    val last = idx.entries[g.last()]!!
+                    val data = range(first.offset, last.offset + last.length - 1)
+                    for (t in g) {
+                        val e = idx.entries[t]!!
+                        val from = (e.offset - first.offset).toInt()
+                        val tmp = File(d, "r_${idx.builtAt}_$t.tmp")
+                        tmp.writeBytes(data.copyOfRange(from, from + e.length))
+                        tmp.renameTo(File(d, "r_${idx.builtAt}_$t.gz"))
+                    }
+                    bytes += data.size
+                    regionDone += g.size
+                }
+                Config(app).limitRegionBuilt = idx.builtAt
+                regionFailedAt = 0L
+                if (todo.isNotEmpty()) {
+                    Registro.i(
+                        "limite",
+                        "mapa de velocidades de $REGION_NAME guardado: ${all.size} quadradinhos, ${CarState.dec(bytes / 1_048_576.0)} MB baixados em " +
+                            "${(SystemClock.elapsedRealtime() - t0) / 1000} s",
+                    )
+                }
+            } catch (e: Exception) {
+                regionFailedAt = SystemClock.elapsedRealtime()
+                lastError = e.javaClass.simpleName + (e.message?.let { ": $it" } ?: "")
+                Registro.w("limite", "o mapa de $REGION_NAME parou em $regionDone de $regionTotal (tento de novo em 10 minutos): $lastError")
+            } finally {
+                regionBusy = false
+            }
+        }
+    }
+
+    /** Para Configurações e o registro: como está a região guardada. */
+    fun regionStatus(ctx: Context): String {
+        init(ctx)
+        val cfg = Config(ctx.applicationContext)
+        val files = dir?.listFiles()?.filter { it.name.startsWith("r_") && it.name.endsWith(".gz") }.orEmpty()
+        val mb = CarState.dec(files.sumOf { it.length() } / 1_048_576.0)
+        return when {
+            !cfg.limitRegionWanted -> "$REGION_NAME: desligado"
+            regionBusy -> "$REGION_NAME: baixando ($regionDone de $regionTotal quadradinhos)"
+            index != null && cfg.limitRegionBuilt == index?.builtAt -> "$REGION_NAME guardados no aparelho (${files.size} quadradinhos, $mb MB)"
+            files.isNotEmpty() -> "$REGION_NAME: $regionDone de $regionTotal guardados ($mb MB); falta terminar (precisa de internet)"
+            else -> "$REGION_NAME: ainda não baixados (precisa de internet; uns 3,4 MB)"
+        }
     }
 
     /** Para os testes: põe um índice e quadradinhos na memória, sem rede. */
