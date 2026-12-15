@@ -193,6 +193,7 @@ class MainActivity : AppCompatActivity() {
         ui.tabs.onSelect = { i -> openTab(i) }
         ui.viagem.onNewTrip = { confirmNewTrip() }
         ui.estrada.onPopup = { onPopupTap() }
+        ui.estrada.onPainel = { onPainelTap() }
         ui.showTab(Abas.current)
         ui.tabs.post { logArea() }
         ui.showExchange(said, answer, answerMuted, greetingShown)
@@ -200,6 +201,33 @@ class MainActivity : AppCompatActivity() {
         renderWork()
         renderGate()
         refreshChips()
+        // v94: o Jarvis foi levado para o painel de instrumentos (o botão do Electro): lá aparece a tela própria do painel,
+        // no tamanho dele, no lugar das abas e dos cartões da central
+        if (Painel.onSecondary(this)) {
+            Registro.i("painel", "o Jarvis está na ${Painel.where(this)}: mostrando a tela do painel")
+            setContentView(PainelView(this))
+        }
+    }
+
+    /**
+     * v94: o botão "painel" da aba Estrada: manda a tela do painel ([PainelActivity]) para o painel de instrumentos, ou
+     * tira de lá se já estiver aberta. O ADB pode demorar: fora da linha da tela.
+     */
+    private fun onPainelTap() {
+        if (Painel.open()) {
+            Painel.close()
+            showToast("Tirei do painel.")
+            ui.estrada.invalidate()
+            return
+        }
+        showToast("Mandando para o painel...")
+        Thread({
+            val msg = try { Painel.send(this) } catch (e: Exception) { "Não consegui mandar para o painel." }
+            handler.post {
+                showToast(msg)
+                if (resumed) ui.estrada.invalidate()
+            }
+        }, "painel-mandar").start()
     }
 
     // ---------- abas (v71) ----------
@@ -380,6 +408,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         resumed = true
         KeepAlive.screenVisible = true
+        Painel.logTelasOnce(this)
         CarBubble.screenChanged()
         CarLive.poke(this)
         Brain.reload(this)

@@ -57,14 +57,15 @@ object CarLive {
     }
 
     private fun wanted(app: Context): Boolean =
-        carOn && (KeepAlive.screenVisible || CarBubble.showing) && Config(app).carEnabled
+        carOn && (KeepAlive.screenVisible || CarBubble.showing || Painel.visible) && Config(app).carEnabled
 
     /**
      * v90: com a aba Estrada aberta na tela, o painel traz também o ACC, a faixa e as luzes para a visão do carro
-     * ("painel cena"); fora dela (o pop-up por cima do Waze, as outras abas), só o painel de sempre.
+     * ("painel cena"); fora dela (o pop-up por cima do Waze, as outras abas), só o painel de sempre. v94: e com a tela do
+     * painel de instrumentos aparecendo ([Painel.visible]).
      */
     internal fun panelCommand(): String =
-        if (KeepAlive.screenVisible && Abas.current == Abas.ESTRADA) "painel cena" else "painel"
+        if ((KeepAlive.screenVisible && Abas.current == Abas.ESTRADA) || Painel.visible) "painel cena" else "painel"
 
     private fun loop(app: Context) {
         var lastOk = SystemClock.elapsedRealtime()

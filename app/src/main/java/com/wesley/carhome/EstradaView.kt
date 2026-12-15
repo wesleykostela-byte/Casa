@@ -143,6 +143,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     private val cena = CenaArt(art)
     private var data: EstradaData? = null
     private val button = RectF()
+    /** v94: o botão "painel" (manda a tela do painel para o painel de instrumentos). */
+    private val button2 = RectF()
     private val view = RectF()
     private val clip = Path()
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -162,6 +164,9 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
 
     /** Toque em "pop-up". */
     var onPopup: (() -> Unit)? = null
+
+    /** v94: toque em "painel". */
+    var onPainel: (() -> Unit)? = null
 
     fun show(d: EstradaData) {
         data = d
@@ -200,9 +205,14 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         if (e.action == MotionEvent.ACTION_DOWN) return !button.isEmpty
         if (e.action == MotionEvent.ACTION_UP) {
             val slop = art.dp(12f)
-            if (e.x in button.left - slop..button.right + slop && e.y in button.top - slop..button.bottom + slop) {
+            // v94: os dois botões ficam lado a lado: a folga do toque não passa da metade do espaço entre eles
+            val gapHalf = if (button2.isEmpty) slop else minOf(slop, (button2.left - button.right) / 2)
+            if (e.x in button.left - slop..button.right + gapHalf && e.y in button.top - slop..button.bottom + slop) {
                 performClick()
                 onPopup?.invoke()
+            } else if (!button2.isEmpty && e.x in button2.left - gapHalf..button2.right + slop && e.y in button2.top - slop..button2.bottom + slop) {
+                performClick()
+                onPainel?.invoke()
             }
         }
         return true
@@ -228,7 +238,15 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         button.set(padX, top + (headH - bh) / 2, padX + bw, top + (headH + bh) / 2)
         art.card(c, button, edge = art.ciano, background = art.bg)
         art.text(c, "pop-up", button.centerX(), button.centerY() + art.dp(7f), art.dp(20f), art.text, art.medium, Paint.Align.CENTER, bw - art.dp(16f))
-        infoLine(c, d, button.right + art.dp(22f), button.centerY() + art.dp(7f), w - padX)
+        // v94: "painel" ao lado (com a tela do painel aberta, "sair do painel")
+        val painelOn = Painel.open()
+        val label2 = if (painelOn) "sair do painel" else "painel"
+        art.fit(label2, art.dp(20f), art.medium, 0f)
+        val bw2 = art.paint.measureText(label2) + art.dp(40f)
+        button2.set(button.right + art.dp(12f), button.top, button.right + art.dp(12f) + bw2, button.bottom)
+        art.card(c, button2, edge = if (painelOn) art.ciano else art.line, background = art.bg)
+        art.text(c, label2, button2.centerX(), button2.centerY() + art.dp(7f), art.dp(20f), if (painelOn) art.text else art.muted, art.medium, Paint.Align.CENTER, bw2 - art.dp(16f))
+        infoLine(c, d, button2.right + art.dp(22f), button.centerY() + art.dp(7f), w - padX)
         val area = RectF(padX, top + headH + art.dp(12f), w - padX, h - art.dp(12f))
         if (land) landscape(c, d, area) else portrait(c, d, area)
         // as faixas andando e a seta piscando: o próximo quadro (parado e sem seta, nada)

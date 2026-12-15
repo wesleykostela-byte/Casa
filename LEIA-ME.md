@@ -14,6 +14,14 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 94
+
+O painel de instrumentos (8,8 polegadas no King) é uma segunda tela do mesmo Android da central. Em 15/12 o botão flutuante do Electro levou o Jarvis para lá, mas com o desenho da central, espremido.
+
+- **Uma tela própria para o painel.** Quando o Jarvis vai para o painel, ele mostra uma tela feita para lá, sem abas e sem cartões. Na esquerda ficam a velocidade e a plaquinha da máxima, no meio a visão do carro (estrada, carro da frente, linhas e setas) e na direita o ACC, a distância e a marcha. Em uma tela mais estreita, a visão ocupa tudo e os números ficam por cima. A tela se ajusta ao tamanho que a central der, porque a BYD não publica a resolução do painel.
+- **O Jarvis manda a tela para o painel sozinho (teste).** A aba Estrada ganhou o botão **painel**, ao lado do "pop-up". Ele abre a tela do painel no painel de instrumentos, sem passar pelo Electro. Primeiro tenta pelo Android e, se a central recusar, pelo ADB da própria central. Com a tela aberta, o botão vira **sair do painel**.
+- **O registro anota as telas da central:** o número, o nome, o tamanho em pixels e a densidade de cada uma, e em qual tela o Jarvis está. É assim que vamos saber o tamanho exato do painel.
+
 ## Novidades da versão 93
 
 Pelo relato do Wesley em 15/12: saindo de casa, o Jarvis perguntou "quer que eu feche o portão?", o bom dia começou por cima e só deu para fechar com o sinal de luz alta.
