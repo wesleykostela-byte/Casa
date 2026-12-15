@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import org.robolectric.annotation.Config as RoboConfig
 
@@ -20,6 +21,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * telas; e o próprio Jarvis tenta mandar a tela para o painel.
  */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RoboConfig(sdk = [34], application = Application::class)
 class V94Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
