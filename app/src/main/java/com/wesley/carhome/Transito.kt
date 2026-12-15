@@ -96,6 +96,8 @@ object Transito {
     @Volatile private var ultimo: P? = null
     @Volatile private var rumo: Double? = null
     @Volatile private var logado = ""
+    /** Consultas seguidas sem via (uma rua que o TomTom não tem): a próxima tentativa demora mais, até 1 minuto. */
+    @Volatile private var falhas = 0
     @Volatile private var logadoEm = 0L
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "transito").apply { isDaemon = true } }
 
@@ -135,9 +137,14 @@ object Transito {
                 if (nova != null) {
                     frente = nova
                     aviso = null
+                    falhas = 0
                     anotar(app, nova)
-                } else if (frente == null) {
-                    tentarDepois = SystemClock.elapsedRealtime() + 20_000L
+                } else {
+                    // nenhuma via aqui (uma rua que o TomTom não tem, o carro num cruzamento): a via velha sai se o carro
+                    // já saiu dela, e a próxima tentativa demora 20 s, 40 s, até 1 minuto
+                    frente?.let { if (foraDaVia(it, car)) frente = null }
+                    falhas = minOf(falhas + 1, 3)
+                    tentarDepois = SystemClock.elapsedRealtime() + 20_000L * falhas
                 }
             } catch (e: java.io.IOException) {
                 // sem internet (o 4G do carro caiu, um túnel): tenta de novo em meio minuto
@@ -550,5 +557,6 @@ object Transito {
         aviso = null
         ultimo = null
         rumo = null
+        falhas = 0
     }
 }
