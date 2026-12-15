@@ -14,6 +14,17 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 92
+
+Pelo teste do Wesley em 15/12 e pelas capturas de 14/12:
+
+- **O carro da frente na mesma hora que o painel.** Na v91 o carro verde apareceu uma vez só, rápido e fora da hora do painel. O número que a central mais manda seguindo um carro é o 6, e a v91 o tratava como nenhum carro. Às 12h57 de 14/12, com o ACC em 115 e o carro a 77 km/h, era 6. Às 18h50, quando "o carrinho verde fica aceso", também era 6, e ele sumiu quando virou 2. Agora:
+  - 6 é carro com a faixa verde, como o 5;
+  - 1 é carro sem faixa, como diz a própria central;
+  - só o 2 é nenhum carro, e o carro preto da v90 continua fora.
+- **O carro da frente mais fácil de ver:** mais perto (a faixa verde termina a 8 m depois das barras, eram 20), um quarto maior e com um contorno claro, para não sumir em cima da faixa verde. Ele também fica meio segundo a mais na tela quando o número pisca entre um carro e nenhum de uma leitura para a outra.
+- **"Fechar" e depois "portão".** Com uma pausa depois do "fechar", a janelinha entendia "fechar" sozinho como despedida e encerrava. Agora ela mostra "Fechar o quê?" e ouve mais uma vez: "portão" vira "fechar portão". Se ninguém falar mais nada, aí ela encerra. "Pode fechar", "fecha a janelinha" e "tchau" continuam encerrando na hora.
+
 ## Novidades da versão 91
 
 Pelo registro de 14/12, 19h09, e pelas anotações do Wesley dirigindo (18h40 às 19h00):

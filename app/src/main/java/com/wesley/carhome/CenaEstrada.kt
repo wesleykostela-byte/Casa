@@ -22,8 +22,12 @@ data class Cena(
     /** A distância escolhida no volante, 1 a 4 (0 com o ACC não ativo). */
     val accGap: Int? = null,
     /**
-     * O carro da frente como o painel mostra (v91): 5 = faixa verde (distância segura), 4 = laranja, 3 = vermelha (muito
-     * perto); 1, 2 e 6 = o painel não mostra carro (o 2 era o "carro fantasma" da v90). Vale com o ACC desligado também.
+     * O carro da frente como o painel mostra: 5 = faixa verde (distância segura), 4 = laranja, 3 = vermelha (muito perto);
+     * 2 = nenhum carro (a constante da central NODISPLAY_FRONTCAR_DISTANCE; era o "carro fantasma" da v90). Vale com o ACC
+     * desligado também. v92 (15/12: na v91 o carro verde apareceu uma vez só, e fora da hora do painel): o 6 também é carro
+     * com a faixa verde. É o número que mais aparece seguindo um carro (14/12 12:57, com o ACC em 115 e o carro a 77 km/h;
+     * 18:50, "o carrinho verde fica aceso" com 6, e sumiu quando virou 2). O 1 é carro sem a faixa (a constante
+     * DISPLAY_FRONTCAR_NODISPLAY_DISTANCE).
      */
     val accLead: Int? = null,
     /** A posição na faixa: 1 no meio, 2 saindo pela esquerda, 3 saindo pela direita (o alerta de saída de faixa). */
@@ -49,22 +53,27 @@ data class Cena(
     val departLeft: Boolean get() = lanePos == 2 || (leftLine ?: 0) >= 2
     val departRight: Boolean get() = lanePos == 3 || (rightLine ?: 0) >= 2
 
-    /** O carro da frente a desenhar (3 muito perto, 4 atenção, 5 distância segura), ou null (o painel não mostra). */
-    val lead: Int? get() = accLead?.takeIf { it in 3..5 }
+    /** O carro da frente a desenhar (v92: 1 sem faixa, 3 vermelha, 4 laranja, 5 e 6 verde), ou null (o painel não mostra). */
+    val lead: Int? get() = accLead?.takeIf { it in LEAD_SHOWN }
 
     /** Quantas barras da distância acendem (1 a 4); null sem o ACC ativo. */
     val gap: Int? get() = accGap?.takeIf { accActive && it in 1..4 }
 
     /** O carro da frente em palavras, para o leitor de tela; null = o painel não mostra carro. */
-    val leadText: String? get() = lead?.let { "carro à frente: " + LEAD_WORDS.getValue(it) }
+    val leadText: String? get() = lead?.let { l -> LEAD_WORDS[l]?.let { "carro à frente: $it" } ?: "carro à frente" }
 
     companion object {
+        /** v92: os números em que o painel mostra o carro da frente. */
+        val LEAD_SHOWN = setOf(1, 3, 4, 5, 6)
+
         /**
          * Onde o carro da frente aparece em cada cor, em metros depois das barras da distância (ou do teto, sem elas): só
-         * para o desenho (a central dá a cor, não os metros; a BYD não publica quantos metros é cada uma).
+         * para o desenho (a central dá a cor, não os metros; a BYD não publica quantos metros é cada uma). v92: mais perto
+         * que na v91 (o verde ficava a 20 m, pequeno lá no fundo); o 5 e o 6 no mesmo lugar, porque o painel mostra os dois
+         * iguais.
          */
-        val LEAD_AFTER_M = mapOf(3 to 3.0, 4 to 9.0, 5 to 20.0)
-        val LEAD_WORDS = mapOf(3 to "muito perto", 4 to "atenção à distância", 5 to "distância segura")
+        val LEAD_AFTER_M = mapOf(1 to 8.0, 3 to 1.5, 4 to 4.0, 5 to 8.0, 6 to 8.0)
+        val LEAD_WORDS = mapOf(3 to "muito perto", 4 to "atenção à distância", 5 to "distância segura", 6 to "distância segura")
     }
 }
 
@@ -158,8 +167,18 @@ internal class CenaArt(private val art: TelaArt) {
         // as barras da distância do ACC, logo depois do teto do nosso carro (o chão mais perto fica escondido atrás dele)
         val barsFrom = maxOf(dAt(top) + 1.0, 4.0)
         val barsTo = barsFrom + 3 * BAR_STEP_M + BAR_M
-        // o carro da frente (v91: só nas cores em que o painel mostra), chegando aos poucos no lugar da cor nova
-        val lead = s.lead
+        // o carro da frente (só nos números em que o painel mostra), chegando aos poucos no lugar da cor nova. v92: ele
+        // continua um instante depois da última leitura com carro (a leitura vem a cada meio segundo e o número pisca entre
+        // um carro e nenhum de uma leitura para a outra)
+        val seen = s.lead
+        if (seen != null) {
+            heldLead = seen
+            leadUntil = now + LEAD_HOLD_MS
+        }
+        val lead = seen ?: heldLead?.takeIf { now < leadUntil }
+        if (lead == null) heldLead = null
+        shownLead = lead
+        val holding = seen == null && lead != null
         var settling = false
         if (lead == null) {
             leadD = Double.NaN
@@ -168,14 +187,15 @@ internal class CenaArt(private val art: TelaArt) {
             val target = (if (s.gap != null) barsTo else barsFrom) + Cena.LEAD_AFTER_M.getValue(lead)
             leadD = if (leadD.isNaN() || dt == 0.0) target else leadD + (target - leadD) * (1 - exp(-dt / 0.35))
             settling = kotlin.math.abs(leadD - target) > 0.3
-            // a faixa no chão até ele, na cor do painel: clara perto de nós e forte embaixo dele
-            val band = BAND.getValue(lead)
-            val w = 0.45 * LANE_M
-            val d1 = barsFrom - 0.5
-            val d2 = leadD
-            if (d2 > d1) quad(c, band and 0x00FFFFFF or BAND_SOFT, x(-w, d1), y(d1), x(-w, d2), y(d2), x(w, d2), y(d2), x(w, d1), y(d1))
-            val d0 = maxOf(d1, leadD - 1.6)
-            quad(c, band, x(-w, d0), y(d0), x(-w, d2), y(d2), x(w, d2), y(d2), x(w, d0), y(d0))
+            // a faixa no chão até ele, na cor do painel: clara perto de nós e forte embaixo dele (v92: o 1 é sem faixa)
+            BAND[lead]?.let { band ->
+                val w = 0.45 * LANE_M
+                val d1 = barsFrom - 0.5
+                val d2 = leadD
+                if (d2 > d1) quad(c, band and 0x00FFFFFF or BAND_SOFT, x(-w, d1), y(d1), x(-w, d2), y(d2), x(w, d2), y(d2), x(w, d1), y(d1))
+                val d0 = maxOf(d1, leadD - 1.6)
+                quad(c, band, x(-w, d0), y(d0), x(-w, d2), y(d2), x(w, d2), y(d2), x(w, d0), y(d0))
+            }
         }
         s.gap?.let { g ->
             val w = 0.42 * LANE_M
@@ -184,7 +204,7 @@ internal class CenaArt(private val art: TelaArt) {
                 quad(c, if (i < g) GREEN else BAR_OFF, x(-w, d), y(d), x(-w, d + BAR_M), y(d + BAR_M), x(w, d + BAR_M), y(d + BAR_M), x(w, d), y(d))
             }
         }
-        if (lead != null) leadCar(c, cx, y(leadD), LEAD_WIDTH_M.toFloat() * s0 * k(leadD) * carScale)
+        if (lead != null) leadCar(c, cx, y(leadD), LEAD_WIDTH_M.toFloat() * s0 * k(leadD) * carScale * LEAD_SCALE)
         // v91: a seta de um toque (três piscadas) chega em um ou dois segundos de leitura: a tela segura um pouco mais
         if (s.left) leftUntil = now + SIGNAL_HOLD_MS
         if (s.right) rightUntil = now + SIGNAL_HOLD_MS
@@ -199,6 +219,8 @@ internal class CenaArt(private val art: TelaArt) {
         nextFrameMs = when {
             v > 0.3 || settling -> FRAME_MS
             showLeft || showRight -> BLINK_FRAME_MS
+            // v92: segurando o carro da frente: um quadro quando acabar o tempo, para ele sumir
+            holding -> (leadUntil - now).coerceAtLeast(FRAME_MS)
             else -> 0L
         }
     }
@@ -206,6 +228,14 @@ internal class CenaArt(private val art: TelaArt) {
     /** v91: até quando a seta de cada lado continua piscando na tela (relógio de [draw]). */
     private var leftUntil = 0L
     private var rightUntil = 0L
+
+    /** v92: o último carro da frente lido e até quando ele continua na tela sem leitura nova (relógio de [draw]). */
+    private var heldLead: Int? = null
+    private var leadUntil = 0L
+
+    /** O carro da frente desenhado no último quadro (o número da central), ou null; para os testes. */
+    internal var shownLead: Int? = null
+        private set
 
     /** Uma faixa pintada no chão de [d1] a [d2] metros, com [wM] metros de largura, centrada em [m]. */
     private fun strip(
@@ -247,6 +277,13 @@ internal class CenaArt(private val art: TelaArt) {
         p.color = TAIL
         c.drawRoundRect(cx - w * 0.46f, by - h * 0.50f, cx - w * 0.28f, by - h * 0.40f, w * 0.03f, w * 0.03f, p)
         c.drawRoundRect(cx + w * 0.28f, by - h * 0.50f, cx + w * 0.46f, by - h * 0.40f, w * 0.03f, w * 0.03f, p)
+        // v92: um contorno claro, para o carro verde não sumir em cima da faixa verde
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = maxOf(art.dp(1.5f), w * 0.035f)
+        p.color = LEAD_EDGE
+        c.drawPath(path, p)
+        c.drawRoundRect(cx - w / 2, by - h * 0.66f, cx + w / 2, by - h * 0.02f, w * 0.1f, w * 0.1f, p)
+        p.style = Paint.Style.FILL
     }
 
     /** O nosso sedã branco, de trás (desenho próprio, nas medidas de um quadro 600 x 486). */
@@ -355,6 +392,10 @@ internal class CenaArt(private val art: TelaArt) {
         /** A largura de um carro de verdade (o nosso e o da frente), para a escala do desenho. */
         const val CAR_WIDTH_M = 1.9
         const val LEAD_WIDTH_M = 1.85
+        /** v92: o carro da frente um quarto maior que a escala da estrada (na v91 ficava miúdo). */
+        const val LEAD_SCALE = 1.25f
+        /** v92: quanto tempo o carro da frente continua na tela depois da última leitura com carro. */
+        const val LEAD_HOLD_MS = 600L
 
         const val FRAME_MS = 33L
         const val BLINK_MS = 340L
@@ -377,9 +418,10 @@ internal class CenaArt(private val art: TelaArt) {
         const val SHADOW = 0xFF05090F.toInt()
         const val LEAD_BODY = 0xFF34B06E.toInt()
         const val LEAD_GLASS = 0xFF1B4A33.toInt()
+        const val LEAD_EDGE = 0xFFE8FFF1.toInt()
 
-        /** v91: a faixa no chão até o carro da frente, nas cores do painel (5 verde, 4 laranja, 3 vermelha). */
-        val BAND = mapOf(5 to 0xFF3BCB7A.toInt(), 4 to 0xFFFF8A3D.toInt(), 3 to 0xFFE5484D.toInt())
+        /** A faixa no chão até o carro da frente, nas cores do painel (5 e 6 verde, 4 laranja, 3 vermelha; o 1 sem faixa). */
+        val BAND = mapOf(6 to 0xFF3BCB7A.toInt(), 5 to 0xFF3BCB7A.toInt(), 4 to 0xFFFF8A3D.toInt(), 3 to 0xFFE5484D.toInt())
         /** A transparência da faixa perto de nós (o mesmo tom, bem mais fraco). */
         const val BAND_SOFT = 0x4D000000
 

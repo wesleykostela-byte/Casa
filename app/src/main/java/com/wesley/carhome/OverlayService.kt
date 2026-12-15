@@ -60,6 +60,9 @@ class OverlayService : Service() {
     private var followUp = false
     private var followUpUntil = 0L
     private var retries = 0
+    /** v92: o "fechar" ouvido sozinho, esperando o resto da frase ("portão"); null = nada esperando. */
+    private var pendingClose: String? = null
+    private var pendingCloseUntil = 0L
     /** Até quando ela insiste em ouvir a resposta de uma pergunta do app (o apito do sensor atrapalha). */
     private var questionUntil = 0L
     private var focus: android.media.AudioFocusRequest? = null
@@ -155,6 +158,7 @@ class OverlayService : Service() {
     private fun finish() {
         if (busy) Registro.i("janelinha", "conversa encerrada")
         busy = false
+        pendingClose = null
         speakingNow = false
         listeningNow = false
         thinkingNow = false
@@ -213,16 +217,37 @@ class OverlayService : Service() {
                 return
             }
             lastActivity = System.currentTimeMillis()
+            // v92: o "fechar" que ficou esperando o resto ("fechar" + pausa + "portão" chega em duas vezes): junta
+            val start = pendingClose?.takeIf { System.currentTimeMillis() < pendingCloseUntil }
+            pendingClose = null
+            if (start != null && isGoodbye(text)) {
+                Registro.i("janelinha", "despedida: \"$start\" e depois \"$text\"")
+                if (Brain.hasQuestion()) Brain.cancelPending("despedida")
+                sayAndClose("Até mais.")
+                return
+            }
+            val said = if (start != null) joinAfterClose(start, text) else text
+            if (start != null) Registro.i("janelinha", "juntou \"$start\" com \"$text\": \"$said\"")
             // v85: com uma pergunta do app no ar, "pode fechar", "fecha" ou "deixa" são a resposta, não despedida
-            val answersQuestion = askingNow() && Brain.repliesToQuestion(text)
-            if (!answersQuestion && isGoodbye(text)) {
-                Registro.i("janelinha", "despedida: \"$text\"")
+            val answersQuestion = askingNow() && Brain.repliesToQuestion(said)
+            if (!answersQuestion && isGoodbye(said)) {
+                // v92: "fechar" sozinho pode ser o começo de "fechar portão" (a pausa depois do verbo encerrou a vez, em
+                // 14/12 19:45): ouve mais uma vez antes de se despedir; com silêncio, aí sim encerra
+                if (start == null && bareClose(said)) {
+                    pendingClose = said
+                    pendingCloseUntil = System.currentTimeMillis() + CLOSE_WAIT_MS
+                    Registro.i("janelinha", "ouviu só \"$said\": espera o resto (ex.: \"portão\") antes de encerrar")
+                    show("Fechar o quê?", "Fale o resto, ou fique em silêncio para encerrar.")
+                    main.postDelayed({ if (canListen()) listen() }, 150)
+                    return
+                }
+                Registro.i("janelinha", "despedida: \"$said\"")
                 if (Brain.hasQuestion()) Brain.cancelPending("despedida")
                 sayAndClose("Até mais.")
                 return
             }
             Bipe.heard(this@OverlayService)
-            think(text)
+            think(said)
         }
 
         override fun onError(error: Int) {
@@ -271,6 +296,14 @@ class OverlayService : Service() {
      * no modo live, até dar o tempo de silêncio; senão fecha. A tela diz qual dos dois foi (v70).
      */
     private fun keepListeningOrClose(error: Int = SpeechRecognizer.ERROR_NO_MATCH) {
+        // v92: "fechar" e depois silêncio: era despedida mesmo
+        pendingClose?.let { start ->
+            pendingClose = null
+            Registro.i("janelinha", "despedida: \"$start\" e depois silêncio")
+            if (Brain.hasQuestion()) Brain.cancelPending("despedida")
+            sayAndClose("Até mais.")
+            return
+        }
         val limit = Config(this).liveSilenceSeconds * 1000L
         if (askingNow()) {
             show(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada" else "Não entendi", answerHint())
@@ -292,14 +325,7 @@ class OverlayService : Service() {
      * A frase inteira é uma despedida? ("fecha o portão" não é; "fecha" sozinho, "valeu Jarvis" e "tchau" são.) v85: "fecha a
      * janela" é a janela do carro (vai para o Claude); a desta tela é "a janelinha".
      */
-    private fun isGoodbye(text: String): Boolean {
-        val t = text.lowercase()
-            .replace(Regex("[.,!?;:]"), " ")
-            .replace(Regex("\\bj[aá]rvis\\b"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        return GOODBYE.matches(t)
-    }
+    private fun isGoodbye(text: String): Boolean = goodbye(text)
 
     // ---------- pensar e falar (em fluxo) ----------
 
@@ -607,6 +633,28 @@ class OverlayService : Service() {
                 "encerra(?:r)?(?:\\s+a\\s+conversa)?|s[oó]\\s+isso|[eé]\\s+s[oó]\\s+isso|por\\s+enquanto\\s+[eé]\\s+s[oó]|" +
                 "nada(?:\\s+n[aã]o)?|deixa(?:\\s+pra\\s+l[aá])?|cancela(?:r)?|para|pare|chega)$"
         )
+
+        /** v92: o verbo sozinho, que pode ser o começo de "fechar portão" (ou só a despedida). */
+        private val BARE_CLOSE = Regex("^(?:fecha|fechar)$")
+
+        /** v92: quanto tempo o "fechar" sozinho espera o resto da frase. */
+        private const val CLOSE_WAIT_MS = 8_000L
+
+        /** A frase sem pontuação, sem o "Jarvis" e com um espaço só entre as palavras, em minúsculas. */
+        internal fun normalized(text: String): String = text.lowercase()
+            .replace(Regex("[.,!?;:]"), " ")
+            .replace(Regex("\\bj[aá]rvis\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        /** A frase inteira é uma despedida? */
+        internal fun goodbye(text: String): Boolean = GOODBYE.matches(normalized(text))
+
+        /** v92: a frase é só "fechar" ou "fecha" (talvez o começo de "fechar portão")? */
+        internal fun bareClose(text: String): Boolean = BARE_CLOSE.matches(normalized(text))
+
+        /** v92: o "fechar" que esperou e o resto que veio depois, numa frase só ("fechar" + "portão" = "fechar portão"). */
+        internal fun joinAfterClose(start: String, rest: String): String = "${start.trim().trimEnd('.', ',', '!')} ${rest.trim()}"
 
         /** O erro do reconhecimento de voz em palavras, para o registro ("ninguém falou" é diferente de "não entendeu"). */
         fun errorName(code: Int): String = when (code) {

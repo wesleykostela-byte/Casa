@@ -84,22 +84,24 @@ class V90Test {
     }
 
     /**
-     * Os números da central em palavras e luzes: o ACC esperando não acende as barras. v91: o carro da frente só nas cores
-     * do painel (5 verde, 4 laranja, 3 vermelha); 1, 2 e 6 = o painel não mostra carro.
+     * Os números da central em palavras e luzes: o ACC esperando não acende as barras. v91: o carro da frente nas cores do
+     * painel (5 verde, 4 laranja, 3 vermelha). v92: o 6 também é carro com a faixa verde e o 1 é carro sem faixa; só o 2
+     * é nenhum carro.
      */
     @Test
     fun oQueCadaNumeroQuerDizer() {
-        val standby = Cena(accColor = 1, accGap = 2, accLead = 6)
+        val standby = Cena(accColor = 1, accGap = 2, accLead = 2)
         assertTrue(standby.accStandby)
         assertFalse(standby.accActive)
         assertNull("sem o ACC ativo, sem barras", standby.gap)
-        assertNull("6 = nenhum carro", standby.lead)
+        assertNull("2 = nenhum carro", standby.lead)
         assertNull(standby.leadText)
 
         assertEquals("carro à frente: muito perto", Cena(accLead = 3).leadText)
         assertEquals("carro à frente: distância segura", Cena(accLead = 5).leadText)
+        assertEquals("v92: o 6 é carro na faixa verde", "carro à frente: distância segura", Cena(accLead = 6).leadText)
+        assertEquals("v92: o 1 é carro sem faixa", "carro à frente", Cena(accLead = 1).leadText)
         assertNull("o carro fantasma da v90", Cena(accLead = 2).leadText)
-        assertNull(Cena(accLead = 1).lead)
         assertNull(Cena().leadText)
         assertNull("fora da escala", Cena(accLead = 9).leadText)
 

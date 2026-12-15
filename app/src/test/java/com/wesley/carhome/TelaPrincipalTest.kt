@@ -600,7 +600,10 @@ class TelaPrincipalTest {
         )
     }
 
-    /** v79: acima da velocidade máxima (104 numa via de 80): v90, só a plaquinha fica vermelha; o número continua branco. */
+    /**
+     * v79: acima da velocidade máxima (104 numa via de 80): v90, só a plaquinha fica vermelha; o número continua branco.
+     * v92: com o ACC desligado e o 6 da central (carro à frente na faixa verde), maior e com contorno.
+     */
     @Test
     @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaEstradaAcimaDoLimite() = render("30-aba-estrada-acima-do-limite") { ui ->
@@ -614,7 +617,7 @@ class TelaPrincipalTest {
     @RoboConfig(qualifiers = "w1280dp-h604dp-land-mdpi")
     fun abaEstradaSaindoDaFaixa() = render("31-aba-estrada-saindo-da-faixa") { ui ->
         ui.showTab(Abas.ESTRADA)
-        ui.estrada.show(estradaCom(Cena(speed = 98.0, accColor = 1, accSet = 110, accGap = 0, accLead = 6, lanePos = 2, leftLine = 1, rightLine = 0)))
+        ui.estrada.show(estradaCom(Cena(speed = 98.0, accColor = 1, accSet = 110, accGap = 0, accLead = 2, lanePos = 2, leftLine = 1, rightLine = 0)))
     }
 
     /** v90: freando com a seta da direita (v91: a de um toque, que só vem pelo pisca), o carro da frente muito perto (faixa vermelha) e um pneu baixo. */
