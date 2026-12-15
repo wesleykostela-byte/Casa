@@ -180,6 +180,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     /** v95: os dois lados do botão Carro/Mapa. */
     private val modoCarro = RectF()
     private val modoMapa = RectF()
+    /** v95: a setinha da curva (reaproveitada a cada desenho). */
+    private val iconPath = Path()
 
     fun show(d: EstradaData) {
         data = d
@@ -391,34 +393,20 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             art.text(c, status, box.centerX(), box.centerY() + size * 0.36f, size, art.text, art.medium, Paint.Align.CENTER, w - art.dp(24f))
             return
         }
-        // os pontos em que o trânsito muda
-        for ((x, y, m) in cena.mapLabels.take(2)) {
-            val color = when (m.nivel) {
-                Transito.Nivel.LENTO -> CenaArt.MAP_SLOW
-                else -> CenaArt.MAP_STOP
-            }
-            val word = when (m.nivel) {
-                Transito.Nivel.LENTO -> "lento"
-                Transito.Nivel.FECHADO -> "fechado"
-                else -> "parado"
-            }
+        // um ponto na beira da via onde começa cada trecho lento ou parado (quando ele aparece na tela)
+        for ((x, y, m) in cena.mapLabels) {
             chip.style = Paint.Style.FILL
-            chip.color = color
+            chip.color = art.bg
+            c.drawCircle(x, y, art.dp(7f), chip)
+            chip.color = if (m.nivel == Transito.Nivel.LENTO) CenaArt.MAP_SLOW else CenaArt.MAP_STOP
             c.drawCircle(x, y, art.dp(5f), chip)
-            val label = Transito.metros(m.de) + ": " + word
-            val size = art.dp(16f)
-            art.fit(label, size, art.medium, 0f)
-            val tw = art.paint.measureText(label)
-            val onRight = x + art.dp(12f) + tw < r.right - art.dp(8f)
-            art.text(c, label, if (onRight) x + art.dp(12f) else x - art.dp(12f), y + size * 0.36f, size, color, art.medium,
-                if (onRight) Paint.Align.LEFT else Paint.Align.RIGHT)
         }
-        // a próxima curva, embaixo da velocidade
+        // embaixo da velocidade: a próxima curva e a próxima mudança do trânsito
+        var top = speedBlockBottom(d, r) + art.dp(12f)
+        val left = r.left + art.dp(22f)
         v?.curva?.let { cv ->
             val text = "curva à ${if (cv.direita) "direita" else "esquerda"} em ${Transito.metros(cv.emM)}"
             val size = art.dp(16f)
-            val top = speedBlockBottom(d, r) + art.dp(12f)
-            val left = r.left + art.dp(22f)
             art.fit(text, size, art.medium, 0f)
             val tw = art.paint.measureText(text)
             val ic = art.dp(22f)
@@ -431,14 +419,17 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             val iy = box.centerY()
             icon.color = art.text
             icon.strokeWidth = art.dp(2.2f)
-            val path = Path()
+            val path = iconPath
+            path.reset()
             val sx = if (cv.direita) 1f else -1f
             path.moveTo(ix + ic * 0.30f, iy + ic * 0.45f)
             path.lineTo(ix + ic * 0.30f, iy + ic * 0.05f)
             path.quadTo(ix + ic * 0.30f, iy - ic * 0.30f, ix + ic * 0.30f + sx * ic * 0.40f, iy - ic * 0.30f)
             c.drawPath(path, icon)
             art.text(c, text, ix + ic + art.dp(10f), box.centerY() + size * 0.36f, size, art.text, art.medium)
+            top = box.bottom + art.dp(8f)
         }
+        v?.let { trafficCard(c, it, left, top) }
         // a legenda, embaixo na esquerda
         val size = art.dp(13f)
         var x = r.left + art.dp(22f)
@@ -451,6 +442,35 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             x += art.text(c, label, x, y, size, art.muted, art.regular) + art.dp(14f)
         }
         art.text(c, "trânsito: TomTom", x, y, size, art.muted, art.regular)
+    }
+
+    /** O texto da próxima mudança do trânsito à frente ("lento em 400 m"); null = livre ou sem dado. */
+    internal fun trafficText(v: Transito.Vista): Pair<String, Int>? {
+        val m = v.marcas.firstOrNull { it.nivel != null && it.nivel != Transito.Nivel.LIVRE } ?: return null
+        val color = if (m.nivel == Transito.Nivel.LENTO) CenaArt.MAP_SLOW else CenaArt.MAP_STOP
+        val now = m.de < 20.0
+        val text = when (m.nivel) {
+            Transito.Nivel.FECHADO -> if (now) "via fechada" else "via fechada em ${Transito.metros(m.de)}"
+            Transito.Nivel.LENTO -> if (now) "lento por ${Transito.metros(m.ate)}" else "lento em ${Transito.metros(m.de)}"
+            else -> if (now) "parado por ${Transito.metros(m.ate)}" else "parado em ${Transito.metros(m.de)}"
+        }
+        return text to color
+    }
+
+    /** O cartão da próxima mudança do trânsito, com a bolinha na cor dela. */
+    private fun trafficCard(c: Canvas, v: Transito.Vista, left: Float, top: Float) {
+        val (text, color) = trafficText(v) ?: return
+        val size = art.dp(16f)
+        art.fit(text, size, art.medium, 0f)
+        val tw = art.paint.measureText(text)
+        val dot = art.dp(6f)
+        val box = RectF(left, top, left + art.dp(14f) + 2 * dot + art.dp(10f) + tw + art.dp(14f), top + art.dp(40f))
+        chip.style = Paint.Style.FILL
+        chip.color = MAP_CARD
+        c.drawRoundRect(box, art.dp(10f), art.dp(10f), chip)
+        chip.color = color
+        c.drawCircle(box.left + art.dp(14f) + dot, box.centerY(), dot, chip)
+        art.text(c, text, box.left + art.dp(14f) + 2 * dot + art.dp(10f), box.centerY() + size * 0.36f, size, color, art.medium)
     }
 
     /** v95: o botão Carro/Mapa, embaixo na direita da visão (o lado escolhido aceso). */

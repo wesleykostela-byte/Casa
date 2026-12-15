@@ -187,6 +187,18 @@ class V95Test {
     }
 
     @Test
+    fun oCartaoDoTransito() {
+        val v = EstradaView(app)
+        val vazia = DoubleArray(0)
+        fun vista(vararg m: Transito.Marca) = Transito.Vista(null, vazia, vazia, m.toList())
+        assertEquals("lento em 400 m", v.trafficText(vista(Transito.Marca(0.0, 400.0, Transito.Nivel.LIVRE), Transito.Marca(400.0, 700.0, Transito.Nivel.LENTO)))?.first)
+        assertEquals("parado por 300 m", v.trafficText(vista(Transito.Marca(0.0, 300.0, Transito.Nivel.PARADO)))?.first)
+        assertEquals("via fechada em 700 m", v.trafficText(vista(Transito.Marca(0.0, 700.0, null), Transito.Marca(700.0, 900.0, Transito.Nivel.FECHADO)))?.first)
+        // tudo livre (ou sem dado): nenhum cartão
+        assertNull(v.trafficText(vista(Transito.Marca(0.0, 900.0, Transito.Nivel.LIVRE), Transito.Marca(900.0, 1_200.0, null))))
+    }
+
+    @Test
     fun metrosEscritos() {
         assertEquals("400 m", Transito.metros(380.0))
         assertEquals("1,1 km", Transito.metros(1_100.0))
@@ -221,21 +233,21 @@ class V95Test {
 
     // ---------- as telas ----------
 
-    /** A curva suave: reto até 280 m, 60 graus para a direita num raio de 150 m e reto de novo. */
-    private fun curvaSuave(): Pair<DoubleArray, DoubleArray> {
+    /** A curva suave: reto até 280 m, [graus] para a direita num raio de [raio] metros e reto de novo. */
+    private fun curvaSuave(graus: Int = 60, raio: Double = 150.0): Pair<DoubleArray, DoubleArray> {
         val xs = mutableListOf<Double>()
         val zs = mutableListOf<Double>()
         for (z in 0..280 step 20) {
             xs += 0.0
             zs += z.toDouble()
         }
-        val r = 150.0
-        for (g in 5..60 step 5) {
+        val r = raio
+        for (g in 5..graus step 5) {
             val a = Math.toRadians(g.toDouble())
             xs += r - r * cos(a)
             zs += 280.0 + r * sin(a)
         }
-        val a = Math.toRadians(60.0)
+        val a = Math.toRadians(graus.toDouble())
         val x0 = xs.last()
         val z0 = zs.last()
         for (m in 100..900 step 100) {
@@ -245,8 +257,9 @@ class V95Test {
         return xs.toDoubleArray() to zs.toDoubleArray()
     }
 
+    /** Uma avenida com uma curva de 40 graus para a direita num raio de 250 m, a partir de 280 m. */
     private fun vistaExemplo(): Transito.Vista {
-        val (xs, zs) = curvaSuave()
+        val (xs, zs) = curvaSuave(40, 250.0)
         val marcas = listOf(
             Transito.Marca(0.0, 400.0, Transito.Nivel.LIVRE),
             Transito.Marca(400.0, 700.0, Transito.Nivel.LENTO),

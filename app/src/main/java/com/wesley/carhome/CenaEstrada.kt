@@ -1,9 +1,11 @@
 package com.wesley.carhome
 
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.ln
@@ -247,8 +249,13 @@ internal class CenaArt(private val art: TelaArt) {
         strokeCap = Paint.Cap.BUTT
     }
 
-    /** Onde o desenho do mapa pôs as marcas do trânsito (para os textos "400 m: lento"): x, y na tela e o nível. */
+    /** Onde o desenho do mapa pôs o começo de cada trecho lento ou parado (um ponto na beira da via): x, y na tela e o nível. */
     internal val mapLabels = mutableListOf<Triple<Float, Float, Transito.Marca>>()
+
+    /** O chão do mapa escurece até o horizonte (guardado: só muda com o tamanho da tela). */
+    private var groundShader: LinearGradient? = null
+    private var groundTop = 0f
+    private var groundBottom = 0f
 
     /**
      * O mapa em perspectiva (o "mapa A" aprovado em 15/12): a avenida à frente com as curvas de verdade, a faixa do nosso
@@ -269,8 +276,20 @@ internal class CenaArt(private val art: TelaArt) {
         p.style = Paint.Style.FILL
         p.color = SKY
         c.drawRect(r, p)
-        p.color = MAP_GROUND
+        if (groundShader == null || groundTop != horizon || groundBottom != bottom) {
+            groundShader = LinearGradient(0f, horizon, 0f, bottom, SKY, MAP_GROUND, Shader.TileMode.CLAMP)
+            groundTop = horizon
+            groundBottom = bottom
+        }
+        p.shader = groundShader
         c.drawRect(r.left, horizon, r.right, bottom, p)
+        p.shader = null
+        // o afastamento da via para os lados diminui com a distância mais depressa que a largura da pista: só com a
+        // perspectiva da pista, uma curva de 30 graus sai da tela antes de 300 m. Perto do carro fica igual.
+        fun lateral(xm: Double, z: Double): Double {
+            val zz = z.coerceAtLeast(0.0)
+            return xm * MAP_SIDE_M / ((zz + MAP_SIDE_M) * (1.0 - 0.93 * t(zz)))
+        }
 
         // a linha do meio da via (no referencial do carro), até onde a vista vai e sem voltar para trás
         val xs = mutableListOf<Double>()
@@ -284,7 +303,7 @@ internal class CenaArt(private val art: TelaArt) {
                 if (i > 0) acc += hypot(v.xs[i] - v.xs[i - 1], v.zs[i] - v.zs[i - 1])
                 if (z < maxZ - 5.0) break
                 maxZ = maxOf(maxZ, z)
-                xs += v.xs[i] - v.xs[0]
+                xs += lateral(v.xs[i] - v.xs[0], z)
                 zs += z
                 ds += acc
                 if (z > MAP_FAR_M) break
@@ -355,7 +374,9 @@ internal class CenaArt(private val art: TelaArt) {
                 c.drawPath(mapPath, dashPaint)
                 if (m.de > 20.0 && m.nivel != Transito.Nivel.LIVRE) {
                     val k = maxOf(0, ds.indexOfFirst { it >= m.de })
-                    mapLabels += Triple(x(xs[k] + nx[k] * ROAD_HALF_M, zs[k] + nz[k] * ROAD_HALF_M), y(zs[k] + nz[k] * ROAD_HALF_M), m)
+                    val lx = x(xs[k] + nx[k] * ROAD_HALF_M, zs[k] + nz[k] * ROAD_HALF_M)
+                    val ly = y(zs[k] + nz[k] * ROAD_HALF_M)
+                    if (lx in r.left..r.right && ly in r.top..r.bottom) mapLabels += Triple(lx, ly, m)
                 }
             }
         }
@@ -618,6 +639,8 @@ internal class CenaArt(private val art: TelaArt) {
         /** A vista do mapa vai até 1,6 km; a escala de distância é um logaritmo com este passo. */
         const val MAP_FAR_M = 1_600.0
         const val MAP_ZS_M = 80.0
+        /** Quanto a via encolhe para os lados com a distância (metros): a 300 m, um sexto do que seria. */
+        const val MAP_SIDE_M = 30.0
         /** A avenida desenhada: 16 m de pista (duas faixas de cada lado) e um canteiro de 2 m. */
         const val ROAD_HALF_M = 8.0
         const val MEDIAN_HALF_M = 1.0
