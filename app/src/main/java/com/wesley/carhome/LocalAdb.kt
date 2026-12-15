@@ -219,6 +219,14 @@ object LocalAdb {
                 "logcat -d -b main,system,crash -v time 2>/dev/null | grep -iE '$pkg|WhatsAppSender|AccessibilityManager|BYDMgmt' | grep -vE '$NOISE' | tail -70",
                 7000,
             )
+            // v96: quem fecha o app à força ("Force stopping ... from pid N"): as linhas do sistema de TODOS os apps logo
+            // antes (em 15/12 um processo de vida curta fechou o Jarvis meio segundo depois de o carro tirar a tela do
+            // painel; o mesmo tipo de fechamento de quando o carro desliga)
+            section(
+                "Antes de fechar o app à força (todas as fontes)",
+                "logcat -d -b main,system,events -v time 2>/dev/null | grep -vE '$NOISE' | grep -B 45 'Force stopping $pkg' | tail -60",
+                7000,
+            )
             sb.toString()
         }
     }

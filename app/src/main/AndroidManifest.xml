@@ -129,18 +129,6 @@
             </intent-filter>
         </activity>
 
-        <!-- v94: a tela do painel de instrumentos (outra tela da central), numa tarefa só dela. Exportada para o
-             "am start" com a tela do painel, pelo ADB da central, quando o Android não deixa abrir direto. -->
-        <activity
-            android:name=".PainelActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:taskAffinity="com.wesley.carhome.painel"
-            android:excludeFromRecents="true"
-            android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
-
         <activity
             android:name=".SettingsActivity"
             android:exported="false"

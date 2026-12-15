@@ -403,7 +403,7 @@
         <TextView style="@style/Section" android:text="Trânsito no mapa (TomTom)" />
         <TextView
             style="@style/Label"
-            android:text="O botão Mapa da aba Estrada mostra a avenida à frente com o trânsito, pelo TomTom. Cole aqui a chave (a Key da conta, com o Traffic API): ela fica só neste aparelho. Só consulta com o mapa na tela: uma vez por minuto andando, a cada 3 minutos parado, e no máximo 2.000 vezes por dia (o grátis dá 2.500)." />
+            android:text="O botão Mapa da aba Estrada mostra as ruas por perto em 3D, com o trânsito, pelo TomTom. Cole aqui a chave (a Key da conta, com o Map Display API e o Traffic API): ela fica só neste aparelho. Só baixa com o mapa na tela, em pedaços: as ruas quando o carro chega numa área nova e o trânsito a cada 2 minutos, no máximo 4.000 pedaços por dia e 150.000 por mês." />
         <EditText
             android:id="@+id/etTomtom"
             style="@style/Field"

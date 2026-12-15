@@ -6,10 +6,12 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
-import kotlin.math.ln
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * v90: o que a visão do carro (aba Estrada, a opção B que o Wesley escolheu em 14/12) mostra, das leituras do painel
@@ -241,172 +243,289 @@ internal class CenaArt(private val art: TelaArt) {
     internal var shownLead: Int? = null
         private set
 
-    // ---------- v95: o mapa (a avenida à frente com o trânsito, pelo TomTom) ----------
+    // ---------- v96: o mapa 3D (as ruas por perto e o trânsito, pelo TomTom) ----------
 
-    private val mapPath = Path()
-    private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val m3Path = Path()
+    private val m3Line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.BUTT
+        strokeJoin = Paint.Join.ROUND
     }
+    private val m3Text = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var fogShader: LinearGradient? = null
+    private var fogTop = 0f
+    private var fogBottom = 0f
 
-    /** Onde o desenho do mapa pôs o começo de cada trecho lento ou parado (um ponto na beira da via): x, y na tela e o nível. */
+    /** Onde o desenho pôs o começo de cada trecho lento ou parado da nossa via (um ponto na beira): x, y e a marca. */
     internal val mapLabels = mutableListOf<Triple<Float, Float, Transito.Marca>>()
 
-    /** O chão do mapa escurece até o horizonte (guardado: só muda com o tamanho da tela). */
-    private var groundShader: LinearGradient? = null
-    private var groundTop = 0f
-    private var groundBottom = 0f
+    /** Para os testes: a largura da nossa faixa e a do carro no último desenho (px), e onde ficou o meio do carro. */
+    internal var lastLanePx = 0f
+        private set
+    internal var lastCarPx = 0f
+        private set
+    internal var lastCarCx = 0f
+        private set
+    internal var lastLaneCx = 0f
+        private set
+
+    // a câmera do último desenho
+    private var pf = 0.0
+    private var pcx = 0.0
+    private var pcy = 0.0
+    private var psin = 0.0
+    private var pcos = 0.0
+
+    private fun dep(z: Double) = maxOf(M3_HC * psin + (z + M3_BC) * pcos, 1.0)
+    private fun px(x: Double, z: Double): Float = (pcx + pf * x / dep(z)).toFloat()
+    private fun py(z: Double): Float = (pcy - pf * (-M3_HC * pcos + (z + M3_BC) * psin) / dep(z)).toFloat()
+
+    // um pedaço de linha cortado entre a frente e o fundo da vista (reaproveitado a cada desenho)
+    private var bx = DoubleArray(256)
+    private var bz = DoubleArray(256)
+    private var bn = 0
+
+    private fun push(x: Double, z: Double) {
+        if (bn == bx.size) {
+            bx = bx.copyOf(bn * 2)
+            bz = bz.copyOf(bn * 2)
+        }
+        bx[bn] = x
+        bz[bn] = z
+        bn++
+    }
+
+    /** Corta a linha entre [zMin] e [zMax] (metros à frente) e chama [draw] para cada pedaço que fica ([bx], [bz], [bn]). */
+    private inline fun pedacos(xs: DoubleArray, zs: DoubleArray, zMin: Double, zMax: Double, draw: () -> Unit) {
+        bn = 0
+        for (i in xs.indices) {
+            val inside = zs[i] in zMin..zMax
+            if (i > 0) {
+                val before = zs[i - 1] in zMin..zMax
+                if (before != inside) {
+                    val zb = if (inside) (if (zs[i - 1] < zMin) zMin else zMax) else (if (zs[i] < zMin) zMin else zMax)
+                    val t = (zb - zs[i - 1]) / (zs[i] - zs[i - 1])
+                    push(xs[i - 1] + t * (xs[i] - xs[i - 1]), zb)
+                    if (!inside) {
+                        if (bn >= 2) draw()
+                        bn = 0
+                    }
+                } else if (!inside && ((zs[i - 1] < zMin && zs[i] > zMax) || (zs[i - 1] > zMax && zs[i] < zMin))) {
+                    // o segmento atravessa a vista inteira
+                    val t1 = (zMin - zs[i - 1]) / (zs[i] - zs[i - 1])
+                    val t2 = (zMax - zs[i - 1]) / (zs[i] - zs[i - 1])
+                    val (a, b) = if (t1 < t2) t1 to t2 else t2 to t1
+                    push(xs[i - 1] + a * (xs[i] - xs[i - 1]), zs[i - 1] + a * (zs[i] - zs[i - 1]))
+                    push(xs[i - 1] + b * (xs[i] - xs[i - 1]), zs[i - 1] + b * (zs[i] - zs[i - 1]))
+                    draw()
+                    bn = 0
+                }
+            }
+            if (inside) push(xs[i], zs[i])
+        }
+        if (bn >= 2) draw()
+    }
+
+    /** A normal para a direita de quem anda, no ponto [i] do pedaço atual. */
+    private fun normal(i: Int): Pair<Double, Double> {
+        val a = maxOf(0, i - 1)
+        val b = minOf(bn - 1, i + 1)
+        val dx = bx[b] - bx[a]
+        val dz = bz[b] - bz[a]
+        val len = hypot(dx, dz).takeIf { it > 1e-6 } ?: return 1.0 to 0.0
+        return dz / len to -dx / len
+    }
+
+    /** A fita entre [a] e [b] metros para a direita da linha do pedaço atual, pintada de [color]. */
+    private fun fita(c: Canvas, a: Double, b: Double, color: Int) {
+        m3Path.reset()
+        for (i in 0 until bn) {
+            val (nx, nz) = normal(i)
+            val x = px(bx[i] + nx * a, bz[i] + nz * a)
+            val y = py(bz[i] + nz * a)
+            if (i == 0) m3Path.moveTo(x, y) else m3Path.lineTo(x, y)
+        }
+        for (i in bn - 1 downTo 0) {
+            val (nx, nz) = normal(i)
+            m3Path.lineTo(px(bx[i] + nx * b, bz[i] + nz * b), py(bz[i] + nz * b))
+        }
+        m3Path.close()
+        p.style = Paint.Style.FILL
+        p.color = color
+        c.drawPath(m3Path, p)
+    }
+
+    /** A linha do pedaço atual deslocada [off] metros para a direita (tracejada ou não). */
+    private fun linha(c: Canvas, off: Double, color: Int, width: Float, dashed: Boolean) {
+        m3Path.reset()
+        for (i in 0 until bn) {
+            val (nx, nz) = normal(i)
+            val x = px(bx[i] + nx * off, bz[i] + nz * off)
+            val y = py(bz[i] + nz * off)
+            if (i == 0) m3Path.moveTo(x, y) else m3Path.lineTo(x, y)
+        }
+        m3Line.color = color
+        m3Line.strokeWidth = width
+        m3Line.pathEffect = if (dashed) dashEffect else null
+        c.drawPath(m3Path, m3Line)
+        m3Line.pathEffect = null
+    }
+
+    private val dashEffect = android.graphics.DashPathEffect(floatArrayOf(art.dp(12f), art.dp(14f)), 0f)
+
+    /** O pedaço de [xs], [zs] de [de] a [ate] metros ao longo da linha (a partir do primeiro ponto). */
+    private fun trecho(xs: DoubleArray, zs: DoubleArray, de: Double, ate: Double): Pair<DoubleArray, DoubleArray>? {
+        val ox = ArrayList<Double>()
+        val oz = ArrayList<Double>()
+        var acc = 0.0
+        for (i in 1 until xs.size) {
+            val len = hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1])
+            val a = acc
+            val b = acc + len
+            if (len > 1e-6 && b >= de && a <= ate) {
+                val t0 = ((de - a) / len).coerceIn(0.0, 1.0)
+                val t1 = ((ate - a) / len).coerceIn(0.0, 1.0)
+                if (ox.isEmpty()) {
+                    ox += xs[i - 1] + t0 * (xs[i] - xs[i - 1])
+                    oz += zs[i - 1] + t0 * (zs[i] - zs[i - 1])
+                }
+                ox += xs[i - 1] + t1 * (xs[i] - xs[i - 1])
+                oz += zs[i - 1] + t1 * (zs[i] - zs[i - 1])
+            }
+            acc = b
+            if (acc > ate) break
+        }
+        return if (ox.size >= 2) ox.toDoubleArray() to oz.toDoubleArray() else null
+    }
+
+    private fun corDo(n: Transito.Nivel): Int = when (n) {
+        Transito.Nivel.LIVRE -> GREEN
+        Transito.Nivel.LENTO -> MAP_SLOW
+        Transito.Nivel.PARADO, Transito.Nivel.FECHADO -> MAP_STOP
+    }
 
     /**
-     * O mapa em perspectiva (o "mapa A" aprovado em 15/12): a avenida à frente com as curvas de verdade, a faixa do nosso
-     * lado (o direito) na cor do trânsito de cada trecho e o nosso sedã embaixo. A distância vai num logaritmo: os
-     * primeiros 400 m ocupam metade da altura e 1,5 km ainda aparece lá em cima. Sem a via ([v] sem pontos), uma avenida
-     * reta, sem cor.
+     * O mapa 3D (v96): as ruas por perto vistas de cima e de trás do carro, girando com ele, com o trânsito colorido em
+     * todas as ruas que o TomTom conhece. A via em que o carro está aparece larga, com uma faixa só do nosso lado (a do
+     * carro, pedido do Wesley em 15/12: "deixa uma pista só nele, centraliza e o carro cabe certinho"), pintada pelo
+     * trânsito dela. Sem a via ([v] sem ruas), uma via reta, sem cor.
      */
-    fun drawMapa(c: Canvas, r: RectF, v: Transito.Vista?, s: Cena, now: Long) {
-        val horizon = r.top + r.height() * MAP_HORIZON
-        val bottom = r.bottom
-        val cx = r.centerX()
-        val w0 = min(r.width() * 0.36f, r.height() * 0.70f)
-        val logFar = ln(1.0 + MAP_FAR_M / MAP_ZS_M)
-        fun t(z: Double): Float = (ln(1.0 + z.coerceAtLeast(0.0) / MAP_ZS_M) / logFar).toFloat().coerceIn(0f, 1f)
-        fun y(z: Double): Float = horizon + (bottom - horizon) * (1f - t(z))
-        fun x(xm: Double, z: Double): Float = cx + (xm * w0 / ROAD_HALF_M * (1f - 0.93f * t(z))).toFloat()
-
+    fun drawMapa3D(c: Canvas, r: RectF, v: MapaRuas.Vista?, s: Cena, now: Long) {
+        // a câmera: 70 m de altura, 120 m atrás do carro, olhando 46 graus para baixo; o carro a 81% da altura da vista
+        val h = r.height()
+        pf = M3_F * h / M3_REF_H
+        psin = sin(Math.toRadians(M3_TH))
+        pcos = cos(Math.toRadians(M3_TH))
+        val d0 = M3_HC * psin + M3_BC * pcos
+        val v0 = -M3_HC * pcos + M3_BC * psin
+        pcx = r.centerX().toDouble()
+        pcy = r.top + h * M3_YCAR + pf * v0 / d0
+        val escala0 = pf / d0
         p.style = Paint.Style.FILL
-        p.color = SKY
+        p.color = M3_GROUND
         c.drawRect(r, p)
-        if (groundShader == null || groundTop != horizon || groundBottom != bottom) {
-            groundShader = LinearGradient(0f, horizon, 0f, bottom, SKY, MAP_GROUND, Shader.TileMode.CLAMP)
-            groundTop = horizon
-            groundBottom = bottom
-        }
-        p.shader = groundShader
-        c.drawRect(r.left, horizon, r.right, bottom, p)
-        p.shader = null
-        // o afastamento da via para os lados diminui com a distância mais depressa que a largura da pista: só com a
-        // perspectiva da pista, uma curva de 30 graus sai da tela antes de 300 m. Perto do carro fica igual.
-        fun lateral(xm: Double, z: Double): Double {
-            val zz = z.coerceAtLeast(0.0)
-            return xm * MAP_SIDE_M / ((zz + MAP_SIDE_M) * (1.0 - 0.93 * t(zz)))
-        }
-
-        // a linha do meio da via (no referencial do carro), até onde a vista vai e sem voltar para trás
-        val xs = mutableListOf<Double>()
-        val zs = mutableListOf<Double>()
-        val ds = mutableListOf<Double>()
-        if (v != null && v.xs.size >= 2) {
-            var maxZ = -1.0
-            var acc = 0.0
-            for (i in v.xs.indices) {
-                val z = v.zs[i]
-                if (i > 0) acc += hypot(v.xs[i] - v.xs[i - 1], v.zs[i] - v.zs[i - 1])
-                if (z < maxZ - 5.0) break
-                maxZ = maxOf(maxZ, z)
-                xs += lateral(v.xs[i] - v.xs[0], z)
-                zs += z
-                ds += acc
-                if (z > MAP_FAR_M) break
-            }
-        }
-        if (xs.size < 2 || zs.max() < 20.0) {
-            xs.clear(); zs.clear(); ds.clear()
-            xs += 0.0; zs += 0.0; ds += 0.0
-            xs += 0.0; zs += MAP_FAR_M; ds += MAP_FAR_M
-        }
-        // as bordas de cada lado: a linha do meio deslocada na direção perpendicular à via (no chão, em metros)
-        val n = xs.size
-        val nx = DoubleArray(n)
-        val nz = DoubleArray(n)
-        for (i in 0 until n) {
-            val a = maxOf(0, i - 1)
-            val b = minOf(n - 1, i + 1)
-            val dx = xs[b] - xs[a]
-            val dz = zs[b] - zs[a]
-            val len = hypot(dx, dz).takeIf { it > 1e-6 } ?: 1.0
-            // a normal para a direita de quem anda
-            nx[i] = dz / len
-            nz[i] = -dx / len
-        }
-        fun ribbon(from: Double, to: Double, i0: Int, i1: Int, color: Int) {
-            mapPath.reset()
-            for (i in i0..i1) {
-                val px = x(xs[i] + nx[i] * from, zs[i] + nz[i] * from)
-                val py = y(zs[i] + nz[i] * from)
-                if (i == i0) mapPath.moveTo(px, py) else mapPath.lineTo(px, py)
-            }
-            for (i in i1 downTo i0) mapPath.lineTo(x(xs[i] + nx[i] * to, zs[i] + nz[i] * to), y(zs[i] + nz[i] * to))
-            mapPath.close()
-            p.style = Paint.Style.FILL
-            p.color = color
-            c.drawPath(mapPath, p)
-        }
-        // a avenida: a pista inteira, o canteiro do meio e as bordas
-        ribbon(-ROAD_HALF_M, ROAD_HALF_M, 0, n - 1, MAP_ROAD)
-        ribbon(-MEDIAN_HALF_M, MEDIAN_HALF_M, 0, n - 1, MAP_MEDIAN)
-        // o trânsito do nosso lado, trecho a trecho
-        mapLabels.clear()
+        val zMin = -MapaRuas.ATRAS_M
+        val zMax = MapaRuas.FRENTE_M + 100.0
+        // as ruas: as menores primeiro, as maiores por cima; depois o trânsito delas
         if (v != null) {
-            for (m in v.marcas) {
-                val color = when (m.nivel) {
-                    Transito.Nivel.LIVRE -> GREEN
-                    Transito.Nivel.LENTO -> MAP_SLOW
-                    Transito.Nivel.PARADO, Transito.Nivel.FECHADO -> MAP_STOP
-                    null -> continue
+            for (classe in 4 downTo 0) {
+                val half = M3_LARG[classe] / 2
+                for (w in v.vias) {
+                    if (w.classe != classe) continue
+                    pedacos(w.xs, w.zs, zMin, zMax) { fita(c, -half, half, M3_COR[classe]) }
                 }
-                val f0 = ds.indexOfFirst { it >= m.de }
-                val l1 = ds.indexOfLast { it <= m.ate }
-                if (f0 < 0 || l1 < 0) continue
-                val i0 = maxOf(0, f0 - 1)
-                val i1 = minOf(n - 1, l1 + 1)
-                if (i1 <= i0) continue
-                ribbon(MEDIAN_HALF_M + 0.6, ROAD_HALF_M - 0.6, i0, i1, color and 0x00FFFFFF or MAP_TRAFFIC_ALPHA)
-                // a borda de fora mais forte, como uma linha do trânsito
-                mapPath.reset()
-                for (i in i0..i1) {
-                    val px = x(xs[i] + nx[i] * (ROAD_HALF_M - 0.3), zs[i] + nz[i] * (ROAD_HALF_M - 0.3))
-                    val py = y(zs[i] + nz[i] * (ROAD_HALF_M - 0.3))
-                    if (i == i0) mapPath.moveTo(px, py) else mapPath.lineTo(px, py)
+            }
+            for (f in v.fluxos) {
+                val half = M3_LARG[f.classe] * 0.2
+                val color = corDo(f.nivel) and 0x00FFFFFF or (if (f.nivel == Transito.Nivel.LIVRE) 0x8C000000.toInt() else 0xD9000000.toInt())
+                pedacos(f.xs, f.zs, zMin, zMax) { fita(c, -half, half, color) }
+            }
+        }
+        // a nossa via: uma faixa do nosso lado, do tamanho do carro (o carro ocupa 82% dela)
+        val carPx = r.width() * M3_CARRO
+        val laneM = carPx / M3_CABE / escala0
+        val nossa = v?.nossa
+        val maoUnica = nossa?.maoUnica ?: false
+        val cxs: DoubleArray
+        val czs: DoubleArray
+        if (nossa != null && nossa.xs.size >= 2) {
+            // a via continua reta para trás do carro até a beira de baixo da vista
+            val ux = nossa.xs[1] - nossa.xs[0]
+            val uz = nossa.zs[1] - nossa.zs[0]
+            val ul = hypot(ux, uz).takeIf { it > 1e-6 } ?: 1.0
+            cxs = DoubleArray(nossa.xs.size + 1)
+            czs = DoubleArray(nossa.zs.size + 1)
+            cxs[0] = nossa.xs[0] - ux / ul * (MapaRuas.ATRAS_M + 20.0)
+            czs[0] = nossa.zs[0] - uz / ul * (MapaRuas.ATRAS_M + 20.0)
+            nossa.xs.copyInto(cxs, 1)
+            nossa.zs.copyInto(czs, 1)
+        } else {
+            cxs = doubleArrayOf(0.0, 0.0)
+            czs = doubleArrayOf(-MapaRuas.ATRAS_M - 20.0, MapaRuas.FRENTE_M + 100.0)
+        }
+        val atras = MapaRuas.ATRAS_M + 20.0
+        // mão dupla: a outra mão na esquerda e a nossa faixa na direita; mão única: só a nossa faixa, no meio
+        val esq = if (maoUnica) -laneM / 2 else -laneM
+        val dir = if (maoUnica) laneM / 2 else laneM
+        val faixaDe = if (maoUnica) -laneM / 2 else 0.0
+        pedacos(cxs, czs, zMin, zMax) {
+            fita(c, esq, dir, M3_OUTRA)
+            fita(c, faixaDe, dir, M3_NOSSA)
+        }
+        // o trânsito da nossa faixa
+        mapLabels.clear()
+        if (nossa != null) {
+            for (m in nossa.marcas) {
+                val n = m.nivel ?: continue
+                // a marca que começa no carro pinta também o pedaço de trás
+                val de = if (m.de < 1.0) 0.0 else m.de + atras
+                val (tx, tz) = trecho(cxs, czs, de, m.ate + atras) ?: continue
+                val color = corDo(n)
+                pedacos(tx, tz, zMin, zMax) {
+                    fita(c, faixaDe + laneM * 0.06, dir - laneM * 0.06, color and 0x00FFFFFF or 0x66000000)
+                    linha(c, dir - laneM * 0.04, color, art.dp(3f), false)
                 }
-                dashPaint.pathEffect = null
-                dashPaint.color = color
-                dashPaint.strokeWidth = art.dp(4f)
-                c.drawPath(mapPath, dashPaint)
-                if (m.de > 20.0 && m.nivel != Transito.Nivel.LIVRE) {
-                    val k = maxOf(0, ds.indexOfFirst { it >= m.de })
-                    val lx = x(xs[k] + nx[k] * ROAD_HALF_M, zs[k] + nz[k] * ROAD_HALF_M)
-                    val ly = y(zs[k] + nz[k] * ROAD_HALF_M)
-                    if (lx in r.left..r.right && ly in r.top..r.bottom) mapLabels += Triple(lx, ly, m)
+                if (m.de > 20.0 && n != Transito.Nivel.LIVRE) {
+                    val (ux, uz) = trecho(cxs, czs, m.de + atras, m.de + atras + 5.0)?.let { (ax, az) -> ax[0] to az[0] } ?: continue
+                    if (uz in zMin..zMax) {
+                        val lx = px(ux + dir, uz)
+                        val ly = py(uz)
+                        if (lx in r.left..r.right && ly in r.top..r.bottom) mapLabels += Triple(lx, ly, m)
+                    }
                 }
             }
         }
-        // as bordas e as faixas tracejadas
-        fun line(off: Double, color: Int, width: Float, dashed: Boolean) {
-            mapPath.reset()
-            for (i in 0 until n) {
-                val px = x(xs[i] + nx[i] * off, zs[i] + nz[i] * off)
-                val py = y(zs[i] + nz[i] * off)
-                if (i == 0) mapPath.moveTo(px, py) else mapPath.lineTo(px, py)
-            }
-            dashPaint.color = color
-            dashPaint.strokeWidth = width
-            dashPaint.pathEffect = if (dashed) android.graphics.DashPathEffect(floatArrayOf(art.dp(14f), art.dp(18f)), 0f) else null
-            c.drawPath(mapPath, dashPaint)
+        // as bordas e a linha do meio da nossa via
+        pedacos(cxs, czs, zMin, zMax) {
+            linha(c, esq, EDGE, art.dp(1.5f), false)
+            linha(c, dir, EDGE, art.dp(1.5f), false)
+            if (!maoUnica) linha(c, 0.0, LINE and 0x00FFFFFF or 0x8C000000.toInt(), art.dp(2f), true)
         }
-        line(-ROAD_HALF_M, EDGE, art.dp(2f), false)
-        line(ROAD_HALF_M, EDGE, art.dp(2f), false)
-        line(LANE_DIV_M, LINE and 0x00FFFFFF or 0x99000000.toInt(), art.dp(2.5f), true)
-        line(-LANE_DIV_M, LINE and 0x00FFFFFF or 0x4D000000, art.dp(2.5f), true)
-        dashPaint.pathEffect = null
-
-        // o nosso sedã na faixa da esquerda do nosso lado, embaixo
-        val laneX = x(xs[0] + LANE_OUR_M, 0.0)
-        val carW = w0 * 0.45f
-        val sc = carW / SEDA_W
+        // os nomes das ruas
+        if (v != null) nomes(c, r, v, nossa?.nome)
+        // a névoa no alto: a distância some
+        val fogB = r.top + h * 0.26f
+        if (fogShader == null || fogTop != r.top || fogBottom != fogB) {
+            fogShader = LinearGradient(0f, r.top, 0f, fogB, SKY, SKY and 0x00FFFFFF, Shader.TileMode.CLAMP)
+            fogTop = r.top
+            fogBottom = fogB
+        }
+        p.shader = fogShader
+        c.drawRect(r.left, r.top, r.right, fogB, p)
+        p.shader = null
+        // o nosso sedã no meio da nossa faixa
+        val carX = if (maoUnica) 0.0 else laneM / 2
+        val sc = carPx / SEDA_W
         val carH = (SEDA_Y1 - SEDA_Y0) * sc
-        val left = laneX - (SEDA_CX - SEDA_X0) * sc
-        val top = bottom - r.height() * 0.02f - carH
-        carBox.set(left, top, left + carW, top + carH)
+        val ccx = px(carX, 0.0)
+        val bottom = py(-2.5) + carH * 0.05f
+        val left = ccx - (SEDA_CX - SEDA_X0) * sc
+        val top = bottom - carH
+        carBox.set(left, top, left + carPx, bottom)
+        lastLanePx = (laneM * escala0).toFloat()
+        lastCarPx = carPx
+        lastCarCx = ccx
+        lastLaneCx = px((faixaDe + dir) / 2, 0.0)
         if (s.left) leftUntil = now + SIGNAL_HOLD_MS
         if (s.right) rightUntil = now + SIGNAL_HOLD_MS
         val showLeft = now < leftUntil
@@ -418,6 +537,68 @@ internal class CenaArt(private val art: TelaArt) {
         Seda.draw(c, p, s, blinkOn, showLeft, showRight)
         c.restore()
         nextFrameMs = if (showLeft || showRight) BLINK_FRAME_MS else 0L
+    }
+
+    /**
+     * Os nomes de até 4 ruas, ao longo delas, entre 40 m e 420 m à frente, longe dos números (velocidade, plaquinha e
+     * cartões na esquerda em cima, a legenda e o botão embaixo) e uns dos outros; cada nome uma vez só.
+     */
+    private fun nomes(c: Canvas, r: RectF, v: MapaRuas.Vista, nossa: String?) {
+        val feitos = HashSet<String>()
+        val pontos = ArrayList<Pair<Float, Float>>()
+        val size = art.dp(12.5f)
+        m3Text.typeface = art.regular
+        m3Text.textSize = size
+        m3Text.textAlign = Paint.Align.CENTER
+        val ordem = v.vias.filter { it.nome != null && it.nome != nossa }.sortedBy { it.classe }
+        for (w in ordem) {
+            if (pontos.size >= 4) break
+            val nome = w.nome ?: continue
+            if (nome in feitos) continue
+            // o segmento mais comprido na tela dentro da faixa boa
+            var best = 0f
+            var ax = 0f
+            var ay = 0f
+            var ang = 0f
+            for (i in 0 until w.xs.size - 1) {
+                val z1 = w.zs[i]
+                val z2 = w.zs[i + 1]
+                if (z1 !in 40.0..420.0 || z2 !in 40.0..420.0) continue
+                val x1 = px(w.xs[i], z1)
+                val y1 = py(z1)
+                val x2 = px(w.xs[i + 1], z2)
+                val y2 = py(z2)
+                val len = hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()).toFloat()
+                if (len <= best) continue
+                val mx = (x1 + x2) / 2
+                val my = (y1 + y2) / 2
+                if (mx < r.left + r.width() * 0.04f || mx > r.right - r.width() * 0.04f) continue
+                if (mx < r.left + r.width() * 0.34f && my < r.top + r.height() * 0.66f) continue
+                if (my > r.bottom - r.height() * 0.16f) continue
+                best = len
+                ax = mx
+                ay = my
+                var a = Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
+                if (a > 90f) a -= 180f
+                if (a < -90f) a += 180f
+                ang = a
+            }
+            val tw = m3Text.measureText(nome)
+            if (best < maxOf(art.dp(70f), tw * 0.8f)) continue
+            if (pontos.any { (qx, qy) -> hypot((qx - ax).toDouble(), (qy - ay).toDouble()) < r.width() * 0.16f }) continue
+            feitos += nome
+            pontos += ax to ay
+            c.save()
+            c.rotate(ang, ax, ay)
+            m3Text.style = Paint.Style.STROKE
+            m3Text.strokeWidth = art.dp(3f)
+            m3Text.color = M3_GROUND
+            c.drawText(nome, ax, ay + size * 0.35f, m3Text)
+            m3Text.style = Paint.Style.FILL
+            m3Text.color = M3_NOME
+            c.drawText(nome, ax, ay + size * 0.35f, m3Text)
+            c.restore()
+        }
     }
 
     /** Uma faixa pintada no chão de [d1] a [d2] metros, com [wM] metros de largura, centrada em [m]. */
@@ -633,26 +814,27 @@ internal class CenaArt(private val art: TelaArt) {
         const val REFLECTOR = 0xFFA8383C.toInt()
         const val REVERSE_LIGHT = 0xFFFFFFFF.toInt()
 
-        // v95: o mapa
-        /** O horizonte do mapa (a fração da altura): mais céu que a visão do carro, para caber 1,5 km de via. */
-        const val MAP_HORIZON = 0.17f
-        /** A vista do mapa vai até 1,6 km; a escala de distância é um logaritmo com este passo. */
-        const val MAP_FAR_M = 1_600.0
-        const val MAP_ZS_M = 80.0
-        /** Quanto a via encolhe para os lados com a distância (metros): a 300 m, um sexto do que seria. */
-        const val MAP_SIDE_M = 30.0
-        /** A avenida desenhada: 16 m de pista (duas faixas de cada lado) e um canteiro de 2 m. */
-        const val ROAD_HALF_M = 8.0
-        const val MEDIAN_HALF_M = 1.0
-        /** O nosso lado tem duas faixas (de 1 a 4,5 m e de 4,5 a 8 m do meio); o carro vai no meio da de dentro. */
-        const val LANE_DIV_M = 4.5
-        const val LANE_OUR_M = 2.75
-        const val MAP_GROUND = 0xFF0F1828.toInt()
-        const val MAP_ROAD = 0xFF223050.toInt()
-        const val MAP_MEDIAN = 0xFF33445F.toInt()
+        // v96: o mapa 3D
+        /** A câmera: altura, distância atrás do carro (m), quanto olha para baixo (graus) e o foco (px numa vista de 408 de altura). */
+        const val M3_HC = 70.0
+        const val M3_BC = 120.0
+        const val M3_TH = 46.0
+        const val M3_F = 600.0
+        const val M3_REF_H = 408f
+        /** Onde fica o carro, na altura da vista. */
+        const val M3_YCAR = 0.81f
+        /** A largura do carro (fração da largura da vista) e quanto da faixa dele ele ocupa. */
+        const val M3_CARRO = 0.064f
+        const val M3_CABE = 0.82f
+        /** A largura das ruas no desenho (m), da rodovia à rua, e as cores. */
+        val M3_LARG = doubleArrayOf(20.0, 16.0, 13.0, 11.0, 9.0)
+        val M3_COR = intArrayOf(0xFF33466A.toInt(), 0xFF2E4060.toInt(), 0xFF2A3B5A.toInt(), 0xFF24344F.toInt(), 0xFF1E2C44.toInt())
+        const val M3_GROUND = 0xFF101A2B.toInt()
+        const val M3_OUTRA = 0xFF263755.toInt()
+        const val M3_NOSSA = 0xFF31476E.toInt()
+        const val M3_NOME = 0xFF8FA3BF.toInt()
         const val MAP_SLOW = 0xFFFF8A3D.toInt()
         const val MAP_STOP = 0xFFE5484D.toInt()
-        const val MAP_TRAFFIC_ALPHA = 0x66000000
     }
 }
 

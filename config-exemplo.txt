@@ -9,7 +9,7 @@ tuya_regiao=https://openapi.tuyaus.com
 tuya_client_id=COLE-O-ACCESS-ID
 tuya_secret=COLE-O-ACCESS-SECRET
 
-# Opcional: o trânsito no mapa da aba Estrada (a Key da conta do TomTom, com o Traffic API)
+# Opcional: as ruas e o trânsito no mapa da aba Estrada (a Key da conta do TomTom, com o Map Display API e o Traffic API)
 tomtom_chave=COLE-A-KEY-DO-TOMTOM
 
 portao_id=DEVICE-ID-DO-RELE

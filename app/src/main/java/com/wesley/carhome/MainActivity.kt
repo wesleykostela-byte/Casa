@@ -223,8 +223,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * v94: o botão "painel" da aba Estrada: manda a tela do painel ([PainelActivity]) para o painel de instrumentos, ou
-     * tira de lá se já estiver aberta. O ADB pode demorar: fora da linha da tela.
+     * v94: o botão "painel" da aba Estrada: mostra a tela do painel no painel de instrumentos, ou tira de lá se já estiver
+     * aparecendo. v96: numa janela do Jarvis por cima da tela do painel (rápido, na linha da tela).
      */
     private fun onPainelTap() {
         if (Painel.open()) {
@@ -233,14 +233,9 @@ class MainActivity : AppCompatActivity() {
             ui.estrada.invalidate()
             return
         }
-        showToast("Mandando para o painel...")
-        Thread({
-            val msg = try { Painel.send(this) } catch (e: Exception) { "Não consegui mandar para o painel." }
-            handler.post {
-                showToast(msg)
-                if (resumed) ui.estrada.invalidate()
-            }
-        }, "painel-mandar").start()
+        val msg = try { Painel.send(this) } catch (e: Exception) { "Não consegui mandar para o painel." }
+        showToast(msg)
+        ui.estrada.invalidate()
     }
 
     // ---------- abas (v71) ----------

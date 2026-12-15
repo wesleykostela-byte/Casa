@@ -1,20 +1,20 @@
 package com.wesley.carhome
 
 import android.app.Activity
-import android.app.ActivityOptions
 import android.content.Context
-import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
+import android.provider.Settings
 import android.util.AttributeSet
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.View
-import java.lang.ref.WeakReference
+import android.view.WindowManager
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
@@ -23,11 +23,16 @@ import kotlin.math.min
  * flutuante do Electro já levou o Jarvis para lá, mas com o desenho da central (abas e cartões), espremido. Aqui ficam a
  * tela própria do painel ([PainelView]), que se ajusta ao tamanho que a central der (a BYD não publica a resolução; o
  * registro anota as telas), e o teste de o próprio Jarvis mandar essa tela para o painel ([send]), sem o botão do Electro.
+ *
+ * v96: em 15/12 a v94 abriu a tela do painel como uma tela do Android lá (1280x480, 320 dpi); 3 s depois o carro tirou
+ * ela e, meio segundo depois, um outro processo fechou o Jarvis à força ("Force stopping ... from pid"). Agora a tela do
+ * painel é uma janela do Jarvis por cima da tela do painel (como o Electro mostra o que manda para lá), sem abrir tela
+ * nenhuma do Android lá.
  */
 object Painel {
     private const val TAG = "painel"
 
-    /** Quantas telas do painel estão aparecendo (o Jarvis levado para lá, a [PainelActivity]). */
+    /** Quantas telas do painel estão aparecendo (o Jarvis levado para lá pelo Electro, a janela do painel). */
     private val showing = AtomicInteger(0)
 
     /** Uma tela do painel está aparecendo: a leitura do carro continua rápida e traz a cena (ACC, faixa, luzes). */
@@ -37,7 +42,8 @@ object Painel {
         if (on) showing.incrementAndGet() else showing.updateAndGet { maxOf(0, it - 1) }
     }
 
-    @Volatile private var activity: WeakReference<Activity>? = null
+    @Volatile private var janela: View? = null
+    @Volatile private var janelaWm: WindowManager? = null
     @Volatile private var telasLogged = false
 
     /** Uma tela da central: o número, o nome, o tamanho em pixels, a densidade e se é de apresentação (outra tela). */
@@ -102,55 +108,58 @@ object Painel {
         "tela ?"
     }
 
-    internal fun attach(a: Activity) {
-        activity = WeakReference(a)
-    }
+    /** A janela do painel que o Jarvis abriu está aparecendo. */
+    fun open(): Boolean = janela != null
 
-    internal fun detach(a: Activity) {
-        if (activity?.get() === a) activity = null
-    }
-
-    /** A tela do painel que o Jarvis abriu ([PainelActivity]) está aberta. */
-    fun open(): Boolean = activity?.get()?.let { !it.isFinishing } == true
-
-    /** Fecha a tela do painel que o Jarvis abriu. */
+    /** Tira a janela do painel. Na linha da tela. */
     fun close() {
-        activity?.get()?.let {
-            Registro.i(TAG, "fechei a tela do painel")
-            it.finish()
+        val v = janela ?: return
+        try {
+            janelaWm?.removeView(v)
+        } catch (e: Exception) {
         }
-        activity = null
+        janela = null
+        janelaWm = null
+        Registro.i(TAG, "tirei a tela do painel")
     }
 
     /**
-     * Manda a tela do painel ([PainelActivity]) para o painel: primeiro pelo Android (abrir a tela numa outra tela); se a
-     * central não deixar, pelo ADB da própria central ("am start --display"). Devolve o que aconteceu, para mostrar.
-     * Chame fora da linha da tela: o ADB pode demorar.
+     * v96: mostra a tela do painel ([PainelView]) numa janela do Jarvis por cima da tela do painel de instrumentos (a
+     * mesma licença da janelinha: aparecer por cima dos apps). Não abre tela nenhuma do Android lá: em 15/12 o carro tirou
+     * a tela aberta em 3 s e fechou o Jarvis à força. Devolve o que aconteceu, para mostrar. Na linha da tela.
      */
     fun send(ctx: Context): String {
         val app = ctx.applicationContext
         val list = try { telas(app) } catch (e: Exception) { emptyList() }
         Registro.i(TAG, "mandar para o painel; telas: " + describe(list))
         val t = pick(list) ?: return "Não achei a tela do painel: a central mostrou ${list.size} tela" + (if (list.size == 1) "." else "s.")
-        val intent = Intent(app, PainelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            val opts = ActivityOptions.makeBasic().setLaunchDisplayId(t.id)
-            app.startActivity(intent, opts.toBundle())
-            Registro.i(TAG, "abri a tela do painel na tela ${t.id} (${t.w}x${t.h}) pelo Android")
-            return "Mandei para o painel."
-        } catch (e: Exception) {
-            Registro.w(TAG, "o Android não deixou abrir na tela ${t.id}: ${e.javaClass.simpleName}: ${e.message}; tento pelo ADB")
+        if (!Settings.canDrawOverlays(app)) {
+            Registro.w(TAG, "sem a licença de aparecer por cima dos apps")
+            return "Falta liberar o Jarvis para aparecer por cima dos outros apps."
         }
+        val display = (app.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.getDisplay(t.id)
+            ?: return "A tela do painel sumiu."
         return try {
-            val out = LocalAdb.run(app, 20) { adb ->
-                adb.shell("am start --display ${t.id} -n ${app.packageName}/.PainelActivity").allOutput.trim()
-            }
-            Registro.i(TAG, "pelo ADB na tela ${t.id}: ${out.take(160)}")
-            if (out.contains("Error", ignoreCase = true) || out.contains("Exception")) "A central recusou: ${out.take(120)}"
-            else "Mandei para o painel."
+            val dctx = app.createDisplayContext(display)
+            val wm = dctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val v = PainelView(dctx)
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                PixelFormat.OPAQUE,
+            )
+            lp.title = "Jarvis no painel"
+            wm.addView(v, lp)
+            janela = v
+            janelaWm = wm
+            Registro.i(TAG, "janela do painel aberta na tela ${t.id} (${t.w}x${t.h}, ${t.dpi} dpi)")
+            "Mandei para o painel."
         } catch (e: Exception) {
-            Registro.w(TAG, "pelo ADB também não deu: ${e.message}")
-            "Não consegui mandar para o painel."
+            Registro.w(TAG, "a central não deixou abrir a janela na tela ${t.id}: ${e.javaClass.simpleName}: ${e.message}")
+            "A central não deixou mostrar no painel."
         }
     }
 }

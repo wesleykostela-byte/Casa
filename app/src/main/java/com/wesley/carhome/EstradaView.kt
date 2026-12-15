@@ -52,8 +52,8 @@ class EstradaData(
     val scene: Cena? = null,
     /** v95: a aba mostra o mapa (a avenida à frente com o trânsito) no lugar do carro. */
     val modoMapa: Boolean = false,
-    /** v95: a via à frente e o trânsito ([Transito]); null fora do modo mapa. */
-    val mapa: Transito.Vista? = null,
+    /** v96: as ruas por perto e o trânsito ([MapaRuas]); null fora do modo mapa. */
+    val mapa: MapaRuas.Vista? = null,
 )
 
 /** A viagem e o consumo real mudam devagar: a aba e o pop-up leem no máximo a cada 5 s (a leitura do carro vem a cada meio segundo). */
@@ -126,7 +126,7 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
         // v90: a visão do carro só com a leitura de agora (o painel com a aba Estrada aberta traz a cena a cada meio segundo)
         scene = CarLink.live?.takeIf { cfg.carEnabled && mono - it.gotAt < SCENE_MS }?.scene?.copy(speed = newest?.speed),
         modoMapa = cfg.estradaMapa,
-        mapa = if (cfg.estradaMapa) Transito.vista(app) else null,
+        mapa = if (cfg.estradaMapa) MapaRuas.vista(app) else null,
     )
 }
 
@@ -180,6 +180,9 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     /** v95: os dois lados do botão Carro/Mapa. */
     private val modoCarro = RectF()
     private val modoMapa = RectF()
+    /** v96, para os testes: o desenho da visão (onde ficaram o carro e a faixa dele no mapa). */
+    internal val cenaParaTeste: CenaArt get() = cena
+
     /** v95: a setinha da curva (reaproveitada a cada desenho). */
     private val iconPath = Path()
 
@@ -205,11 +208,17 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
                 v == null -> {}
                 v.status != null -> sb.append(": ").append(v.status)
                 else -> {
-                    v.curva?.let { sb.append(", curva à ").append(if (it.direita) "direita" else "esquerda").append(" em ").append(Transito.metros(it.emM)) }
-                    v.marcas.firstOrNull { it.nivel != null && it.nivel != Transito.Nivel.LIVRE }?.let { m ->
-                        sb.append(", ").append(if (m.de < 20.0) "agora" else "em " + Transito.metros(m.de)).append(": ")
-                            .append(when (m.nivel) { Transito.Nivel.LENTO -> "lento"; Transito.Nivel.FECHADO -> "fechado"; else -> "parado" })
-                    } ?: if (v.marcas.any { it.nivel == Transito.Nivel.LIVRE }) sb.append(", trânsito livre") else sb
+                    sb.append(", ").append(v.vias.size).append(if (v.vias.size == 1) " rua" else " ruas")
+                    val n = v.nossa
+                    if (n != null) {
+                        n.nome?.let { sb.append(", na ").append(it) }
+                        n.curva?.let { sb.append(", curva à ").append(if (it.direita) "direita" else "esquerda").append(" em ").append(Transito.metros(it.emM)) }
+                        n.marcas.firstOrNull { it.nivel != null && it.nivel != Transito.Nivel.LIVRE }?.let { m ->
+                            sb.append(", ").append(if (m.de < 20.0) "agora" else "em " + Transito.metros(m.de)).append(": ")
+                                .append(when (m.nivel) { Transito.Nivel.LENTO -> "lento"; Transito.Nivel.FECHADO -> "fechado"; else -> "parado" })
+                        } ?: if (n.marcas.any { it.nivel == Transito.Nivel.LIVRE }) sb.append(", trânsito livre") else sb
+                    }
+                    v.aviso?.let { sb.append(", ").append(it) }
                 }
             }
             return sb.toString()
@@ -344,7 +353,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val now = android.os.SystemClock.uptimeMillis()
         if (d.modoMapa) {
             // v95: o mapa (a avenida à frente com o trânsito do TomTom)
-            cena.drawMapa(c, r, d.mapa, s, now)
+            cena.drawMapa3D(c, r, d.mapa, s, now)
             speedOverlay(c, d, r)
             mapOverlay(c, d, r)
         } else {
@@ -380,7 +389,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
      */
     private fun mapOverlay(c: Canvas, d: EstradaData, r: RectF) {
         val v = d.mapa
-        val status = v?.status ?: if (v == null) Transito.BUSCANDO else null
+        val status = v?.status ?: if (v == null) MapaRuas.BAIXANDO else null
         if (status != null) {
             // entre a velocidade (em cima) e o carro (embaixo)
             val size = art.dp(17f)
@@ -404,7 +413,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         // embaixo da velocidade: a próxima curva e a próxima mudança do trânsito
         var top = speedBlockBottom(d, r) + art.dp(12f)
         val left = r.left + art.dp(22f)
-        v?.curva?.let { cv ->
+        v?.nossa?.curva?.let { cv ->
             val text = "curva à ${if (cv.direita) "direita" else "esquerda"} em ${Transito.metros(cv.emM)}"
             val size = art.dp(16f)
             art.fit(text, size, art.medium, 0f)
@@ -429,7 +438,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             art.text(c, text, ix + ic + art.dp(10f), box.centerY() + size * 0.36f, size, art.text, art.medium)
             top = box.bottom + art.dp(8f)
         }
-        v?.let { trafficCard(c, it, left, top) }
+        v?.nossa?.let { trafficCard(c, it.marcas, left, top) }
         // a legenda, embaixo na esquerda
         val size = art.dp(13f)
         var x = r.left + art.dp(22f)
@@ -441,12 +450,14 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             x += art.dp(24f)
             x += art.text(c, label, x, y, size, art.muted, art.regular) + art.dp(14f)
         }
-        art.text(c, "trânsito: TomTom", x, y, size, art.muted, art.regular)
+        art.text(c, "ruas e trânsito: TomTom", x, y, size, art.muted, art.regular)
+        // um recado pequeno em cima da legenda (sem o trânsito: a chave sem o Traffic API, sem internet)
+        v?.aviso?.let { art.text(c, it, r.left + art.dp(22f), y - art.dp(22f), size, art.ambar, art.regular, maxW = r.width() * 0.62f) }
     }
 
     /** O texto da próxima mudança do trânsito à frente ("lento em 400 m"); null = livre ou sem dado. */
-    internal fun trafficText(v: Transito.Vista): Pair<String, Int>? {
-        val m = v.marcas.firstOrNull { it.nivel != null && it.nivel != Transito.Nivel.LIVRE } ?: return null
+    internal fun trafficText(marcas: List<Transito.Marca>): Pair<String, Int>? {
+        val m = marcas.firstOrNull { it.nivel != null && it.nivel != Transito.Nivel.LIVRE } ?: return null
         val color = if (m.nivel == Transito.Nivel.LENTO) CenaArt.MAP_SLOW else CenaArt.MAP_STOP
         val now = m.de < 20.0
         val text = when (m.nivel) {
@@ -458,8 +469,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     }
 
     /** O cartão da próxima mudança do trânsito, com a bolinha na cor dela. */
-    private fun trafficCard(c: Canvas, v: Transito.Vista, left: Float, top: Float) {
-        val (text, color) = trafficText(v) ?: return
+    private fun trafficCard(c: Canvas, marcas: List<Transito.Marca>, left: Float, top: Float) {
+        val (text, color) = trafficText(marcas) ?: return
         val size = art.dp(16f)
         art.fit(text, size, art.medium, 0f)
         val tw = art.paint.measureText(text)
