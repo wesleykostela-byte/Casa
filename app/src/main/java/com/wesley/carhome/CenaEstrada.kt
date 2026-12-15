@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -561,36 +562,45 @@ internal class CenaArt(private val art: TelaArt) {
             if (pontos.size >= 4) break
             val nome = w.nome ?: continue
             if (nome in feitos) continue
-            // o segmento mais comprido na tela dentro da faixa boa
-            var best = 0f
+            // o ponto da rua mais perto do meio da tela, fora da nossa via (35 m para cada lado), entre 40 e 420 m à
+            // frente e longe dos números; o nome vai na direção da rua ali
+            var best = Float.MAX_VALUE
             var ax = 0f
             var ay = 0f
             var ang = 0f
             for (i in 0 until w.xs.size - 1) {
-                val z1 = w.zs[i]
-                val z2 = w.zs[i + 1]
-                if (z1 !in 40.0..420.0 || z2 !in 40.0..420.0) continue
-                val x1 = px(w.xs[i], z1)
-                val y1 = py(z1)
-                val x2 = px(w.xs[i + 1], z2)
-                val y2 = py(z2)
-                val len = hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()).toFloat()
-                if (len <= best) continue
-                val mx = (x1 + x2) / 2
-                val my = (y1 + y2) / 2
-                if (mx < r.left + r.width() * 0.04f || mx > r.right - r.width() * 0.04f) continue
-                if (mx < r.left + r.width() * 0.34f && my < r.top + r.height() * 0.66f) continue
-                if (my > r.bottom - r.height() * 0.16f) continue
-                best = len
-                ax = mx
-                ay = my
-                var a = Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
-                if (a > 90f) a -= 180f
-                if (a < -90f) a += 180f
-                ang = a
+                val sx = w.xs[i + 1] - w.xs[i]
+                val sz = w.zs[i + 1] - w.zs[i]
+                if (hypot(sx, sz) < 30.0) continue
+                for (q in 1..19) {
+                    val t = q / 20.0
+                    val gx = w.xs[i] + t * sx
+                    val gz = w.zs[i] + t * sz
+                    if (gz !in 40.0..420.0 || abs(gx) < 35.0) continue
+                    val mx = px(gx, gz)
+                    val my = py(gz)
+                    if (mx < r.left + r.width() * 0.06f || mx > r.right - r.width() * 0.06f) continue
+                    if (mx < r.left + r.width() * 0.36f && my < r.top + r.height() * 0.68f) continue
+                    if (my < r.top + r.height() * 0.12f || my > r.bottom - r.height() * 0.18f) continue
+                    val d = abs(mx - r.centerX())
+                    if (d >= best) continue
+                    // a direção da rua na tela, num passo pequeno em volta do ponto
+                    val t0 = (t - 0.02).coerceAtLeast(0.0)
+                    val t1 = (t + 0.02).coerceAtMost(1.0)
+                    val x0 = px(w.xs[i] + t0 * sx, w.zs[i] + t0 * sz)
+                    val y0 = py(w.zs[i] + t0 * sz)
+                    val x1 = px(w.xs[i] + t1 * sx, w.zs[i] + t1 * sz)
+                    val y1 = py(w.zs[i] + t1 * sz)
+                    var a = Math.toDegrees(atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())).toFloat()
+                    if (a > 90f) a -= 180f
+                    if (a < -90f) a += 180f
+                    best = d
+                    ax = mx
+                    ay = my
+                    ang = a
+                }
             }
-            val tw = m3Text.measureText(nome)
-            if (best < maxOf(art.dp(70f), tw * 0.8f)) continue
+            if (best == Float.MAX_VALUE) continue
             if (pontos.any { (qx, qy) -> hypot((qx - ax).toDouble(), (qy - ay).toDouble()) < r.width() * 0.16f }) continue
             feitos += nome
             pontos += ax to ay

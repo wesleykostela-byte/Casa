@@ -439,11 +439,18 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             top = box.bottom + art.dp(8f)
         }
         v?.nossa?.let { trafficCard(c, it.marcas, left, top) }
-        // a legenda, embaixo na esquerda
+        // a legenda, embaixo na esquerda, num fundo escuro (a nossa via passa por baixo dela)
         val size = art.dp(13f)
         var x = r.left + art.dp(22f)
         val y = r.bottom - art.dp(22f)
-        for ((label, color) in listOf("livre" to CenaArt.GREEN, "lento" to CenaArt.MAP_SLOW, "parado" to CenaArt.MAP_STOP)) {
+        val itens = listOf("livre" to CenaArt.GREEN, "lento" to CenaArt.MAP_SLOW, "parado" to CenaArt.MAP_STOP)
+        art.fit("x", size, art.regular, 0f)
+        var largura = art.paint.measureText("ruas e trânsito: TomTom")
+        for ((label, _) in itens) largura += art.dp(24f) + art.paint.measureText(label) + art.dp(14f)
+        chip.style = Paint.Style.FILL
+        chip.color = MAP_CARD
+        c.drawRoundRect(x - art.dp(10f), y - art.dp(19f), x + largura + art.dp(10f), y + art.dp(9f), art.dp(9f), art.dp(9f), chip)
+        for ((label, color) in itens) {
             chip.style = Paint.Style.FILL
             chip.color = color
             c.drawRoundRect(x, y - art.dp(7f), x + art.dp(18f), y - art.dp(1f), art.dp(3f), art.dp(3f), chip)
