@@ -50,6 +50,10 @@ class EstradaData(
     val homeMeasured: Boolean = false,
     /** v90: o ACC, a faixa e as luzes para a visão do carro ([Cena]); null = a leitura não trouxe (só a estrada e o carro). */
     val scene: Cena? = null,
+    /** v95: a aba mostra o mapa (a avenida à frente com o trânsito) no lugar do carro. */
+    val modoMapa: Boolean = false,
+    /** v95: a via à frente e o trânsito ([Transito]); null fora do modo mapa. */
+    val mapa: Transito.Vista? = null,
 )
 
 /** A viagem e o consumo real mudam devagar: a aba e o pop-up leem no máximo a cada 5 s (a leitura do carro vem a cada meio segundo). */
@@ -121,6 +125,8 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
         limitSource = sign?.source,
         // v90: a visão do carro só com a leitura de agora (o painel com a aba Estrada aberta traz a cena a cada meio segundo)
         scene = CarLink.live?.takeIf { cfg.carEnabled && mono - it.gotAt < SCENE_MS }?.scene?.copy(speed = newest?.speed),
+        modoMapa = cfg.estradaMapa,
+        mapa = if (cfg.estradaMapa) Transito.vista(app) else null,
     )
 }
 
@@ -168,6 +174,13 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     /** v94: toque em "painel". */
     var onPainel: (() -> Unit)? = null
 
+    /** v95: toque em "Carro" (false) ou "Mapa" (true), embaixo na direita da visão. */
+    var onModo: ((Boolean) -> Unit)? = null
+
+    /** v95: os dois lados do botão Carro/Mapa. */
+    private val modoCarro = RectF()
+    private val modoMapa = RectF()
+
     fun show(d: EstradaData) {
         data = d
         contentDescription = describe(d)
@@ -181,6 +194,23 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         d.limit?.let { limit ->
             sb.append(", máxima ").append(limit).append(" pelo ").append(d.limitSource ?: "mapa")
             if (!d.stale && Limite.over(d.speed, limit)) sb.append(", acima da máxima")
+        }
+        if (d.modoMapa) {
+            // v95: o mapa
+            val v = d.mapa
+            sb.append(", mapa")
+            when {
+                v == null -> {}
+                v.status != null -> sb.append(": ").append(v.status)
+                else -> {
+                    v.curva?.let { sb.append(", curva à ").append(if (it.direita) "direita" else "esquerda").append(" em ").append(Transito.metros(it.emM)) }
+                    v.marcas.firstOrNull { it.nivel != null && it.nivel != Transito.Nivel.LIVRE }?.let { m ->
+                        sb.append(", ").append(if (m.de < 20.0) "agora" else "em " + Transito.metros(m.de)).append(": ")
+                            .append(when (m.nivel) { Transito.Nivel.LENTO -> "lento"; Transito.Nivel.FECHADO -> "fechado"; else -> "parado" })
+                    } ?: if (v.marcas.any { it.nivel == Transito.Nivel.LIVRE }) sb.append(", trânsito livre") else sb
+                }
+            }
+            return sb.toString()
         }
         val s = d.scene ?: return sb.toString()
         if (s.accActive) {
@@ -213,6 +243,12 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             } else if (!button2.isEmpty && e.x in button2.left - gapHalf..button2.right + slop && e.y in button2.top - slop..button2.bottom + slop) {
                 performClick()
                 onPainel?.invoke()
+            } else if (!modoCarro.isEmpty && e.x in modoCarro.left - slop..modoCarro.right && e.y in modoCarro.top - slop..modoCarro.bottom + slop) {
+                performClick()
+                onModo?.invoke(false)
+            } else if (!modoMapa.isEmpty && e.x in modoMapa.left..modoMapa.right + slop && e.y in modoMapa.top - slop..modoMapa.bottom + slop) {
+                performClick()
+                onModo?.invoke(true)
             }
         }
         return true
@@ -303,16 +339,142 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         clip.reset()
         clip.addRoundRect(r, rad, rad, Path.Direction.CW)
         c.clipPath(clip)
-        cena.draw(c, r, s, android.os.SystemClock.uptimeMillis(), moving = !d.stale && d.speed != null)
-        tyreNumbers(c, d)
-        laneWarning(c, s)
-        speedOverlay(c, d, r)
-        accOverlay(c, s, r)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (d.modoMapa) {
+            // v95: o mapa (a avenida à frente com o trânsito do TomTom)
+            cena.drawMapa(c, r, d.mapa, s, now)
+            speedOverlay(c, d, r)
+            mapOverlay(c, d, r)
+        } else {
+            cena.draw(c, r, s, now, moving = !d.stale && d.speed != null)
+            tyreNumbers(c, d)
+            laneWarning(c, s)
+            speedOverlay(c, d, r)
+            accOverlay(c, s, r)
+        }
+        modoToggle(c, d, r)
         c.restore()
         edge.color = art.line
         edge.strokeWidth = art.dp(1f)
         val e = edge.strokeWidth / 2
         c.drawRoundRect(r.left + e, r.top + e, r.right - e, r.bottom - e, rad, rad, edge)
+    }
+
+    // ---------- v95: o mapa ----------
+
+    /** Onde termina o bloco da velocidade (com a plaquinha, se tiver): o aviso da curva vem embaixo dele. */
+    private fun speedBlockBottom(d: EstradaData, r: RectF): Float {
+        val size = min(art.dp(84f), r.height() * 0.21f)
+        val base = r.top + art.dp(16f) + size * 0.80f
+        val unitBase = base + size * 0.42f
+        if (d.limit == null) return unitBase + art.dp(6f)
+        val radius = min(art.dp(31f), size * 0.37f)
+        return unitBase + art.dp(14f) + 2 * radius
+    }
+
+    /**
+     * Por cima do mapa: o aviso (sem a chave, buscando a via...), os pontos em que o trânsito muda ("400 m: lento"), a
+     * próxima curva embaixo da velocidade e, embaixo na esquerda, a legenda com a fonte do trânsito.
+     */
+    private fun mapOverlay(c: Canvas, d: EstradaData, r: RectF) {
+        val v = d.mapa
+        val status = v?.status ?: if (v == null) Transito.BUSCANDO else null
+        if (status != null) {
+            // entre a velocidade (em cima) e o carro (embaixo)
+            val size = art.dp(17f)
+            val w = r.width() * 0.72f
+            val y0 = r.top + r.height() * 0.50f
+            val box = RectF(r.centerX() - w / 2, y0, r.centerX() + w / 2, y0 + art.dp(50f))
+            chip.style = Paint.Style.FILL
+            chip.color = MAP_CARD
+            c.drawRoundRect(box, art.dp(10f), art.dp(10f), chip)
+            art.text(c, status, box.centerX(), box.centerY() + size * 0.36f, size, art.text, art.medium, Paint.Align.CENTER, w - art.dp(24f))
+            return
+        }
+        // os pontos em que o trânsito muda
+        for ((x, y, m) in cena.mapLabels.take(2)) {
+            val color = when (m.nivel) {
+                Transito.Nivel.LENTO -> CenaArt.MAP_SLOW
+                else -> CenaArt.MAP_STOP
+            }
+            val word = when (m.nivel) {
+                Transito.Nivel.LENTO -> "lento"
+                Transito.Nivel.FECHADO -> "fechado"
+                else -> "parado"
+            }
+            chip.style = Paint.Style.FILL
+            chip.color = color
+            c.drawCircle(x, y, art.dp(5f), chip)
+            val label = Transito.metros(m.de) + ": " + word
+            val size = art.dp(16f)
+            art.fit(label, size, art.medium, 0f)
+            val tw = art.paint.measureText(label)
+            val onRight = x + art.dp(12f) + tw < r.right - art.dp(8f)
+            art.text(c, label, if (onRight) x + art.dp(12f) else x - art.dp(12f), y + size * 0.36f, size, color, art.medium,
+                if (onRight) Paint.Align.LEFT else Paint.Align.RIGHT)
+        }
+        // a próxima curva, embaixo da velocidade
+        v?.curva?.let { cv ->
+            val text = "curva à ${if (cv.direita) "direita" else "esquerda"} em ${Transito.metros(cv.emM)}"
+            val size = art.dp(16f)
+            val top = speedBlockBottom(d, r) + art.dp(12f)
+            val left = r.left + art.dp(22f)
+            art.fit(text, size, art.medium, 0f)
+            val tw = art.paint.measureText(text)
+            val ic = art.dp(22f)
+            val box = RectF(left, top, left + art.dp(14f) + ic + art.dp(10f) + tw + art.dp(14f), top + art.dp(40f))
+            chip.style = Paint.Style.FILL
+            chip.color = MAP_CARD
+            c.drawRoundRect(box, art.dp(10f), art.dp(10f), chip)
+            // a seta da curva
+            val ix = box.left + art.dp(14f)
+            val iy = box.centerY()
+            icon.color = art.text
+            icon.strokeWidth = art.dp(2.2f)
+            val path = Path()
+            val sx = if (cv.direita) 1f else -1f
+            path.moveTo(ix + ic * 0.30f, iy + ic * 0.45f)
+            path.lineTo(ix + ic * 0.30f, iy + ic * 0.05f)
+            path.quadTo(ix + ic * 0.30f, iy - ic * 0.30f, ix + ic * 0.30f + sx * ic * 0.40f, iy - ic * 0.30f)
+            c.drawPath(path, icon)
+            art.text(c, text, ix + ic + art.dp(10f), box.centerY() + size * 0.36f, size, art.text, art.medium)
+        }
+        // a legenda, embaixo na esquerda
+        val size = art.dp(13f)
+        var x = r.left + art.dp(22f)
+        val y = r.bottom - art.dp(22f)
+        for ((label, color) in listOf("livre" to CenaArt.GREEN, "lento" to CenaArt.MAP_SLOW, "parado" to CenaArt.MAP_STOP)) {
+            chip.style = Paint.Style.FILL
+            chip.color = color
+            c.drawRoundRect(x, y - art.dp(7f), x + art.dp(18f), y - art.dp(1f), art.dp(3f), art.dp(3f), chip)
+            x += art.dp(24f)
+            x += art.text(c, label, x, y, size, art.muted, art.regular) + art.dp(14f)
+        }
+        art.text(c, "trânsito: TomTom", x, y, size, art.muted, art.regular)
+    }
+
+    /** v95: o botão Carro/Mapa, embaixo na direita da visão (o lado escolhido aceso). */
+    private fun modoToggle(c: Canvas, d: EstradaData, r: RectF) {
+        val h = art.dp(44f)
+        val pad = art.dp(4f)
+        val size = art.dp(17f)
+        art.fit("Carro", size, art.medium, 0f)
+        val w1 = art.paint.measureText("Carro") + art.dp(36f)
+        art.fit("Mapa", size, art.medium, 0f)
+        val w2 = art.paint.measureText("Mapa") + art.dp(36f)
+        val right = r.right - art.dp(14f)
+        val bottom = r.bottom - art.dp(12f)
+        val outer = RectF(right - w1 - w2 - 3 * pad, bottom - h - 2 * pad, right, bottom)
+        chip.style = Paint.Style.FILL
+        chip.color = MAP_CARD
+        c.drawRoundRect(outer, art.dp(12f), art.dp(12f), chip)
+        modoCarro.set(outer.left + pad, outer.top + pad, outer.left + pad + w1, outer.bottom - pad)
+        modoMapa.set(modoCarro.right + pad, outer.top + pad, outer.right - pad, outer.bottom - pad)
+        val on = if (d.modoMapa) modoMapa else modoCarro
+        chip.color = art.ciano
+        c.drawRoundRect(on, art.dp(9f), art.dp(9f), chip)
+        art.text(c, "Carro", modoCarro.centerX(), modoCarro.centerY() + size * 0.36f, size, if (d.modoMapa) art.muted else TOGGLE_INK, art.medium, Paint.Align.CENTER)
+        art.text(c, "Mapa", modoMapa.centerX(), modoMapa.centerY() + size * 0.36f, size, if (d.modoMapa) TOGGLE_INK else art.muted, art.medium, Paint.Align.CENTER)
     }
 
     /** A velocidade em cima, na esquerda, e embaixo dela a plaquinha da máxima com de onde veio. */
@@ -614,6 +776,9 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
 
         /** A letra do "ACC 115" no verde. */
         const val CHIP_INK = 0xFF08281A.toInt()
+        /** v95: o fundo dos avisos por cima do mapa e do botão Carro/Mapa. */
+        const val MAP_CARD = 0xE60A111E.toInt()
+        const val TOGGLE_INK = 0xFF06222A.toInt()
 
         /** O fundo dos números dos pneus em cima da estrada. */
         const val PILL = 0xD90A111E.toInt()

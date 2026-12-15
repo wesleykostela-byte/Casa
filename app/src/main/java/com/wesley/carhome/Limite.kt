@@ -457,6 +457,8 @@ object Limite {
         val gpsMs = if (l.hasSpeed()) l.speed.toDouble() else null
         val speedKmh = maxOf((gpsMs ?: 0.0) * 3.6, carKmh ?: 0.0)
         val heading = headings.update(lat, lon, now, if (l.hasBearing()) l.bearing.toDouble() else null, gpsMs, carKmh)
+        // v95: o mapa da aba Estrada (a avenida à frente com o trânsito, pelo TomTom) usa a mesma posição e o mesmo rumo
+        try { Transito.onLocation(ctx, lat, lon, heading, speedKmh) } catch (e: Exception) { }
         // v81: o mapa guardado no carro primeiro; sem ele agora (sem internet na primeira passagem), o servidor de antes
         val off = try { MapaLimites.area(ctx, lat, lon) } catch (e: Exception) { null }
         val a: Area?

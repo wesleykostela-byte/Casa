@@ -55,6 +55,16 @@ class Config(ctx: Context) {
         get() = s("tuya_secret")
         set(v) = put("tuya_secret", v)
 
+    /** v95: a chave do TomTom (o trânsito no mapa da aba Estrada). Fica só no aparelho; nunca vai para o registro. */
+    var tomtomKey: String
+        get() = s("tomtom_key")
+        set(v) = put("tomtom_key", v)
+
+    /** v95: a aba Estrada mostra o mapa (a avenida à frente com o trânsito) no lugar do carro. */
+    var estradaMapa: Boolean
+        get() = flag("estrada_mapa", false)
+        set(v) = putFlag("estrada_mapa", v)
+
     var gateDeviceId: String
         get() = s("gate_device_id")
         set(v) = put("gate_device_id", v)
@@ -740,6 +750,7 @@ class Config(ctx: Context) {
                 "tuya_regiao" -> tuyaBaseUrl = regionUrl(value)
                 "tuya_client_id" -> tuyaClientId = value
                 "tuya_secret" -> tuyaSecret = value
+                "tomtom_chave" -> tomtomKey = value
                 "portao_id" -> gateDeviceId = value
                 "portao_codigo" -> gateCode = value
                 "portao_modo" -> gateMode = value
@@ -785,7 +796,7 @@ class Config(ctx: Context) {
 
         /** portao_app, portao_botao, portao_botao_fechar e portao_confirmar são da opção antiga (app do portão na central): são reconhecidas e ignoradas. */
         private val IMPORT_KEYS = listOf(
-            "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret",
+            "anthropic_key", "modelo", "tuya_regiao", "tuya_client_id", "tuya_secret", "tomtom_chave",
             "portao_id", "portao_codigo", "portao_modo", "portao_sensor", "portao_valor_abrir", "portao_valor_fechar",
             "portao_app", "portao_botao_fechar", "portao_botao", "portao_raio",
             "portao_confirmar", "casa_coordenadas", "navegador", "jarvis_numero", "jarvis_nome", "registro_whatsapp", "registro_nome", "whatsapp", "luz",

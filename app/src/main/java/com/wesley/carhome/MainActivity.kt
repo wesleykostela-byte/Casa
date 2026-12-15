@@ -194,6 +194,7 @@ class MainActivity : AppCompatActivity() {
         ui.viagem.onNewTrip = { confirmNewTrip() }
         ui.estrada.onPopup = { onPopupTap() }
         ui.estrada.onPainel = { onPainelTap() }
+        ui.estrada.onModo = { mapa -> onModoTap(mapa) }
         ui.showTab(Abas.current)
         ui.tabs.post { logArea() }
         ui.showExchange(said, answer, answerMuted, greetingShown)
@@ -207,6 +208,18 @@ class MainActivity : AppCompatActivity() {
             Registro.i("painel", "o Jarvis está na ${Painel.where(this)}: mostrando a tela do painel")
             setContentView(PainelView(this))
         }
+    }
+
+    /**
+     * v95: o botão Carro/Mapa da aba Estrada. O mapa é a avenida à frente com o trânsito (TomTom); sem a chave, o mapa
+     * mostra onde colar.
+     */
+    private fun onModoTap(mapa: Boolean) {
+        val cfg = Config(this)
+        if (cfg.estradaMapa == mapa) return
+        cfg.estradaMapa = mapa
+        Registro.i("mapa", if (mapa) "a aba Estrada mudou para o mapa" + (if (cfg.tomtomKey.isBlank()) " (sem a chave do TomTom)" else "") else "a aba Estrada voltou para o carro")
+        ui.estrada.show(estradaData())
     }
 
     /**

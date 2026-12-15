@@ -149,7 +149,9 @@ object Registro {
 
     private val SECRETS = listOf(
         Regex("sk-ant-[A-Za-z0-9_\\-]{6,}") to "sk-ant-***",
-        Regex("(?i)(access_token|\"token\"|refresh_token|\"sign\"|client_secret|tuya_secret|anthropic_key|x-api-key)([\"'=: ]+)[A-Za-z0-9._\\-]{8,}") to "$1$2***",
+        Regex("(?i)(access_token|\"token\"|refresh_token|\"sign\"|client_secret|tuya_secret|tomtom_chave|anthropic_key|x-api-key)([\"'=: ]+)[A-Za-z0-9._\\-]{8,}") to "$1$2***",
+        // v95: a chave do TomTom vai na URL da consulta (key=...)
+        Regex("(?i)([?&]key=)[A-Za-z0-9._\\-]{8,}") to "$1***",
     )
 
     /** Tira do texto qualquer coisa que pareça chave ou token. */
@@ -312,7 +314,9 @@ object Registro {
         sb.append("Ajustes: modelo ").append(cfg.model)
             .append(" · chave do Claude ").append(if (cfg.anthropicKey.isNotBlank()) "preenchida" else "VAZIA")
             .append(" · Tuya ").append(if (cfg.tuyaClientId.isNotBlank() && cfg.tuyaSecret.isNotBlank()) "preenchida" else "VAZIA")
-            .append(" (").append(cfg.tuyaBaseUrl).append(")\n")
+            .append(" (").append(cfg.tuyaBaseUrl).append(")")
+            .append(" · TomTom ").append(if (cfg.tomtomKey.isNotBlank()) "preenchida" else "VAZIA")
+            .append(" · Estrada: ").append(if (cfg.estradaMapa) "mapa" else "carro").append('\n')
         sb.append("Portão: id=").append(cfg.gateDeviceId.ifBlank { "-" })
             .append(" · comando=").append(cfg.gateCode).append(" · modo=").append(cfg.gateMode)
             .append(" · abrir=").append(cfg.gateOpenValue.ifBlank { "-" }).append(" · fechar=").append(cfg.gateCloseValue.ifBlank { "-" })

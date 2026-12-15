@@ -27,6 +27,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var spRegion: Spinner
     private lateinit var etClientId: EditText
     private lateinit var etSecret: EditText
+    /** v95: a chave do TomTom (o trânsito no mapa da aba Estrada). */
+    private lateinit var etTomtom: EditText
     private lateinit var etGateId: EditText
     private lateinit var etGateCode: EditText
     private lateinit var etHome: EditText
@@ -113,6 +115,7 @@ class SettingsActivity : AppCompatActivity() {
         spRegion = findViewById(R.id.spRegion)
         etClientId = findViewById(R.id.etClientId)
         etSecret = findViewById(R.id.etSecret)
+        etTomtom = findViewById(R.id.etTomtom)
         etGateId = findViewById(R.id.etGateId)
         etGateCode = findViewById(R.id.etGateCode)
         etHome = findViewById(R.id.etHome)
@@ -728,6 +731,7 @@ class SettingsActivity : AppCompatActivity() {
         spRegion.setSelection(if (region >= 0) region else 0)
         etClientId.setText(cfg.tuyaClientId)
         etSecret.setText(cfg.tuyaSecret)
+        etTomtom.setText(cfg.tomtomKey)
         etGateId.setText(cfg.gateDeviceId)
         etGateCode.setText(cfg.gateCode)
         etHome.setText(cfg.homeText)
@@ -969,6 +973,7 @@ class SettingsActivity : AppCompatActivity() {
         cfg.tuyaBaseUrl = Config.REGIONS[spRegion.selectedItemPosition.coerceAtLeast(0)].second
         cfg.tuyaClientId = etClientId.text.toString()
         cfg.tuyaSecret = etSecret.text.toString()
+        cfg.tomtomKey = etTomtom.text.toString()
         cfg.gateDeviceId = etGateId.text.toString()
         cfg.gateCode = etGateCode.text.toString()
         saveHome()
