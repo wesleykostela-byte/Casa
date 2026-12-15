@@ -194,6 +194,7 @@ class MainActivity : AppCompatActivity() {
         ui.viagem.onNewTrip = { confirmNewTrip() }
         ui.estrada.onPopup = { onPopupTap() }
         ui.estrada.onPainel = { onPainelTap() }
+        ui.chipPainel.setOnClickListener { if (Painel.open()) onPainelTap() }
         ui.estrada.onModo = { mapa -> onModoTap(mapa) }
         ui.showTab(Abas.current)
         ui.tabs.post { logArea() }
@@ -231,11 +232,13 @@ class MainActivity : AppCompatActivity() {
             Painel.close()
             showToast("Tirei do painel.")
             ui.estrada.invalidate()
+            refreshChips()
             return
         }
         val msg = try { Painel.send(this) } catch (e: Exception) { "Não consegui mandar para o painel." }
         showToast(msg)
         ui.estrada.invalidate()
+        refreshChips()
     }
 
     // ---------- abas (v71) ----------
@@ -548,6 +551,8 @@ class MainActivity : AppCompatActivity() {
         val car = CarLink.full?.takeIf { cfg.carEnabled && android.os.SystemClock.elapsedRealtime() - it.gotAt < 5 * 60_000L }
         val carChip = car?.chip()
         ui.setCarChip(carChip?.first, carChip?.second == true)
+        // v96: com o Jarvis no painel, o botão para tirar de lá fica na barra de cima, em todas as abas
+        ui.setChip(ui.chipPainel, if (Painel.open()) "Tirar do painel" else null, null)
         renderDash()
         // em pé, com bateria e tanque na barra, o "Portão conectado" sai (o portão está logo embaixo, na tela)
         if (portrait && carChip != null) ui.setChip(ui.chipGate, null, null)

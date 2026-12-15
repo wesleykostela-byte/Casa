@@ -17,6 +17,8 @@ class MainScreen(val root: View) {
     val chipCar: TextView = root.findViewById(R.id.chipCar)
     val chipWeather: TextView = root.findViewById(R.id.chipWeather)
     val chipPlace: TextView = root.findViewById(R.id.chipPlace)
+    /** v96: com o Jarvis no painel de instrumentos, "Tirar do painel" em todas as abas. */
+    val chipPainel: TextView = root.findViewById(R.id.chipPainel)
     val orb: OrbView = root.findViewById(R.id.orb)
     private val tvOrbHint: TextView = root.findViewById(R.id.tvOrbHint)
     private val tvSaid: TextView = root.findViewById(R.id.tvSaid)

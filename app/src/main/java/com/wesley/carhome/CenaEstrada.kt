@@ -449,10 +449,16 @@ internal class CenaArt(private val art: TelaArt) {
         val cxs: DoubleArray
         val czs: DoubleArray
         if (nossa != null && nossa.xs.size >= 2) {
-            // a via continua reta para trás do carro até a beira de baixo da vista
-            val ux = nossa.xs[1] - nossa.xs[0]
-            val uz = nossa.zs[1] - nossa.zs[0]
-            val ul = hypot(ux, uz).takeIf { it > 1e-6 } ?: 1.0
+            // a via continua reta para trás do carro até a beira de baixo da vista (na direção dos primeiros metros dela)
+            var j = 1
+            while (j < nossa.xs.size - 1 && hypot(nossa.xs[j] - nossa.xs[0], nossa.zs[j] - nossa.zs[0]) < 2.0) j++
+            var ux = nossa.xs[j] - nossa.xs[0]
+            var uz = nossa.zs[j] - nossa.zs[0]
+            if (hypot(ux, uz) < 1e-6) {
+                ux = 0.0
+                uz = 1.0
+            }
+            val ul = hypot(ux, uz)
             cxs = DoubleArray(nossa.xs.size + 1)
             czs = DoubleArray(nossa.zs.size + 1)
             cxs[0] = nossa.xs[0] - ux / ul * (MapaRuas.ATRAS_M + 20.0)

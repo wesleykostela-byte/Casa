@@ -1422,6 +1422,7 @@ object Brain {
                 "liberar_portao_de_longe" -> "Liberar o portão de longe é só pela tela, com o PIN: toque em Liberar de longe, embaixo dos botões do portão."
                 "controlar_musica" -> Musica.run(ctx, args.optString("acao"))
                 "abrir_app" -> AbrirApp.open(ctx, args.optString("nome"), args.optString("aba").ifBlank { null })
+                "painel_de_instrumentos" -> Painel.byVoice(ctx, args.optString("acao"))
                 "resumo_da_semana" -> Semana.byVoice(ctx, args.optBoolean("enviar", false))
                 "manutencao" -> Manutencao.byVoice(
                     ctx,
@@ -1548,6 +1549,14 @@ object Brain {
                     .put("aba", JSONObject().put("type", "string")
                         .put("description", "Só para o Jarvis: a aba pedida (Jarvis, Estrada, Viagem, Última hora, Pneus ou Portão)")),
                 listOf("nome")
+            ))
+            .put(tool(
+                "painel_de_instrumentos",
+                "Mostra a tela do Jarvis (velocidade, ACC e o carro da frente) no painel de instrumentos do carro, ou tira de " +
+                    "lá e o painel volta ao original. Use quando ele pedir para mandar para o painel ou tirar do painel.",
+                JSONObject()
+                    .put("acao", JSONObject().put("type", "string").put("enum", JSONArray().put("mostrar").put("tirar"))),
+                listOf("acao")
             ))
             .put(tool(
                 "resumo_da_semana",

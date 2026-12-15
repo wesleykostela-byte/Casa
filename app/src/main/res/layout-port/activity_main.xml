@@ -53,6 +53,15 @@
             style="@style/Tela.Chip"
             android:text="" />
 
+        <!-- v96: com o Jarvis no painel de instrumentos, um botão em todas as abas para tirar de lá -->
+        <TextView
+            android:id="@+id/chipPainel"
+            style="@style/Tela.Chip"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="Tirar o Jarvis do painel"
+            android:text="Tirar do painel"
+            android:visibility="gone" />
+
         <!-- v79: Configurações na barra de cima (em pé, só a engrenagem, para caber) -->
         <TextView
             android:id="@+id/btnSettings"

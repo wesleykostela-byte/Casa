@@ -124,6 +124,38 @@ object Painel {
     }
 
     /**
+     * v96: pela voz ("tira do painel", "manda para o painel"). A janela é aberta e fechada na linha da tela: daqui espera
+     * até 3 s por ela.
+     */
+    fun byVoice(ctx: Context, acao: String): String {
+        val app = ctx.applicationContext
+        val feito = java.util.concurrent.CountDownLatch(1)
+        var out = "Não consegui mexer no painel."
+        val job = Runnable {
+            out = try {
+                when (acao) {
+                    "tirar" -> if (open()) {
+                        close()
+                        "Tirei do painel: ele volta ao original."
+                    } else "Não abri nada no painel. Se foi pelo Electro, tire pelo botão dele."
+                    "mostrar" -> if (open()) "Já está no painel." else send(app)
+                    else -> "Não ficou claro se é para mostrar ou tirar do painel."
+                }
+            } catch (e: Exception) {
+                "Não consegui mexer no painel: ${e.message}"
+            }
+            feito.countDown()
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            job.run()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post(job)
+            feito.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        return out
+    }
+
+    /**
      * v96: mostra a tela do painel ([PainelView]) numa janela do Jarvis por cima da tela do painel de instrumentos (a
      * mesma licença da janelinha: aparecer por cima dos apps). Não abre tela nenhuma do Android lá: em 15/12 o carro tirou
      * a tela aberta em 3 s e fechou o Jarvis à força. Devolve o que aconteceu, para mostrar. Na linha da tela.

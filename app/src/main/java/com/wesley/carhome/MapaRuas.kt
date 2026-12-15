@@ -344,13 +344,13 @@ object MapaRuas {
         }
         val todas = transformar(vias, cx, cy, k, h, dx, FRENTE_M + 350.0, ATRAS_M + 60.0, LADO_M + 120.0)
         val cadeia = acharNossa(todas)
-        val viasCarro = todas.filter { v -> v.zs.any { it >= -ATRAS_M - 60.0 && it <= FRENTE_M + 100.0 } }
+        val viasCarro = todas.filter { v -> v.zs.maxOrNull()!! >= -ATRAS_M - 60.0 && v.zs.minOrNull()!! <= FRENTE_M + 100.0 }
         val fluxosCarro = transformarFluxos(fluxos, cx, cy, k, h, dx)
         val nossa = cadeia?.let { c ->
             val marcas = marcasDe(c.xs, c.zs, fluxosCarro)
             Nossa(c.xs, c.zs, c.mao != 0, c.nome, marcas, Transito.curva(c.xs, c.zs))
         }
-        return Vista(null, viasCarro, fluxosCarro.filter { f -> f.zs.any { it >= -ATRAS_M && it <= FRENTE_M + 100.0 } }, nossa, nota)
+        return Vista(null, viasCarro, fluxosCarro.filter { f -> f.zs.maxOrNull()!! >= -ATRAS_M && f.zs.minOrNull()!! <= FRENTE_M + 100.0 }, nossa, nota)
     }
 
     /** O ângulo (graus, positivo para a direita) dos primeiros 30 m da linha. */
@@ -383,7 +383,10 @@ object MapaRuas {
             val n = v.pts.size / 2
             val xs = DoubleArray(n)
             val zs = DoubleArray(n)
-            var dentro = false
+            var minX = Double.MAX_VALUE
+            var maxX = -Double.MAX_VALUE
+            var minZ = Double.MAX_VALUE
+            var maxZ = -Double.MAX_VALUE
             for (i in 0 until n) {
                 val e = (v.pts[2 * i] - cx) * k
                 val no = (v.pts[2 * i + 1] - cy) * k
@@ -391,9 +394,10 @@ object MapaRuas {
                 val x = e * ch - no * sh - dx
                 xs[i] = x
                 zs[i] = z
-                if (z in -atras..frente && abs(x) <= lado) dentro = true
+                minX = minOf(minX, x); maxX = maxOf(maxX, x); minZ = minOf(minZ, z); maxZ = maxOf(maxZ, z)
             }
-            if (dentro) out += ViaCarro(xs, zs, v.classe, v.nome, v.mao)
+            // pela caixa da via: uma rua comprida, com as duas pontas fora da vista, passa no meio dela
+            if (maxZ >= -atras && minZ <= frente && maxX >= -lado && minX <= lado) out += ViaCarro(xs, zs, v.classe, v.nome, v.mao)
         }
         return out
     }
@@ -408,7 +412,10 @@ object MapaRuas {
             val n = f.pts.size / 2
             val xs = DoubleArray(n)
             val zs = DoubleArray(n)
-            var dentro = false
+            var minX = Double.MAX_VALUE
+            var maxX = -Double.MAX_VALUE
+            var minZ = Double.MAX_VALUE
+            var maxZ = -Double.MAX_VALUE
             for (i in 0 until n) {
                 val e = (f.pts[2 * i] - cx) * k
                 val no = (f.pts[2 * i + 1] - cy) * k
@@ -416,9 +423,11 @@ object MapaRuas {
                 val x = e * ch - no * sh - dx
                 xs[i] = x
                 zs[i] = z
-                if (z in -ATRAS_M - 60.0..NOSSA_M + 50.0 && abs(x) <= LADO_M + 120.0) dentro = true
+                minX = minOf(minX, x); maxX = maxOf(maxX, x); minZ = minOf(minZ, z); maxZ = maxOf(maxZ, z)
             }
-            if (dentro) out += FluxoCarro(xs, zs, nivel, f.classe)
+            if (maxZ >= -ATRAS_M - 60.0 && minZ <= NOSSA_M + 50.0 && maxX >= -LADO_M - 120.0 && minX <= LADO_M + 120.0) {
+                out += FluxoCarro(xs, zs, nivel, f.classe)
+            }
         }
         return out
     }
@@ -469,13 +478,14 @@ object MapaRuas {
         val zs = ArrayList<Double>()
         xs += v.xs[bi] + bt * (v.xs[bi + 1] - v.xs[bi])
         zs += v.zs[bi] + bt * (v.zs[bi + 1] - v.zs[bi])
-        if (!brev) for (j in bi + 1 until v.xs.size) {
-            xs += v.xs[j]
-            zs += v.zs[j]
-        } else for (j in bi downTo 0) {
-            xs += v.xs[j]
-            zs += v.zs[j]
+        // sem repetir o ponto (o carro em cima de um ponto da via dava dois pontos iguais no começo)
+        fun junta(x: Double, z: Double) {
+            if (hypot(x - xs[xs.size - 1], z - zs[zs.size - 1]) > 0.5) {
+                xs += x
+                zs += z
+            }
         }
+        if (!brev) for (j in bi + 1 until v.xs.size) junta(v.xs[j], v.zs[j]) else for (j in bi downTo 0) junta(v.xs[j], v.zs[j])
         var total = comprimento(xs, zs)
         var guarda = 0
         while (total < NOSSA_M && guarda++ < 20) {
