@@ -14,6 +14,13 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 93
+
+Pelo relato do Wesley em 15/12: saindo de casa, o Jarvis perguntou "quer que eu feche o portão?", o bom dia começou por cima e só deu para fechar com o sinal de luz alta.
+
+- **O bom dia a 200 m de casa.** O carro ligado em casa só prepara a saída de casa. O bom dia, o tempo, o pedido do resumo ao Jarvis do trabalho e a pergunta da rota começam quando o carro está a 200 m de casa, com a ré e o portão para trás. Se ainda houver uma pergunta no ar ou o portão para fechar, espera mais um pouco. Vale até 20 minutos depois de ligar o carro (eram 10).
+- **Uma pergunta do app não é mais cortada.** Enquanto a janelinha espera a resposta de uma pergunta (o portão, a rota), os avisos e as respostas do Jarvis do trabalho esperam. Eles são falados depois da resposta, por voz ou pelo sinal de luz, ou quando acaba o tempo da pergunta. Antes, um aviso que chegava parava de ouvir a resposta para falar por cima.
+
 ## Novidades da versão 92
 
 Pelo teste do Wesley em 15/12 e pelas capturas de 14/12:

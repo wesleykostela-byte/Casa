@@ -20,13 +20,20 @@ import kotlin.math.roundToInt
  *  3. pergunta se abre a rota para o trabalho no Waze e, no sim, lê na tela do Waze o tempo de viagem e fala.
  * Uma vez por dia; tudo ligável em Configurações. O trabalho fica só no aparelho (endereço ou "salva o trabalho aqui"),
  * nunca no registro.
+ *
+ * v93 (15/12): o carro ligado em casa só "arma" a saída; ela começa com o carro a [AFTER_HOME_M] de casa, com o portão
+ * para trás. Em 15/12 o bom dia começou junto com o "quer que eu feche o portão?" e o Wesley só conseguiu responder com
+ * o sinal de luz.
  */
 object SaidaDeCasa {
     const val DEFAULT_JARVIS_TEXT =
         "Bom dia, Jarvis! Estou saindo de casa para o trabalho. Me manda o resumo do meu dia: agenda, reuniões e pendências."
     const val QUESTION = "Abro a rota para o trabalho no Waze?"
+    /** v93: a saída de casa espera o carro estar a esta distância de casa (pedido do Wesley em 15/12). */
+    const val AFTER_HOME_M = 200f
     private const val START_DELAY_MS = 20_000L
-    private const val MAX_AFTER_ON_MS = 10 * 60_000L
+    /** v93: até quando, depois de ligar o carro em casa, a saída ainda acontece (eram 10 minutos a partir da partida). */
+    private const val MAX_AFTER_ON_MS = 20 * 60_000L
     private const val WAZE = "com.waze"
     private const val TAG = "saída de casa"
 
@@ -37,15 +44,41 @@ object SaidaDeCasa {
     @Volatile private var notHomeFor = -1L
     /** A partida em que já ficou anotado "sem posição" (anota uma vez só; continua tentando). */
     @Volatile private var noFixLoggedFor = -1L
+    /** v93: a partida em que o carro ligou em casa: a saída espera os [AFTER_HOME_M]. */
+    @Volatile private var armedFor = -1L
+    /** v93: a partida em que a saída já começou (não espera mais nada nela). */
+    @Volatile private var ranFor = -1L
 
     /** Quando a última saída de casa começou (relógio desde que a central ligou; 0 = nenhuma neste processo). */
     @Volatile private var lastRunAt = 0L
 
     /**
-     * A saída de casa está acontecendo ou começou há menos de 5 minutos (o resumo da semana e o aviso de manutenção
-     * esperam: o resumo abriria o WhatsApp por cima do Waze).
+     * A saída de casa está acontecendo, começou há menos de 5 minutos ou (v93) ainda vai começar, esperando o carro sair
+     * de casa: o resumo da semana e o aviso de manutenção esperam (o resumo abriria o WhatsApp por cima do Waze).
      */
-    fun busy(): Boolean = running || (lastRunAt != 0L && SystemClock.elapsedRealtime() - lastRunAt < 5 * 60_000L)
+    fun busy(): Boolean = running || (lastRunAt != 0L && SystemClock.elapsedRealtime() - lastRunAt < 5 * 60_000L) || waiting()
+
+    /** v93: armada nesta partida, esperando o carro chegar aos [AFTER_HOME_M] de casa. */
+    private fun waiting(): Boolean {
+        val start = onAt
+        return start != 0L && armedFor == start && ranFor != start && SystemClock.elapsedRealtime() - start <= MAX_AFTER_ON_MS
+    }
+
+    /** v93: o que fazer numa leitura, pela distância de casa (sem Android: dá para testar). */
+    enum class Passo { ESPERA, ARMA, LONGE, COMECA }
+
+    /**
+     * v93: [armed] = o carro já foi visto ligado em casa nesta partida; [distanceM] = a distância de casa agora (null =
+     * sem posição). Ligado a mais de [homeRadius] (no mínimo 300 m) não é saída de casa; em casa, arma; armada, começa a
+     * [AFTER_HOME_M] ou mais.
+     */
+    internal fun passo(armed: Boolean, distanceM: Float?, homeRadius: Int): Passo = when {
+        distanceM == null -> Passo.ESPERA
+        !armed && distanceM > maxOf(homeRadius, 300) -> Passo.LONGE
+        !armed -> Passo.ARMA
+        distanceM >= AFTER_HOME_M -> Passo.COMECA
+        else -> Passo.ESPERA
+    }
 
     /** Há quanto tempo o carro está ligado, pela leitura do carro (0 = desligado ou ainda sem leitura). */
     fun onForMs(): Long = onAt.let { if (it == 0L) 0L else SystemClock.elapsedRealtime() - it }
@@ -80,7 +113,7 @@ object SaidaDeCasa {
 
     internal fun today(now: Long): String = SimpleDateFormat("yyyyMMdd", br).format(Date(now))
 
-    /** O carro ligou (primeira leitura de ligado): confere uns 20 s depois, com a central já de pé. */
+    /** O carro ligou (primeira leitura de ligado): confere uns 20 s depois, com a central já de pé (v93: e a cada leitura). */
     fun carOn(ctx: Context) {
         val app = ctx.applicationContext
         onAt = SystemClock.elapsedRealtime()
@@ -92,9 +125,11 @@ object SaidaDeCasa {
     }
 
     /**
-     * Começa a saída de casa, se for a hora: ligada, no horário, ainda não feita hoje, carro ligado há 20 s a 10 min e
-     * nenhuma conversa ou pergunta aberta (a conferência de cada minuto tenta de novo). Em casa é conferido depois.
+     * Começa a saída de casa, se for a hora: ligada, no horário, ainda não feita hoje e carro ligado há 20 s a 20 min. v93:
+     * primeiro confere que o carro ligou em casa (arma); depois espera o carro estar a [AFTER_HOME_M] de casa e nenhuma
+     * conversa, pergunta ou portão para fechar no ar. Chamada a cada leitura do carro, na partida e a cada minuto.
      */
+    @Synchronized
     fun maybeRun(ctx: Context, why: String) {
         val app = ctx.applicationContext
         val cfg = Config(app)
@@ -106,8 +141,40 @@ object SaidaDeCasa {
         val since = onAt
         val el = SystemClock.elapsedRealtime() - since
         if (since == 0L || el < START_DELAY_MS - 2_000L || el > MAX_AFTER_ON_MS) return
-        if (since == notHomeFor) return
-        if (OverlayService.running || Brain.hasQuestion()) return
+        if (since == notHomeFor || since == ranFor) return
+        val home = cfg.home()
+        if (home == null) {
+            Registro.i(TAG, "não fiz: a casa não está salva em Configurações")
+            cfg.departDoneDay = today(now)
+            return
+        }
+        val fix = CarLocation.gateNow(app)
+        val d = fix?.let { CarLocation.distanceM(it.lat, it.lon, home.first, home.second) }
+        when (passo(armedFor == since, d, cfg.homeRadius)) {
+            Passo.ESPERA -> {
+                if (d == null && noFixLoggedFor != since) {
+                    Registro.i(TAG, "não fiz ainda: sem posição para saber se o carro está em casa (tento de novo a cada leitura)")
+                    noFixLoggedFor = since
+                }
+                return
+            }
+            Passo.LONGE -> {
+                // v86: em km a partir de 1 km (antes "a 457748 m de casa")
+                val dd = d ?: 0f
+                Registro.i(TAG, "não fiz: o carro ligou a " + (if (dd >= 1_000) "${(dd / 1000).roundToInt()} km" else "${dd.roundToInt()} m") + " de casa")
+                notHomeFor = since
+                return
+            }
+            Passo.ARMA -> {
+                armedFor = since
+                Registro.i(TAG, "o carro ligou em casa: o bom dia vem a ${AFTER_HOME_M.roundToInt()} m de casa, com o portão para trás")
+                return
+            }
+            Passo.COMECA -> Unit
+        }
+        // a 200 m: ainda com uma conversa, uma pergunta (o portão) ou o portão para fechar daqui a pouco, espera a próxima
+        if (OverlayService.running || Brain.hasQuestion() || GateAuto.holdWheelReset() != null) return
+        ranFor = since
         start(app, why, test = false)
     }
 
@@ -137,27 +204,8 @@ object SaidaDeCasa {
         val now = System.currentTimeMillis()
         val fix = CarLocation.gateFix(app, 8_000L)
         val home = cfg.home()
-        if (!test) {
-            if (home == null) {
-                Registro.i(TAG, "não fiz: a casa não está salva em Configurações")
-                cfg.departDoneDay = today(now)
-                return
-            }
-            val start = onAt
-            if (fix == null) {
-                if (noFixLoggedFor != start) Registro.i(TAG, "não fiz ainda: sem posição para saber se o carro está em casa (tento de novo a cada minuto)")
-                noFixLoggedFor = start
-                return
-            }
-            val d = CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second)
-            if (d > maxOf(cfg.homeRadius, 300)) {
-                // v86: em km a partir de 1 km (antes "a 457748 m de casa")
-                Registro.i(TAG, "não fiz: o carro ligou a " + (if (d >= 1_000) "${(d / 1000).roundToInt()} km" else "${d.roundToInt()} m") + " de casa")
-                notHomeFor = start
-                return
-            }
-            cfg.departDoneDay = today(now)
-        }
+        // v93: em casa e a 200 m já foram conferidos em [maybeRun]
+        if (!test) cfg.departDoneDay = today(now)
         Registro.i(TAG, "começou ($why)")
         Brain.reload(app)
 

@@ -122,6 +122,8 @@ object CarWatch {
                 }
                 if (s.hasData) {
                     try { GateAuto.onCar(app, cfg, s) } catch (e: Exception) { }
+                    // v93: a saída de casa começa a 200 m de casa (o portão fica para trás)
+                    try { SaidaDeCasa.maybeRun(app, "a 200 m de casa") } catch (e: Exception) { }
                     try { AutoApp.onCar(app, cfg, s) } catch (e: Exception) { }
                     // v87: andando, a captura do ACC (a cada segundo, numa linha própria)
                     try { AccCaptura.onCar(app, cfg, s) } catch (e: Exception) { }

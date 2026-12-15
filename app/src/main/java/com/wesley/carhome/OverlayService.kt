@@ -183,8 +183,9 @@ class OverlayService : Service() {
         // v85: nunca por cima de uma fala ou de uma resposta pensando (um listen() atrasado cortava um aviso e deixava a
         // janelinha presa em "falando": nada mais era ouvido nem falado até fechar sozinha em 10 minutos)
         if (!busy || speakingNow || thinkingNow) return
-        // chegou resposta do Jarvis do trabalho enquanto ela falava ou pensava: fala antes de ouvir
-        if (external.isNotEmpty()) { speakExternal(); return }
+        // chegou resposta do Jarvis do trabalho enquanto ela falava ou pensava: fala antes de ouvir (v93: menos com uma
+        // pergunta do app esperando a resposta: aí ouve a resposta primeiro)
+        if (externalReady()) { speakExternal(); return }
         show("🎤  Pode falar", if (askingNow()) answerHint() else if (live) "Toque aqui para encerrar." else if (System.currentTimeMillis() < followUpUntil) "Pode responder." else "")
         voice?.stop()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -255,7 +256,7 @@ class OverlayService : Service() {
             Registro.i("janelinha", "reconhecimento de voz: ${errorName(error)}")
             // cancelado para a voz falar (resposta do Jarvis do trabalho): não é erro
             if (!busy || speakingNow) return
-            if (external.isNotEmpty()) { speakExternal(); return }
+            if (externalReady()) { speakExternal(); return }
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> keepListeningOrClose(error)
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
@@ -284,6 +285,12 @@ class OverlayService : Service() {
      */
     private fun askingNow(): Boolean = System.currentTimeMillis() < questionUntil && Brain.voicePending()
 
+    /**
+     * v93: há fala na fila para falar agora? Com uma pergunta do app esperando a resposta, os avisos (e as respostas do
+     * Jarvis do trabalho) esperam por ela; outra pergunta na fila vai do jeito de antes.
+     */
+    private fun externalReady(): Boolean = external.isNotEmpty() && !(askingNow() && external.none { it.question })
+
     /** Pode começar a ouvir agora (nada falando, pensando ou já ouvindo)? Para as tentativas marcadas para depois. */
     private fun canListen(): Boolean = busy && !speakingNow && !thinkingNow && !listeningNow
 
@@ -308,6 +315,9 @@ class OverlayService : Service() {
         if (askingNow()) {
             show(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada" else "Não entendi", answerHint())
             main.postDelayed({ if (canListen()) listen() }, 400)
+        } else if (external.isNotEmpty()) {
+            // v93: o tempo da pergunta acabou sem resposta: fala os avisos que esperaram por ela antes de fechar
+            speakExternal()
         } else if (live && System.currentTimeMillis() - lastActivity < limit) {
             main.postDelayed({ if (canListen()) listen() }, 250)
         } else if (System.currentTimeMillis() < followUpUntil) {
@@ -401,7 +411,8 @@ class OverlayService : Service() {
         gate?.stop()
         if (!busy) return
         lastActivity = System.currentTimeMillis()
-        if (external.isNotEmpty()) { speakExternal(); return }
+        // v93: logo depois de falar uma pergunta do app, ouve a resposta antes dos avisos que chegaram no meio
+        if (externalReady()) { speakExternal(); return }
         if (followUp) {
             followUp = false
             followUpUntil = System.currentTimeMillis() + FOLLOW_UP_MS
@@ -430,6 +441,14 @@ class OverlayService : Service() {
         external.addLast(Ext(head, line, isQuestion))
         // pensando ou falando: fala quando a vez atual terminar
         if (speakingNow || thinkingNow) return
+        // v93: ouvindo a resposta de uma pergunta do app, o aviso espera a resposta ou o fim do tempo dela. Em 15/12 o bom
+        // dia cortou o "quer que eu feche o portão?" e só deu para responder com o sinal de luz alta.
+        if (!isQuestion && askingNow()) {
+            Registro.i("janelinha", "fala de \"$head\" esperando a resposta da pergunta (sem cortar quem responde)")
+            main.removeCallbacks(hide)
+            main.postDelayed(hide, 10 * 60_000L)
+            return
+        }
         if (listeningNow) {
             listeningNow = false
             try { recognizer?.cancel() } catch (e: Exception) { }
