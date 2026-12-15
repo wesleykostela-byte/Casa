@@ -1,5 +1,6 @@
 package com.wesley.carhome
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -327,27 +328,37 @@ internal class CenaArt(private val art: TelaArt) {
         if (bn >= 2) draw()
     }
 
-    /** A normal para a direita de quem anda, no ponto [i] do pedaço atual. */
-    private fun normal(i: Int): Pair<Double, Double> {
+    // a normal do último [normal] (sem criar objetos a cada ponto)
+    private var nx = 0.0
+    private var nz = 0.0
+
+    /** A normal para a direita de quem anda, no ponto [i] do pedaço atual, em [nx], [nz]. */
+    private fun normal(i: Int) {
         val a = maxOf(0, i - 1)
         val b = minOf(bn - 1, i + 1)
         val dx = bx[b] - bx[a]
         val dz = bz[b] - bz[a]
-        val len = hypot(dx, dz).takeIf { it > 1e-6 } ?: return 1.0 to 0.0
-        return dz / len to -dx / len
+        val len = hypot(dx, dz)
+        if (len <= 1e-6) {
+            nx = 1.0
+            nz = 0.0
+        } else {
+            nx = dz / len
+            nz = -dx / len
+        }
     }
 
     /** A fita entre [a] e [b] metros para a direita da linha do pedaço atual, pintada de [color]. */
     private fun fita(c: Canvas, a: Double, b: Double, color: Int) {
         m3Path.reset()
         for (i in 0 until bn) {
-            val (nx, nz) = normal(i)
+            normal(i)
             val x = px(bx[i] + nx * a, bz[i] + nz * a)
             val y = py(bz[i] + nz * a)
             if (i == 0) m3Path.moveTo(x, y) else m3Path.lineTo(x, y)
         }
         for (i in bn - 1 downTo 0) {
-            val (nx, nz) = normal(i)
+            normal(i)
             m3Path.lineTo(px(bx[i] + nx * b, bz[i] + nz * b), py(bz[i] + nz * b))
         }
         m3Path.close()
@@ -360,7 +371,7 @@ internal class CenaArt(private val art: TelaArt) {
     private fun linha(c: Canvas, off: Double, color: Int, width: Float, dashed: Boolean) {
         m3Path.reset()
         for (i in 0 until bn) {
-            val (nx, nz) = normal(i)
+            normal(i)
             val x = px(bx[i] + nx * off, bz[i] + nz * off)
             val y = py(bz[i] + nz * off)
             if (i == 0) m3Path.moveTo(x, y) else m3Path.lineTo(x, y)
@@ -412,6 +423,65 @@ internal class CenaArt(private val art: TelaArt) {
      * trânsito dela. Sem a via ([v] sem ruas), uma via reta, sem cor.
      */
     fun drawMapa3D(c: Canvas, r: RectF, v: MapaRuas.Vista?, s: Cena, now: Long) {
+        // v97: o mapa é desenhado numa imagem só quando a vista muda (1 vez por segundo, andando); a cada quadro vai só a
+        // imagem e o carro por cima. Em 15/12 a memória do app subiu de 145 para 320 MB em 5 minutos com o mapa: cada
+        // quadro desenhava centenas de caminhos novos na tela.
+        val w = r.width().toInt().coerceAtLeast(1)
+        val h = r.height().toInt().coerceAtLeast(1)
+        var bmp = mapBmp
+        if (bmp == null || bmp.width != w || bmp.height != h) {
+            bmp?.recycle()
+            bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { density = Bitmap.DENSITY_NONE }
+            mapBmp = bmp
+            mapCanvas = Canvas(bmp)
+            mapFor = null
+        }
+        val key = v ?: SEM_VISTA
+        if (mapFor !== key || mapLeft != r.left || mapTop != r.top || mapEvitar != m3Evitar) {
+            val bc = mapCanvas!!
+            bc.save()
+            bc.translate(-r.left, -r.top)
+            desenharMapa3D(bc, r, v)
+            bc.restore()
+            mapFor = key
+            mapLeft = r.left
+            mapTop = r.top
+            mapEvitar.set(m3Evitar)
+            mapasDesenhados++
+        }
+        c.drawBitmap(bmp, r.left, r.top, null)
+        // o nosso sedã no meio da nossa faixa (a cada quadro: as setas piscam)
+        if (s.left) leftUntil = now + SIGNAL_HOLD_MS
+        if (s.right) rightUntil = now + SIGNAL_HOLD_MS
+        val showLeft = now < leftUntil
+        val showRight = now < rightUntil
+        val blinkOn = (now / BLINK_MS) % 2 == 0L
+        c.save()
+        c.translate(carBox.left - SEDA_X0 * carSc, carBox.top - SEDA_Y0 * carSc)
+        c.scale(carSc, carSc)
+        Seda.draw(c, p, s, blinkOn, showLeft, showRight)
+        c.restore()
+        nextFrameMs = if (showLeft || showRight) BLINK_FRAME_MS else 0L
+    }
+
+    // v97: a imagem do mapa e para que vista ela foi desenhada
+    private var mapBmp: Bitmap? = null
+    private var mapCanvas: Canvas? = null
+    private var mapFor: Any? = null
+    private var mapLeft = 0f
+    private var mapTop = 0f
+    private val mapEvitar = RectF()
+    private var carSc = 1f
+
+    /** Onde não pôr nomes de ruas (o cartão dos pneus, em cima na direita), marcado pela tela antes de desenhar. */
+    internal val m3Evitar = RectF()
+
+    /** Para os testes: quantas vezes a imagem do mapa foi desenhada. */
+    internal var mapasDesenhados = 0
+        private set
+
+    /** O mapa sem o carro: o chão, as ruas, o trânsito, a nossa via, os nomes e a névoa. Marca onde o carro vai. */
+    private fun desenharMapa3D(c: Canvas, r: RectF, v: MapaRuas.Vista?) {
         // a câmera: 70 m de altura, 120 m atrás do carro, olhando 46 graus para baixo; o carro a 81% da altura da vista
         val h = r.height()
         pf = M3_F * h / M3_REF_H
@@ -520,7 +590,7 @@ internal class CenaArt(private val art: TelaArt) {
         p.shader = fogShader
         c.drawRect(r.left, r.top, r.right, fogB, p)
         p.shader = null
-        // o nosso sedã no meio da nossa faixa
+        // onde vai o nosso sedã: no meio da nossa faixa (desenhado a cada quadro, por cima da imagem)
         val carX = if (maoUnica) 0.0 else laneM / 2
         val sc = carPx / SEDA_W
         val carH = (SEDA_Y1 - SEDA_Y0) * sc
@@ -529,21 +599,11 @@ internal class CenaArt(private val art: TelaArt) {
         val left = ccx - (SEDA_CX - SEDA_X0) * sc
         val top = bottom - carH
         carBox.set(left, top, left + carPx, bottom)
+        carSc = sc
         lastLanePx = (laneM * escala0).toFloat()
         lastCarPx = carPx
         lastCarCx = ccx
         lastLaneCx = px((faixaDe + dir) / 2, 0.0)
-        if (s.left) leftUntil = now + SIGNAL_HOLD_MS
-        if (s.right) rightUntil = now + SIGNAL_HOLD_MS
-        val showLeft = now < leftUntil
-        val showRight = now < rightUntil
-        val blinkOn = (now / BLINK_MS) % 2 == 0L
-        c.save()
-        c.translate(left - SEDA_X0 * sc, top - SEDA_Y0 * sc)
-        c.scale(sc, sc)
-        Seda.draw(c, p, s, blinkOn, showLeft, showRight)
-        c.restore()
-        nextFrameMs = if (showLeft || showRight) BLINK_FRAME_MS else 0L
     }
 
     /**
@@ -582,6 +642,8 @@ internal class CenaArt(private val art: TelaArt) {
                     if (mx < r.left + r.width() * 0.06f || mx > r.right - r.width() * 0.06f) continue
                     if (mx < r.left + r.width() * 0.36f && my < r.top + r.height() * 0.68f) continue
                     if (my < r.top + r.height() * 0.12f || my > r.bottom - r.height() * 0.18f) continue
+                    if (!m3Evitar.isEmpty && mx in m3Evitar.left - art.dp(70f)..m3Evitar.right + art.dp(70f) &&
+                        my in m3Evitar.top - art.dp(16f)..m3Evitar.bottom + art.dp(16f)) continue
                     val d = abs(mx - r.centerX())
                     if (d >= best) continue
                     // a direção da rua na tela, num passo pequeno em volta do ponto
@@ -849,6 +911,8 @@ internal class CenaArt(private val art: TelaArt) {
         const val M3_OUTRA = 0xFF263755.toInt()
         const val M3_NOSSA = 0xFF31476E.toInt()
         const val M3_NOME = 0xFF8FA3BF.toInt()
+        /** A chave da imagem do mapa sem vista (o aviso de sem chave, por exemplo). */
+        private val SEM_VISTA = Any()
         const val MAP_SLOW = 0xFFFF8A3D.toInt()
         const val MAP_STOP = 0xFFE5484D.toInt()
     }

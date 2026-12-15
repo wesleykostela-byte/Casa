@@ -201,7 +201,8 @@ object Registro {
 
     private const val CAR_REPORT = "diagnostico-do-carro.txt"
     private const val WHEEL_SNAPSHOTS = "volante-sistema.txt"
-    private const val SNAPSHOT_MAX = 14_000
+    /** v97: 20.000 (com 14.000 a última parte do retrato, a de quem fecha o app à força, ficava de fora). */
+    private const val SNAPSHOT_MAX = 20_000
     /** Começo de cada retrato no arquivo (as seções de dentro usam "== ... =="). */
     private const val MARK = "#### retrato de"
 

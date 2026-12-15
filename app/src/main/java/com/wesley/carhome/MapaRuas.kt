@@ -290,8 +290,22 @@ object MapaRuas {
         val now = SystemClock.elapsedRealtime()
         if (now - anotadoEm >= 5 * 60_000L) {
             anotadoEm = now
-            Registro.i(TAG, "pedaços: $novosMapas de mapa e $novosTransitos de trânsito neste lote; ${contagem(app)}")
+            Registro.i(TAG, "pedaços: $novosMapas de mapa e $novosTransitos de trânsito neste lote; ${contagem(app)}; ${memoria()}")
         }
+    }
+
+    /**
+     * v97: a memória do app com o mapa (em 15/12 subiu de 145 para 320 MB em 5 minutos com o mapa na tela): a parte do
+     * Java, a nativa e a dos gráficos, para ver de onde vem se subir de novo.
+     */
+    private fun memoria(): String = try {
+        val mi = android.os.Debug.MemoryInfo()
+        android.os.Debug.getMemoryInfo(mi)
+        fun mb(k: String) = (mi.getMemoryStat(k)?.toIntOrNull() ?: 0) / 1024
+        "memória: Java ${mb("summary.java-heap")} MB, nativa ${mb("summary.native-heap")} MB, gráficos ${mb("summary.graphics")} MB, " +
+            "total ${mi.totalPss / 1024} MB; mapas ${mapas.size}, trânsitos ${transitos.size}"
+    } catch (e: Throwable) {
+        "memória: ?"
     }
 
     /** A vista para a tela agora (as ruas guardadas, vistas de onde o carro está). */

@@ -14,6 +14,14 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 97
+
+Pelo teste do Wesley em 15/12 com a v96: o mapa ficou bom; faltava a pressão dos pneus nessa tela.
+
+- **Os pneus no mapa.** Um cartão em cima, na direita do mapa, mostra o carro visto de cima com a pressão de cada pneu do lado dele, em psi. Um pneu com alerta fica em âmbar, e embaixo aparece qual é. Sem a leitura dos pneus, o cartão não aparece. Os nomes das ruas ficam longe dele.
+- **Menos memória com o mapa.** No teste, a memória do app subiu de 145 MB para 320 MB em 5 minutos com o mapa na tela. Agora o mapa é desenhado numa imagem só quando a vista muda (uma vez por segundo, andando); nos outros quadros vão só a imagem e o carro por cima, com as setas piscando. O registro anota a memória do app a cada 5 minutos com o mapa (Java, nativa e gráficos), para ver se ainda sobe.
+- **Quem fecha o Jarvis à força.** A parte do retrato do sistema que mostra isso ficava de fora: o retrato era cortado em 14.000 letras e essa parte era a última. Agora ela vem em primeiro, e o retrato vai até 20.000 letras.
+
 ## Novidades da versão 96
 
 Pelo teste do Wesley em 15/12 com a v95: o mapa da avenida funcionou, mas ele pediu um mapa 3D com as ruas por perto. O botão "painel" fazia o Jarvis reiniciar.

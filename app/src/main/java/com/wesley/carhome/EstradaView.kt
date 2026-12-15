@@ -352,10 +352,14 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         c.clipPath(clip)
         val now = android.os.SystemClock.uptimeMillis()
         if (d.modoMapa) {
-            // v95: o mapa (a avenida à frente com o trânsito do TomTom)
+            // v96: o mapa 3D (as ruas por perto e o trânsito do TomTom); v97: com os pneus num cartão em cima na direita
+            val pneus = d.tyres.any { it != null }
+            if (pneus) tyreBox(r) else tyreRect.setEmpty()
+            cena.m3Evitar.set(tyreRect)
             cena.drawMapa3D(c, r, d.mapa, s, now)
             speedOverlay(c, d, r)
             mapOverlay(c, d, r)
+            if (pneus) tyreCard(c, d)
         } else {
             cena.draw(c, r, s, now, moving = !d.stale && d.speed != null)
             tyreNumbers(c, d)
@@ -489,6 +493,58 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         chip.color = color
         c.drawCircle(box.left + art.dp(14f) + dot, box.centerY(), dot, chip)
         art.text(c, text, box.left + art.dp(14f) + 2 * dot + art.dp(10f), box.centerY() + size * 0.36f, size, color, art.medium)
+    }
+
+    /** v97: onde fica o cartão dos pneus no mapa (em cima na direita da visão). */
+    private val tyreRect = RectF()
+    private val tyreCar = RectF()
+
+    private fun tyreBox(r: RectF) {
+        val w = art.dp(156f)
+        val h = art.dp(98f)
+        val right = r.right - art.dp(14f)
+        val top = r.top + art.dp(14f)
+        tyreRect.set(right - w, top, right, top + h)
+    }
+
+    /**
+     * v97, pedido do Wesley em 15/12 ("vê um lugar para a pressão dos pneus aparecer nessa tela também"): no mapa, os
+     * pneus num cartão em cima na direita: o carro visto de cima e a pressão de cada pneu do lado dele (em âmbar o pneu
+     * com alerta), com "pneus em psi" ou o pneu com problema embaixo.
+     */
+    private fun tyreCard(c: Canvas, d: EstradaData) {
+        val b = tyreRect
+        chip.style = Paint.Style.FILL
+        chip.color = MAP_CARD
+        c.drawRoundRect(b, art.dp(12f), art.dp(12f), chip)
+        // o carro visto de cima, no meio
+        val cw = art.dp(24f)
+        val ch = art.dp(46f)
+        val cx = b.centerX()
+        val top = b.top + art.dp(12f)
+        tyreCar.set(cx - cw / 2, top, cx + cw / 2, top + ch)
+        icon.color = art.muted
+        icon.strokeWidth = art.dp(1.6f)
+        c.drawRoundRect(tyreCar, art.dp(8f), art.dp(8f), icon)
+        c.drawLine(tyreCar.left + art.dp(4f), tyreCar.top + ch * 0.32f, tyreCar.right - art.dp(4f), tyreCar.top + ch * 0.32f, icon)
+        c.drawLine(tyreCar.left + art.dp(4f), tyreCar.bottom - ch * 0.20f, tyreCar.right - art.dp(4f), tyreCar.bottom - ch * 0.20f, icon)
+        // a pressão de cada pneu, do lado dele
+        val size = art.dp(17f)
+        val yFront = tyreCar.top + ch * 0.22f + size * 0.36f
+        val yRear = tyreCar.bottom - ch * 0.20f + size * 0.36f
+        for (i in 0..3) {
+            val t = d.tyres.getOrNull(i)?.let { CarState.psi(it).toString() } ?: "--"
+            val color = if (d.tyreAlerts.getOrElse(i) { false }) art.ambar else art.text
+            val y = if (i < 2) yFront else yRear
+            if (i % 2 == 0) art.text(c, t, tyreCar.left - art.dp(12f), y, size, color, art.medium, Paint.Align.RIGHT)
+            else art.text(c, t, tyreCar.right + art.dp(12f), y, size, color, art.medium)
+        }
+        val warn = d.tyreAlerts.indexOfFirst { it }
+        val cap = if (warn >= 0) "atenção: pneu ${CarState.TYRE[warn]}" else "pneus em psi"
+        art.text(
+            c, cap, b.centerX(), b.bottom - art.dp(12f), art.dp(12.5f), if (warn >= 0) art.ambar else art.muted, art.regular,
+            Paint.Align.CENTER, b.width() - art.dp(16f),
+        )
     }
 
     /** v95: o botão Carro/Mapa, embaixo na direita da visão (o lado escolhido aceso). */
