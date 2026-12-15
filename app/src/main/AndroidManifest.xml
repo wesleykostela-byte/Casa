@@ -130,7 +130,7 @@
         </activity>
 
         <!-- v94: a tela do painel de instrumentos (outra tela da central), numa tarefa só dela. Exportada para o
-             "am start --display" pelo ADB da central quando o Android não deixa abrir direto. -->
+             "am start" com a tela do painel, pelo ADB da central, quando o Android não deixa abrir direto. -->
         <activity
             android:name=".PainelActivity"
             android:exported="true"
