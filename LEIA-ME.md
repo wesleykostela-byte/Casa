@@ -14,6 +14,18 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 96
+
+Pelo teste do Wesley em 15/12 com a v95: o mapa da avenida funcionou, mas ele pediu um mapa 3D com as ruas por perto. O botão "painel" fazia o Jarvis reiniciar.
+
+- **Mapa 3D com as ruas por perto.** O botão **Mapa** da aba Estrada agora mostra as ruas em volta do carro vistas de cima e de trás, girando com o carro, até uns 600 m à frente. Aparecem os nomes das ruas principais.
+- **Uma faixa só do nosso lado,** com o carro no meio e do tamanho dela (pedido do Wesley). Numa mão dupla, a outra mão fica à esquerda, mais escura. Numa mão única, a faixa fica no meio da via.
+- **Trânsito em todas as ruas que o TomTom conhece,** e não só na avenida: verde quando está livre, laranja quando está lento e vermelho quando está parado. Continuam o aviso da curva ("curva à direita em 300 m") e o da próxima mudança do trânsito ("lento em 400 m"), pela via em que o carro está, seguida pelo próprio mapa.
+- **Pedaços de mapa em vez de consultas.** As ruas e o trânsito vêm em pedaços de uns 1,2 km do TomTom, com a mesma chave. A chave precisa do Map Display API e do Traffic API. As ruas são baixadas quando o carro chega numa área nova. O trânsito é baixado a cada 2 minutos (parado, a cada 4), só com o mapa na tela. O app baixa no máximo um lote a cada 10 segundos e para em 4.000 pedaços por dia e 150.000 por mês. Os pedaços ficam só na memória enquanto o app está aberto, porque as regras do TomTom não deixam guardar o mapa deles.
+- **Saiu a consulta por trecho da v95.** Em 15/12, perto do fim de uma avenida, ela consultava o TomTom a cada segundo: foram de 6 para 166 consultas em pouco mais de um minuto.
+- **Painel sem reiniciar (teste).** Na v95, a tela do painel abria como uma tela do Android no painel. Três segundos depois o carro tirava a tela de lá e um outro processo fechava o Jarvis à força. Agora a tela do painel é uma janela do Jarvis por cima da tela do painel, como o Electro faz, já no tamanho dele (1280×480).
+- **Quem fecha o Jarvis à força:** depois de um fechamento à força (o do painel ou o de quando o carro desliga), o registro guarda as linhas do sistema de todos os apps logo antes, para descobrir quem fez.
+
 ## Novidades da versão 95
 
 O "mapa A" (ideia de um amigo do Wesley, escolhida em 15/12): a avenida à frente com o trânsito, sem rota.
