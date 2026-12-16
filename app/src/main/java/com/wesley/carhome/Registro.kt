@@ -152,6 +152,10 @@ object Registro {
         Regex("(?i)(access_token|\"token\"|refresh_token|\"sign\"|client_secret|tuya_secret|tomtom_chave|anthropic_key|x-api-key)([\"'=: ]+)[A-Za-z0-9._\\-]{8,}") to "$1$2***",
         // v95: a chave do TomTom vai na URL da consulta (key=...)
         Regex("(?i)([?&]key=)[A-Za-z0-9._\\-]{8,}") to "$1***",
+        // v101: o Firebase do celular (o token vai na URL do banco; o refresh token e a chave de API, nas preferências)
+        Regex("(?i)([?&]auth=)[A-Za-z0-9._%\\-]{8,}") to "$1***",
+        Regex("(?i)(idToken|id_token|refreshToken|firebase_chave|firebase_senha|fb_refresh|fb_key)([\"'=: ]+)[A-Za-z0-9._\\-]{6,}") to "$1$2***",
+        Regex("AIza[0-9A-Za-z_\\-]{20,}") to "AIza***",
     )
 
     /** Tira do texto qualquer coisa que pareça chave ou token. */
@@ -350,6 +354,9 @@ object Registro {
             .append(" · placar: litro ").append(if (cfg.fuelPrice.isNotBlank()) "preenchido" else "vazio")
             .append(", kWh ").append(if (cfg.kwhPrice.isNotBlank()) "preenchido" else "vazio")
             .append(", sedã ").append(cfg.sedanKmL).append(" km/l").append('\n')
+        // v101: o app do celular (só se está conectado e o último envio; nunca o endereço, a chave ou o e-mail)
+        sb.append("Celular: ").append(if (Celular.configured(cfg)) "conectado" else "não conectado")
+            .append(" · ").append(cfg.fbStatus).append('\n')
         sb.append("Voz embutida: ").append(cfg.embeddedVoice).append(" · modo live: ").append(cfg.liveMode)
             .append(" · sensibilidade: ").append(cfg.sensitivity).append(" · teclas: ").append(cfg.wakeKeyCodes).append('\n')
         sb.append("Última tecla: ").append(cfg.lastKeySeen).append('\n')

@@ -668,6 +668,36 @@ class Config(ctx: Context) {
         get() = s("auto_start_last")
         set(v) = putNow("auto_start_last", v)
 
+    // ---------- v101 (o app do celular) ----------
+
+    /**
+     * O Firebase do Wesley, para o app do celular: o endereço do banco, a chave de API da Web e o e-mail. A senha nunca é
+     * guardada: entra uma vez e fica só o refresh token ([fbRefresh]) e o usuário ([fbUid]). Nada disso vai para o registro.
+     */
+    var fbUrl: String
+        get() = s("fb_url")
+        set(v) = put("fb_url", v)
+    var fbKey: String
+        get() = s("fb_key")
+        set(v) = put("fb_key", v)
+    var fbEmail: String
+        get() = s("fb_email")
+        set(v) = put("fb_email", v)
+    var fbRefresh: String
+        get() = s("fb_refresh")
+        set(v) = putNow("fb_refresh", v)
+    var fbUid: String
+        get() = s("fb_uid")
+        set(v) = putNow("fb_uid", v)
+    /** Quando o carro foi desligado (relógio do carro, ms; 0 = ligado), para o "desligado às" do celular. */
+    var fbOffAt: Long
+        get() = s("fb_off_at", "0").toLongOrNull() ?: 0L
+        set(v) = putNow("fb_off_at", v.toString())
+    /** O último envio para o celular ("enviado às 18:32" ou o erro), para Configurações e o registro. */
+    var fbStatus: String
+        get() = s("fb_status", "ainda não conectado")
+        set(v) = put("fb_status", v)
+
     // ---------- v100 (o Mark 100) ----------
 
     /** A abertura do Mark 100 quando o carro liga (a bolinha, o nome e "sistemas online"). */
@@ -787,6 +817,10 @@ class Config(ctx: Context) {
                 "tuya_client_id" -> tuyaClientId = value
                 "tuya_secret" -> tuyaSecret = value
                 "tomtom_chave" -> tomtomKey = value
+                // v101: o app do celular (a senha não entra no texto: é digitada em Configurações)
+                "firebase_url" -> fbUrl = value
+                "firebase_chave" -> fbKey = value
+                "firebase_email" -> fbEmail = value
                 "portao_id" -> gateDeviceId = value
                 "portao_codigo" -> gateCode = value
                 "portao_modo" -> gateMode = value

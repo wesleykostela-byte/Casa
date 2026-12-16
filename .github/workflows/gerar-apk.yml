@@ -63,12 +63,17 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Renomear
-        run: cp app/build/outputs/apk/debug/app-debug.apk CasaNoCarro.apk
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk CasaNoCarro.apk
+          # v101: o app do celular (Jarvis Celular)
+          cp celular/build/outputs/apk/debug/celular-debug.apk JarvisCelular.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: CasaNoCarro-apk
-          path: CasaNoCarro.apk
+          path: |
+            CasaNoCarro.apk
+            JarvisCelular.apk
 
       # Publica o APK numa "Release": o link de download fica sempre o mesmo:
       # https://github.com/SEU-USUARIO/SEU-REPOSITORIO/releases/latest/download/CasaNoCarro.apk
@@ -76,4 +81,6 @@ jobs:
         with:
           tag_name: v${{ env.VERSAO }}
           name: Casa no Carro ${{ env.VERSAO }}
-          files: CasaNoCarro.apk
+          files: |
+            CasaNoCarro.apk
+            JarvisCelular.apk

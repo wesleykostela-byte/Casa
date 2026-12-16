@@ -61,6 +61,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etSedanKmL: EditText
     private lateinit var cbWarnRoute: CheckBox
     private lateinit var cbIntro: CheckBox
+    private lateinit var etFbUrl: EditText
+    private lateinit var etFbKey: EditText
+    private lateinit var etFbEmail: EditText
+    private lateinit var etFbPassword: EditText
+    private lateinit var tvFbStatus: TextView
     private lateinit var etLogName: EditText
     private lateinit var cbReadJarvis: CheckBox
     private lateinit var cbConversation: CheckBox
@@ -162,6 +167,17 @@ class SettingsActivity : AppCompatActivity() {
         etSedanKmL = findViewById(R.id.etSedanKmL)
         cbWarnRoute = findViewById(R.id.cbWarnRoute)
         cbIntro = findViewById(R.id.cbIntro)
+        // v101: o app do celular (Firebase)
+        etFbUrl = findViewById(R.id.etFbUrl)
+        etFbKey = findViewById(R.id.etFbKey)
+        etFbEmail = findViewById(R.id.etFbEmail)
+        etFbPassword = findViewById(R.id.etFbPassword)
+        tvFbStatus = findViewById(R.id.tvFbStatus)
+        findViewById<Button>(R.id.btnFbConnect).setOnClickListener { connectPhone() }
+        findViewById<Button>(R.id.btnFbDisconnect).setOnClickListener {
+            Celular.disconnect(this)
+            showFbStatus()
+        }
         // v100: a abertura do Mark 100 na hora, para ver sem ligar o carro
         findViewById<Button>(R.id.btnTestIntro).setOnClickListener {
             if (!android.provider.Settings.canDrawOverlays(this)) {
@@ -771,6 +787,10 @@ class SettingsActivity : AppCompatActivity() {
         etSedanKmL.setText(cfg.sedanKmL)
         cbWarnRoute.isChecked = cfg.warnRoute
         cbIntro.isChecked = cfg.introOn
+        etFbUrl.setText(cfg.fbUrl)
+        etFbKey.setText(cfg.fbKey)
+        etFbEmail.setText(cfg.fbEmail)
+        showFbStatus()
         cbWarnTyres.isChecked = cfg.warnTyres
         cbBeep.isChecked = cfg.beepOnHeard
         cbLogPrivate.isChecked = cfg.logPrivate
@@ -1018,6 +1038,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         cfg.warnRoute = cbWarnRoute.isChecked
         cfg.introOn = cbIntro.isChecked
+        saveFb()
         cfg.warnTyres = cbWarnTyres.isChecked
         cfg.beepOnHeard = cbBeep.isChecked
         cfg.logPrivate = cbLogPrivate.isChecked
@@ -1040,6 +1061,37 @@ class SettingsActivity : AppCompatActivity() {
         cfg.sensitivity = VoiceGate.LEVELS[spSensitivity.selectedItemPosition.coerceAtLeast(0)].first
         cfg.wakeKeyCodes = etWakeKeys.text.toString()
         saveRoutine()
+    }
+
+    // ---------- v101: o app do celular ----------
+
+    /** O endereço, a chave e o e-mail do Firebase (a senha nunca é guardada). */
+    private fun saveFb() {
+        val url = etFbUrl.text.toString().trim()
+        cfg.fbUrl = if (url.isBlank()) "" else com.wesley.nuvem.Firebase.normalizeUrl(url)
+        cfg.fbKey = etFbKey.text.toString().trim()
+        cfg.fbEmail = etFbEmail.text.toString().trim()
+    }
+
+    private fun showFbStatus() {
+        tvFbStatus.text = if (Celular.configured(cfg)) "Conectado (${cfg.fbEmail}). Último: ${cfg.fbStatus}." else "Não conectado. ${cfg.fbStatus.replaceFirstChar { it.uppercase() }}."
+    }
+
+    /** Conectar: entra no Firebase com o e-mail e a senha e manda o primeiro estado. */
+    private fun connectPhone() {
+        saveFb()
+        val email = cfg.fbEmail
+        val password = etFbPassword.text.toString()
+        tvFbStatus.text = "Conectando..."
+        lifecycleScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                try { Celular.connect(applicationContext, email, password) } catch (e: Throwable) { "Não conectou: ${e.javaClass.simpleName}." }
+            }
+            // a senha sai da tela (não fica guardada em lugar nenhum)
+            etFbPassword.setText("")
+            tvFbStatus.text = out
+            Toast.makeText(this@SettingsActivity, out, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Coordenadas de casa e distância máxima (vazio = sem limite). */

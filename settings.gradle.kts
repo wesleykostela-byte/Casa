@@ -14,3 +14,6 @@ dependencyResolutionManagement {
 }
 rootProject.name = "CarHome"
 include(":app")
+// v101: a biblioteca do Firebase (carro e celular) e o app do celular
+include(":nuvem")
+include(":celular")

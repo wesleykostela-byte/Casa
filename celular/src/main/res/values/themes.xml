@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- as mesmas cores do Jarvis da central -->
+    <color name="bg">#0E1A2B</color>
+    <color name="panel">#15253B</color>
+    <color name="text">#EAF1F8</color>
+    <color name="muted">#8EA3BF</color>
+    <color name="contorno">#24395A</color>
+    <color name="ciano">#3ED6EA</color>
+    <color name="ambar">#F3B545</color>
+    <color name="verde">#3CC48C</color>
+
+    <style name="Celular" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:colorAccent">@color/ciano</item>
+        <item name="android:textColorPrimary">@color/text</item>
+    </style>
+</resources>

@@ -14,6 +14,32 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 101: o app do celular
+
+Pedido do Wesley em 15/12: um app no celular (Android) para ver o carro, ligado ao Jarvis da central.
+
+- **Jarvis Celular.** Um app novo, baixado pelo link https://github.com/wesleykostela-byte/Casa/releases/latest/download/JarvisCelular.apk (sai junto com cada versão). Mostra se o carro está ligado ou desde quando está desligado; a bateria, o tanque e a autonomia; se as portas estão travadas e se ficou janela, porta, porta-malas ou capô aberto; os pneus em psi (o com alerta em âmbar); onde o carro está, com "Ver no mapa" e "Ir até o carro" (pelo Waze); a viagem e o placar da economia. Atualiza a cada 20 segundos com o app aberto e guarda o último estado para aparecer na hora.
+- **Como o carro manda.** Pelo Firebase do próprio Wesley (Realtime Database, plano grátis): com o carro ligado, a cada minuto; ao desligar, na hora (a BYD fecha o app uns 2 segundos depois, então às vezes vale o do último minuto); desligado com a central acordada (carregando na tomada), a cada 10 minutos se a bateria mudou. Com o carro desligado, o celular mostra o último estado com a hora.
+- **Para ligar.** No console do Firebase: um projeto, um Realtime Database no modo bloqueado com as regras abaixo, o login por e-mail e senha ativado em Authentication e um usuário. No Jarvis da central (Configurações > App do celular) e no Jarvis Celular: o endereço do banco, a chave de API da Web, o e-mail e a senha, e Conectar/Entrar. A senha não fica guardada em lugar nenhum (só o "refresh token", no aparelho), e nada disso vai para o GitHub ou para o registro.
+- **As regras do banco** (cada usuário só lê e escreve na parte dele):
+
+```
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "carros": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    }
+  }
+}
+```
+
+- Comandos pelo celular (abrir janela, ligar o ar) ficam para uma próxima fase, com PIN.
+
 ## Novidades da versão 100 (o Mark 100)
 
 O Wesley escolheu em 15/12 o que entra no Mark 100. A numeração pulou de 97 para 100 (o arquivo `versao-salto.txt` soma 2 ao número da compilação); daqui em diante segue 101, 102...

@@ -397,6 +397,51 @@
             android:layout_height="wrap_content"
             android:text="Ver a abertura agora"
             android:textAllCaps="false" />
+
+        <TextView style="@style/Section" android:text="App do celular (Firebase)" />
+        <TextView
+            style="@style/Label"
+            android:text="O Jarvis manda o estado do carro para o seu Firebase a cada minuto com o carro ligado, e o app Jarvis Celular lê de lá. Cole o endereço do banco e a chave de API da Web, coloque o e-mail e a senha do usuário que você criou e toque em Conectar. A senha não fica guardada." />
+        <EditText
+            android:id="@+id/etFbUrl"
+            style="@style/Field"
+            android:hint="endereço do banco (…firebaseio.com)"
+            android:inputType="textUri|textNoSuggestions"
+            android:textColorHint="@color/muted" />
+        <EditText
+            android:id="@+id/etFbKey"
+            style="@style/Field"
+            android:hint="chave de API da Web (AIza…)"
+            android:inputType="textVisiblePassword|textNoSuggestions"
+            android:textColorHint="@color/muted" />
+        <EditText
+            android:id="@+id/etFbEmail"
+            style="@style/Field"
+            android:hint="e-mail do usuário do Firebase"
+            android:inputType="textEmailAddress"
+            android:textColorHint="@color/muted" />
+        <EditText
+            android:id="@+id/etFbPassword"
+            style="@style/Field"
+            android:hint="senha (só para conectar)"
+            android:inputType="textPassword"
+            android:textColorHint="@color/muted" />
+        <Button
+            android:id="@+id/btnFbConnect"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Conectar ao celular"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/btnFbDisconnect"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Desconectar"
+            android:textAllCaps="false" />
+        <TextView
+            android:id="@+id/tvFbStatus"
+            style="@style/Label"
+            android:text="" />
         <CheckBox
             android:id="@+id/cbCarBubble"
             style="@style/Check"

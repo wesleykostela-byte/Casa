@@ -42,7 +42,7 @@ jobs:
       - name: Imagens da tela
         if: always()
         run: |
-          for f in app/build/telas/*.png; do
+          for f in app/build/telas/*.png celular/build/telas/*.png; do
             [ -f "$f" ] || continue
             echo "===== TELA $(basename "$f")"
             base64 "$f"
@@ -54,7 +54,7 @@ jobs:
             cat "$t"
             echo "===== FIM"
           done
-          for x in app/build/test-results/testDebugUnitTest/*.xml; do
+          for x in app/build/test-results/testDebugUnitTest/*.xml celular/build/test-results/testDebugUnitTest/*.xml; do
             [ -f "$x" ] || continue
             grep -A25 "<failure" "$x" | head -60 || true
           done

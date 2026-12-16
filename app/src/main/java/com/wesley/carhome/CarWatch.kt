@@ -110,6 +110,8 @@ object CarWatch {
                 if (s.hasData) try { Viagem.onReading(app, s, full) } catch (e: Exception) { }
                 // v100: a autonomia até o destino (o posto no caminho), na leitura completa (o tanque vem nela)
                 if (s.hasData && full && s.on == true) try { PostoNoCaminho.onReading(app, cfg, s) } catch (e: Exception) { }
+                // v101: o estado do carro para o app do celular (a cada minuto ligado)
+                if (s.hasData) try { Celular.onReading(app, s) } catch (e: Exception) { }
                 // a última hora (a cada 10 s) e os pneus (a cada 2 horas), para as abas Última hora e Pneus
                 if (s.hasData) {
                     val newest = listOfNotNull(CarLink.live, CarLink.full)
@@ -222,6 +224,7 @@ object CarWatch {
         if (parked != null) wasParked = parked
         // v78: a saída de casa confere uns 20 s depois de ligar
         if (on && was != true) SaidaDeCasa.carOn(app)
+        if (on && was != true) try { Celular.onCarOn(app) } catch (e: Exception) { }
         if (!on) SaidaDeCasa.carOff()
         // v100: a abertura do Mark 100, só na partida de verdade (não no app reaberto com o carro ligado)
         if (Abertura.realStart(was, on, prevSeenOn, now)) {
@@ -233,6 +236,8 @@ object CarWatch {
         if (was == true && !on) {
             // primeiro apaga o "ligado" do disco: se a BYD fechar o app agora, o app reaberto não avisa de novo
             clearSeenOn(app)
+            // v101: o celular fica sabendo já (a BYD fecha o app uns 2 s depois)
+            try { Celular.onCarOff(app) } catch (e: Exception) { }
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
             if (cfg.carWarnOff) warn(app, s)
         }

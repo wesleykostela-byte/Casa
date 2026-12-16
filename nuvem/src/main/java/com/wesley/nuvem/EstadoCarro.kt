@@ -1,0 +1,182 @@
+package com.wesley.nuvem
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * O estado do carro que o Jarvis da central manda ao Firebase e o app do celular mostra (v101). O mesmo formato dos dois
+ * lados (esta classe). Campos null = o carro não informou.
+ *
+ * As listas seguem a ordem do carro: janelas (motorista, passageiro, traseira esquerda, traseira direita: % aberta);
+ * portas (as 4, o capô e o porta-malas: 1 = aberta); travas (as 4 portas: 1 = destravada); pneus (dianteiro esquerdo,
+ * dianteiro direito, traseiro esquerdo, traseiro direito: psi e alerta do carro).
+ */
+class EstadoCarro(
+    /** Quando foi lido (relógio da central, ms). */
+    val em: Long,
+    val ligado: Boolean? = null,
+    /** Quando o carro foi desligado (null = ligado ou não sei). */
+    val desligadoEm: Long? = null,
+    val marcha: String? = null,
+    val velocidade: Int? = null,
+    /** % da bateria. */
+    val bateria: Int? = null,
+    /** % do tanque. */
+    val tanque: Int? = null,
+    val autonomiaTotal: Int? = null,
+    val autonomiaEletrica: Int? = null,
+    val autonomiaTanque: Int? = null,
+    val hodometro: Int? = null,
+    /** Temperatura lá fora (°C), pelo sensor do carro. */
+    val fora: Int? = null,
+    val janelas: List<Int?> = List(4) { null },
+    val portas: List<Int?> = List(6) { null },
+    val travas: List<Int?> = List(4) { null },
+    val pneusPsi: List<Int?> = List(4) { null },
+    val pneusAlerta: List<Boolean> = List(4) { false },
+    val arLigado: Boolean? = null,
+    val arTemp: Int? = null,
+    val lat: Double? = null,
+    val lon: Double? = null,
+    /** Quando a posição foi lida. */
+    val localEm: Long? = null,
+    val viagemKm: Int? = null,
+    val viagemLitros: Double? = null,
+    /** % da viagem no elétrico. */
+    val viagemEvPct: Int? = null,
+    /** O placar da economia em reais (null = sem o preço do litro no carro). */
+    val placarHoje: Double? = null,
+    val placarSemana: Double? = null,
+    val placarMes: Double? = null,
+    /** A versão do Jarvis da central que mandou. */
+    val versao: Int = 0,
+) {
+    /** Janelas abertas (pelo menos 5%), pela ordem. */
+    val janelasAbertas: List<Int> get() = janelas.indices.filter { (janelas[it] ?: 0) >= 5 }
+    val destravadas: List<Int> get() = travas.indices.filter { travas[it] == 1 }
+    val portasAbertas: List<Int> get() = (0 until 4).filter { portas.getOrNull(it) == 1 }
+    val capoAberto: Boolean get() = portas.getOrNull(4) == 1
+    val portaMalasAberto: Boolean get() = portas.getOrNull(5) == 1
+
+    fun toJson(): JSONObject {
+        val o = JSONObject().put("em", em).put("versao", versao)
+        ligado?.let { o.put("ligado", it) }
+        desligadoEm?.let { o.put("desligado_em", it) }
+        marcha?.let { o.put("marcha", it) }
+        velocidade?.let { o.put("velocidade", it) }
+        bateria?.let { o.put("bateria", it) }
+        tanque?.let { o.put("tanque", it) }
+        val aut = JSONObject()
+        autonomiaTotal?.let { aut.put("total", it) }
+        autonomiaEletrica?.let { aut.put("eletrica", it) }
+        autonomiaTanque?.let { aut.put("tanque", it) }
+        if (aut.length() > 0) o.put("autonomia", aut)
+        hodometro?.let { o.put("hodometro", it) }
+        fora?.let { o.put("fora", it) }
+        o.put("janelas", ints(janelas))
+        o.put("portas", ints(portas))
+        o.put("travas", ints(travas))
+        o.put("pneus", JSONObject().put("psi", ints(pneusPsi)).put("alerta", JSONArray().apply { pneusAlerta.forEach { put(it) } }))
+        if (arLigado != null || arTemp != null) {
+            val ar = JSONObject()
+            arLigado?.let { ar.put("ligado", it) }
+            arTemp?.let { ar.put("temp", it) }
+            o.put("ar", ar)
+        }
+        if (lat != null && lon != null) {
+            val l = JSONObject().put("lat", lat).put("lon", lon)
+            localEm?.let { l.put("em", it) }
+            o.put("local", l)
+        }
+        if (viagemKm != null) {
+            val v = JSONObject().put("km", viagemKm)
+            viagemLitros?.let { v.put("litros", it) }
+            viagemEvPct?.let { v.put("ev_pct", it) }
+            o.put("viagem", v)
+        }
+        if (placarSemana != null || placarMes != null || placarHoje != null) {
+            val p = JSONObject()
+            placarHoje?.let { p.put("hoje", it) }
+            placarSemana?.let { p.put("semana", it) }
+            placarMes?.let { p.put("mes", it) }
+            o.put("placar", p)
+        }
+        return o
+    }
+
+    companion object {
+        /** Onde o estado fica no banco: carros/<uid>/estado. */
+        const val PATH = "estado"
+
+        /**
+         * As regras do banco para colar no Firebase (Realtime Database > Regras): cada usuário só lê e escreve na parte dele.
+         */
+        val REGRAS: String = "{\n" +
+            "  \"rules\": {\n" +
+            "    \".read\": false,\n" +
+            "    \".write\": false,\n" +
+            "    \"carros\": {\n" +
+            "      \"\$uid\": {\n" +
+            "        \".read\": \"auth != null && auth.uid === \$uid\",\n" +
+            "        \".write\": \"auth != null && auth.uid === \$uid\"\n" +
+            "      }\n" +
+            "    }\n" +
+            "  }\n" +
+            "}"
+
+        private fun ints(l: List<Int?>): JSONArray = JSONArray().apply { l.forEach { put(it ?: JSONObject.NULL) } }
+
+        private fun intList(a: JSONArray?, n: Int): List<Int?> =
+            List(n) { i -> if (a == null || i >= a.length() || a.isNull(i)) null else a.optInt(i) }
+
+        private fun JSONObject.intOrNull(k: String): Int? = if (has(k) && !isNull(k)) optInt(k) else null
+        private fun JSONObject.longOrNull(k: String): Long? = if (has(k) && !isNull(k)) optLong(k) else null
+        private fun JSONObject.dblOrNull(k: String): Double? = if (has(k) && !isNull(k)) optDouble(k).takeIf { !it.isNaN() } else null
+        private fun JSONObject.boolOrNull(k: String): Boolean? = if (has(k) && !isNull(k)) optBoolean(k) else null
+
+        fun fromJson(o: JSONObject): EstadoCarro {
+            val aut = o.optJSONObject("autonomia")
+            val pneus = o.optJSONObject("pneus")
+            val alertas = pneus?.optJSONArray("alerta")
+            val ar = o.optJSONObject("ar")
+            val local = o.optJSONObject("local")
+            val viagem = o.optJSONObject("viagem")
+            val placar = o.optJSONObject("placar")
+            return EstadoCarro(
+                em = o.optLong("em"),
+                ligado = o.boolOrNull("ligado"),
+                desligadoEm = o.longOrNull("desligado_em"),
+                marcha = o.optString("marcha").ifBlank { null },
+                velocidade = o.intOrNull("velocidade"),
+                bateria = o.intOrNull("bateria"),
+                tanque = o.intOrNull("tanque"),
+                autonomiaTotal = aut?.intOrNull("total"),
+                autonomiaEletrica = aut?.intOrNull("eletrica"),
+                autonomiaTanque = aut?.intOrNull("tanque"),
+                hodometro = o.intOrNull("hodometro"),
+                fora = o.intOrNull("fora"),
+                janelas = intList(o.optJSONArray("janelas"), 4),
+                portas = intList(o.optJSONArray("portas"), 6),
+                travas = intList(o.optJSONArray("travas"), 4),
+                pneusPsi = intList(pneus?.optJSONArray("psi"), 4),
+                pneusAlerta = List(4) { i -> alertas != null && i < alertas.length() && alertas.optBoolean(i) },
+                arLigado = ar?.boolOrNull("ligado"),
+                arTemp = ar?.intOrNull("temp"),
+                lat = local?.dblOrNull("lat"),
+                lon = local?.dblOrNull("lon"),
+                localEm = local?.longOrNull("em"),
+                viagemKm = viagem?.intOrNull("km"),
+                viagemLitros = viagem?.dblOrNull("litros"),
+                viagemEvPct = viagem?.intOrNull("ev_pct"),
+                placarHoje = placar?.dblOrNull("hoje"),
+                placarSemana = placar?.dblOrNull("semana"),
+                placarMes = placar?.dblOrNull("mes"),
+                versao = o.optInt("versao"),
+            )
+        }
+
+        val JANELA = listOf("do motorista", "do passageiro", "traseira esquerda", "traseira direita")
+        val PORTA = listOf("do motorista", "do passageiro", "traseira esquerda", "traseira direita")
+        val PNEU = listOf("dianteiro esquerdo", "dianteiro direito", "traseiro esquerdo", "traseiro direito")
+    }
+}
