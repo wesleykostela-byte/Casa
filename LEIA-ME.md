@@ -14,6 +14,11 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 102
+
+- **O endereço do banco como for colado.** Em 16/12 o Wesley colou o endereço do Firebase e os dois apps recusaram, então nem deu para testar. Agora vale o endereço do banco de qualquer jeito (com ou sem https, com barra, espaço ou letra maiúscula), o link da página do banco no console do Firebase e até só o nome do projeto: o app monta o endereço certo e mostra no campo. Se o banco morar em outra região, a primeira resposta dele indica o endereço certo, e ele fica guardado.
+- **O Conectar testa de verdade.** No carro, o Conectar entra no Firebase e já grava o estado do carro no banco; no celular, o Entrar entra e já lê o banco. Se o endereço estiver errado, a mensagem diz isso (e o celular volta para a tela de entrar).
+
 ## Novidades da versão 101: o app do celular
 
 Pedido do Wesley em 15/12: um app no celular (Android) para ver o carro, ligado ao Jarvis da central.

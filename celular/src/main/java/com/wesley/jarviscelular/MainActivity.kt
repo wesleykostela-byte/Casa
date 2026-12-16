@@ -105,24 +105,36 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Entrar. v102: o endereço vale como for colado (até o link do console do Firebase ou só o nome do projeto); depois do
+     * login, uma leitura do banco confirma o endereço (se o banco indicar outro, de outra região, fica o novo).
+     */
     private fun entrar(u: String, k: String, email: String, senha: String) {
-        if (!Firebase.urlOk(u)) {
-            setupStatus = "O endereço do banco não parece do Firebase: ele termina com firebaseio.com ou firebasedatabase.app."
+        val url = Firebase.resolveUrl(u)
+        if (url == null || k.isBlank() || email.isBlank() || senha.isBlank()) {
+            setupStatus = "Falta o endereço do banco, a chave, o e-mail ou a senha."
             render()
             return
         }
-        if (k.isBlank() || email.isBlank() || senha.isBlank()) {
-            setupStatus = "Falta a chave, o e-mail ou a senha."
-            render()
-            return
-        }
-        prefs.edit().putString("url", Firebase.normalizeUrl(u)).putString("key", k.trim()).putString("email", email.trim()).apply()
+        prefs.edit().putString("url", url).putString("key", k.replace(Regex("\\s+"), "")).putString("email", email.trim()).apply()
         fb = null
         setupStatus = "Entrando..."
         render()
         io.execute {
             val r = try {
-                client()?.signIn(email, senha)
+                val f = client() ?: throw Firebase.Erro("falta o endereço do banco ou a chave")
+                f.signIn(email, senha)
+                try {
+                    f.get(EstadoCarro.PATH)?.let { o ->
+                        last = EstadoCarro.fromJson(o)
+                        prefs.edit().putString("ultimo", o.toString()).apply()
+                    }
+                } catch (e: Firebase.Erro) {
+                    // o login deu certo, o banco não: sai do login para corrigir o endereço
+                    f.signOut()
+                    throw e
+                }
+                if (f.dbUrl != url) prefs.edit().putString("url", f.dbUrl).apply()
                 null
             } catch (e: Firebase.Erro) {
                 e.motivo

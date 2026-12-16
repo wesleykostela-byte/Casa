@@ -54,21 +54,32 @@ object Celular {
         return Firebase(Net.client(15), cfg.fbUrl, cfg.fbKey, Prefs(cfg)).also { fb = it; fbId = id }
     }
 
-    /** Configurações > Conectar: entra com o e-mail e a senha (fora da thread da tela). Devolve a frase do resultado. */
+    /**
+     * Configurações > Conectar: entra com o e-mail e a senha e já grava o estado do carro no banco, para o teste valer de
+     * verdade (fora da thread da tela). Devolve a frase do resultado. v102: o endereço vale como for colado (até o link
+     * do console); se o banco indicar outro (outra região), o novo fica guardado.
+     */
     fun connect(ctx: Context, email: String, password: String): String {
         val app = ctx.applicationContext
         val cfg = Config(app)
-        if (!Firebase.urlOk(cfg.fbUrl)) return "O endereço do banco não parece do Firebase: ele termina com firebaseio.com ou firebasedatabase.app."
+        if (!Firebase.urlOk(cfg.fbUrl)) return "Falta o endereço do banco (o que aparece no topo da página do Realtime Database)."
         if (cfg.fbKey.isBlank()) return "Falta a chave de API da Web (engrenagem > Configurações do projeto > Geral)."
         if (email.isBlank() || password.isBlank()) return "Falta o e-mail ou a senha do usuário que você criou no Firebase."
         val f = client(app) ?: return "Falta o endereço do banco ou a chave."
         return try {
             f.signIn(email, password)
             cfg.fbEmail = email.trim()
-            Registro.i("celular", "conectado ao Firebase")
+            // o teste de verdade: grava o estado agora (com o carro desligado, vai o último que o app tem)
+            val e = build(app, offAt = if (CarBubble.carIsOn) null else cfg.fbOffAt.takeIf { it > 0L })
+            f.put(EstadoCarro.PATH, e.toJson())
+            if (f.dbUrl != cfg.fbUrl) {
+                cfg.fbUrl = f.dbUrl
+                fbId = cfg.fbUrl + "|" + cfg.fbKey
+            }
+            lastSent = SystemClock.elapsedRealtime()
+            Registro.i("celular", "conectado ao Firebase e o banco recebeu o estado")
             cfg.fbStatus = "conectado às " + clock.format(Date())
-            send(app, offAt = null, why = "conectado")
-            "Conectado. Com o carro ligado, o estado vai para o celular a cada minuto."
+            "Conectado: o banco recebeu o estado do carro. Com o carro ligado, ele vai para o celular a cada minuto."
         } catch (e: Firebase.Erro) {
             cfg.fbStatus = "não conectou: ${e.motivo}"
             Registro.w("celular", "não conectou: ${e.motivo}")
@@ -131,6 +142,11 @@ object Celular {
                 val e = build(app, offAt)
                 val f = client(app) ?: return@execute
                 f.put(EstadoCarro.PATH, e.toJson())
+                // o banco indicou outro endereço (outra região): fica o novo
+                if (f.dbUrl != cfg.fbUrl) {
+                    cfg.fbUrl = f.dbUrl
+                    fbId = cfg.fbUrl + "|" + cfg.fbKey
+                }
                 lastBattery = e.bateria
                 cfg.fbStatus = "enviado às " + clock.format(Date()) + " ($why)"
                 val now = SystemClock.elapsedRealtime()

@@ -35,7 +35,12 @@ class Firebase(
     /** O erro do Firebase em português, para a tela ("senha errada", "chave inválida"...). */
     class Erro(val motivo: String) : IOException(motivo)
 
-    private val base = normalizeUrl(dbUrl)
+    /**
+     * O endereço do banco em uso (v102: tirado do que foi colado, até do link do console). Se o banco responder que mora
+     * em outra região, muda sozinho para o endereço que ele indicar: quem usa esta classe guarda o novo.
+     */
+    @Volatile var dbUrl: String = resolveUrl(dbUrl).orEmpty()
+        private set
     @Volatile private var idToken: String? = null
     @Volatile private var expiresAt = 0L
 
@@ -90,24 +95,46 @@ class Firebase(
     /** O caminho do usuário no banco: carros/<uid>/<parte>. */
     private fun url(part: String): String {
         val uid = tokens.uid.ifBlank { throw Erro("falta entrar com o e-mail e a senha") }
-        return "$base/carros/${enc(uid)}/$part.json?auth=" + enc(token())
+        if (dbUrl.isBlank()) throw Erro("falta o endereço do banco")
+        return "$dbUrl/carros/${enc(uid)}/$part.json?auth=" + enc(token())
     }
 
     /** Grava [json] em carros/<uid>/<parte> (substitui o que estava). */
     fun put(part: String, json: JSONObject) {
-        val req = Request.Builder().url(url(part)).put(json.toString().toRequestBody(JSON)).build()
-        call(req)
+        db { Request.Builder().url(url(part)).put(json.toString().toRequestBody(JSON)).build() }
     }
 
     /** Lê carros/<uid>/<parte>; null = nada gravado ainda. */
     fun get(part: String): JSONObject? {
-        val req = Request.Builder().url(url(part)).get().build()
-        http.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw Erro(motivo(resp.code, text))
-            if (text.isBlank() || text == "null") return null
-            return JSONObject(text)
+        val text = db { Request.Builder().url(url(part)).get().build() }
+        if (text.isBlank() || text == "null") return null
+        return JSONObject(text)
+    }
+
+    /**
+     * Um pedido ao banco. v102: se o banco disser que mora em outra região ("change your database URL to https://..."),
+     * passa a usar o endereço indicado e tenta de novo uma vez. O nome do servidor que não existe vira "endereço errado".
+     */
+    private fun db(build: () -> Request): String {
+        for (attempt in 0 until 2) {
+            val req = build()
+            try {
+                http.newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) return text
+                    if (resp.code == 401) { idToken = null; expiresAt = 0L }
+                    val moved = regionUrl(text)
+                    if (attempt == 0 && moved != null && moved != dbUrl) {
+                        dbUrl = moved
+                    } else {
+                        throw Erro(motivo(resp.code, text))
+                    }
+                }
+            } catch (e: java.net.UnknownHostException) {
+                throw Erro("o endereço do banco não existe: confira o endereço")
+            }
         }
+        throw Erro("o banco não respondeu")
     }
 
     private fun call(req: Request): JSONObject {
@@ -129,16 +156,45 @@ class Firebase(
 
         private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
-        /** "https://x-default-rtdb.firebaseio.com/" ou sem o https: fica "https://x-default-rtdb.firebaseio.com". */
-        fun normalizeUrl(raw: String): String {
-            var u = raw.trim().trimEnd('/')
-            if (u.isNotEmpty() && !u.startsWith("http")) u = "https://$u"
-            return u.replace(Regex("^http://"), "https://")
+        /**
+         * v102: o endereço do banco a partir do que a pessoa colar, sem recusar nada que dê para entender:
+         * - o próprio endereço, com ou sem https, com barra, caminho, espaços ou letra maiúscula
+         *   ("Https://x-default-rtdb.firebaseio.com/ ");
+         * - o link do console do Firebase (".../project/<projeto>/database/<banco>/data/~2F");
+         * - só o nome do projeto ou do banco ("jarvis-carro-ecd9f" ou "jarvis-carro-ecd9f-default-rtdb").
+         * Fica "https://<banco>.firebaseio.com" (ou o firebasedatabase.app colado). Se o banco morar em outra região, ele
+         * mesmo indica o endereço certo na primeira resposta ([db]). null = vazio.
+         */
+        fun resolveUrl(raw: String): String? {
+            val s = raw.replace(Regex("\\s+"), "")
+            if (s.isEmpty()) return null
+            val lower = s.lowercase()
+            // o link do console
+            Regex("console\\.firebase\\.google\\.com/(?:u/\\d+/)?project/([a-z0-9-]+)(?:/database/([a-z0-9-]+))?").find(lower)?.let { m ->
+                val instance = m.groupValues[2].ifBlank { m.groupValues[1] + "-default-rtdb" }
+                return "https://$instance.firebaseio.com"
+            }
+            val host = lower.replace(Regex("^[a-z]+://"), "").substringBefore('/').substringBefore('?').substringBefore('#').trimEnd('.')
+            if (host.isEmpty()) return null
+            if (host.endsWith(".firebaseio.com") || host.endsWith(".firebasedatabase.app")) return "https://$host"
+            // só o nome do projeto ou do banco
+            if (Regex("^[a-z0-9-]+$").matches(host)) {
+                val instance = if (host.endsWith("-default-rtdb")) host else "$host-default-rtdb"
+                return "https://$instance.firebaseio.com"
+            }
+            // outro endereço qualquer: tenta assim mesmo (a resposta do banco diz se está errado)
+            return "https://$host"
         }
 
-        /** O endereço parece de um banco do Firebase? */
-        fun urlOk(raw: String): Boolean = Regex("^https://[a-z0-9-]+(\\.[a-z0-9-]+)*\\.(firebaseio\\.com|firebasedatabase\\.app)$")
-            .matches(normalizeUrl(raw).lowercase())
+        /** O endereço como fica guardado (vazio = nada colado). */
+        fun normalizeUrl(raw: String): String = resolveUrl(raw).orEmpty()
+
+        /** Dá para tentar com isto? (v102: qualquer coisa não vazia; quem diz se está errado é o banco.) */
+        fun urlOk(raw: String): Boolean = resolveUrl(raw) != null
+
+        /** O endereço que o banco manda usar quando mora em outra região; null = não é esse o erro. */
+        fun regionUrl(body: String): String? =
+            Regex("https://[a-z0-9.-]+\\.firebasedatabase\\.app", RegexOption.IGNORE_CASE).find(body)?.value?.lowercase()
 
         /** A resposta de erro do Firebase em português (sem tokens nem endereços). */
         fun motivo(code: Int, body: String): String {
@@ -159,6 +215,7 @@ class Firebase(
                 msg.contains("TOKEN_EXPIRED") || msg.contains("INVALID_REFRESH_TOKEN") || msg.contains("USER_NOT_FOUND") -> "o login venceu: entre de novo"
                 msg.contains("TOO_MANY_ATTEMPTS") -> "muitas tentativas: espere um pouco"
                 code == 401 || msg.contains("Permission denied", true) -> "o banco recusou: confira as regras do banco"
+                msg.contains("different region", true) -> "o banco mora em outra região: cole o endereço que aparece no topo da página do banco"
                 code == 404 -> "o endereço do banco está errado"
                 code == 423 -> "o banco está desativado no Firebase"
                 else -> "erro $code do Firebase" + (if (msg.isNotBlank()) " ($msg)" else "")

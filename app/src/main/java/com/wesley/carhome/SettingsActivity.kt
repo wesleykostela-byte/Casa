@@ -1067,9 +1067,11 @@ class SettingsActivity : AppCompatActivity() {
 
     /** O endereço, a chave e o e-mail do Firebase (a senha nunca é guardada). */
     private fun saveFb() {
-        val url = etFbUrl.text.toString().trim()
-        cfg.fbUrl = if (url.isBlank()) "" else com.wesley.nuvem.Firebase.normalizeUrl(url)
-        cfg.fbKey = etFbKey.text.toString().trim()
+        // v102: o endereço vale como for colado (até o link do console); o campo mostra o endereço que vai ser usado
+        val url = com.wesley.nuvem.Firebase.normalizeUrl(etFbUrl.text.toString())
+        cfg.fbUrl = url
+        if (etFbUrl.text.toString() != url) etFbUrl.setText(url)
+        cfg.fbKey = etFbKey.text.toString().replace(Regex("\\s+"), "")
         cfg.fbEmail = etFbEmail.text.toString().trim()
     }
 
@@ -1087,8 +1089,9 @@ class SettingsActivity : AppCompatActivity() {
             val out = withContext(Dispatchers.IO) {
                 try { Celular.connect(applicationContext, email, password) } catch (e: Throwable) { "Não conectou: ${e.javaClass.simpleName}." }
             }
-            // a senha sai da tela (não fica guardada em lugar nenhum)
+            // a senha sai da tela (não fica guardada em lugar nenhum); o endereço pode ter sido corrigido pelo banco
             etFbPassword.setText("")
+            etFbUrl.setText(cfg.fbUrl)
             tvFbStatus.text = out
             Toast.makeText(this@SettingsActivity, out, Toast.LENGTH_LONG).show()
         }
