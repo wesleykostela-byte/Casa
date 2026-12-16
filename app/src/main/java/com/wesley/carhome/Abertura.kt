@@ -151,7 +151,7 @@ object Abertura {
 class AberturaView(ctx: Context, private val mark: Int) : View(ctx) {
     private val density = ctx.resources.displayMetrics.density
     private fun dp(v: Float) = v * density
-    private fun font(id: Int): Typeface? = try { ctx.resources.getFont(id) } catch (e: Exception) { null }
+    private fun font(id: Int): Typeface? = try { context.resources.getFont(id) } catch (e: Exception) { null }
     private val light = font(R.font.fira_sans_light)
     private val regular = font(R.font.fira_sans_regular)
     private val semibold = font(R.font.fira_sans_semibold)
