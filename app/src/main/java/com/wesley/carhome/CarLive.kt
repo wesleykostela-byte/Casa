@@ -57,7 +57,7 @@ object CarLive {
     }
 
     private fun wanted(app: Context): Boolean =
-        carOn && (KeepAlive.screenVisible || CarBubble.showing || Painel.visible) && Config(app).carEnabled
+        carOn && (KeepAlive.screenVisible || CarBubble.showing || Painel.visible || Abertura.showing) && Config(app).carEnabled
 
     /**
      * v90: com a aba Estrada aberta na tela, o painel traz também o ACC, a faixa e as luzes para a visão do carro

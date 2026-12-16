@@ -30,6 +30,8 @@ class ViagemData(
     /** v81: o km/l usado no tanque e se foi medido (false = o conservador de estrada, sem medição). */
     val fuelKmL: Double? = null,
     val fuelMeasured: Boolean = false,
+    /** v100: o placar da economia (null = sem o preço do litro). */
+    val placar: Placar.Resumo? = null,
 )
 
 /**
@@ -156,7 +158,18 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         if (price != null) {
             out += Stat(Viagem.money(liters * price), art.text, "de combustível", "a ${Viagem.money(price)} o litro")
         }
+        // v100: o placar da economia (7 dias em destaque; hoje e o mês embaixo), contra um sedã só a gasolina
+        d.placar?.let { p -> out += placarStat(p) }
         return out
+    }
+
+    private fun placarStat(p: Placar.Resumo): Stat {
+        val w = p.week
+        val good = w.saved >= -0.5
+        val big = if (w.km < 0.5) "--" else Placar.money(w.saved)
+        val caption = if (good) "economia em 7 dias" else "a mais em 7 dias"
+        fun short(c: Placar.Conta) = if (c.km < 0.5) "--" else (if (c.saved < -0.5) "-" else "") + Placar.money(c.saved)
+        return Stat(big, if (good) art.green else art.ambar, caption, "hoje ${short(p.today)}, no mês ${short(p.month)}")
     }
 
     private fun statRow(c: Canvas, cards: List<Stat>, a: RectF, cols: Int, gap: Float) {

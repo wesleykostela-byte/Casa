@@ -14,6 +14,18 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 100 (o Mark 100)
+
+O Wesley escolheu em 15/12 o que entra no Mark 100. A numeração pulou de 97 para 100 (o arquivo `versao-salto.txt` soma 2 ao número da compilação); daqui em diante segue 101, 102...
+
+- **A abertura.** Quando o carro liga, o Jarvis aparece sozinho por cima da tela por uns 3 segundos: um mostrador de 60 traços se acende, a bolinha nasce no meio com um clarão, e entram o nome, o "Mark" da versão e "sistemas online", que também é falado. Depois some e a tela de antes continua. A abertura da BYD continua igual. Só na partida de verdade (não quando a central reabre o app com o carro ligado), no máximo uma vez a cada 20 minutos, e só parado em P: se a marcha sair do P (a ré logo depois de ligar), ela some na hora, para não cobrir a câmera. Dá para desligar e para ver na hora em Configurações > Carro ("Ver a abertura agora").
+- **A conversa com a bolinha.** A janelinha de voz ganhou uma bolinha de luz à esquerda, como no vídeo: ouvindo, ela cresce e solta ondas com a sua voz, e o que você fala vai aparecendo escrito; pensando, um cometa dá voltas num anel em volta dela; falando, ela pulsa. O título diz "Ouvindo", "Pensando..." e "Falando". A conversa continua como antes: ela volta a ouvir sozinha depois de responder, começa a falar assim que a primeira frase chega, e dois toques no mudo enquanto ela fala cortam a fala e ela já ouve.
+- **Protocolos por voz.** "Jarvis, protocolo viagem" abre o Waze (com a rota, se você disser o destino: "protocolo viagem para Cuiabá"), põe o pop-up da Estrada por cima, liga a vista do mapa, toca a música e diz o tanque, a bateria, a autonomia e os pneus. "Protocolo cidade" volta para a janelinha pequena e a vista do carro, toca a música e diz quanto dá no elétrico. "Protocolo casa" abre a rota para casa e diz se dá para chegar sem abastecer. A frase com "protocolo" é resolvida no próprio carro, sem esperar o Claude; "ativa o modo viagem" também funciona, pelo Claude.
+- **Placar da economia.** Quanto o King economizou em reais, comparado com um sedã só a gasolina rodando os mesmos km: hoje, nos últimos 7 dias e no mês. Aparece como um cartão na aba Viagem, no resumo da semana e pela voz ("quanto eu economizei?"). O sedã é o Corolla 2.0 com gasolina no Inmetro (13 km/l), e dá para trocar em Configurações. O King conta a gasolina gasta e, com o preço do kWh preenchido em Configurações, a energia da tomada (a bateria gasta andando, com 10% a mais das perdas do carregador). Precisa do preço do litro.
+- **Posto no caminho.** Andando, quando a autonomia não chega com folga até o destino (a rota aberta pelo Jarvis ou, sem ela, a casa), o Jarvis avisa sozinho e diz o próximo posto na rota e o último que dá para alcançar com folga, e pergunta se coloca o próximo no Waze. A rota vem do mesmo serviço de rotas da casa; os postos, da busca do TomTom ao longo da rota (com a chave que já está em Configurações), com até 5 minutos de desvio. Sem a chave, ele oferece mostrar os postos perto no Waze. Avisa uma vez no limite e outra se passar a não dar; abastecendo, zera.
+- **Pneu perdendo pressão aos poucos.** Pelas leituras dos pneus dos últimos 7 dias, um pneu que cai sozinho (e não junto com os outros, como no tempo frio) é avisado por voz uns 40 segundos depois de ligar o carro, no máximo uma vez por dia, antes do alerta do carro.
+- **O painel de instrumentos** ainda não funciona com a janela por cima (o botão muda, mas nada aparece). Esperando o registro do teste.
+
 ## Novidades da versão 97
 
 Pelo teste do Wesley em 15/12 com a v96: o mapa ficou bom; faltava a pressão dos pneus nessa tela.

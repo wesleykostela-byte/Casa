@@ -36,14 +36,21 @@ object Semana {
         val onMs: Long,
         val engineMs: Long,
         val refuels: Int,
+        /**
+         * v100: os pontos de % da bateria gastos com o carro ligado ([Viagem.Trip.batUsedPct]; negativo = o motor
+         * carregou). Para o placar da economia (a energia da tomada). null = viagem guardada antes da v100.
+         */
+        val batPct: Double? = null,
     ) {
         fun toJson(): JSONObject = JSONObject().put("inicio", startedAt).put("fim", endedAt).put("km", km).put("km_ev", evKm)
             .put("km_hev", hevKm).put("litros", liters).put("ligado_ms", onMs).put("motor_ms", engineMs).put("abastecimentos", refuels)
+            .apply { batPct?.takeIf { !it.isNaN() }?.let { put("bateria_pct", it) } }
 
         companion object {
             fun fromJson(o: JSONObject) = Rec(
                 o.optLong("inicio"), o.optLong("fim"), o.optDouble("km", 0.0), o.optDouble("km_ev", 0.0), o.optDouble("km_hev", 0.0),
                 o.optDouble("litros", 0.0), o.optLong("ligado_ms"), o.optLong("motor_ms"), o.optInt("abastecimentos"),
+                if (o.has("bateria_pct")) o.optDouble("bateria_pct").takeIf { !it.isNaN() } else null,
             )
 
             /** Da viagem do [Viagem] (a parte no EV e no HEV pelo hodômetro). */
@@ -51,7 +58,7 @@ object Semana {
                 val total = t.evKm + t.otherKm
                 val ev = if (total < 0.05) 0.0 else t.km * (t.evKm / total).coerceIn(0.0, 1.0)
                 // v81: os km da gasolina (sem os da bateria), como no consumo real
-                return Rec(t.startedAt, t.lastOnAt, t.km, ev, t.fuelKm, t.liters, t.onMs, t.engineMs, t.refuels.size)
+                return Rec(t.startedAt, t.lastOnAt, t.km, ev, t.fuelKm, t.liters, t.onMs, t.engineMs, t.refuels.size, t.batUsedPct)
             }
         }
     }
@@ -102,6 +109,18 @@ object Semana {
             from, to, inside.size, inside.sumOf { it.km }, inside.sumOf { it.evKm }, inside.sumOf { it.hevKm },
             inside.sumOf { it.liters }, inside.sumOf { it.onMs }, inside.sumOf { it.engineMs }, inside.sumOf { it.refuels },
         )
+    }
+
+    /** v100: as viagens terminadas entre [from] e [to], mais a de agora se ela rodou nesse tempo (para o placar). */
+    internal fun recsIn(list: List<Rec>, current: Viagem.Trip?, from: Long, to: Long): List<Rec> =
+        list.filter { it.endedAt in from until to } +
+            listOfNotNull(current?.takeIf { it.lastOnAt in from until to && (it.km >= 0.5 || it.onMs >= 60_000L) }?.let { Rec.of(it) })
+
+    /** v100: as viagens de [from] até agora, com a de agora (o placar da economia). */
+    fun recsSince(ctx: Context, from: Long, now: Long = System.currentTimeMillis()): List<Rec> {
+        init(ctx)
+        val current = try { Viagem.current(ctx) } catch (e: Exception) { null }
+        return synchronized(lock) { recsIn(load(), current, from, now + 1) }
     }
 
     /** Os últimos 7 dias até [now] (pela voz: a viagem de agora entra). */
@@ -180,6 +199,8 @@ object Semana {
         val extra = mutableListOf<String>()
         try { PneusLog.weekLine(app)?.let { extra += it } } catch (e: Exception) { }
         try { Manutencao.nextLine(app)?.let { extra += it } } catch (e: Exception) { }
+        // v100: o placar da economia dos 7 dias
+        try { Placar.weekLine(Placar.resumo(app, due ?: now))?.let { extra += it } } catch (e: Exception) { }
         return text(w, Viagem.price(cfg.fuelPrice), real, extra)
     }
 

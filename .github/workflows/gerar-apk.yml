@@ -52,6 +52,13 @@ jobs:
           du -sh app/src/main/assets/voz app/libs
           unzip -l app/libs/sherpa-onnx.aar | tail -15
 
+      # O número da versão: o número da compilação mais o salto do arquivo versao-salto.txt. A compilação 98 virou a
+      # versão 100 (o Mark 100); daí em diante segue 101, 102...
+      - name: Número da versão
+        run: |
+          SALTO=$(tr -dc '0-9' < versao-salto.txt 2>/dev/null || true)
+          echo "VERSAO=$(( GITHUB_RUN_NUMBER + ${SALTO:-0} ))" >> "$GITHUB_ENV"
+
       - name: Compilar
         run: gradle assembleDebug --no-daemon
 
@@ -67,6 +74,6 @@ jobs:
       # https://github.com/SEU-USUARIO/SEU-REPOSITORIO/releases/latest/download/CasaNoCarro.apk
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}
-          name: Casa no Carro ${{ github.run_number }}
+          tag_name: v${{ env.VERSAO }}
+          name: Casa no Carro ${{ env.VERSAO }}
           files: CasaNoCarro.apk

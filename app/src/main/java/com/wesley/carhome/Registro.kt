@@ -343,6 +343,13 @@ object Registro {
             .append(" · avisos: ").append(cfg.maintWarn).append('\n')
         // v81
         sb.append("Mapa de velocidades: ").append(try { MapaLimites.status(ctx) } catch (e: Exception) { "?" }).append('\n')
+        // v100: o Mark 100 (sem preços, sem o destino: só se está ligado e preenchido)
+        sb.append("Mark 100: abertura ").append(if (cfg.introOn) "ligada" else "desligada")
+            .append(" · posto no caminho ").append(if (cfg.warnRoute) "ligado" else "desligado")
+            .append(if (cfg.routeDest.isNotBlank()) " (com destino da rota)" else " (até a casa)")
+            .append(" · placar: litro ").append(if (cfg.fuelPrice.isNotBlank()) "preenchido" else "vazio")
+            .append(", kWh ").append(if (cfg.kwhPrice.isNotBlank()) "preenchido" else "vazio")
+            .append(", sedã ").append(cfg.sedanKmL).append(" km/l").append('\n')
         sb.append("Voz embutida: ").append(cfg.embeddedVoice).append(" · modo live: ").append(cfg.liveMode)
             .append(" · sensibilidade: ").append(cfg.sensitivity).append(" · teclas: ").append(cfg.wakeKeyCodes).append('\n')
         sb.append("Última tecla: ").append(cfg.lastKeySeen).append('\n')

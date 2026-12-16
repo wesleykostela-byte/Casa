@@ -668,6 +668,42 @@ class Config(ctx: Context) {
         get() = s("auto_start_last")
         set(v) = putNow("auto_start_last", v)
 
+    // ---------- v100 (o Mark 100) ----------
+
+    /** A abertura do Mark 100 quando o carro liga (a bolinha, o nome e "sistemas online"). */
+    var introOn: Boolean
+        get() = flag("intro_on", true)
+        set(v) = putFlag("intro_on", v)
+    /** Quando foi a última abertura (relógio do carro; no máximo uma a cada 20 minutos). */
+    var introAt: Long
+        get() = s("intro_at", "0").toLongOrNull() ?: 0L
+        set(v) = put("intro_at", v.toString())
+
+    /** O preço do kWh em casa ("0,95"), para o placar da economia. Vazio = a energia da tomada não entra na conta. */
+    var kwhPrice: String
+        get() = s("kwh_price")
+        set(v) = put("kwh_price", v)
+    /**
+     * O consumo do sedã só a gasolina do placar, em km/l. O padrão (13) é o Corolla 2.0 com gasolina no Inmetro (uns 11,9
+     * na cidade e 14,5 na estrada, a média dos dois do jeito do Inmetro dá perto de 13).
+     */
+    var sedanKmL: String
+        get() = s("sedan_kml", "13")
+        set(v) = put("sedan_kml", v.ifBlank { "13" })
+
+    /** Avisar quando a autonomia não chega ao destino (casa ou a rota aberta pelo Jarvis) e sugerir o posto no caminho. */
+    var warnRoute: Boolean
+        get() = flag("warn_route", true)
+        set(v) = putFlag("warn_route", v)
+    /** O destino da rota aberta pelo Jarvis ("nome|lat|lon|quando"); vazio = só a casa. Fica só no aparelho. */
+    var routeDest: String
+        get() = s("route_dest")
+        set(v) = put("route_dest", v)
+    /** Quando foi o último aviso de pneu perdendo pressão aos poucos (no máximo um por dia). */
+    var leakWarnAt: Long
+        get() = s("leak_warn_at", "0").toLongOrNull() ?: 0L
+        set(v) = put("leak_warn_at", v.toString())
+
     // ---------- v71 ----------
 
     /** Preço do litro do combustível ("6,39"), para o custo da viagem. Vazio = o custo não aparece. */

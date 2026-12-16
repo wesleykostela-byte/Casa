@@ -368,6 +368,7 @@ class MainActivity : AppCompatActivity() {
             homeMeasured = auto.home?.measured == true,
             fuelKmL = auto.tank?.kmL,
             fuelMeasured = auto.tank?.measured == true,
+            placar = try { Placar.resumo(this, now) } catch (e: Exception) { null },
         )
     }
 

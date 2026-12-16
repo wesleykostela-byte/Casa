@@ -11,8 +11,10 @@ android {
         applicationId = "com.wesley.carhome"
         minSdk = 26
         targetSdk = 34
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+        // v100: o número da versão vem do "Gerar APK" (compilação + salto, veja versao-salto.txt); sem ele, o da compilação
+        val versao = System.getenv("VERSAO") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1"
+        versionCode = versao.toInt()
+        versionName = "0.$versao"
         // a central da BYD é arm64; só essa arquitetura vai no APK, para ele não ficar enorme
         ndk { abiFilters += "arm64-v8a" }
     }

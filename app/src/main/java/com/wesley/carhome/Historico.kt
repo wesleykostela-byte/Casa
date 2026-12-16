@@ -262,8 +262,53 @@ object PneusLog {
     }
 
     /** A tendência do pneu [i] nos últimos 7 dias; null = poucos dados (menos de 6 leituras ou de 2 dias). */
-    fun trend(list: List<Sample>, i: Int, now: Long = System.currentTimeMillis()): Trend? {
-        val pts = list.filter { it.at >= now - TREND_MS }.mapNotNull { s -> s.kpa.getOrNull(i)?.let { s.at to it * 0.145038 } }
+    fun trend(list: List<Sample>, i: Int, now: Long = System.currentTimeMillis()): Trend? =
+        fit(list.filter { it.at >= now - TREND_MS }.mapNotNull { s -> s.kpa.getOrNull(i)?.let { s.at to it * 0.145038 } })
+
+    /**
+     * v100: a diferença do pneu [i] para a média dos outros (em psi), ao longo dos 7 dias. O frio da manhã e o sol mexem
+     * nos quatro juntos; um vazamento, só num. null = poucos dados.
+     */
+    fun relTrend(list: List<Sample>, i: Int, now: Long = System.currentTimeMillis()): Trend? =
+        fit(list.filter { it.at >= now - TREND_MS }.mapNotNull { s ->
+            val me = s.kpa.getOrNull(i) ?: return@mapNotNull null
+            val others = (0 until 4).filter { it != i }.mapNotNull { s.kpa.getOrNull(it) }
+            if (others.size < 2) null else s.at to (me - others.average()) * 0.145038
+        })
+
+    /**
+     * v100: os pneus perdendo pressão aos poucos de verdade: caindo sozinhos ([Trend.leaking]) e também em relação aos
+     * outros (pelo menos 0,3 psi por dia e 1,2 psi no total), para o tempo frio não virar alarme. Índices 0 a 3.
+     */
+    fun slowLeaks(list: List<Sample>, now: Long = System.currentTimeMillis()): List<Pair<Int, Trend>> =
+        (0 until 4).mapNotNull { i ->
+            val own = trend(list, i, now)?.takeIf { it.leaking } ?: return@mapNotNull null
+            val rel = relTrend(list, i, now) ?: return@mapNotNull null
+            if (rel.perDay <= -0.3 && rel.change <= -1.2) i to own else null
+        }
+
+    /**
+     * v100: o aviso falado do pneu perdendo pressão aos poucos ("Atenção: o pneu traseiro direito está perdendo pressão aos
+     * poucos: caiu uns 2 psi em 4 dias, e os outros não. Vale calibrar e ver se tem um prego."); null = nenhum.
+     */
+    fun leakWarning(list: List<Sample>, now: Long = System.currentTimeMillis()): String? {
+        val leaks = slowLeaks(list, now)
+        if (leaks.isEmpty()) return null
+        val names = leaks.map { (i, _) -> CarState.TYRE[i] }
+        val worst = leaks.minByOrNull { it.second.change }!!.second
+        val drop = kotlin.math.round(-worst.change).toInt().coerceAtLeast(1)
+        val days = kotlin.math.round(worst.days).toInt().coerceAtLeast(2)
+        return if (leaks.size == 1) {
+            "Atenção: o pneu ${names[0]} está perdendo pressão aos poucos: caiu uns $drop psi em $days dias, e os outros não. " +
+                "Vale calibrar e ver se tem um prego."
+        } else {
+            "Atenção: os pneus ${CarState.joinPt(names)} estão perdendo pressão aos poucos, até uns $drop psi em $days dias. " +
+                "Vale calibrar e ver se tem um prego."
+        }
+    }
+
+    /** A reta pelos pontos (instante, psi): psi por dia e quanto mudou; null = menos de 6 pontos ou de 2 dias. */
+    private fun fit(pts: List<Pair<Long, Double>>): Trend? {
         if (pts.size < 6) return null
         val days = (pts.last().first - pts.first().first) / DAY
         if (days < 2.0) return null

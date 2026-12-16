@@ -119,6 +119,8 @@ object Brain {
         AccCaptura.mark(ctx, text)?.let { return Answer(it, false) }
         // v91: "abasteci 32,54 litros": os litros da bomba ajustam a conta do tanque, sem o Claude
         Tanque.answer(ctx, text)?.let { return Answer(it, false) }
+        // v100: "Jarvis, protocolo viagem": direto, sem o Claude (o da cidade não sai do lugar; os outros abrem o Waze)
+        Protocolo.parse(text)?.let { p -> return Answer(Protocolo.run(ctx, p.tipo, p.destino), p.tipo != Protocolo.Tipo.CIDADE) }
         // "manda / pergunta / avisa pro Jarvis ..." vai direto para o WhatsApp, sem passar pelo Claude.
         // ("Jarvis, abre o portão" é com o próprio carro: o app também se chama Jarvis.)
         val fwd = FORWARD.find(text)
@@ -144,6 +146,7 @@ object Brain {
                 if (name == "navegar" || name == "escolher_no_mapa" || name == "enviar_ao_jarvis") leftApp = true
                 if (name == "trabalho_e_saida" && args.optString("acao") == "rota") leftApp = true
                 if (name == "resumo_da_semana" && args.optBoolean("enviar", false)) leftApp = true
+                if (name == "protocolo" && args.optString("tipo") != "cidade") leftApp = true
                 // v78/v85: "abre o Jarvis" leva para a tela do app: a janelinha não fica ouvindo por cima dela
                 if (name == "abrir_app" && Regex("(?i)j[aá]rvis").containsMatchIn(args.optString("nome"))) leftApp = true
                 if (name == "trabalho_e_saida") work.set(true)
@@ -1001,6 +1004,7 @@ object Brain {
             val intent: Intent
             if (which == "waze") {
                 val place = if (nearby) null else Geo.lookup(destination, CarLocation.recent() ?: CarLocation.lastNamed())
+                lastPlace = place
                 val uri = if (place != null) {
                     message = "Navegação iniciada no Waze para ${place.name}."
                     "waze://?ll=${place.lat},${place.lon}&navigate=yes"
@@ -1017,6 +1021,11 @@ object Brain {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 ctx.startActivity(intent)
+                // v100: com as coordenadas, o destino fica guardado para o posto no caminho (sem coordenadas, vale a casa)
+                try {
+                    val place = lastPlace
+                    if (which == "waze" && place != null) Destino.set(ctx, place.name, place.lat, place.lon) else Destino.clear(ctx)
+                } catch (e: Exception) { }
                 return message
             } catch (e: ActivityNotFoundException) {
                 // tenta o outro app
@@ -1024,6 +1033,9 @@ object Brain {
         }
         return "Nem o Waze nem o Google Maps estão instalados na multimídia."
     }
+
+    /** v100: o lugar achado na última navegação pelo Waze (para o [Destino]). */
+    @Volatile private var lastPlace: Place? = null
 
     /**
      * O destino é a casa? "casa", "minha casa", "pra casa", "voltar para casa", "home". "Casa da minha mãe" ou "Casa
@@ -1051,6 +1063,8 @@ object Brain {
             }
             try {
                 ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // v100: o destino volta a ser a casa (o posto no caminho confere a autonomia até ela)
+                try { Destino.clear(ctx) } catch (e: Exception) { }
                 return if (which == "waze") "Navegação para casa iniciada no Waze." else "Rota para casa aberta no Google Maps."
             } catch (e: ActivityNotFoundException) {
                 // tenta o outro app
@@ -1147,6 +1161,8 @@ object Brain {
             ?: return "Não achei \"$target\" na tela do Waze. A lista ainda está aberta?"
         Thread.sleep(2000)
         val go = WhatsAppSender.clickFront(WAZE, listOf("Ir agora", "Vamos", "Ir", "Iniciar", "Go now", "Go", "Let's go"), 7000)
+        // v100: a rota foi escolhida no Waze (sem as coordenadas aqui): o posto no caminho volta a contar até a casa
+        try { Destino.clear(ctx) } catch (e: Exception) { }
         return if (go != null) "Rota iniciada para $picked."
         else "Abri $picked no Waze, mas não achei o botão de iniciar a rota; toque em Ir."
     }
@@ -1369,7 +1385,12 @@ object Brain {
     )
     internal val GATE_WORDS = setOf("o", "a", "os", "as", "ele", "ela", "portao", "portoes", "garagem", "de", "da", "do", "casa")
     internal val WINDOW_WORDS = setOf("o", "a", "os", "as", "ela", "elas", "janela", "janelas", "vidro", "vidros", "do", "da", "carro", "todas", "tudo")
-    internal val ROUTE_WORDS = setOf("o", "a", "ela", "rota", "waze", "caminho", "trabalho", "pro", "pra", "para", "no", "na", "do", "mapa")
+    internal val ROUTE_WORDS = setOf(
+        "o", "a", "ela", "rota", "waze", "caminho", "trabalho", "pro", "pra", "para", "no", "na", "do", "mapa",
+        // v100: o posto no caminho ("quer que eu coloque o próximo no Waze?": "coloca", "pode colocar", "mostra")
+        "coloca", "coloque", "colocar", "bota", "boto", "poe", "ponha", "posto", "postos", "proximo", "mostra", "mostre",
+        "mostrar", "leva", "levar", "me", "esse", "este", "nele", "perto",
+    )
 
     // ---------- ferramentas do Claude ----------
 
@@ -1424,6 +1445,8 @@ object Brain {
                 "abrir_app" -> AbrirApp.open(ctx, args.optString("nome"), args.optString("aba").ifBlank { null })
                 "painel_de_instrumentos" -> Painel.byVoice(ctx, args.optString("acao"))
                 "resumo_da_semana" -> Semana.byVoice(ctx, args.optBoolean("enviar", false))
+                "protocolo" -> Protocolo.byVoice(ctx, args.optString("tipo"), args.optString("destino").ifBlank { null })
+                "placar_da_economia" -> Placar.byVoice(ctx)
                 "manutencao" -> Manutencao.byVoice(
                     ctx,
                     args.optString("acao", "consultar"),
@@ -1569,6 +1592,24 @@ object Brain {
                 emptyList()
             ))
             .put(tool(
+                "protocolo",
+                "Liga um protocolo de direção (v100): viagem = Waze (com a rota, se ele disser o destino), pop-up da Estrada, " +
+                    "vista do mapa, música e a conferência de autonomia e pneus; cidade = janelinha pequena, vista do carro, " +
+                    "música e a bateria; casa = rota para casa e se dá para chegar sem abastecer. Use quando ele pedir um " +
+                    "protocolo ou um modo (\"modo viagem\", \"ativa o protocolo casa\").",
+                JSONObject()
+                    .put("tipo", JSONObject().put("type", "string").put("enum", JSONArray().put("viagem").put("cidade").put("casa")))
+                    .put("destino", JSONObject().put("type", "string")
+                        .put("description", "Só no de viagem, se ele disser para onde (com a cidade)")),
+                listOf("tipo")
+            ))
+            .put(tool(
+                "placar_da_economia",
+                "O placar da economia (v100): quanto ele economizou em reais hoje, nos últimos 7 dias e no mês, comparado com um " +
+                    "sedã só a gasolina rodando os mesmos km (com a gasolina e a energia da tomada que o King gastou).",
+                JSONObject(), emptyList()
+            ))
+            .put(tool(
                 "manutencao",
                 "A manutenção do carro (BYD King DM-i: revisão a cada 12.000 km ou 12 meses; troca de óleo; rodízio dos pneus). " +
                     "acao=consultar diz quando é a próxima de cada uma; acao=feita anota a última (\"fiz a revisão com 24 mil\", " +
@@ -1691,6 +1732,7 @@ object Brain {
             Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Liberar o portão de longe (2 comandos em 5 minutos) é só pela tela, com o PIN: se pedirem por voz, diga para tocar em Liberar de longe, embaixo dos botões do portão. Para música (próxima, anterior, pausar, tocar), use controlar_musica. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
             Quando o usuário pedir algo de trabalho (obras, equipe, relatórios, a empresa) ou disser para mandar, perguntar ou avisar algo ao Jarvis do trabalho, use enviar_ao_jarvis com as palavras dele. Não invente a resposta do Jarvis do trabalho: diga apenas que a mensagem foi enviada e que a resposta será lida quando chegar.
             Para ir ao trabalho ou saber quanto tempo leva até lá ("me leva pro trabalho", "quanto tempo até o trabalho"), use trabalho_e_saida com acao=rota, não navegar. Revisão, troca de óleo e rodízio dos pneus: use manutencao. O resumo da semana do carro: use resumo_da_semana.
+            Protocolos e modos de direção ("protocolo viagem", "modo cidade", "ativa o protocolo casa"): use protocolo e repita o que ele disse que fez. Quanto ele economizou, o placar da economia, comparação com carro a gasolina: use placar_da_economia.
             Depois de usar uma ferramenta, confirme em poucas palavras o que aconteceu; se der erro, diga isso de forma simples.
             No histórico, trechos que começam com ${ClaudeClient.ACTIONS_MARK} são um registro interno das ferramentas que você já usou e do resultado; nunca escreva esse registro nas suas respostas.
             $carRules

@@ -363,6 +363,40 @@
             android:inputType="number"
             android:maxLength="2"
             android:textColorHint="@color/muted" />
+        <TextView
+            style="@style/Label"
+            android:text="Preço do kWh em casa, em reais (para o placar da economia; vazio = a energia da tomada fica fora da conta)" />
+        <EditText
+            android:id="@+id/etKwhPrice"
+            style="@style/Field"
+            android:hint="ex.: 0,95"
+            android:inputType="numberDecimal"
+            android:digits="0123456789,."
+            android:textColorHint="@color/muted" />
+        <TextView
+            style="@style/Label"
+            android:text="Consumo do sedã só a gasolina do placar da economia, em km/l (13 = o Corolla 2.0 com gasolina no Inmetro)" />
+        <EditText
+            android:id="@+id/etSedanKmL"
+            style="@style/Field"
+            android:hint="13"
+            android:inputType="numberDecimal"
+            android:digits="0123456789,."
+            android:textColorHint="@color/muted" />
+        <CheckBox
+            android:id="@+id/cbWarnRoute"
+            style="@style/Check"
+            android:text="Avisar quando a autonomia não chegar ao destino (casa ou a rota aberta pelo Jarvis) e dizer o próximo posto na rota" />
+        <CheckBox
+            android:id="@+id/cbIntro"
+            style="@style/Check"
+            android:text="Abertura do Mark 100 ao ligar o carro (só parado em P; some se engatar a ré)" />
+        <Button
+            android:id="@+id/btnTestIntro"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Ver a abertura agora"
+            android:textAllCaps="false" />
         <CheckBox
             android:id="@+id/cbCarBubble"
             style="@style/Check"

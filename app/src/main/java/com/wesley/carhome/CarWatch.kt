@@ -108,6 +108,8 @@ object CarWatch {
                 check(app, cfg, s)
                 // a conta da viagem (aba Viagem): tempo, motor, EV x HEV, hodômetro e tanque
                 if (s.hasData) try { Viagem.onReading(app, s, full) } catch (e: Exception) { }
+                // v100: a autonomia até o destino (o posto no caminho), na leitura completa (o tanque vem nela)
+                if (s.hasData && full && s.on == true) try { PostoNoCaminho.onReading(app, cfg, s) } catch (e: Exception) { }
                 // a última hora (a cada 10 s) e os pneus (a cada 2 horas), para as abas Última hora e Pneus
                 if (s.hasData) {
                     val newest = listOfNotNull(CarLink.live, CarLink.full)
@@ -203,6 +205,8 @@ object CarWatch {
             was = true
             Registro.i("carro", "o carro foi desligado enquanto a central fechava o app (visto ao reabrir)")
         }
+        // v100: quando o carro tinha sido visto ligado antes desta leitura (a abertura só na partida de verdade)
+        val prevSeenOn = if (on && was != true) seenOnAt(app) else 0L
         wasOn = on
         FlashWatch.carOn = on
         CarLive.carOn = on
@@ -219,6 +223,13 @@ object CarWatch {
         // v78: a saída de casa confere uns 20 s depois de ligar
         if (on && was != true) SaidaDeCasa.carOn(app)
         if (!on) SaidaDeCasa.carOff()
+        // v100: a abertura do Mark 100, só na partida de verdade (não no app reaberto com o carro ligado)
+        if (Abertura.realStart(was, on, prevSeenOn, now)) {
+            try { Abertura.onCarStart(app, s) } catch (e: Exception) { }
+        }
+        // v100: o pneu perdendo pressão aos poucos, uns 40 s depois de ligar (depois da abertura e do alerta do carro)
+        if (on && was != true) leakCheckAt = now + LEAK_DELAY_MS
+        if (!on) leakCheckAt = 0L
         if (was == true && !on) {
             // primeiro apaga o "ligado" do disco: se a BYD fechar o app agora, o app reaberto não avisa de novo
             clearSeenOn(app)
@@ -235,7 +246,31 @@ object CarWatch {
         if (on) {
             try { checkTyres(app, cfg, s) } catch (e: Exception) { }
             try { checkFuel(app, cfg, s) } catch (e: Exception) { }
+            if (leakCheckAt != 0L && now >= leakCheckAt) {
+                leakCheckAt = 0L
+                try { checkSlowLeak(app, cfg) } catch (e: Exception) { }
+            }
         }
+    }
+
+    /** v100: quando conferir o pneu perdendo pressão aos poucos (relógio desde que a central ligou; 0 = nada marcado). */
+    @Volatile private var leakCheckAt = 0L
+    private const val LEAK_DELAY_MS = 40_000L
+    /** v100: o mesmo aviso de pneu perdendo pressão no máximo uma vez a cada 20 horas. */
+    private const val LEAK_EVERY_MS = 20 * 60 * 60_000L
+
+    /**
+     * v100 ("Jarvis que avisa sozinho"): pela leitura dos pneus dos últimos 7 dias ([PneusLog]), um pneu que perde pressão
+     * devagar, antes do alerta do carro. Falado uma vez por dia, ao ligar.
+     */
+    private fun checkSlowLeak(app: Context, cfg: Config) {
+        if (!cfg.warnTyres) return
+        val now = System.currentTimeMillis()
+        if (now - cfg.leakWarnAt in 0 until LEAK_EVERY_MS) return
+        val text = PneusLog.leakWarning(PneusLog.snapshot(app), now) ?: return
+        cfg.leakWarnAt = now
+        Registro.i("carro", "pneu perdendo pressão aos poucos: $text")
+        Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
     }
 
     /** Até quando conferir os pneus depois de ligar (a leitura completa, com os pneus, vem uns 10 s depois). */

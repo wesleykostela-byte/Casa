@@ -57,6 +57,10 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etLogNumber: EditText
     private lateinit var etFuelPrice: EditText
     private lateinit var etTyreMin: EditText
+    private lateinit var etKwhPrice: EditText
+    private lateinit var etSedanKmL: EditText
+    private lateinit var cbWarnRoute: CheckBox
+    private lateinit var cbIntro: CheckBox
     private lateinit var etLogName: EditText
     private lateinit var cbReadJarvis: CheckBox
     private lateinit var cbConversation: CheckBox
@@ -154,6 +158,18 @@ class SettingsActivity : AppCompatActivity() {
         etLogNumber = findViewById(R.id.etLogNumber)
         etFuelPrice = findViewById(R.id.etFuelPrice)
         etTyreMin = findViewById(R.id.etTyreMin)
+        etKwhPrice = findViewById(R.id.etKwhPrice)
+        etSedanKmL = findViewById(R.id.etSedanKmL)
+        cbWarnRoute = findViewById(R.id.cbWarnRoute)
+        cbIntro = findViewById(R.id.cbIntro)
+        // v100: a abertura do Mark 100 na hora, para ver sem ligar o carro
+        findViewById<Button>(R.id.btnTestIntro).setOnClickListener {
+            if (!android.provider.Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Falta liberar a janela por cima dos apps (Liberar pelo ADB da central).", Toast.LENGTH_LONG).show()
+            } else {
+                Abertura.show(this)
+            }
+        }
         etLogName = findViewById(R.id.etLogName)
         cbReadJarvis = findViewById(R.id.cbReadJarvis)
         cbConversation = findViewById(R.id.cbConversation)
@@ -751,6 +767,10 @@ class SettingsActivity : AppCompatActivity() {
         cbWarnFuel.isChecked = cfg.warnFuel
         etFuelPrice.setText(cfg.fuelPrice)
         etTyreMin.setText(cfg.tyreMinPsi)
+        etKwhPrice.setText(cfg.kwhPrice)
+        etSedanKmL.setText(cfg.sedanKmL)
+        cbWarnRoute.isChecked = cfg.warnRoute
+        cbIntro.isChecked = cfg.introOn
         cbWarnTyres.isChecked = cfg.warnTyres
         cbBeep.isChecked = cfg.beepOnHeard
         cbLogPrivate.isChecked = cfg.logPrivate
@@ -991,6 +1011,13 @@ class SettingsActivity : AppCompatActivity() {
         cfg.warnFuel = cbWarnFuel.isChecked
         cfg.fuelPrice = etFuelPrice.text.toString().let { t -> if (t.isBlank() || Viagem.price(t) != null) t else cfg.fuelPrice }
         cfg.tyreMinPsi = etTyreMin.text.toString().trim().let { t -> if (t.isBlank() || t.toIntOrNull()?.let { it in 10..80 } == true) t else cfg.tyreMinPsi }
+        // v100: o placar da economia, o posto no caminho e a abertura
+        cfg.kwhPrice = etKwhPrice.text.toString().let { t -> if (t.isBlank() || Placar.kwhOf(t) != null) t else cfg.kwhPrice }
+        cfg.sedanKmL = etSedanKmL.text.toString().let { t ->
+            if (t.isBlank()) "13" else if (Viagem.price(t)?.let { it in 5.0..30.0 } == true) t else cfg.sedanKmL
+        }
+        cfg.warnRoute = cbWarnRoute.isChecked
+        cfg.introOn = cbIntro.isChecked
         cfg.warnTyres = cbWarnTyres.isChecked
         cfg.beepOnHeard = cbBeep.isChecked
         cfg.logPrivate = cbLogPrivate.isChecked

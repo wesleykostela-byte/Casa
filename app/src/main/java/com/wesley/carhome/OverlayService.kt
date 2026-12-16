@@ -39,6 +39,8 @@ class OverlayService : Service() {
     private var card: LinearLayout? = null
     private var title: TextView? = null
     private var body: TextView? = null
+    /** v100: a bolinha animada (ouvindo, pensando, falando), à esquerda do texto. */
+    private var orb: JarvisOrbView? = null
     private var recognizer: SpeechRecognizer? = null
     private var voice: Voice? = null
     private var gate: VoiceGate? = null
@@ -186,10 +188,16 @@ class OverlayService : Service() {
         // chegou resposta do Jarvis do trabalho enquanto ela falava ou pensava: fala antes de ouvir (v93: menos com uma
         // pergunta do app esperando a resposta: aí ouve a resposta primeiro)
         if (externalReady()) { speakExternal(); return }
-        show("🎤  Pode falar", if (askingNow()) answerHint() else if (live) "Toque aqui para encerrar." else if (System.currentTimeMillis() < followUpUntil) "Pode responder." else "")
+        // v100: "Ouvindo" com a bolinha (antes "🎤 Pode falar"); o "fechar" sozinho continua perguntando "fechar o quê?"
+        show(
+            if (pendingClose != null) "Fechar o quê?" else "Ouvindo",
+            if (pendingClose != null) "Fale o resto, ou fique em silêncio para encerrar."
+            else if (askingNow()) answerHint() else if (live) "Toque aqui para encerrar." else if (System.currentTimeMillis() < followUpUntil) "Pode responder." else "",
+            OrbArt.Mode.LISTENING,
+        )
         voice?.stop()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            show("Sem reconhecimento de voz", "Esta central não tem reconhecimento de voz.")
+            show("Sem reconhecimento de voz", "Esta central não tem reconhecimento de voz.", OrbArt.Mode.IDLE)
             main.postDelayed(hide, 3000)
             return
         }
@@ -198,10 +206,11 @@ class OverlayService : Service() {
             recognizer = it
         }
         try {
-            rec.startListening(MainActivity.speechIntent(this))
+            // v100: com o que você vai falando aparecendo na janelinha, como no vídeo
+            rec.startListening(MainActivity.speechIntent(this).putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
             listeningNow = true
         } catch (e: Exception) {
-            show("Microfone", "Não consegui ligar o microfone: ${e.message}")
+            show("Microfone", "Não consegui ligar o microfone: ${e.message}", OrbArt.Mode.IDLE)
             main.postDelayed(hide, 3000)
         }
     }
@@ -264,7 +273,7 @@ class OverlayService : Service() {
                     if (retries++ < 4) main.postDelayed({ if (canListen()) listen() }, 500) else keepListeningOrClose(error)
                 }
                 else -> {
-                    show("Microfone", MainActivity.speechError(error).replace("Toque no microfone quando quiser falar.", "Chame de novo quando quiser."))
+                    show("Microfone", MainActivity.speechError(error).replace("Toque no microfone quando quiser falar.", "Chame de novo quando quiser."), OrbArt.Mode.IDLE)
                     main.postDelayed(hide, 2200)
                 }
             }
@@ -272,10 +281,19 @@ class OverlayService : Service() {
 
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() { lastActivity = System.currentTimeMillis() }
-        override fun onRmsChanged(rmsdB: Float) {}
+        // v100: a bolinha cresce com a sua voz
+        override fun onRmsChanged(rmsdB: Float) { orb?.setLevel(rmsdB) }
         override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() { show("Entendendo...", "") }
-        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onEndOfSpeech() {
+            // fica na tela o que já foi ouvido (as dicas de "toque para encerrar" saem)
+            show("Entendendo...", body?.text?.toString().orEmpty().takeIf { it.startsWith("“") }.orEmpty(), OrbArt.Mode.THINKING)
+        }
+        // v100: o que você está falando aparece enquanto fala
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (!listeningNow || !busy) return
+            val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+            if (!heard.isNullOrBlank()) body?.let { it.text = "“$heard”"; it.visibility = android.view.View.VISIBLE }
+        }
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
@@ -325,7 +343,7 @@ class OverlayService : Service() {
             show(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada" else "Não entendi", "Pode responder, ou toque para encerrar.")
             main.postDelayed({ if (canListen()) listen() }, 400)
         } else {
-            show("Até mais", "")
+            show("Até mais", "", OrbArt.Mode.IDLE)
             main.postDelayed(hide, 700)
         }
     }
@@ -342,7 +360,7 @@ class OverlayService : Service() {
     private fun think(text: String) {
         val myTurn = ++turn
         thinkingNow = true
-        show("Pensando...", "Você: $text")
+        show("Pensando...", "Você: $text", OrbArt.Mode.THINKING)
         lastSpoken = ""
         closeAfterSpeech = false
         followUp = false
@@ -398,6 +416,8 @@ class OverlayService : Service() {
     /** A voz começou: no modo live, liga o filtro de voz para você poder interromper falando. */
     private fun startSpeaking() {
         speakingNow = true
+        orb?.mode = OrbArt.Mode.SPEAKING
+        if (title?.text?.toString() == "Jarvis") title?.text = "Falando"
         val cfg = Config(this)
         if (live && cfg.bargeIn) {
             gate?.start(echoGuard = true) {
@@ -410,6 +430,7 @@ class OverlayService : Service() {
         speakingNow = false
         gate?.stop()
         if (!busy) return
+        orb?.mode = OrbArt.Mode.IDLE
         lastActivity = System.currentTimeMillis()
         // v93: logo depois de falar uma pergunta do app, ouve a resposta antes dos avisos que chegaram no meio
         if (externalReady()) { speakExternal(); return }
@@ -462,7 +483,7 @@ class OverlayService : Service() {
     private fun speakExternal() {
         val item = external.removeFirstOrNull() ?: return
         val line = item.line
-        show(item.head, line.removePrefix(JarvisListener.SPOKEN_PREFIX))
+        show(item.head, line.removePrefix(JarvisListener.SPOKEN_PREFIX), OrbArt.Mode.SPEAKING)
         lastActivity = System.currentTimeMillis()
         if (item.question) {
             // v85: o tempo de insistir conta de quando a pergunta é falada (antes, de quando chegou: uma resposta longa
@@ -492,7 +513,7 @@ class OverlayService : Service() {
     }
 
     private fun sayAndClose(text: String) {
-        show("Jarvis", text)
+        show("Jarvis", text, OrbArt.Mode.SPEAKING)
         closeAfterSpeech = true
         val spoke = voice?.speak(text, UTT, flush = true) == true
         // v85: marcada como falando (antes não era: um erro atrasado do reconhecedor cortava o resultado e voltava a ouvir)
@@ -564,21 +585,11 @@ class OverlayService : Service() {
         val b = TextView(this).apply {
             setTextColor(0xFFE6E9EC.toInt())
             textSize = 20f
-            maxLines = 9
+            maxLines = 8
             setLineSpacing(0f, 1.15f)
         }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(16), dp(24), dp(18))
-            background = GradientDrawable().apply {
-                setColor(0xF00D1620.toInt())
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(2), 0xFF29B6F6.toInt())
-            }
-            addView(t)
-            addView(b)
-            setOnClickListener { finish() }   // tocar na janelinha encerra
-        }
+        val box = buildCard(this, t, b).also { orb = it.second }.first
+        box.setOnClickListener { finish() }   // tocar na janelinha encerra
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val width = (resources.displayMetrics.widthPixels * 0.6f).toInt()
@@ -601,8 +612,15 @@ class OverlayService : Service() {
         }
     }
 
-    private fun show(head: String, text: String) {
-        title?.text = head
+    /**
+     * O título e o texto da janelinha. [mode] (v100) = o jeito da bolinha (null = continua como está). Com a bolinha
+     * falando, o título "Jarvis" vira "Falando", como no vídeo; quem fala de fora (o Jarvis do trabalho) fica com o nome.
+     */
+    private fun show(head: String, text: String, mode: OrbArt.Mode? = null) {
+        if (mode != null) orb?.mode = mode
+        val m = mode ?: orb?.mode
+        title?.text = if (head == "Jarvis" && m == OrbArt.Mode.SPEAKING) "Falando" else head
+        title?.setTextColor(titleColor(m))
         body?.text = text
         body?.visibility = if (text.isBlank()) android.view.View.GONE else android.view.View.VISIBLE
     }
@@ -610,7 +628,7 @@ class OverlayService : Service() {
     private fun removeCard() {
         val c = card ?: return
         try { wm?.removeView(c) } catch (e: Exception) { }
-        card = null; title = null; body = null
+        card = null; title = null; body = null; orb = null
     }
 
     private fun notification(): Notification {
@@ -652,6 +670,43 @@ class OverlayService : Service() {
                 "encerra(?:r)?(?:\\s+a\\s+conversa)?|s[oó]\\s+isso|[eé]\\s+s[oó]\\s+isso|por\\s+enquanto\\s+[eé]\\s+s[oó]|" +
                 "nada(?:\\s+n[aã]o)?|deixa(?:\\s+pra\\s+l[aá])?|cancela(?:r)?|para|pare|chega)$"
         )
+
+        /** v100: o tamanho da bolinha na janelinha. */
+        const val ORB_DP = 104
+
+        /**
+         * v100: a janelinha montada: a bolinha à esquerda, o título e o texto à direita (separada para o teste da tela).
+         * Devolve a caixa e a bolinha.
+         */
+        internal fun buildCard(ctx: Context, t: TextView, b: TextView): Pair<LinearLayout, JarvisOrbView> {
+            fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
+            val orb = JarvisOrbView(ctx)
+            val texts = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(t)
+                addView(b)
+            }
+            val box = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(10), dp(24), dp(12))
+                background = GradientDrawable().apply {
+                    setColor(0xF00D1620.toInt())
+                    cornerRadius = dp(22).toFloat()
+                    setStroke(dp(2), 0xFF29B6F6.toInt())
+                }
+                addView(orb, LinearLayout.LayoutParams(dp(ORB_DP), dp(ORB_DP)))
+                addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+            }
+            return box to orb
+        }
+
+        /** v100: a cor do título pelo jeito da bolinha: ciano ouvindo, um ciano apagado pensando, branco falando. */
+        internal fun titleColor(m: OrbArt.Mode?): Int = when (m) {
+            OrbArt.Mode.LISTENING -> 0xFF3ED6EA.toInt()
+            OrbArt.Mode.THINKING -> 0xFF8FCFE0.toInt()
+            else -> 0xFFFFFFFF.toInt()
+        }
 
         /** v92: o verbo sozinho, que pode ser o começo de "fechar portão" (ou só a despedida). */
         private val BARE_CLOSE = Regex("^(?:fecha|fechar)$")
