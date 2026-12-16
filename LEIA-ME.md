@@ -14,6 +14,11 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 103
+
+- **O portão no sinal de luz.** Com o carro a até 200 m de casa, dois sinais de luz alta seguidos acionam o portão como o controle, sem perguntar, e a janelinha fala "Portão acionado". O mesmo toque abre ou fecha, como no controle; quem decide é você, olhando o portão (o sensor erra quando o portão é mexido pelo controle, então ele não recusa por causa do sensor). Mais longe que 200 m, os dois sinais seguem abrindo o Jarvis, e o portão fica travado como o botão. Um sinal só (piscar para alguém na esquina) não aciona nada.
+- **As perguntas da ré e do D saíram.** Saindo, ele ficava uns 10 segundos no meio da rua esperando a pergunta do D; agora fecha com os dois sinais ainda de ré, depois de passar do portão. As duas perguntas ficam desligadas e podem ser religadas em Configurações > Portão. O portão por voz, a pergunta da chegada e o aviso de portão aberto ao sair continuam.
+
 ## Novidades da versão 102
 
 - **O endereço do banco como for colado.** Em 16/12 o Wesley colou o endereço do Firebase e os dois apps recusaram, então nem deu para testar. Agora vale o endereço do banco de qualquer jeito (com ou sem https, com barra, espaço ou letra maiúscula), o link da página do banco no console do Firebase e até só o nome do projeto: o app monta o endereço certo e mostra no campo. Se o banco morar em outra região, a primeira resposta dele indica o endereço certo, e ele fica guardado.

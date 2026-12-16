@@ -219,6 +219,59 @@ object Brain {
     /** O comando já foi mandado à Tuya nesta vez (uma falha de rede depois disso pode ter acionado o portão). */
     @Volatile private var commandSent = false
 
+    /**
+     * v103: o portão no sinal de luz ([GateFlash]): aperta o botão do portão como o controle de verdade, sem perguntar e
+     * sem recusar pelo sensor (o sensor erra quando o portão é mexido pelo controle, e quem vê o portão é você). O mesmo
+     * toque abre ou fecha. A direção vai só para o histórico, pelo que o sensor acha.
+     */
+    fun doGateRemote(origin: String = "sinal de luz"): String = synchronized(gateLock) { doGateRemoteLocked(origin) }
+
+    private fun doGateRemoteLocked(origin: String): String {
+        farCommand = false
+        commandSent = false
+        cmdOrigin = origin
+        homeCheck(false)?.let { why ->
+            PortaoLog.refused(false, origin, if (why.contains("localização")) "sem a localização do carro" else "longe de casa")
+            return why
+        }
+        val t = tuya ?: return "O portão não está configurado: preencha a Tuya em Configurações."
+        val id = cfg.gateDeviceId
+        if (id.isBlank()) return "O ID do portão não está configurado."
+        try {
+            val p = t.profile(id)
+            val state = try { t.readState(id) } catch (e: Exception) { emptyMap() }
+            val trigger = garenTrigger(p)
+            if (trigger == null) {
+                // outro módulo (sem o botão único do Garen): o caminho da voz, na direção que o sensor indicar
+                val sensor = state.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
+                val close = (sensor?.value as? Boolean) ?: (!lastCommandClose && System.currentTimeMillis() - lastCommandAt in 0 until 10 * 60_000L)
+                return doGateLocked(close, origin)
+            }
+            val fca = state["${trigger}_fca"] as? Boolean
+            val fcf = state["${trigger}_fcf"] as? Boolean
+            val pos = manualPos(fca) ?: gatePos(fca, fcf)
+            // aberto ou no meio: o toque deve fechar; fechado ou sem saber: abrir (só para o histórico)
+            val close = pos == Pos.OPEN || pos == Pos.MIDDLE
+            Registro.i("portão", "controle no sinal de luz: aperto o botão $trigger (fca=$fca fcf=$fcf)")
+            press(t, id, trigger, state)
+            markCommand(close)
+            watchGate(t, id, trigger, null, close)
+            return "Portão acionado."
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            if (msg.contains("offline", true) || msg.contains("2001")) return "O módulo do portão está desconectado da internet."
+            if (commandSent && e is java.io.InterruptedIOException) {
+                Registro.w("portão", "mandei o comando do sinal de luz, mas a Tuya não respondeu a tempo")
+                return "Mandei o comando, mas a Tuya não confirmou. Confira o portão."
+            }
+            if (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException) {
+                return "Estou sem internet para falar com o portão agora."
+            }
+            Registro.w("portão", "o sinal de luz não acionou: ${e.javaClass.simpleName}: ${e.message}")
+            return "Não consegui acionar o portão agora."
+        }
+    }
+
     private fun doGateLocked(close: Boolean, origin: String): String {
         farCommand = false
         commandSent = false

@@ -155,6 +155,24 @@ class Config(ctx: Context) {
     var gateFlashYes: Boolean
         get() = flag("gate_flash_yes", true)
         set(v) = putFlag("gate_flash_yes", v)
+    /**
+     * v103: dois sinais de luz alta a até 200 m de casa acionam o portão como o controle, sem perguntar (pedido do Wesley
+     * em 16/12: saindo, ele ficava uns 10 s no meio da rua esperando a pergunta do D). Mais longe, nada.
+     */
+    var gateFlash: Boolean
+        get() = flag("gate_flash", true)
+        set(v) = putFlag("gate_flash", v)
+
+    /**
+     * v103, uma vez só: com o portão no sinal de luz, as perguntas da ré e do D ficam desligadas (dá para religar em
+     * Configurações > Portão). Chamado quando o app começa.
+     */
+    fun migrateGateFlash() {
+        if (flag("v103_portao_sinal", false)) return
+        gateAskReverse = false
+        gateAskDrive = false
+        putFlag("v103_portao_sinal", true)
+    }
 
     /** Janelinha flutuante do carro (pneus e motor), por cima de qualquer tela com o carro ligado (veja [CarBubble]). */
     var carBubble: Boolean

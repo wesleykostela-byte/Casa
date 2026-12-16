@@ -34,6 +34,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etHome: EditText
     private lateinit var cbGateArrival: CheckBox
     private lateinit var cbGateLeave: CheckBox
+    private lateinit var cbGateFlash: CheckBox
     private lateinit var cbGateAskReverse: CheckBox
     private lateinit var cbGateAskDrive: CheckBox
     private lateinit var cbGateFlashYes: CheckBox
@@ -130,6 +131,7 @@ class SettingsActivity : AppCompatActivity() {
         etHome = findViewById(R.id.etHome)
         cbGateArrival = findViewById(R.id.cbGateArrival)
         cbGateLeave = findViewById(R.id.cbGateLeave)
+        cbGateFlash = findViewById(R.id.cbGateFlash)
         cbGateAskReverse = findViewById(R.id.cbGateAskReverse)
         cbGateAskDrive = findViewById(R.id.cbGateAskDrive)
         cbGateFlashYes = findViewById(R.id.cbGateFlashYes)
@@ -770,6 +772,9 @@ class SettingsActivity : AppCompatActivity() {
         etHomeRadius.setText(cfg.homeRadius.toString())
         cbGateArrival.isChecked = cfg.gateAskOnArrival
         cbGateLeave.isChecked = cfg.gateWarnOnLeave
+        // v103: as perguntas da ré e do D saem uma vez (o portão no sinal de luz) antes de mostrar as opções
+        try { cfg.migrateGateFlash() } catch (e: Exception) { }
+        cbGateFlash.isChecked = cfg.gateFlash
         cbGateAskReverse.isChecked = cfg.gateAskReverse
         cbGateAskDrive.isChecked = cfg.gateAskDrive
         cbGateFlashYes.isChecked = cfg.gateFlashYes
@@ -1019,6 +1024,7 @@ class SettingsActivity : AppCompatActivity() {
         saveHome()
         cfg.gateAskOnArrival = cbGateArrival.isChecked
         cfg.gateWarnOnLeave = cbGateLeave.isChecked
+        cfg.gateFlash = cbGateFlash.isChecked
         cfg.gateAskReverse = cbGateAskReverse.isChecked
         cfg.gateAskDrive = cbGateAskDrive.isChecked
         cfg.gateFlashYes = cbGateFlashYes.isChecked

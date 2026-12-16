@@ -298,6 +298,10 @@
             style="@style/Check"
             android:text="Saindo de casa com o portão aberto, avisar e oferecer fechar" />
         <CheckBox
+            android:id="@+id/cbGateFlash"
+            style="@style/Check"
+            android:text="Dois sinais de luz alta a até 200 m de casa acionam o portão, como o controle (sem perguntar)" />
+        <CheckBox
             android:id="@+id/cbGateAskReverse"
             style="@style/Check"
             android:text="Ao engatar a ré em casa, perguntar se abro o portão" />

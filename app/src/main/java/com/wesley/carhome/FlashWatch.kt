@@ -113,6 +113,45 @@ internal class FlashDetector(private val read: () -> Int?) {
 }
 
 /**
+ * O portão no sinal de luz (v103, pedido do Wesley em 16/12): com o carro a até 200 m de casa, os dois sinais de luz alta
+ * acionam o portão como o controle, sem perguntar; a janelinha fala "Portão acionado". Mais longe, os sinais seguem
+ * abrindo o Jarvis (se ligado), e o portão fica travado como o botão.
+ */
+object GateFlash {
+    const val RADIUS_M = 200f
+    /** A posição usada pode ter até 2 minutos (parado em casa o GPS às vezes demora). */
+    private const val FIX_MS = 2 * 60_000L
+    /** Dois pares de sinais em menos de 5 s acionam uma vez só (o portão leva uns segundos para começar). */
+    private const val GAP_MS = 5_000L
+    private const val TAG = "sinal de luz"
+    @Volatile private var lastAt = 0L
+
+    /** Os sinais valem para o portão? (ligado, casa salva, a posição recente e a até 200 m) */
+    internal fun near(enabled: Boolean, distanceM: Float?, fixAgeMs: Long?): Boolean =
+        enabled && distanceM != null && fixAgeMs != null && fixAgeMs <= FIX_MS && distanceM <= RADIUS_M
+
+    /** Os dois sinais acabaram de acontecer: perto de casa aciona o portão e devolve true; longe, devolve false. */
+    fun handle(ctx: Context): Boolean {
+        val app = ctx.applicationContext
+        val cfg = Config(app)
+        val home = cfg.home()
+        val fix = CarLocation.lastFix(app)
+        val dist = if (home != null && fix != null) CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second) else null
+        if (!near(cfg.gateFlash, dist, fix?.ageMs)) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (KeepAlive.recentWithin(lastAt, now, GAP_MS)) {
+            Registro.i(TAG, "dois sinais de novo logo depois: o portão já foi acionado")
+            return true
+        }
+        lastAt = now
+        Registro.i(TAG, "dois sinais de luz alta perto de casa: acionando o portão")
+        val text = try { Brain.reload(app); Brain.doGateRemote("sinal de luz") } catch (e: Exception) { "Não consegui acionar o portão agora." }
+        Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
+        return true
+    }
+}
+
+/**
  * Dois sinais de luz alta seguidos abrem o Jarvis em tela cheia, como um toque no ícone dele (pedido do Wesley,
  * 11/12; até a v68 abria a janelinha de voz, e ele quer o app mesmo: 12/12). O app espera a notícia do ajudante numa
  * conexão que fica aberta até 25 s, só com o carro ligado; o ajudante é quem lê a luz alta.
@@ -138,7 +177,8 @@ object FlashWatch {
         while (true) {
             try {
                 val cfg = Config(app)
-                if (!cfg.flashOpens || !cfg.carEnabled || !carOn) {
+                // v103: os dois sinais também são o controle do portão perto de casa
+                if (!(cfg.flashOpens || cfg.gateFlash) || !cfg.carEnabled || !carOn) {
                     seen = -1L
                     Thread.sleep(3_000L)
                     continue
@@ -172,6 +212,9 @@ object FlashWatch {
             Registro.i(TAG, "dois sinais de luz alta logo depois de responder uma pergunta: não abro o Jarvis")
             return
         }
+        // v103: perto de casa (até 200 m), os dois sinais são o controle do portão
+        if (GateFlash.handle(app)) return
+        if (!Config(app).flashOpens) return
         if (KeepAlive.screenVisible) {
             Registro.i(TAG, "dois sinais de luz alta: o Jarvis já está na tela")
             return
