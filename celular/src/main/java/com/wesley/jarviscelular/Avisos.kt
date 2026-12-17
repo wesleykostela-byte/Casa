@@ -8,13 +8,9 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.widget.RemoteViews
 import com.wesley.nuvem.EstadoCarro
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -136,37 +132,4 @@ class AvisosJob : JobService() {
     }
 
     override fun onStopJob(params: JobParameters?): Boolean = true
-}
-
-/**
- * O widget da tela inicial (v104): a frase principal (tudo certo ou o que está aberto), a bateria, o tanque, a autonomia e
- * de quando é a leitura. Toque abre o app. Atualiza com o app aberto e a cada 15 minutos.
- */
-class CarroWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        updateAll(context)
-        if (Conta.connected(context)) Avisos.schedule(context)
-    }
-
-    companion object {
-        fun updateAll(ctx: Context) {
-            val app = ctx.applicationContext
-            val manager = AppWidgetManager.getInstance(app) ?: return
-            val ids = manager.getAppWidgetIds(ComponentName(app, CarroWidget::class.java))
-            if (ids.isEmpty()) return
-            val e = Conta.lastState(app)
-            val (linha1, linha2) = Formato.widget(e, System.currentTimeMillis())
-            val tom = e?.let { Formato.resumo(it).tom } ?: Formato.Tom.NEUTRO
-            val v = RemoteViews(app.packageName, R.layout.widget_carro)
-            v.setTextViewText(R.id.wResumo, linha1)
-            v.setTextViewText(R.id.wEnergia, linha2)
-            v.setTextColor(R.id.wResumo, app.getColor(if (tom == Formato.Tom.ATENCAO) R.color.ambar else if (tom == Formato.Tom.OK) R.color.verde else R.color.text))
-            val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            v.setOnClickPendingIntent(R.id.wRoot, PendingIntent.getActivity(app, 1, Intent(app, MainActivity::class.java), flags))
-            try { manager.updateAppWidget(ids, v) } catch (x: Exception) { }
-        }
-
-        /** Se já pediu a permissão de avisos (Android 13 ou mais novo). */
-        fun needsPermission(): Boolean = Build.VERSION.SDK_INT >= 33
-    }
 }

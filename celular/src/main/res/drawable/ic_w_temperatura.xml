@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v105: ícone do widget (desenho próprio) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,3.2A2,2 0,0 1,14 5.2V13.2A4,4 0,1 1,10 13.2V5.2A2,2 0,0 1,12 3.2Z"
+        android:strokeWidth="2"
+        android:strokeColor="#8EA3BF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M12,9V15.6"
+        android:strokeWidth="2"
+        android:strokeColor="#8EA3BF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#8EA3BF"
+        android:pathData="M10.2,16.66A1.8,1.8 0,1 1,13.8 16.66A1.8,1.8 0,1 1,10.2 16.66Z" />
+</vector>

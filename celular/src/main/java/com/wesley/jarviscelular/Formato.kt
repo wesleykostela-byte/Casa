@@ -51,6 +51,9 @@ object Formato {
         return if (yesterday) "ontem às $h" else SimpleDateFormat("dd/MM", br).format(Date(at)) + " às $h"
     }
 
+    /** "às 18:32" (hoje), "ontem às 18:32" ou "14/12 às 18:32" (para "Desligado às 18:32" sem "às ontem às"). */
+    fun quando(at: Long, now: Long): String = hora(at, now).let { if (it.contains("às")) it else "às $it" }
+
     /** A linha de cima: ligado agora, desligado às tal hora, ou sem notícias. */
     fun status(e: EstadoCarro, now: Long): Linha {
         val age = (now - e.em).coerceAtLeast(0L)
@@ -59,7 +62,7 @@ object Formato {
             // ligado na última leitura, mas sem notícias: a central fechou o app antes de avisar que desligou
             e.ligado == true -> Linha("Sem notícias do carro ${ha(age)} (estava ligado)", Tom.ATENCAO)
             e.ligado == false -> Linha(
-                "Desligado" + (e.desligadoEm?.let { " às ${hora(it, now)}" } ?: "") + (if (age >= 3 * MIN) ", leitura de ${ha(age)}" else ""),
+                "Desligado" + (e.desligadoEm?.let { " ${quando(it, now)}" } ?: "") + (if (age >= 3 * MIN) ", leitura de ${ha(age)}" else ""),
                 Tom.NEUTRO,
             )
             else -> Linha("Última leitura ${ha(age)}", Tom.NEUTRO)
@@ -220,16 +223,75 @@ object Formato {
         ).joinToString(", ")
     }
 
-    /** O texto do widget: a frase principal e a energia. */
-    fun widget(e: EstadoCarro?, now: Long): Pair<String, String> {
-        if (e == null) return "Jarvis Celular" to "Abra o app para entrar"
-        val r = resumo(e).texto
-        val energia = listOfNotNull(e.bateria?.let { "bateria $it%" }, e.tanque?.let { "tanque $it%" }, e.autonomiaTotal?.let { "${num(it)} km" })
-            .joinToString(", ")
-        val quando = when {
-            e.ligado == true && now - e.em < 3 * MIN -> "agora"
-            else -> ha((now - e.em).coerceAtLeast(0L))
+    // ---------- v105: o widget ----------
+
+    enum class Icone { CASA, LOCAL, LIGADO, PARADO, AUTONOMIA, PNEU, TEMPERATURA, ROTA, REVISAO }
+
+    /** Uma linha do widget: o desenho, o texto e a cor. */
+    class Item(val icone: Icone, val texto: String, val tom: Tom)
+
+    /**
+     * A frase principal do widget: a do app, mas o carro "ligado" sem notícias há 3 minutos ou mais (a central sem
+     * internet ou fechada antes de avisar que desligou) não aparece como rodando.
+     */
+    fun widgetResumo(e: EstadoCarro, now: Long): Linha =
+        if (e.ligado == true && now - e.em >= 3 * MIN) Linha("Sem notícias do carro desde ${hora(e.em, now)}", Tom.ATENCAO)
+        else resumo(e)
+
+    /**
+     * As linhas do widget, da mais útil para a menos (o grande mostra 4, o alto 7): onde está, ligado ou desligado, a
+     * autonomia, os pneus, a temperatura lá fora, os km da semana e a próxima revisão. Só o que o carro informou.
+     */
+    fun widgetItens(e: EstadoCarro, now: Long): List<Item> {
+        val out = ArrayList<Item>()
+        val longe = casa(e)
+        when {
+            e.casaM != null && e.emCasa -> out += Item(Icone.CASA, "Em casa", Tom.NEUTRO)
+            longe != null -> out += Item(Icone.LOCAL, longe + (e.lugar?.let { ", $it" } ?: ""), Tom.NEUTRO)
+            else -> e.lugar?.let { out += Item(Icone.LOCAL, it, Tom.NEUTRO) }
         }
-        return r to listOf(energia, quando).filter { it.isNotBlank() }.joinToString(", ")
+        when (e.ligado) {
+            true -> out += if (now - e.em < 3 * MIN) Item(Icone.LIGADO, "Ligado agora", Tom.OK)
+            else Item(Icone.LIGADO, "Ligado, leitura ${quando(e.em, now)}", Tom.ATENCAO)
+            false -> out += Item(Icone.PARADO, "Desligado" + (e.desligadoEm?.let { " ${quando(it, now)}" } ?: ""), Tom.NEUTRO)
+            null -> {}
+        }
+        e.autonomiaTotal?.let { out += Item(Icone.AUTONOMIA, "${num(it)} km de autonomia", Tom.NEUTRO) }
+        pneusItem(e)?.let { out += it }
+        e.fora?.let { out += Item(Icone.TEMPERATURA, "$it °C lá fora", Tom.NEUTRO) }
+        e.kmSemana?.let { km ->
+            out += Item(Icone.ROTA, "${num(km)} km em 7 dias" + (e.evPctMes?.let { ", $it% elétrico no mês" } ?: ""), Tom.NEUTRO)
+        }
+        e.manutencao?.takeIf { it.isNotBlank() }?.let { out += Item(Icone.REVISAO, it, Tom.NEUTRO) }
+        return out
     }
+
+    /** "Pneus de 34 a 35 psi"; com alerta, o pneu e o psi ("Traseiro direito: 26 psi"). */
+    fun pneusItem(e: EstadoCarro): Item? {
+        val baixos = e.pneusAlerta.indices.filter { e.pneusAlerta[it] }
+        if (baixos.isNotEmpty()) {
+            val t = if (baixos.size == 1) {
+                val i = baixos[0]
+                EstadoCarro.PNEU[i].replaceFirstChar { it.uppercase() } + (e.pneusPsi.getOrNull(i)?.let { ": $it psi" } ?: " baixo")
+            } else "${baixos.size} pneus baixos: " + baixos.joinToString(", ") { psi(e, it) } + " psi"
+            return Item(Icone.PNEU, t, Tom.ATENCAO)
+        }
+        val known = e.pneusPsi.filterNotNull()
+        if (known.isEmpty()) return null
+        val lo = known.min()
+        val hi = known.max()
+        return Item(Icone.PNEU, if (lo == hi) "Pneus com $lo psi" else "Pneus de $lo a $hi psi", Tom.NEUTRO)
+    }
+
+    /** A linha do widget largo e baixo: "Autonomia 838 km, em casa". */
+    fun widgetLargo(e: EstadoCarro): String = listOfNotNull(
+        e.autonomiaTotal?.let { "Autonomia ${num(it)} km" },
+        casa(e)?.replaceFirstChar { if (e.autonomiaTotal != null) it.lowercase() else it.toString() },
+    ).joinToString(", ")
+
+    /** A linha do widget pequeno: "Bateria 58%, tanque 100%". */
+    fun widgetPequeno(e: EstadoCarro): String = listOfNotNull(
+        e.bateria?.let { "Bateria $it%" },
+        e.tanque?.let { (if (e.bateria != null) "tanque" else "Tanque") + " $it%" },
+    ).joinToString(", ")
 }

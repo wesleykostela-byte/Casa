@@ -4,7 +4,12 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.LayoutInflater
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.RemoteViews
 import android.widget.ScrollView
 import android.widget.TextView
 import com.wesley.nuvem.EstadoCarro
@@ -40,6 +45,7 @@ class CelularTest {
 
     private fun exemplo(
         now: Long, ligado: Boolean, janela: Int = 0, trava: Int = 0, depoisMin: Int = 0, portaMalas: Int = 0, pneuAlerta: Boolean = true,
+        casa: Int = 3_240, carregando: Boolean? = null,
     ) = EstadoCarro(
         em = if (ligado) now - 40_000L else at(16, 18, 32) + depoisMin * 60_000L, ligado = ligado,
         desligadoEm = if (ligado) null else at(16, 18, 32),
@@ -49,7 +55,7 @@ class CelularTest {
         pneusPsi = listOf(35, 35, 34, if (pneuAlerta) 26 else 35), pneusAlerta = listOf(false, false, false, pneuAlerta),
         arLigado = ligado, arTemp = 22, lat = 1.5, lon = 2.5, localEm = now - 60_000L,
         viagemKm = 112, viagemLitros = 1.9, viagemEvPct = 63, placarHoje = 10.85, placarSemana = 69.86, placarMes = 310.0,
-        versao = 104, lugar = "Rua das Flores, Cidade Exemplo", casaM = 3_240, kmL = 15.8, kmSemana = 268, kmMes = 1_230,
+        versao = 104, lugar = "Rua das Flores, Cidade Exemplo", casaM = casa, carregando = carregando, kmL = 15.8, kmSemana = 268, kmMes = 1_230,
         evPctMes = 45, manutencao = "Revisão dos 50 mil em 1.200 km ou em 20 dias",
     )
 
@@ -98,26 +104,93 @@ class CelularTest {
         desenhar(Tela(app).setup("Não entrou: e-mail ou senha errados.", { _, _, _, _ -> }, Triple("", "", "")), "66-celular-entrar")
     }
 
-    @Test
-    fun oWidget() {
-        val now = at(16, 21, 40)
-        val v = LayoutInflater.from(app).inflate(R.layout.widget_carro, null)
-        val (l1, l2) = Formato.widget(exemplo(now, false, janela = 30, pneuAlerta = false), now)
-        v.findViewById<TextView>(R.id.wResumo).apply { text = l1; setTextColor(app.getColor(R.color.ambar)) }
-        v.findViewById<TextView>(R.id.wEnergia).text = l2
-        val dm = app.resources.displayMetrics
-        val w = (300 * dm.density).toInt()
-        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        v.layout(0, 0, w, v.measuredHeight)
-        val bmp = Bitmap.createBitmap(w + 60, v.measuredHeight + 60, Bitmap.Config.ARGB_8888)
+    /** v105: o widget de verdade (o RemoteViews do app, aplicado como a tela inicial faz), com [wDp] x [hDp]. */
+    private fun widget(t: CarroWidget.Tamanho, e: EstadoCarro?, now: Long, wDp: Int, hDp: Int): View {
+        val d = app.resources.displayMetrics.density
+        val px = (52 * d).toInt()
+        val bat = CarroWidget.anel(e?.bateria, app.getColor(R.color.ciano), app.getColor(R.color.contorno), px)
+        val tan = CarroWidget.anel(e?.tanque, app.getColor(R.color.text), app.getColor(R.color.contorno), px)
+        val rv: RemoteViews = CarroWidget.build(app, t, e, now, at(16, 21, 40), false, bat, tan)
+        val v = rv.apply(app, FrameLayout(app))
+        v.measure(
+            View.MeasureSpec.makeMeasureSpec((wDp * d).toInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec((hDp * d).toInt(), View.MeasureSpec.EXACTLY),
+        )
+        v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+        return v
+    }
+
+    /** Os widgets um embaixo do outro, num fundo escuro de papel de parede, a 2 pixels por dp. */
+    private fun widgets(name: String, vararg vs: View) {
+        val d = app.resources.displayMetrics.density
+        val gap = (16 * d).toInt()
+        val w = vs.maxOf { it.measuredWidth } + 2 * gap
+        val h = vs.sumOf { it.measuredHeight + gap } + gap
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(0xFF3A4A5E.toInt())
-        c.translate(30f, 30f)
-        v.draw(c)
-        val small = Bitmap.createScaledBitmap(bmp, bmp.width / 3, bmp.height / 3, true)
-        File(File("build/telas").apply { mkdirs() }, "67-celular-widget.png").outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        assertEquals("Atenção: janela do motorista aberta", l1)
-        assertTrue(l2, l2.startsWith("bateria 42%, tanque 75%, 644 km, há "))
+        c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), 0xFF5A6470.toInt(), 0xFF232933.toInt(), Shader.TileMode.CLAMP) })
+        var y = gap
+        for (v in vs) {
+            c.save()
+            c.translate(gap.toFloat(), y.toFloat())
+            v.draw(c)
+            c.restore()
+            y += v.measuredHeight + gap
+        }
+        val out = Bitmap.createScaledBitmap(bmp, w * 2 / 3, h * 2 / 3, true)
+        File(File("build/telas").apply { mkdirs() }, "$name.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        println("tela $name: ${out.width}x${out.height}")
+    }
+
+    @Test
+    fun oWidgetGrande() {
+        val now = at(16, 21, 40)
+        val G = CarroWidget.Tamanho.GRANDE
+        // em casa carregando (leitura 5 min depois de desligar: travas valem); longe com janela e pneu; rodando
+        val casa = exemplo(now, false, depoisMin = 5, pneuAlerta = false, casa = 40, carregando = true)
+        val longe = exemplo(now, false, janela = 30)
+        val rodando = exemplo(now, true, pneuAlerta = false)
+        widgets("68-widget-grande", widget(G, casa, now, 360, 190), widget(G, longe, now, 360, 190), widget(G, rodando, now, 360, 190))
+        assertEquals(
+            listOf("Em casa", "Desligado às 18:32", "644 km de autonomia", "Pneus de 34 a 35 psi"),
+            Formato.widgetItens(casa, now).take(4).map { it.texto },
+        )
+        val l = Formato.widgetItens(longe, now)
+        assertEquals("A 3,2 km de casa, Rua das Flores, Cidade Exemplo", l[0].texto)
+        assertEquals("Traseiro direito: 26 psi", l[3].texto)
+        assertEquals(Formato.Tom.ATENCAO, l[3].tom)
+        assertEquals("Ligado agora", Formato.widgetItens(rodando, now)[1].texto)
+        // ligado, mas sem notícias há 1 hora: não aparece como rodando
+        val velho = exemplo(at(16, 20, 40), true, pneuAlerta = false)
+        assertEquals("Sem notícias do carro desde 20:39", Formato.widgetResumo(velho, now).texto)
+        assertEquals("Ligado, leitura às 20:39", Formato.widgetItens(velho, now)[1].texto)
+    }
+
+    @Test
+    fun oWidgetOutrosTamanhos() {
+        val now = at(16, 21, 40)
+        val casa = exemplo(now, false, pneuAlerta = false, casa = 40)
+        widgets(
+            "69-widget-tamanhos",
+            widget(CarroWidget.Tamanho.ALTO, casa, now, 360, 290),
+            widget(CarroWidget.Tamanho.LARGO, casa, now, 360, 92),
+            widget(CarroWidget.Tamanho.PEQUENO, casa, now, 180, 80),
+            widget(CarroWidget.Tamanho.GRANDE, null, now, 360, 190),
+        )
+        val itens = Formato.widgetItens(casa, now)
+        assertEquals(7, itens.size)
+        assertEquals("31 °C lá fora", itens[4].texto)
+        assertEquals("268 km em 7 dias, 45% elétrico no mês", itens[5].texto)
+        assertEquals("Autonomia 644 km, em casa", Formato.widgetLargo(casa))
+        assertEquals("Bateria 42%, tanque 75%", Formato.widgetPequeno(casa))
+        assertEquals(CarroWidget.Tamanho.GRANDE, CarroWidget.tamanho(370, 190))
+        assertEquals(CarroWidget.Tamanho.LARGO, CarroWidget.tamanho(370, 90))
+        assertEquals(CarroWidget.Tamanho.ALTO, CarroWidget.tamanho(370, 290))
+        assertEquals(CarroWidget.Tamanho.PEQUENO, CarroWidget.tamanho(180, 80))
+        // desligado ontem: "Desligado ontem às 18:32" (sem "às ontem às")
+        val ontem = at(17, 9, 0)
+        assertEquals("Desligado ontem às 18:32", Formato.widgetItens(casa, ontem)[1].texto)
+        assertTrue(Formato.status(casa, ontem).texto.startsWith("Desligado ontem às 18:32"))
     }
 
     @Test

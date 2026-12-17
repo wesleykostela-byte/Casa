@@ -58,6 +58,9 @@ object Conta {
     fun lastState(ctx: Context): EstadoCarro? =
         prefs(ctx).getString("ultimo", null)?.let { try { EstadoCarro.fromJson(JSONObject(it)) } catch (e: Exception) { null } }
 
+    /** v105: quando o celular leu o carro pela última vez (0 = nunca). */
+    fun conferido(ctx: Context): Long = prefs(ctx).getLong("conferido", 0L)
+
     fun lastTrips(ctx: Context): List<EstadoCarro.Viagem> =
         prefs(ctx).getString("viagens", null)?.let { try { EstadoCarro.Viagem.listFrom(JSONObject(it)) } catch (e: Exception) { null } }.orEmpty()
 
@@ -75,12 +78,13 @@ object Conta {
         if (o != null) p.putString("ultimo", o.toString())
         if (t != null) p.putString("viagens", t.toString())
         if (f.dbUrl != url(ctx)) p.putString("url", f.dbUrl)
+        p.putLong("conferido", System.currentTimeMillis())
         p.apply()
         return (o?.let { EstadoCarro.fromJson(it) } ?: lastState(ctx)) to (t?.let { EstadoCarro.Viagem.listFrom(it) } ?: lastTrips(ctx))
     }
 
     fun signOut(ctx: Context) {
         client(ctx)?.signOut()
-        prefs(ctx).edit().remove("ultimo").remove("viagens").remove("avisados").remove("tomtom").apply()
+        prefs(ctx).edit().remove("ultimo").remove("viagens").remove("avisados").remove("tomtom").remove("conferido").apply()
     }
 }

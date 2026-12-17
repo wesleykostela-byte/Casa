@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v105: o anel de exemplo da lista de widgets (o widget de verdade desenha o anel com o valor do carro) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="52dp"
+    android:height="52dp"
+    android:viewportWidth="56"
+    android:viewportHeight="56">
+    <path
+        android:pathData="M11.03,44.97A24,24 0,1 1,44.97 44.97"
+        android:strokeWidth="5"
+        android:strokeColor="#24395A"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M11.03,44.97A24,24 0,1 1,44.97 44.97"
+        android:strokeWidth="5"
+        android:strokeColor="#EAF1F8"
+        android:strokeLineCap="round" />
+</vector>

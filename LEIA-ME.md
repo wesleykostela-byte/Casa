@@ -14,6 +14,18 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 105: o widget do celular refeito
+
+- **Mais informação e o espaço bem usado.** No tamanho 4x2 (ou 6x2): a frase principal, os anéis da bateria e do tanque
+  com os km de cada um, e quatro linhas: onde o carro está (em casa ou a quantos km, com a rua), ligado ou desligado
+  (com a hora), a autonomia total e os pneus (de quantos a quantos psi; o pneu baixo aparece em amarelo).
+- **Outros tamanhos.** Aumentando para 3 fileiras, aparecem também a temperatura lá fora, os km da semana e a próxima
+  revisão. Numa fileira só: os anéis, a frase e a autonomia. Pequeno (2x1): a frase, a bateria e o tanque.
+- **Botão de atualizar.** Lê o carro na hora (mostra "atualizando"); no canto, a hora em que o celular leu o carro.
+- Carregando, aparece "carregando" embaixo do anel da bateria. O carro "ligado" sem notícias há 3 minutos ou mais
+  não aparece como rodando: o widget mostra desde quando não tem notícias.
+- Correção: "Desligado ontem às 18:32" (antes saía "Desligado às ontem às 18:32" no app).
+
 ## Novidades da versão 104: o app do celular refeito
 
 Pedido do Wesley em 16/12: "repense o app do celular, mude o layout e coloque mais informações úteis, para ser um app utilizável mesmo".
