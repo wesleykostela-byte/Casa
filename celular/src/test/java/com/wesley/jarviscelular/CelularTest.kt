@@ -170,6 +170,19 @@ class CelularTest {
     }
 
     @Test
+    fun oMapaDeSatelite() {
+        val u = Tiles.urls(Tiles.SAT, 17, 1, 2, "chave-teste")
+        assertEquals("https://api.tomtom.com/map/1/tile/sat/main/17/1/2.jpg?key=chave-teste", u[0])
+        assertTrue(u[1].startsWith("https://api.tomtom.com/maps/orbis/map-display/tile/satellite/17/1/2.jpg"))
+        assertEquals("https://api.tomtom.com/map/1/tile/hybrid/main/17/1/2.png?key=chave-teste", Tiles.urls(Tiles.LABELS, 17, 1, 2, "chave-teste")[0])
+        assertEquals("https://tile.openstreetmap.org/16/1/2.png", Tiles.urls(Tiles.OSM, 16, 1, 2, "")[0])
+        // a posição em quadrados (Web Mercator): o meio do mundo é o meio da grade
+        val (x, y) = MapaView.tileXY(0.0, 0.0, 1)
+        assertEquals(1.0, x, 1e-9)
+        assertEquals(1.0, y, 1e-9)
+    }
+
+    @Test
     fun oFormatoIdaEVolta() {
         val now = at(16, 19, 10)
         val e = exemplo(now, false, janela = 30, trava = 1)

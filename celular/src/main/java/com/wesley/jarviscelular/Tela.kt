@@ -165,7 +165,8 @@ class Tela(private val ctx: Context) {
         // 2) onde está
         val where = card("Onde o carro está")
         (mapa.parent as? ViewGroup)?.removeView(mapa)
-        mapa.show(e.lat, e.lon)
+        // v104: satélite (com a chave do TomTom que o carro passou) ou o mapa aberto
+        mapa.show(e.lat, e.lon, Conta.tomtom(ctx))
         where.addView(mapa, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190f)))
         val place = listOfNotNull(e.lugar, Formato.casa(e)).joinToString("\n")
         if (place.isNotBlank()) where.addView(label(place, 16f).apply { setPadding(0, dp(10f), 0, 0) })

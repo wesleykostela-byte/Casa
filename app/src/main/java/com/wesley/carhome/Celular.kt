@@ -25,6 +25,7 @@ object Celular {
     private const val LOG_EVERY_MS = 30 * 60_000L
     private const val TRIPS_EVERY_MS = 10 * 60_000L
     @Volatile private var lastTripsAt = 0L
+    @Volatile private var configSent = false
 
     /** v104: as últimas 10 viagens (as guardadas e a de agora), da mais nova para a mais velha. */
     internal fun trips(app: Context, now: Long = System.currentTimeMillis()): List<EstadoCarro.Viagem> =
@@ -85,9 +86,18 @@ object Celular {
         return try {
             f.signIn(email, password)
             cfg.fbEmail = email.trim()
+            configSent = false
             // o teste de verdade: grava o estado agora (com o carro desligado, vai o último que o app tem)
             val e = build(app, offAt = if (CarBubble.carIsOn) null else cfg.fbOffAt.takeIf { it > 0L })
             f.put(EstadoCarro.PATH, e.toJson())
+            try {
+                if (cfg.tomtomKey.isNotBlank()) {
+                    f.put(EstadoCarro.CONFIG_PATH, org.json.JSONObject().put("tomtom", cfg.tomtomKey))
+                    configSent = true
+                }
+                f.put(EstadoCarro.Viagem.PATH, EstadoCarro.Viagem.listJson(trips(app)))
+                lastTripsAt = SystemClock.elapsedRealtime()
+            } catch (x: Exception) { }
             if (f.dbUrl != cfg.fbUrl) {
                 cfg.fbUrl = f.dbUrl
                 fbId = cfg.fbUrl + "|" + cfg.fbKey
@@ -166,6 +176,13 @@ object Celular {
                     fbId = cfg.fbUrl + "|" + cfg.fbKey
                 }
                 lastBattery = e.bateria
+                // v104: a chave do TomTom para o mapa de satélite do celular (uma vez; só o usuário lê no banco)
+                if (!configSent && cfg.tomtomKey.isNotBlank()) {
+                    try {
+                        f.put(EstadoCarro.CONFIG_PATH, org.json.JSONObject().put("tomtom", cfg.tomtomKey))
+                        configSent = true
+                    } catch (x: Exception) { }
+                }
                 // v104: as últimas viagens (ao conectar, ao desligar e a cada 10 minutos)
                 val mono = SystemClock.elapsedRealtime()
                 if (why == "conectado" || why == "desligou" || !KeepAlive.recentWithin(lastTripsAt, mono, TRIPS_EVERY_MS)) {

@@ -34,6 +34,8 @@ object Conta {
     fun url(ctx: Context): String = prefs(ctx).getString("url", "").orEmpty()
     fun key(ctx: Context): String = prefs(ctx).getString("key", "").orEmpty()
     fun email(ctx: Context): String = prefs(ctx).getString("email", "").orEmpty()
+    /** v104: a chave do TomTom que o carro passou (o mapa de satélite); vazio = mapa comum. Nunca aparece na tela. */
+    fun tomtom(ctx: Context): String = prefs(ctx).getString("tomtom", "").orEmpty()
 
     /** O acesso ao Firebase; null = ainda sem o endereço ou a chave. */
     fun client(ctx: Context): Firebase? {
@@ -67,7 +69,9 @@ object Conta {
         val f = client(ctx) ?: throw Firebase.Erro("falta entrar")
         val o = f.get(EstadoCarro.PATH)
         val t = try { f.get(EstadoCarro.Viagem.PATH) } catch (e: Exception) { null }
+        val c = try { f.get(EstadoCarro.CONFIG_PATH) } catch (e: Exception) { null }
         val p = prefs(ctx).edit()
+        c?.optString("tomtom")?.takeIf { it.isNotBlank() }?.let { p.putString("tomtom", it) }
         if (o != null) p.putString("ultimo", o.toString())
         if (t != null) p.putString("viagens", t.toString())
         if (f.dbUrl != url(ctx)) p.putString("url", f.dbUrl)
@@ -77,6 +81,6 @@ object Conta {
 
     fun signOut(ctx: Context) {
         client(ctx)?.signOut()
-        prefs(ctx).edit().remove("ultimo").remove("viagens").remove("avisados").apply()
+        prefs(ctx).edit().remove("ultimo").remove("viagens").remove("avisados").remove("tomtom").apply()
     }
 }

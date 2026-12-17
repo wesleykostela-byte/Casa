@@ -161,6 +161,12 @@ class EstadoCarro(
         const val PATH = "estado"
 
         /**
+         * v104: o que o carro passa ao celular uma vez (carros/<uid>/config): a chave do TomTom, para o mapa de satélite do
+         * celular sem colar a chave de novo. Só o usuário lê (as regras do banco).
+         */
+        const val CONFIG_PATH = "config"
+
+        /**
          * As regras do banco para colar no Firebase (Realtime Database > Regras): cada usuário só lê e escreve na parte dele.
          */
         val REGRAS: String = "{\n" +

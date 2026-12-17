@@ -9,6 +9,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -24,9 +25,10 @@ import kotlin.math.ln
 import kotlin.math.tan
 
 /**
- * O mapinha de onde o carro está (v104): os quadrados do mapa aberto (OpenStreetMap), escurecidos para combinar com o
- * app, e o carro no meio. Os quadrados ficam guardados no celular (uns poucos por lugar; a regra do OpenStreetMap pede
- * guardar e se identificar). Sem internet, um quadriculado com o carro.
+ * O mapinha de onde o carro está. v104, pedido do Wesley em 16/12: **satélite**, com os nomes das ruas por cima (as
+ * imagens do TomTom, com a chave que o carro passa ao celular pelo Firebase); sem a chave, o mapa aberto
+ * (OpenStreetMap) escurecido. Os quadrados ficam guardados no celular por 30 dias. Sem internet, um quadriculado com o
+ * carro.
  */
 class MapaView(ctx: Context) : View(ctx) {
     private val density = ctx.resources.displayMetrics.density
@@ -34,8 +36,8 @@ class MapaView(ctx: Context) : View(ctx) {
     private val line = ctx.getColor(R.color.contorno)
     private val ciano = ctx.getColor(R.color.ciano)
     private val muted = ctx.getColor(R.color.muted)
-    private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-        // o mapa claro vira escuro: inverte e puxa para o azul do app
+    /** O mapa aberto claro vira escuro: inverte e puxa para o azul do app. */
+    private val darkPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
         colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
             -0.62f, 0f, 0f, 0f, 190f,
             0f, -0.62f, 0f, 0f, 200f,
@@ -43,6 +45,7 @@ class MapaView(ctx: Context) : View(ctx) {
             0f, 0f, 0f, 1f, 0f,
         )))
     }
+    private val plainPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clip = Path()
     private val rect = RectF()
@@ -50,11 +53,18 @@ class MapaView(ctx: Context) : View(ctx) {
     private var lat = 0.0
     private var lon = 0.0
     private var has = false
+    private var key = ""
     private val tiles = HashMap<String, Bitmap>()
 
-    fun show(lat: Double?, lon: Double?) {
+    private val sat: Boolean get() = key.isNotBlank()
+    private val zoom: Int get() = if (sat) SAT_ZOOM else OSM_ZOOM
+
+    /** Mostra o carro em [lat], [lon]. [tomtomKey] vazio = o mapa aberto em vez do satélite. */
+    fun show(lat: Double?, lon: Double?, tomtomKey: String) {
+        val keyChanged = tomtomKey != key
+        key = tomtomKey
         if (lat == null || lon == null) { has = false; invalidate(); return }
-        if (has && this.lat == lat && this.lon == lon) return
+        if (has && !keyChanged && this.lat == lat && this.lon == lon) return
         this.lat = lat
         this.lon = lon
         has = true
@@ -63,17 +73,17 @@ class MapaView(ctx: Context) : View(ctx) {
     }
 
     private fun load() {
-        val (fx, fy) = tileXY(lat, lon, ZOOM)
+        val z = zoom
+        val (fx, fy) = tileXY(lat, lon, z)
         val cx = floor(fx).toInt()
         val cy = floor(fy).toInt()
-        for (dx in -1..1) for (dy in -1..1) {
-            val x = cx + dx
-            val y = cy + dy
-            val key = "$ZOOM/$x/$y"
-            if (tiles.containsKey(key)) continue
-            Tiles.get(context, ZOOM, x, y) { bmp ->
+        val layers = if (sat) listOf(Tiles.SAT, Tiles.LABELS) else listOf(Tiles.OSM)
+        for (dx in -1..1) for (dy in -1..1) for (src in layers) {
+            val k = "$src/$z/${cx + dx}/${cy + dy}"
+            if (tiles.containsKey(k)) continue
+            Tiles.get(context, src, z, cx + dx, cy + dy, key) { bmp ->
                 if (bmp != null) {
-                    tiles[key] = bmp
+                    tiles[k] = bmp
                     invalidate()
                 }
             }
@@ -92,41 +102,46 @@ class MapaView(ctx: Context) : View(ctx) {
         c.drawColor(bg)
         if (has) {
             // o carro no meio; os quadrados em volta, na escala da tela
-            val (fx, fy) = tileXY(lat, lon, ZOOM)
+            val z = zoom
+            val (fx, fy) = tileXY(lat, lon, z)
             val size = TILE_DP * density
             val ox = w / 2f - (fx - floor(fx)).toFloat() * size
             val oy = h / 2f - (fy - floor(fy)).toFloat() * size
             val cx = floor(fx).toInt()
             val cy = floor(fy).toInt()
             var drew = 0
-            for (dx in -1..1) for (dy in -1..1) {
-                val bmp = tiles["$ZOOM/${cx + dx}/${cy + dy}"]
+            val layers = if (sat) listOf(Tiles.SAT, Tiles.LABELS) else listOf(Tiles.OSM)
+            for (src in layers) for (dx in -1..1) for (dy in -1..1) {
+                val bmp = tiles["$src/$z/${cx + dx}/${cy + dy}"] ?: continue
                 val left = ox + dx * size
                 val top = oy + dy * size
-                if (bmp != null) {
-                    rect.set(left, top, left + size, top + size)
-                    c.drawBitmap(bmp, null, rect, tilePaint)
-                    drew++
-                }
+                rect.set(left, top, left + size, top + size)
+                c.drawBitmap(bmp, null, rect, if (src == Tiles.OSM) darkPaint else plainPaint)
+                drew++
             }
             if (drew == 0) grid(c, w, h)
-            // o carro: um ponto com halo
+            // o carro: um ponto com halo e borda branca (aparece no satélite e no mapa escuro)
             p.style = Paint.Style.FILL
             p.color = ciano
-            p.alpha = 70
+            p.alpha = 80
             c.drawCircle(w / 2f, h / 2f, 18f * density, p)
             p.alpha = 255
-            c.drawCircle(w / 2f, h / 2f, 7f * density, p)
+            c.drawCircle(w / 2f, h / 2f, 7.5f * density, p)
             p.style = Paint.Style.STROKE
             p.strokeWidth = 2.5f * density
-            p.color = 0xFF0E1A2B.toInt()
-            c.drawCircle(w / 2f, h / 2f, 7f * density, p)
-            // a atribuição que o OpenStreetMap pede
+            p.color = 0xFFFFFFFF.toInt()
+            c.drawCircle(w / 2f, h / 2f, 7.5f * density, p)
+            // a atribuição das imagens
+            val credit = if (sat) "© TomTom, Maxar" else "© OpenStreetMap"
             p.style = Paint.Style.FILL
-            p.color = muted
             p.textSize = 10f * density
             p.textAlign = Paint.Align.RIGHT
-            c.drawText("© OpenStreetMap", w - 8f * density, h - 8f * density, p)
+            p.color = 0xAA0E1A2B.toInt()
+            val tw = p.measureText(credit)
+            rect.set(w - tw - 14f * density, h - 22f * density, w - 2f * density, h - 2f * density)
+            c.drawRoundRect(rect, 6f * density, 6f * density, p)
+            p.color = 0xFFDDE6F0.toInt()
+            c.drawText(credit, w - 8f * density, h - 8f * density, p)
         } else {
             grid(c, w, h)
             p.style = Paint.Style.FILL
@@ -150,7 +165,9 @@ class MapaView(ctx: Context) : View(ctx) {
     }
 
     companion object {
-        const val ZOOM = 16
+        /** O satélite mais perto (dá para ver as casas); o mapa aberto um pouco mais longe. */
+        const val SAT_ZOOM = 17
+        const val OSM_ZOOM = 16
         /** Cada quadrado de 256 px aparece com este tamanho (dp). */
         const val TILE_DP = 170f
 
@@ -165,8 +182,16 @@ class MapaView(ctx: Context) : View(ctx) {
     }
 }
 
-/** Os quadrados do mapa: do celular, se já baixados; senão do OpenStreetMap (um de cada vez, identificado). */
+/**
+ * Os quadrados do mapa: do celular, se já baixados; senão da internet. O satélite e os nomes das ruas vêm do TomTom
+ * (com a chave; o endereço novo do TomTom fica de reserva); o mapa aberto, do OpenStreetMap (identificado, como ele pede).
+ * A chave nunca vai para o nome dos arquivos.
+ */
 object Tiles {
+    const val SAT = "sat"
+    const val LABELS = "rot"
+    const val OSM = "osm"
+
     private val io = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
     private val http by lazy { OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build() }
@@ -176,18 +201,35 @@ object Tiles {
     /** Os testes desligam a internet do mapa (o quadriculado aparece no lugar). */
     @Volatile var enabled = true
 
-    fun get(ctx: Context, z: Int, x: Int, y: Int, done: (Bitmap?) -> Unit) {
+    /** Os endereços de um quadrado (o primeiro que responder vale). */
+    internal fun urls(src: String, z: Int, x: Int, y: Int, key: String): List<String> {
+        val k = Uri.encode(key)
+        return when (src) {
+            SAT -> listOf(
+                "https://api.tomtom.com/map/1/tile/sat/main/$z/$x/$y.jpg?key=$k",
+                "https://api.tomtom.com/maps/orbis/map-display/tile/satellite/$z/$x/$y.jpg?key=$k&apiVersion=1",
+            )
+            LABELS -> listOf("https://api.tomtom.com/map/1/tile/hybrid/main/$z/$x/$y.png?key=$k")
+            else -> listOf("https://tile.openstreetmap.org/$z/$x/$y.png")
+        }
+    }
+
+    fun get(ctx: Context, src: String, z: Int, x: Int, y: Int, key: String, done: (Bitmap?) -> Unit) {
         if (!enabled) return
         val dir = File(ctx.cacheDir, "mapa").apply { mkdirs() }
-        val f = File(dir, "$z-$x-$y.png")
+        val f = File(dir, "$src-$z-$x-$y")
         io.execute {
             val bmp = try {
                 if (!(f.exists() && System.currentTimeMillis() - f.lastModified() < KEEP_MS)) {
-                    val req = Request.Builder().url("https://tile.openstreetmap.org/$z/$x/$y.png")
-                        .header("User-Agent", "JarvisCelular/1.0 (app pessoal de um carro; github.com/wesleykostela-byte/Casa)")
-                        .build()
-                    http.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) resp.body?.bytes()?.let { f.writeBytes(it) }
+                    for (u in urls(src, z, x, y, key)) {
+                        val req = Request.Builder().url(u)
+                            .header("User-Agent", "JarvisCelular/1.0 (app pessoal de um carro; github.com/wesleykostela-byte/Casa)")
+                            .build()
+                        val ok = http.newCall(req).execute().use { resp ->
+                            val bytes = if (resp.isSuccessful) resp.body?.bytes() else null
+                            if (bytes != null && bytes.isNotEmpty()) { f.writeBytes(bytes); true } else false
+                        }
+                        if (ok) break
                     }
                 }
                 if (f.exists()) BitmapFactory.decodeFile(f.path) else null
