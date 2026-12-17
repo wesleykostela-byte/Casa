@@ -384,6 +384,47 @@ class V96Test {
         assertTrue(v === MapaRuas.vista(app))
     }
 
+    /** v110 (auditoria EST-05): com o carro andando, a vista nova é montada fora da linha da tela; até lá, fica a anterior. */
+    @Test
+    fun aVistaNovaEMontadaEmSegundoPlano() {
+        val c = cidade()
+        val chave = MapaRuas.chave(MapaRuas.ZOOM, MapaRuas.pedacoX(mx(0.0), MapaRuas.ZOOM), MapaRuas.pedacoY(my(0.0), MapaRuas.ZOOM))
+        MapaRuas.resetForTest(mapOf(chave to c.vias), mapOf(chave to c.fluxos))
+        Config(app).tomtomKey = "AbCdEfGh12345678"
+        MapaRuas.posicaoParaTeste(latCarro, lonCarro, 4.0)
+        val v1 = MapaRuas.vista(app)
+        assertNull(v1.status)
+        // andou um pouco: a tela segue com a vista de antes, e a nova chega logo depois
+        MapaRuas.posicaoParaTeste(latCarro + 0.0002, lonCarro, 4.0)
+        assertTrue(v1 === MapaRuas.vista(app))
+        var v2 = v1
+        val ate = System.currentTimeMillis() + 5_000L
+        while (v2 === v1 && System.currentTimeMillis() < ate) {
+            Thread.sleep(20)
+            v2 = MapaRuas.vista(app)
+        }
+        assertTrue("a vista nova não chegou", v2 !== v1)
+        assertNull(v2.status)
+        // as vias na ordem do desenho: as menores primeiro
+        val classes = v2.paraDesenhar.map { it.classe }
+        assertEquals(classes.sortedDescending(), classes)
+    }
+
+    /** v110 (auditoria EST-11): o trânsito só dos pedaços no caminho (200 m para cada lado), nunca fora da vista. */
+    @Test
+    fun transitoSoNoCaminho() {
+        var menor = 0
+        for (i in 0 until 24) {
+            val lon = MapaRuas.lonDe(mx(i * 100.0))
+            val todos = MapaRuas.pedacosDaVista(lat0, lon, 0.0)
+            val caminho = MapaRuas.pedacosDaVista(lat0, lon, 0.0, lado = MapaRuas.TRANSITO_LADO_M)
+            assertTrue(todos.containsAll(caminho))
+            assertTrue(caminho.isNotEmpty())
+            if (caminho.size < todos.size) menor++
+        }
+        assertTrue("o caminho nunca foi menor que a vista", menor > 0)
+    }
+
     // ---------- as telas ----------
 
     private fun dados(vista: MapaRuas.Vista?, speed: Int = 52, limit: Int? = 60, cena: Cena? = Cena(speed = 52.0)) = EstradaData(
