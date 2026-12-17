@@ -7,7 +7,7 @@ plugins {
 // estado do carro. Uma biblioteca só, para os dois nunca discordarem do formato.
 android {
     namespace = "com.wesley.nuvem"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         minSdk = 26

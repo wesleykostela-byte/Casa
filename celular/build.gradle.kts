@@ -6,7 +6,7 @@ plugins {
 // v101: o app do celular (Jarvis Celular): mostra o estado do carro que o Jarvis da central manda ao Firebase do Wesley.
 android {
     namespace = "com.wesley.jarviscelular"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.wesley.jarviscelular"

@@ -30,7 +30,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
-          gradle-version: "8.7"
+          gradle-version: "8.9"
 
       - name: Cache do Robolectric
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -40,6 +40,24 @@ jobs:
 
       - name: Baixar biblioteca de voz
         run: bash tools/baixar-voz.sh --so-biblioteca
+
+      # v113 (auditoria COD-16): o Gradle Wrapper, gerado uma vez aqui (com o SHA-256 da distribuição e do wrapper conferidos
+      # nos números publicados pela Gradle) e mostrado no log, em base64, para entrar no repositório
+      - name: Gradle Wrapper (só se faltar)
+        run: |
+          if [ ! -f gradlew ]; then
+            set -e
+            DIST_SHA=$(curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip.sha256)
+            gradle wrapper --gradle-version 8.9 --distribution-type bin --gradle-distribution-sha256-sum "$DIST_SHA" --no-daemon
+            JAR_SHA=$(curl -fsSL https://services.gradle.org/distributions/gradle-8.9-wrapper.jar.sha256)
+            echo "$JAR_SHA  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+            cat gradle/wrapper/gradle-wrapper.properties
+            for f in gradle/wrapper/gradle-wrapper.jar gradlew gradlew.bat gradle/wrapper/gradle-wrapper.properties; do
+              echo "===== WRAP $f"
+              gzip -9c "$f" | base64 -w 76
+              echo "===== FIM"
+            done
+          fi
 
       # v107 (auditoria COD-13): sem a linha de base de algum módulo, cria antes de compilar (o lint vital da release pararia
       # o build) e mostra no log, em base64, para ela entrar no repositório
