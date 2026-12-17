@@ -57,9 +57,10 @@ jobs:
           path: .voz-tmp
           key: voz-${{ hashFiles('tools/baixar-voz.sh') }}
 
-      # Voz embutida: biblioteca sherpa-onnx + voz Piper em português do Brasil (código aberto), versão fixa e conferida
-      - name: Baixar voz embutida
-        run: bash tools/baixar-voz.sh
+      # Voz embutida: só a biblioteca sherpa-onnx (versão fixa e conferida). v111 (auditoria COD-06): a voz Piper em português
+      # não entra mais no APK (eram 72 dos 109 MB): o app usa a que já tem no aparelho ou baixa uma vez da release voz-pt-br-3
+      - name: Baixar a biblioteca da voz
+        run: bash tools/baixar-voz.sh --so-biblioteca
 
       # O número da versão: o número da compilação mais o salto do arquivo versao-salto.txt. A compilação 98 virou a
       # versão 100 (o Mark 100); daí em diante segue 101, 102...

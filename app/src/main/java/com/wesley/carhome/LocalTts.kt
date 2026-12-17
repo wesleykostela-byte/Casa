@@ -481,10 +481,20 @@ object LocalTts {
             state = "Voz embutida: preparando (só na primeira vez demora)..."
             val dir = File(ctx.filesDir, ASSET_DIR)
             val marker = File(dir, ".versao")
+            // v111 (auditoria COD-06): a voz não vem mais dentro do APK. Vale a que já foi copiada no aparelho (a mesma voz,
+            // versão [VERSION]); um APK antigo, com a voz dentro, ainda copia; sem nenhuma das duas, baixa uma vez ([VozBaixar])
+            val inApk = hasAssets(ctx)
             if (!marker.exists() || marker.readText() != VERSION) {
-                dir.deleteRecursively()
-                copyAssets(ctx, ASSET_DIR, dir)
-                marker.writeText(VERSION)
+                if (inApk) {
+                    dir.deleteRecursively()
+                    copyAssets(ctx, ASSET_DIR, dir)
+                    marker.writeText(VERSION)
+                } else {
+                    val app = ctx.applicationContext
+                    state = "Voz embutida: baixando a voz (uma vez só, ${VozBaixar.BYTES / 1_000_000} MB)..."
+                    VozBaixar.start(app, dir, VERSION) { ok -> if (ok) genExec.execute { ensure(app) } }
+                    return false
+                }
             }
             val model = File(dir, "modelo.onnx")
             val tokens = File(dir, "tokens.txt")
@@ -494,18 +504,19 @@ object LocalTts {
                 "dados $dataFiles arquivos" + (if (File(data, "phontab").exists()) "" else " (FALTA phontab)") +
                 (if (File(data, "pt_dict").exists()) "" else " (FALTA pt_dict)")
 
-            // 1ª tentativa: tudo por caminho de arquivo. 2ª: modelo lido direto do APK.
+            // 1ª tentativa: tudo por caminho de arquivo. 2ª (só com a voz dentro do APK): modelo lido direto do APK.
             val attempts = listOf<Pair<String, () -> OfflineTts>>(
                 "arquivos" to {
                     OfflineTts(config = config(model.absolutePath, tokens.absolutePath, data.absolutePath))
                 },
+            ) + (if (!inApk) emptyList() else listOf<Pair<String, () -> OfflineTts>>(
                 "apk" to {
                     OfflineTts(
                         assetManager = ctx.assets,
                         config = config("$ASSET_DIR/modelo.onnx", "$ASSET_DIR/tokens.txt", data.absolutePath),
                     )
                 },
-            )
+            ))
             val notes = StringBuilder()
             for ((name, build) in attempts) {
                 try {
@@ -557,6 +568,13 @@ object LocalTts {
         if (lines.isEmpty()) "(nada no registro)" else lines.joinToString(" || ")
     } catch (e: Throwable) {
         "(não consegui ler o registro: ${e.message})"
+    }
+
+    /** A voz veio dentro do APK (versões até a 110, ou compilado em casa com a voz)? */
+    private fun hasAssets(ctx: Context): Boolean = try {
+        ctx.assets.list(ASSET_DIR)?.contains("modelo.onnx") == true
+    } catch (e: Exception) {
+        false
     }
 
     private fun copyAssets(ctx: Context, path: String, out: File) {
