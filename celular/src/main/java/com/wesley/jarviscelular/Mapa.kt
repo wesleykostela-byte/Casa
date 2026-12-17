@@ -27,8 +27,7 @@ import kotlin.math.tan
 /**
  * O mapinha de onde o carro está. v104, pedido do Wesley em 16/12: **satélite**, com os nomes das ruas por cima (as
  * imagens do TomTom, com a chave que o carro passa ao celular pelo Firebase); sem a chave, o mapa aberto
- * (OpenStreetMap) escurecido. Os quadrados ficam guardados no celular por 30 dias. Sem internet, um quadriculado com o
- * carro.
+ * (OpenStreetMap) escurecido. Sem internet, um quadriculado com o carro.
  */
 class MapaView(ctx: Context) : View(ctx) {
     private val density = ctx.resources.displayMetrics.density
@@ -55,6 +54,8 @@ class MapaView(ctx: Context) : View(ctx) {
     private var has = false
     private var key = ""
     private val tiles = HashMap<String, Bitmap>()
+    /** Os quadrados que a posição de agora usa (um quadrado que chega atrasado, de outra posição, fica de fora). */
+    private var current: Set<String> = emptySet()
 
     private val sat: Boolean get() = key.isNotBlank()
     private val zoom: Int get() = if (sat) SAT_ZOOM else OSM_ZOOM
@@ -78,11 +79,16 @@ class MapaView(ctx: Context) : View(ctx) {
         val cx = floor(fx).toInt()
         val cy = floor(fy).toInt()
         val layers = if (sat) listOf(Tiles.SAT, Tiles.LABELS) else listOf(Tiles.OSM)
+        // só os quadrados em volta do carro ficam na tela (o carro andando não enche a memória)
+        val wanted = HashSet<String>()
+        for (dx in -1..1) for (dy in -1..1) for (src in layers) wanted.add("$src/$z/${cx + dx}/${cy + dy}")
+        tiles.keys.retainAll(wanted)
+        current = wanted
         for (dx in -1..1) for (dy in -1..1) for (src in layers) {
             val k = "$src/$z/${cx + dx}/${cy + dy}"
             if (tiles.containsKey(k)) continue
             Tiles.get(context, src, z, cx + dx, cy + dy, key) { bmp ->
-                if (bmp != null) {
+                if (bmp != null && k in current && has) {
                     tiles[k] = bmp
                     invalidate()
                 }
@@ -183,9 +189,10 @@ class MapaView(ctx: Context) : View(ctx) {
 }
 
 /**
- * Os quadrados do mapa: do celular, se já baixados; senão da internet. O satélite e os nomes das ruas vêm do TomTom
- * (com a chave; o endereço novo do TomTom fica de reserva); o mapa aberto, do OpenStreetMap (identificado, como ele pede).
- * A chave nunca vai para o nome dos arquivos.
+ * Os quadrados do mapa. O satélite e os nomes das ruas vêm do TomTom (com a chave; o endereço novo do TomTom fica de
+ * reserva) e ficam **só na memória** enquanto o app está aberto (as regras do TomTom: nada de guardar os mapas deles).
+ * O mapa aberto vem do OpenStreetMap (identificado, como ele pede) e fica guardado no celular por 30 dias (o
+ * OpenStreetMap pede para guardar). A chave nunca vai para nome de arquivo nem para o registro.
  */
 object Tiles {
     const val SAT = "sat"
@@ -200,6 +207,9 @@ object Tiles {
 
     /** Os testes desligam a internet do mapa (o quadriculado aparece no lugar). */
     @Volatile var enabled = true
+
+    /** TomTom: os últimos quadrados, só na memória (cerca de 9 MB). */
+    private val mem = android.util.LruCache<String, Bitmap>(36)
 
     /** Os endereços de um quadrado (o primeiro que responder vale). */
     internal fun urls(src: String, z: Int, x: Int, y: Int, key: String): List<String> {
@@ -216,27 +226,40 @@ object Tiles {
 
     fun get(ctx: Context, src: String, z: Int, x: Int, y: Int, key: String, done: (Bitmap?) -> Unit) {
         if (!enabled) return
-        val dir = File(ctx.cacheDir, "mapa").apply { mkdirs() }
-        val f = File(dir, "$src-$z-$x-$y")
+        val name = "$src-$z-$x-$y"
+        if (src != OSM) mem.get(name)?.let { done(it); return }
         io.execute {
             val bmp = try {
-                if (!(f.exists() && System.currentTimeMillis() - f.lastModified() < KEEP_MS)) {
-                    for (u in urls(src, z, x, y, key)) {
-                        val req = Request.Builder().url(u)
-                            .header("User-Agent", "JarvisCelular/1.0 (app pessoal de um carro; github.com/wesleykostela-byte/Casa)")
-                            .build()
-                        val ok = http.newCall(req).execute().use { resp ->
-                            val bytes = if (resp.isSuccessful) resp.body?.bytes() else null
-                            if (bytes != null && bytes.isNotEmpty()) { f.writeBytes(bytes); true } else false
-                        }
-                        if (ok) break
-                    }
+                if (src == OSM) osm(ctx, name, z, x, y) else download(src, z, x, y, key)?.let {
+                    BitmapFactory.decodeByteArray(it, 0, it.size)
                 }
-                if (f.exists()) BitmapFactory.decodeFile(f.path) else null
-            } catch (e: Exception) {
-                if (f.exists()) BitmapFactory.decodeFile(f.path) else null
-            }
+            } catch (e: Exception) { null }
+            if (bmp != null && src != OSM) mem.put(name, bmp)
             main.post { done(bmp) }
         }
+    }
+
+    /** O mapa aberto: do celular se baixado há menos de 30 dias; senão da internet (e guarda). */
+    private fun osm(ctx: Context, name: String, z: Int, x: Int, y: Int): Bitmap? {
+        val dir = File(ctx.cacheDir, "mapa").apply { mkdirs() }
+        val f = File(dir, name)
+        if (!(f.exists() && System.currentTimeMillis() - f.lastModified() < KEEP_MS)) {
+            try { download(OSM, z, x, y, "")?.let { f.writeBytes(it) } } catch (e: Exception) { }
+        }
+        return if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+    }
+
+    /** Baixa um quadrado (o primeiro endereço que responder). */
+    private fun download(src: String, z: Int, x: Int, y: Int, key: String): ByteArray? {
+        for (u in urls(src, z, x, y, key)) {
+            val req = Request.Builder().url(u)
+                .header("User-Agent", "JarvisCelular/1.0 (app pessoal de um carro; github.com/wesleykostela-byte/Casa)")
+                .build()
+            val bytes = try {
+                http.newCall(req).execute().use { resp -> if (resp.isSuccessful) resp.body?.bytes() else null }
+            } catch (e: Exception) { null }
+            if (bytes != null && bytes.isNotEmpty()) return bytes
+        }
+        return null
     }
 }
