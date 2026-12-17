@@ -122,8 +122,15 @@ object CarHelper {
         }, "farol-espera").apply { isDaemon = true }.start()
     }
 
+    /** v109 (auditoria EST-02): os pedidos que mexem no carro; rodam numa linha própria, um de cada vez. */
+    private val COMMANDS = setOf("janelas", "ar", "portamalas")
+
     /** Atende os pedidos, um por conexão, até o servidor ser fechado. (Os testes usam isto direto.) */
     internal fun serve(server: ServerSocket, token: String, version: Long, bus: CarBus, car: Handler, exitOnQuit: Boolean = true) {
+        // v109 (auditoria EST-02): cada chamada ao carro de um comando passa pela linha do carro, e o comando em si espera o
+        // carro confirmar numa linha própria: as leituras (painel, vigia) seguem durante o comando
+        bus.carThread = car
+        val commands = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "comandos").apply { isDaemon = true } }
         while (!server.isClosed) {
             val s: Socket = try {
                 server.accept()
@@ -156,6 +163,11 @@ object CarHelper {
                         log("${parts.getOrNull(1)}: o app já tinha desistido; não executei")
                         JSONObject().put("ok", false).put("erro", "vencido")
                     }
+                    parts.getOrNull(1) in COMMANDS -> {
+                        handedOff = true
+                        runCommand(commands, s, parts, deadline, version, bus)
+                        continue
+                    }
                     else -> onCarThread(car, parts.getOrNull(1).orEmpty()) { bus.handle(parts.drop(1)) }
                 }
                 out.put("v", version)
@@ -181,6 +193,46 @@ object CarHelper {
      * Roda na linha do carro e espera a resposta (no máximo 25 s). O que demorar mais de 2 s vai para o registro do
      * ajudante, com o nome do pedido ([label]): é o sinal de que a central está engasgando.
      */
+    /**
+     * v109 (auditoria EST-02): roda um comando na linha dos comandos (um de cada vez) e responde de lá. Confere o prazo de
+     * novo na hora de começar: um comando que ficou na fila atrás de outro, e que o app já abandonou, não é executado.
+     */
+    private fun runCommand(
+        commands: java.util.concurrent.ExecutorService, s: Socket, parts: List<String>, deadline: Long, version: Long, bus: CarBus,
+    ) {
+        val label = parts.getOrNull(1).orEmpty()
+        try {
+            commands.execute {
+                try {
+                    val t0 = android.os.SystemClock.elapsedRealtime()
+                    val out = if (deadline > 0L && System.currentTimeMillis() > deadline) {
+                        log("$label: o app já tinha desistido; não executei")
+                        JSONObject().put("ok", false).put("erro", "vencido")
+                    } else {
+                        try {
+                            bus.handle(parts.drop(1))
+                        } catch (e: Throwable) {
+                            JSONObject().put("ok", false).put("erro", "falha").put("problema", CarBus.describe(e))
+                        }
+                    }
+                    val ms = android.os.SystemClock.elapsedRealtime() - t0
+                    if (ms > 2_000L) log("$label: o carro levou $ms ms")
+                    out.put("v", version)
+                    s.getOutputStream().write((out.toString() + "\n").toByteArray(Charsets.UTF_8))
+                    s.getOutputStream().flush()
+                    if (label in LOGGED) log("${parts.drop(1).joinToString(" ").take(60)} -> ok=${out.optBoolean("ok")} ${out.optString("erro")}")
+                } catch (e: Throwable) {
+                    log("comando: ${CarBus.describe(e)}")
+                } finally {
+                    try { s.close() } catch (e: Throwable) { }
+                }
+            }
+        } catch (e: Throwable) {
+            log("comando não entrou na fila: ${CarBus.describe(e)}")
+            try { s.close() } catch (x: Throwable) { }
+        }
+    }
+
     private fun onCarThread(car: Handler, label: String = "farol", work: () -> JSONObject): JSONObject {
         val t0 = android.os.SystemClock.elapsedRealtime()
         val result = AtomicReference<JSONObject>()

@@ -8,8 +8,8 @@ class BYDAutoAcDevice private constructor() : AbsBYDAutoDevice() {
     override fun getType(): Int = 1000
 
     fun getAcStartState(): Int = FakeCar.acOn
-    fun start(source: Int): Int { FakeCar.calls += "start($source)"; FakeCar.acOn = 1; return 0 }
-    fun stop(source: Int): Int { FakeCar.calls += "stop($source)"; FakeCar.acOn = 0; return 0 }
+    fun start(source: Int): Int { FakeCar.calls += "start($source)"; if (!FakeCar.acStuck) FakeCar.acOn = 1; return 0 }
+    fun stop(source: Int): Int { FakeCar.calls += "stop($source)"; if (!FakeCar.acStuck) FakeCar.acOn = 0; return 0 }
 
     // o nome tem o erro de digitação, como o de verdade
     fun getTemprature(area: Int): Int = when (area) {

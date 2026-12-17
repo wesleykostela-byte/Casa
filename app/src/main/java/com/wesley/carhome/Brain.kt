@@ -797,7 +797,7 @@ object Brain {
             "portão",
             "marcado à mão na tela: ${if (closed) "fechado" else "aberto"} (não acionei o portão; sensor de fechado: ${fca ?: "sem leitura"})",
         )
-        try { PortaoLog.manual(closed, now) } catch (e: Exception) { }
+        parte("histórico do portão") { PortaoLog.manual(closed, now) }
         return GateInfo(if (closed) GateInfo.State.CLOSED else GateInfo.State.OPEN, now, manual = true)
     }
 
@@ -891,14 +891,14 @@ object Brain {
                         leftClosedAfter?.let { "saiu do fechado em ${(it / 1000).coerceAtLeast(1)} s" to true }
                             ?: ("o sensor continuou marcando fechado por 60 s" to false)
                     }
-                    try { PortaoLog.result(logAt, r.first, r.second) } catch (e: Exception) { }
+                    parte("histórico do portão") { PortaoLog.result(logAt, r.first, r.second) }
                 }
                 if (close && watchSeq == mine && !closedSeen && sensorMapping().isNotEmpty()) {
                     val closedAt = lastCommandAt
                     unconfirmedClose = closedAt
                     unconfirmedFca = lastFca
                     Registro.i("portão", "o sensor de fechado não avisou em 60 s depois de fechar: a tela avisa que não confirmou (toque no estado para marcar fechado); confiro de novo 2, 5 e 15 min depois")
-                    lastSt?.let { st -> try { gateListener?.invoke(infoFrom(st, trigger)) } catch (e: Exception) { } }
+                    lastSt?.let { st -> parte("tela do portão") { gateListener?.invoke(infoFrom(st, trigger)) } }
                     // a tela volta a ler o portão sozinha enquanto esta conferência espera
                     if (watchSeq == mine) watching = false
                     recheckClosed(t, id, trigger, mine, closedAt, logAt)
@@ -927,8 +927,8 @@ object Brain {
                 if (gatePos(fca, fcf) == Pos.CLOSED) {
                     if (unconfirmedClose == closedAt) unconfirmedClose = 0L
                     Registro.i("portão", "o sensor de fechado confirmou na conferência de $min min depois de fechar")
-                    if (logAt > 0L) try { PortaoLog.result(logAt, "o sensor de fechado confirmou $min min depois", true) } catch (e: Exception) { }
-                    try { gateListener?.invoke(infoFrom(st, trigger)) } catch (e: Exception) { }
+                    if (logAt > 0L) parte("histórico do portão") { PortaoLog.result(logAt, "o sensor de fechado confirmou $min min depois", true) }
+                    parte("tela do portão") { gateListener?.invoke(infoFrom(st, trigger)) }
                     return
                 }
                 Registro.i("portão", "conferência de $min min depois de fechar: o sensor ainda não marca fechado (${trigger}_fca=$fca ${trigger}_fcf=$fcf)")
@@ -937,7 +937,7 @@ object Brain {
             }
         }
         if (logAt > 0L && watchSeq == mine && unconfirmedClose == closedAt) {
-            try { PortaoLog.result(logAt, "o sensor de fechado não confirmou nem 15 min depois", false) } catch (e: Exception) { }
+            parte("histórico do portão") { PortaoLog.result(logAt, "o sensor de fechado não confirmou nem 15 min depois", false) }
         }
     }
 
@@ -1334,7 +1334,7 @@ object Brain {
         flashable?.done?.set(true)
         pending = p
         flashable = if (flash) p else null
-        if (flash) try { FlashYes.watch(ctx, p.id) } catch (e: Throwable) { }
+        if (flash) try { FlashYes.watch(ctx, p.id) } catch (e: Throwable) { Falhas.anota("sim pelo sinal de luz", e) }
     }
 
     /** A pergunta [id] ainda espera um sinal de luz alta? */
@@ -1412,7 +1412,7 @@ object Brain {
                 if (!p.done.compareAndSet(false, true)) return null
                 if (flashable === p) flashable = null
                 Registro.i("pergunta", "\"${p.question}\" -> não (\"${forLog(text)}\")")
-                try { p.onNo?.invoke() } catch (e: Exception) { }
+                parte("resposta não") { p.onNo?.invoke() }
                 Answer("Tudo bem.", false)
             }
             Reply.YES -> {

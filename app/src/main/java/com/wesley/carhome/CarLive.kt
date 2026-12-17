@@ -106,6 +106,8 @@ object CarLive {
                     good
                 } catch (e: Exception) {
                     lastError = e.message ?: e.javaClass.simpleName
+                    // v109 (auditoria EST-06): um erro do próprio app (não do carro) fica anotado
+                    if (e !is CarException) Falhas.anota("leitura do painel", e)
                     false
                 }
                 val now = SystemClock.elapsedRealtime()
@@ -127,13 +129,13 @@ object CarLive {
                 }
                 Stats.lineIfDue(now)?.let { Registro.i("carro", it) }
                 // v79: a plaquinha de velocidade (GPS rápido e a leitura do Waze) anda junto com a leitura do painel
-                try { Limite.tick(app, CarLink.live?.speed) } catch (e: Exception) { }
+                parte("plaquinha de velocidade") { Limite.tick(app, CarLink.live?.speed) }
                 Thread.sleep(delayAfter(ok, took, parked, Abertura.showing))
             }
         } catch (e: InterruptedException) {
         } finally {
             synchronized(this) { thread = null }
-            try { Limite.idle(app) } catch (e: Exception) { }
+            parte("plaquinha de velocidade (parar)") { Limite.idle(app) }
         }
     }
 

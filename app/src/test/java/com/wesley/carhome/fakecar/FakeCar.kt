@@ -34,6 +34,8 @@ object FakeCar {
     var tempOnlyFromVoice = false
     /** O carro aceita os comandos das janelas, mas elas não se mexem. */
     var windowsStuck = false
+    /** v109: o carro aceita ligar e desligar o ar, mas o ar não muda (o comando espera a confirmação até desistir). */
+    var acStuck = false
     /** v87: o ACC e a assistência (velocidade programada, distância, faixas, TJA) e os sensores de estacionamento. */
     var accSpeed = 110
     var accDistance = 3
@@ -62,7 +64,7 @@ object FakeCar {
     fun reset() {
         windows = IntArray(4); doors = IntArray(6); power = 3; speed = 0.0; gear = 1; highBeam = 0; lowBeam = 0; engineRpm = 0; energyMode = 2
         acOn = 0; acTemp = 22; acTempPassenger = 22; fan = 3; mode = 1; cycle = 0; outside = 31; separate = 0
-        tempOnlyFromVoice = false; windowsStuck = false
+        tempOnlyFromVoice = false; windowsStuck = false; acStuck = false
         accSpeed = 110; accDistance = 3; lane = 0; tja = 0; radar = intArrayOf(255, 1200, 800, 255)
         turnLeft = 0; turnRight = 0; brake = 0; features = HashMap()
         accColor = 0; accSetSpeed = 110; accGap = 0; lanePos = 1; turnState = null; flash = 1; reverseLight = 2

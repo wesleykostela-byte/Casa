@@ -3,6 +3,8 @@ package com.wesley.carhome
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,10 +76,42 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     /** Por que cada parte do carro não abriu, ou o último erro de um método ("ac.start" -> motivo). */
     val problems = LinkedHashMap<String, String>()
 
+    /**
+     * v109 (auditoria EST-02): a linha do carro. Com ela, um comando (ar, janelas, porta-malas) roda numa linha própria e só
+     * cada chamada ao carro passa pela linha do carro: enquanto o comando espera o carro confirmar, as leituras do painel
+     * continuam (antes ficavam paradas na fila até uns 9 s). Todo o estado daqui (instâncias, métodos, problemas) só é mexido
+     * na linha do carro. Null (os testes que chamam direto): roda aqui mesmo.
+     */
+    @Volatile var carThread: Handler? = null
+
+    private fun <T> onCar(work: () -> T): T {
+        val h = carThread ?: return work()
+        if (Looper.myLooper() == h.looper) return work()
+        val result = java.util.concurrent.atomic.AtomicReference<Any?>()
+        val error = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val done = java.util.concurrent.CountDownLatch(1)
+        val posted = h.post {
+            try {
+                result.set(work())
+            } catch (e: Throwable) {
+                error.set(e)
+            } finally {
+                done.countDown()
+            }
+        }
+        if (!posted) throw IllegalStateException("a linha do carro parou")
+        if (!done.await(CALL_WAIT_S, java.util.concurrent.TimeUnit.SECONDS)) throw IllegalStateException("o carro não respondeu em $CALL_WAIT_S s")
+        error.get()?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return result.get() as T
+    }
+
     // ---------- acesso às classes do carro ----------
 
     /** A instância de uma parte do carro ("ac", "bodywork"...), ou null (o motivo fica em [problems]). */
-    fun device(name: String): Any? {
+    fun device(name: String): Any? = onCar { deviceHere(name) }
+
+    private fun deviceHere(name: String): Any? {
         instances[name]?.let { return it }
         val cls = DEVICES[name] ?: AccLeitor.ACC_DEVICES[name] ?: return null
         failedAt[name]?.let { if (SystemClock.elapsedRealtime() - it < RETRY_MS) return null }
@@ -108,7 +142,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     }
 
     /** Constante (static) de uma classe do carro, pelo nome; `fallback` se ela não existir. */
-    fun const(dev: String, field: String, fallback: Int): Int {
+    fun const(dev: String, field: String, fallback: Int): Int = onCar { constHere(dev, field, fallback) }
+
+    private fun constHere(dev: String, field: String, fallback: Int): Int {
         val key = "$dev.$field"
         if (!consts.containsKey(key)) {
             consts[key] = try {
@@ -121,7 +157,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     }
 
     /** Número de uma função do carro pelo nome (em BYDAutoFeatureIds ou nos grupos dentro dela). */
-    fun featureId(name: String): Int? {
+    fun featureId(name: String): Int? = onCar { featureIdHere(name) }
+
+    private fun featureIdHere(name: String): Int? {
         if (!features.containsKey(name)) {
             features[name] = try {
                 val root = Class.forName(base + "BYDAutoFeatureIds")
@@ -153,7 +191,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     }
 
     /** Chama `name(args...)` numa parte do carro. Devolve o resultado, ou null (o motivo fica em [problems]). */
-    fun call(dev: String, name: String, vararg args: Int): Any? {
+    fun call(dev: String, name: String, vararg args: Int): Any? = onCar { callHere(dev, name, *args) }
+
+    private fun callHere(dev: String, name: String, vararg args: Int): Any? {
         val d = device(dev) ?: return null
         val m = method(d.javaClass, name, args.size)
         if (m == null) {
@@ -201,7 +241,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     private fun deviceType(dev: String): Int? = int(dev, "getType") ?: int(dev, "getDevicetype")
 
     /** Escreve uma função do carro pelo número (o "set" genérico das classes do carro). Devolve o código ou null. */
-    fun setFeature(dev: String, id: Int, value: Int): Int? {
+    fun setFeature(dev: String, id: Int, value: Int): Int? = onCar { setFeatureHere(dev, id, value) }
+
+    private fun setFeatureHere(dev: String, id: Int, value: Int): Int? {
         val d = device(dev) ?: return null
         val type = deviceType(dev) ?: run {
             problems["$dev.set"] = "sem o tipo do aparelho"
@@ -601,8 +643,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
         return r.put("ok", true)
     }
 
-    private fun lastProblem(dev: String): String? =
+    private fun lastProblem(dev: String): String? = onCar {
         problems.entries.lastOrNull { it.key == dev || it.key.startsWith("$dev.") }?.let { "${it.key}: ${it.value}" }
+    }
 
     /** Espera até `ms` a condição ficar verdadeira, lendo a cada 250 ms. */
     private fun settle(ms: Long, ok: () -> Boolean): Boolean {
@@ -722,6 +765,9 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
 
     companion object {
         const val BASE = "android.hardware.bydauto."
+
+        /** v109: quanto um comando espera por cada chamada ao carro (a linha do carro pode estar numa leitura longa). */
+        private const val CALL_WAIT_S = 10L
         private const val RETRY_MS = 60_000L
 
         const val WIN_OPEN = 1

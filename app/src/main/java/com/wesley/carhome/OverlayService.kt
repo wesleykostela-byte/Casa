@@ -86,7 +86,7 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // v85: antes de tudo (no caminho do aviso, antes, o Brain nem era carregado: dois toques durante um aviso de
         // pneu num processo novo davam "configure a chave" ou um erro)
-        try { Brain.reload(this) } catch (e: Throwable) { }
+        try { Brain.reload(this) } catch (e: Throwable) { Falhas.anota("janelinha: recarregar", e) }
         val question = intent?.getStringExtra(EXTRA_ASK)
         val result = intent?.getStringExtra(EXTRA_SAY)
         if (result != null) {
@@ -608,7 +608,7 @@ class OverlayService : Service() {
             wm = manager; card = box; title = t; body = b
             // v106: de ré, a janelinha some (continua falando e ouvindo) e a câmera de ré fica livre
             cardShowing = true
-            try { CarLive.poke(this) } catch (e: Exception) { }
+            parte("janelinha: leitura do carro") { CarLive.poke(this) }
             main.removeCallbacks(reverseWatch)
             main.post(reverseWatch)
             true

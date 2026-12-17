@@ -79,6 +79,11 @@ data class EstadoCarro(
      * já pulou uma hora sozinho: com esta hora, o celular corrige os horários do carro ([corrigido]).
      */
     val servidorEm: Long? = null,
+    // ---------- v109 (auditoria SEG-03) ----------
+    /** Quando a área do portão (a casa, o raio) ou o PIN mudou no carro pela última vez (relógio da central, ms). */
+    val portaoMudouEm: Long? = null,
+    /** O que mudou: "a casa", "o raio", "o PIN" (ou juntos: "a casa e o raio"). */
+    val portaoMudou: String? = null,
 ) {
     /** Quanto o relógio da central está atrasado (positivo) ou adiantado (negativo) em relação ao servidor; 0 = sem saber. */
     val desvioMs: Long get() = servidorEm?.let { it - em }?.takeIf { kotlin.math.abs(it) >= DESVIO_MIN_MS } ?: 0L
@@ -90,7 +95,7 @@ data class EstadoCarro(
     fun corrigido(): EstadoCarro {
         val d = desvioMs
         if (d == 0L) return this
-        return copy(em = em + d, desligadoEm = desligadoEm?.plus(d), localEm = localEm?.plus(d))
+        return copy(em = em + d, desligadoEm = desligadoEm?.plus(d), localEm = localEm?.plus(d), portaoMudouEm = portaoMudouEm?.plus(d))
     }
 
     /** Em casa (até 100 m da casa salva no carro). */
@@ -155,6 +160,7 @@ data class EstadoCarro(
         manutencao?.let { o.put("manutencao", it) }
         desligadoAprox?.let { o.put("desligado_aprox", it) }
         servidorEm?.let { o.put("srv", it) }
+        portaoMudouEm?.let { o.put("portao_mudou", JSONObject().put("em", it).put("o_que", portaoMudou ?: "")) }
         return o
     }
 
@@ -288,6 +294,8 @@ data class EstadoCarro(
                 manutencao = o.optString("manutencao").ifBlank { null },
                 desligadoAprox = o.boolOrNull("desligado_aprox"),
                 servidorEm = o.longOrNull("srv"),
+                portaoMudouEm = o.optJSONObject("portao_mudou")?.longOrNull("em"),
+                portaoMudou = o.optJSONObject("portao_mudou")?.optString("o_que")?.ifBlank { null },
             )
         }
 

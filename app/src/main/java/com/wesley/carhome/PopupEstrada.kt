@@ -204,11 +204,14 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
     }
 
     companion object {
-        /** 232 x 356 dp: na tela do King (1920 x 1080, 240 dpi) dá 348 x 534 pixels; a área do app tem 604 dp de altura. v106: botões de 60 dp (eram 44), para tocar dirigindo. */
+        /**
+         * 232 x 364 dp: na tela do King (1920 x 1080, 240 dpi) dá 348 x 546 pixels; a área do app tem 604 dp de altura.
+         * v106: botões de 60 dp (eram 44); v109 (auditoria USO-16): 68 dp, para tocar dirigindo (o pop-up cresceu junto).
+         */
         const val WIDTH_DP = 232f
-        const val HEIGHT_DP = 356f
+        const val HEIGHT_DP = 364f
         private const val PAD_DP = 12f
-        private const val BUTTON_DP = 60f
+        private const val BUTTON_DP = 68f
         private const val PANEL = 0xF0152538.toInt()
 
         const val NONE = 0

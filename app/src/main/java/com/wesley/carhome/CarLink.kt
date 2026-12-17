@@ -129,13 +129,13 @@ object CarLink {
             // o carro voltou a responder: a próxima reabertura, se precisar, pode ser na hora
             if (s.hasData && via == "ajudante") restarts = 0
             // o motor no registro quando muda (modo EV/HEV, gira ou não): para conferir o EV no carro
-            if (via == "ajudante") try { EngineLog.check(s, cmd == "ler") } catch (e: Exception) { }
+            if (via == "ajudante") parte("motor no registro") { EngineLog.check(s, cmd == "ler") }
             when (word) {
                 "ler" -> full = s
                 "resumo" -> quick = s
                 else -> live = s
             }
-            try { listener?.invoke(s) } catch (e: Exception) { }
+            parte("quem ouve o carro") { listener?.invoke(s) }
         }
         return r
     }

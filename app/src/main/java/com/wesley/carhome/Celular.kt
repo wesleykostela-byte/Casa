@@ -168,6 +168,18 @@ object Celular {
         send(app, offAt = at, why = "desligou", force = true)
     }
 
+    /**
+     * v109 (auditoria SEG-03): a casa, o raio ou o PIN do portão mudou no carro: manda já, para o celular avisar o dono (se
+     * não foi ele, ele fica sabendo).
+     */
+    fun gateAreaChanged(ctx: Context) {
+        val app = ctx.applicationContext
+        val cfg = Config(app)
+        if (!configured(cfg)) return
+        val off = if (CarNow.latest()?.on == false) cfg.fbOffAt.takeIf { it > 0L } else null
+        send(app, offAt = off, why = "o portão mudou", force = true)
+    }
+
     /** O carro ligou: o "desligado às" anterior não vale mais. */
     fun onCarOn(ctx: Context) {
         val cfg = Config(ctx.applicationContext)
@@ -317,6 +329,8 @@ object Celular {
             evPctMes = stats?.month?.takeIf { it.km >= 1.0 }?.let { (it.evKm / it.km * 100).roundToInt().coerceIn(0, 100) },
             manutencao = if (light) null else try { Manutencao.nextLine(app) } catch (e: Exception) { null },
             desligadoAprox = if (on == false && cfg.fbOffApprox) true else null,
+            portaoMudouEm = cfg.gateAreaChangedAt.takeIf { it > 0L },
+            portaoMudou = cfg.gateAreaChangedText.ifBlank { null },
         )
     }
 }

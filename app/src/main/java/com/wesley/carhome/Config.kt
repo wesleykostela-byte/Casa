@@ -7,6 +7,8 @@ data class Light(val name: String, val deviceId: String, val code: String)
 /** Guarda as configurações no próprio aparelho (SharedPreferences). */
 class Config(ctx: Context) {
     private val p = ctx.getSharedPreferences("carhome", Context.MODE_PRIVATE)
+    // v109: só para avisar o celular de uma mudança no portão (fraca: o Config fica guardado em objetos que vivem o app todo)
+    private val appRef = java.lang.ref.WeakReference(ctx.applicationContext ?: ctx)
 
     init {
         // v7: o navegador padrão passou a ser o Waze (troca uma vez; depois vale o que estiver nas Configurações)
@@ -254,6 +256,7 @@ class Config(ctx: Context) {
         put("gate_pin_salt", salt)
         put("gate_pin_hash", pinHash(salt, pin))
         gatePinFails = 0
+        noteGateAreaChange("o PIN")
     }
 
     fun checkGatePin(pin: String): Boolean {
@@ -315,12 +318,16 @@ class Config(ctx: Context) {
     }
 
     fun setHome(lat: Double, lon: Double) {
+        val before = home()
         p.edit().putString("home_lat", "%.6f".format(java.util.Locale.US, lat))
             .putString("home_lon", "%.6f".format(java.util.Locale.US, lon)).apply()
+        if (before == null || CarLocation.distanceM(before.first, before.second, lat, lon) > 5f) noteGateAreaChange("a casa")
     }
 
     fun clearHome() {
+        val had = home() != null
         p.edit().remove("home_lat").remove("home_lon").apply()
+        if (had) noteGateAreaChange("a casa (apagada)")
     }
 
     /** "1.500000, 2.500000" (como o Google Maps mostra), ou vazio. */
@@ -330,7 +337,32 @@ class Config(ctx: Context) {
     /** Distância máxima de casa, em metros, para abrir ou fechar o portão. */
     var homeRadius: Int
         get() = s("home_radius", "500").toIntOrNull()?.coerceIn(MIN_RADIUS, MAX_RADIUS) ?: 500
-        set(v) = put("home_radius", v.coerceIn(MIN_RADIUS, MAX_RADIUS).toString())
+        set(v) {
+            val nv = v.coerceIn(MIN_RADIUS, MAX_RADIUS)
+            val old = homeRadius
+            put("home_radius", nv.toString())
+            if (nv != old) noteGateAreaChange("o raio")
+        }
+
+    /**
+     * v109 (auditoria SEG-03): quando a área do portão (a casa, o raio) ou o PIN mudou pela última vez (relógio da central,
+     * ms) e o que mudou. Vai para o celular, que avisa o dono ("se não foi você, confira").
+     */
+    val gateAreaChangedAt: Long get() = s("gate_area_changed_at").toLongOrNull() ?: 0L
+
+    /** O que mudou por último: "a casa", "o raio", "o PIN", ou juntos ("a casa e o raio"). Vazio = nada. */
+    val gateAreaChangedText: String get() = joinWhat(s("gate_area_changed").split('|').filter { it.isNotBlank() })
+
+    /** Anota a mudança [what]; junta com a anterior se foram juntas (menos de 1 minuto), e avisa o celular. */
+    internal fun noteGateAreaChange(what: String, now: Long = System.currentTimeMillis()) {
+        val prev = s("gate_area_changed").split('|').filter { it.isNotBlank() }
+        val together = now - gateAreaChangedAt in 0..60_000L
+        val items = if (together) (prev + what).distinct() else listOf(what)
+        putNow("gate_area_changed", items.joinToString("|"))
+        putNow("gate_area_changed_at", now.toString())
+        try { Registro.i("portão", "mudou no carro: ${joinWhat(items)}") } catch (e: Throwable) { }
+        try { appRef.get()?.let { Celular.gateAreaChanged(it) } } catch (e: Throwable) { }
+    }
 
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
@@ -898,6 +930,10 @@ class Config(ctx: Context) {
     }
 
     companion object {
+        /** "a casa", "a casa e o raio", "a casa, o raio e o PIN". */
+        internal fun joinWhat(items: List<String>): String =
+            if (items.size <= 1) items.joinToString("") else items.dropLast(1).joinToString(", ") + " e " + items.last()
+
         /**
          * v85: as mesmas preferências do app, para valores novos guardados fora desta classe (cada parte do app usa
          * chaves com o próprio prefixo, ex.: "v85_mapa_..."). Assim várias partes mudam sem mexer neste arquivo.

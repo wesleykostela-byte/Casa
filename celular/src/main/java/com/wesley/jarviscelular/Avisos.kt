@@ -32,6 +32,9 @@ object Avisos {
     private const val ID_ABERTO = 1_001
     /** v106: as chaves avisadas ficam guardadas por 3 dias. */
     private const val KEEP_KEYS_MS = 3 * 24 * 60 * 60_000L
+
+    /** v109: a mudança no portão do carro é avisada até 2 dias depois (as chaves avisadas ficam 3 dias: não repete). */
+    internal const val PORTAO_AVISO_MS = 2 * 24 * 60 * 60_000L
     private val lock = Any()
 
     class Aviso(val key: String, val titulo: String, val texto: String)
@@ -50,6 +53,16 @@ object Avisos {
     internal fun check(e: EstadoCarro, now: Long, avisados: Set<String>): List<Aviso> {
         if (now - e.em > OLD_MS) return emptyList()
         val out = ArrayList<Aviso>()
+        // v109 (auditoria SEG-03): a casa, o raio ou o PIN do portão mudou no carro: o dono fica sabendo (se não foi ele, confere)
+        val mudouEm = e.portaoMudouEm
+        if (mudouEm != null && mudouEm > 0L && now - mudouEm in 0 until PORTAO_AVISO_MS) {
+            val h = SimpleDateFormat("dd/MM 'às' HH:mm", Locale("pt", "BR")).format(Date(mudouEm))
+            out += Aviso(
+                "portao-$mudouEm",
+                "Mudança no portão do carro",
+                "No Jarvis do carro, mudaram ${e.portaoMudou ?: "a área do portão"} ($h). Se não foi você, confira as Configurações no carro.",
+            )
+        }
         if (e.ligado == false) {
             val off = e.desligadoEm ?: e.em
             val itens = abertos(e)
@@ -88,7 +101,7 @@ object Avisos {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Avisos do carro", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Janela aberta, porta-malas aberto, pneu baixo"
+                description = "Janela aberta, porta-malas aberto, pneu baixo, mudança no portão"
             })
         }
     }

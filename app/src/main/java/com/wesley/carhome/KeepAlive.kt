@@ -105,7 +105,7 @@ class KeepAliveService : Service() {
         // dados do carro para a tela e o aviso de "desligou com janela aberta"
         CarWatch.start(this)
         // v103: o portão no sinal de luz substitui as perguntas da ré e do D (uma vez só)
-        try { Config(this).migrateGateFlash() } catch (e: Exception) { }
+        parte("migração do portão") { Config(this).migrateGateFlash() }
         FlashWatch.start(this)
     }
 

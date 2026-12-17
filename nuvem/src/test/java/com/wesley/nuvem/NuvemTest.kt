@@ -133,7 +133,7 @@ class NuvemTest {
         lat = 1.5, lon = 2.5, localEm = 950_000L, viagemKm = 112, viagemLitros = 1.9, viagemEvPct = 63, placarHoje = 10.85,
         placarSemana = 69.86, placarMes = 310.0, versao = 106, lugar = "Rua das Flores, Cidade Exemplo", casaM = 3_240,
         carregando = true, kmL = 15.8, kmSemana = 268, kmMes = 1_230, evPctMes = 45, manutencao = "Revisão em 1.200 km",
-        desligadoAprox = true, servidorEm = 1_000_500L,
+        desligadoAprox = true, servidorEm = 1_000_500L, portaoMudouEm = 990_000L, portaoMudou = "a casa e o raio",
     )
 
     @Test
@@ -158,11 +158,16 @@ class NuvemTest {
     @Test
     fun oRelogioDaCentralECorrigidoPelaHoraDoServidor() {
         // a central uma hora atrasada: todos os horários do carro andam uma hora
-        val e = EstadoCarro(em = 1_000_000L, ligado = false, desligadoEm = 900_000L, localEm = 950_000L, servidorEm = 4_600_000L)
+        val e = EstadoCarro(
+            em = 1_000_000L, ligado = false, desligadoEm = 900_000L, localEm = 950_000L, servidorEm = 4_600_000L,
+            portaoMudouEm = 800_000L, portaoMudou = "o PIN",
+        )
         val c = e.corrigido()
         assertEquals(4_600_000L, c.em)
         assertEquals(4_500_000L, c.desligadoEm)
         assertEquals(4_550_000L, c.localEm)
+        // v109: a hora da mudança no portão também
+        assertEquals(4_400_000L, c.portaoMudouEm)
         assertEquals(3_600_000L, e.desvioMs)
         // diferença pequena (o tempo do envio) ou sem a hora do servidor: igual
         assertEquals(e.copy(servidorEm = 1_030_000L), e.copy(servidorEm = 1_030_000L).corrigido())
