@@ -32,7 +32,7 @@ ALIAS_NOVA="${ASSINATURA_ALIAS:-jarvis}"
   --new-signer --ks "$DIR/nova.p12" --ks-key-alias "$ALIAS_NOVA" --ks-pass env:ASSINATURA_SENHA
 "$APKSIGNER" lineage --in "$DIR/linhagem.bin" --out "$DIR/linhagem-final.bin" \
   --signer --ks "$ANTIGA" --ks-key-alias carhome --ks-pass env:ANTIGA_SENHA --set-rollback false
-"$APKSIGNER" lineage --in "$DIR/linhagem-final.bin" --print-certs | head -20
+"$APKSIGNER" lineage --in "$DIR/linhagem-final.bin" --print-certs | head -20 || true
 
 for apk in "$@"; do
   # a central é Android 10 (API 29): a rotação vale do Android 9 (API 28) em diante
