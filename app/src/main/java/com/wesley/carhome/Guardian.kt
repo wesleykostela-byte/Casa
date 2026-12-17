@@ -19,6 +19,10 @@ class ReligarReceiver : BroadcastReceiver() {
 /** Recebe o aviso de que a central terminou de ligar (e o de app atualizado). */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        // v113 (lint UnsafeProtectedBroadcastReceiver): sem ação, ou com uma ação que este receptor não espera, não faz nada
+        // (o [handle] confere de novo, com as regras de cada aviso)
+        val action = intent?.action ?: return
+        if (reasonFor(action, context.packageName, fromShell = false) == null) return
         handle(context, intent, fromShell = false)
     }
 
