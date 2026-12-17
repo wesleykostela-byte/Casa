@@ -23,6 +23,22 @@ object Celular {
     private const val EVERY_ON_MS = 60_000L
     private const val EVERY_OFF_MS = 10 * 60_000L
     private const val LOG_EVERY_MS = 30 * 60_000L
+    private const val TRIPS_EVERY_MS = 10 * 60_000L
+    @Volatile private var lastTripsAt = 0L
+
+    /** v104: as últimas 10 viagens (as guardadas e a de agora), da mais nova para a mais velha. */
+    internal fun trips(app: Context, now: Long = System.currentTimeMillis()): List<EstadoCarro.Viagem> =
+        Semana.recsSince(app, now - 30L * 24 * 60 * 60_000L, now)
+            .filter { it.km >= 0.5 }
+            .sortedByDescending { it.endedAt }
+            .take(10)
+            .map { r ->
+                EstadoCarro.Viagem(
+                    r.startedAt, r.endedAt, Math.round(r.km * 10.0) / 10.0,
+                    if (r.km >= 0.5) (r.evKm / r.km * 100).roundToInt().coerceIn(0, 100) else null,
+                    Math.round(r.liters * 10.0) / 10.0,
+                )
+            }
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "celular").apply { isDaemon = true } }
     @Volatile private var lastSent = 0L
@@ -124,6 +140,8 @@ object Celular {
         if (!configured(cfg)) return
         val at = System.currentTimeMillis()
         cfg.fbOffAt = at
+        // v104: a bateria na hora de desligar (subindo depois = carregando na tomada)
+        cfg.fbOffBattery = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxByOrNull { it.gotAt }?.battery?.roundToInt() ?: -1
         send(app, offAt = at, why = "desligou", force = true)
     }
 
@@ -148,6 +166,14 @@ object Celular {
                     fbId = cfg.fbUrl + "|" + cfg.fbKey
                 }
                 lastBattery = e.bateria
+                // v104: as últimas viagens (ao conectar, ao desligar e a cada 10 minutos)
+                val mono = SystemClock.elapsedRealtime()
+                if (why == "conectado" || why == "desligou" || !KeepAlive.recentWithin(lastTripsAt, mono, TRIPS_EVERY_MS)) {
+                    try {
+                        f.put(EstadoCarro.Viagem.PATH, EstadoCarro.Viagem.listJson(trips(app)))
+                        lastTripsAt = mono
+                    } catch (x: Exception) { }
+                }
                 cfg.fbStatus = "enviado às " + clock.format(Date()) + " ($why)"
                 val now = SystemClock.elapsedRealtime()
                 if (why != "ligado" || !KeepAlive.recentWithin(lastLogAt, now, LOG_EVERY_MS)) {
@@ -186,6 +212,16 @@ object Celular {
         val fix = try { CarLocation.lastFix(app) } catch (e: Exception) { null }
         val trip = try { Viagem.current(app) } catch (e: Exception) { null }
         val placar = try { Placar.resumo(app, now) } catch (e: Exception) { null }
+        val cfg = Config(app)
+        // v104: os km da semana e do mês (com ou sem o preço do litro) e o placar (só com o preço)
+        val price = Viagem.price(cfg.fuelPrice)
+        val stats = try {
+            val recs = Semana.recsSince(app, minOf(Placar.startOfMonth(now), now - 7 * 24 * 60 * 60_000L), now)
+            Placar.resumoOf(recs, now, price ?: 0.0, Placar.sedanOf(cfg), Placar.kwhOf(cfg.kwhPrice))
+        } catch (e: Exception) { null }
+        val home = cfg.home()
+        val here = try { CarLocation.lastNamed() } catch (e: Exception) { null }
+        val bat = pick(reads) { it.battery }?.roundToInt()
         val tyres = pickList(reads) { it.tyres }
         val alerts = pickList(reads) { s ->
             List(4) { i ->
@@ -201,7 +237,7 @@ object Celular {
             desligadoEm = if (on == false) offAt else null,
             marcha = pick(reads) { it.gear },
             velocidade = pick(reads) { it.speed }?.roundToInt(),
-            bateria = pick(reads) { it.battery }?.roundToInt(),
+            bateria = bat,
             tanque = fuel,
             autonomiaTotal = calc?.range,
             autonomiaEletrica = evRange,
@@ -225,6 +261,14 @@ object Celular {
             placarSemana = placar?.week?.takeIf { it.km >= 0.5 }?.saved?.let { Math.round(it * 100.0) / 100.0 },
             placarMes = placar?.month?.takeIf { it.km >= 0.5 }?.saved?.let { Math.round(it * 100.0) / 100.0 },
             versao = try { Abertura.markOf(app) } catch (e: Exception) { 0 },
+            lugar = here?.let { listOfNotNull(it.street, it.city).filter { s -> s.isNotBlank() }.joinToString(", ") }?.ifBlank { null },
+            casaM = if (home != null && fix != null) CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second).roundToInt() else null,
+            carregando = if (on == false && bat != null && cfg.fbOffBattery >= 0) bat > cfg.fbOffBattery + 1 else null,
+            kmL = real?.overallKmL?.let { Math.round(it * 10.0) / 10.0 },
+            kmSemana = stats?.week?.km?.roundToInt(),
+            kmMes = stats?.month?.km?.roundToInt(),
+            evPctMes = stats?.month?.takeIf { it.km >= 1.0 }?.let { (it.evKm / it.km * 100).roundToInt().coerceIn(0, 100) },
+            manutencao = try { Manutencao.nextLine(app) } catch (e: Exception) { null },
         )
     }
 }

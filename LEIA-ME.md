@@ -14,6 +14,16 @@ Os botões grandes na tela continuam lá como reserva.
 
 ---
 
+## Novidades da versão 104: o app do celular refeito
+
+Pedido do Wesley em 16/12: "repense o app do celular, mude o layout e coloque mais informações úteis, para ser um app utilizável mesmo".
+
+- **A tela nova, de cima para baixo:** a frase do que importa (tudo certo, ou o que ficou aberto: janela, porta-malas, capô, pneu baixo) e a bateria e o tanque em dois anéis, com os km de cada um e a autonomia total; o mapinha de onde o carro está (o mapa aberto, escurecido), o nome da rua, a que distância de casa ele está, e os botões de abrir no mapa e de ir até o carro; o carro, com as janelas, as portas, as travas e os pneus desenhados no lugar deles; as últimas viagens (quando, km, tempo, % no elétrico, litros); a economia (o placar), os km da semana e do mês e o consumo real; e os detalhes (hodômetro, temperatura lá fora, ar, a próxima revisão).
+- **Honesto com o carro desligado:** a leitura da hora de desligar é feita com você ainda dentro do carro, antes de travar. Então as travas e as portas só valem numa leitura de depois (com a central acordada, carregando); senão a tela diz "sem leitura depois de desligar". Janelas, porta-malas e capô valem sempre.
+- **Avisos no celular, mesmo com o app fechado:** a cada 15 minutos o celular olha o carro e avisa uma vez se ele ficou desligado com janela, porta-malas ou capô aberto (ou destravado, quando dá para saber), e se um pneu está com o alerta do carro (uma vez por dia). No Android 13 ou mais novo, o app pede a permissão de avisos.
+- **Widget da tela inicial:** a frase do que importa, a bateria, o tanque, a autonomia e de quando é a leitura. Toque abre o app.
+- **O carro manda mais:** o nome do lugar, a distância até a casa (a casa em si não sai do carro), se está carregando, o consumo real, os km da semana e do mês, a próxima revisão e as últimas 10 viagens.
+
 ## Novidades da versão 103
 
 - **O portão no sinal de luz.** Com o carro a até 200 m de casa, dois sinais de luz alta seguidos acionam o portão como o controle, sem perguntar, e a janelinha fala "Portão acionado". O mesmo toque abre ou fecha, como no controle; quem decide é você, olhando o portão (o sensor erra quando o portão é mexido pelo controle, então ele não recusa por causa do sensor). Mais longe que 200 m, os dois sinais seguem abrindo o Jarvis, e o portão fica travado como o botão. Um sinal só (piscar para alguém na esquina) não aciona nada.

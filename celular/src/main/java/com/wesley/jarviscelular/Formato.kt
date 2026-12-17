@@ -72,9 +72,18 @@ object Formato {
         else -> items.dropLast(1).joinToString(", ") + " e " + items.last()
     }
 
+    /**
+     * v104: uma leitura de pelo menos 1 minuto depois de desligar (a central ficou acordada, carregando): aí as travas e as
+     * portas valem. Na leitura da hora de desligar você ainda está dentro do carro, sem ter travado.
+     */
+    fun depoisDeDesligar(e: EstadoCarro): Boolean = e.ligado == false && e.desligadoEm != null && e.em - e.desligadoEm >= 60_000L
+
+    private fun portasValem(e: EstadoCarro): Boolean = e.ligado == true || depoisDeDesligar(e)
+
     /** As travas: "Portas travadas" ou "Destravadas: do motorista e do passageiro". null = o carro não informou. */
     fun travas(e: EstadoCarro): Linha? {
         if (e.travas.all { it == null }) return null
+        if (!portasValem(e)) return Linha("Travas: sem leitura depois de desligar", Tom.NEUTRO)
         val d = e.destravadas
         return when {
             d.isEmpty() -> Linha("Portas travadas", Tom.OK)
@@ -95,6 +104,11 @@ object Formato {
     /** Portas, porta-malas e capô. */
     fun portas(e: EstadoCarro): Linha? {
         if (e.portas.all { it == null }) return null
+        // desligado, só o porta-malas e o capô valem (a porta do motorista pode estar aberta na hora de sair)
+        if (!portasValem(e)) {
+            val o = listOfNotNull(if (e.portaMalasAberto) "porta-malas" else null, if (e.capoAberto) "capô" else null)
+            return if (o.isEmpty()) Linha("Porta-malas e capô fechados", Tom.OK) else Linha("Aberto: " + joinPt(o), Tom.ATENCAO)
+        }
         val open = e.portasAbertas.map { "porta " + EstadoCarro.PORTA[it] } +
             listOfNotNull(if (e.portaMalasAberto) "porta-malas" else null, if (e.capoAberto) "capô" else null)
         return if (open.isEmpty()) Linha("Portas, porta-malas e capô fechados", Tom.OK)
@@ -141,4 +155,81 @@ object Formato {
 
     /** O psi de cada pneu ("--" sem leitura). */
     fun psi(e: EstadoCarro, i: Int): String = e.pneusPsi.getOrNull(i)?.toString() ?: "--"
+
+    // ---------- v104 ----------
+
+    /**
+     * A frase principal do carro parado ou andando: o que precisa de atenção primeiro (janela, porta, trava, pneu), ou
+     * "Tudo certo". É a primeira coisa da tela e do widget.
+     */
+    fun resumo(e: EstadoCarro): Linha {
+        val problemas = ArrayList<String>()
+        val open = e.janelasAbertas
+        if (open.isNotEmpty()) problemas += if (open.size == 1) "janela ${EstadoCarro.JANELA[open[0]]} aberta" else "${open.size} janelas abertas"
+        val doors = if (portasValem(e)) e.portasAbertas.size else 0
+        if (doors > 0) problemas += if (doors == 1) "porta aberta" else "$doors portas abertas"
+        if (e.portaMalasAberto) problemas += "porta-malas aberto"
+        if (e.capoAberto) problemas += "capô aberto"
+        if (depoisDeDesligar(e) && e.destravadas.isNotEmpty()) problemas += "destravado"
+        val pneus = e.pneusAlerta.indices.filter { e.pneusAlerta[it] }
+        if (pneus.isNotEmpty()) problemas += if (pneus.size == 1) "pneu ${EstadoCarro.PNEU[pneus[0]]} baixo" else "${pneus.size} pneus baixos"
+        if (problemas.isNotEmpty()) return Linha("Atenção: " + joinPt(problemas), Tom.ATENCAO)
+        val known = e.travas.any { it != null } || e.janelas.any { it != null }
+        return when {
+            e.ligado == true -> Linha("Rodando" + (e.velocidade?.takeIf { it > 0 }?.let { " a $it km/h" } ?: ""), Tom.OK)
+            known && depoisDeDesligar(e) -> Linha("Tudo certo: travado e fechado", Tom.OK)
+            known -> Linha("Tudo certo: janelas e porta-malas fechados", Tom.OK)
+            else -> Linha("Sem a leitura das portas", Tom.NEUTRO)
+        }
+    }
+
+    /** "Em casa", "A 3,2 km de casa" ou "A 450 m de casa"; null = o carro não sabe a casa. */
+    fun casa(e: EstadoCarro): String? {
+        val m = e.casaM ?: return null
+        return when {
+            m <= 100 -> "Em casa"
+            m < 1_000 -> "A ${(m / 10) * 10} m de casa"
+            m < 100_000 -> "A ${dec(m / 1000.0)} km de casa"
+            else -> "A ${num(m / 1000)} km de casa"
+        }
+    }
+
+    /** "1.230 km no mês, 45% no elétrico" (e a semana). */
+    fun kms(e: EstadoCarro): String? {
+        val parts = listOfNotNull(
+            e.kmSemana?.let { "${num(it)} km em 7 dias" },
+            e.kmMes?.let { "${num(it)} km no mês" + (e.evPctMes?.let { p -> ", $p% no elétrico" } ?: "") },
+        )
+        return if (parts.isEmpty()) null else parts.joinToString("; ")
+    }
+
+    /** "15,8 km/l na gasolina". */
+    fun consumo(e: EstadoCarro): String? = e.kmL?.let { "${dec(it)} km/l na gasolina" }
+
+    /** Uma viagem da lista: o quando e o resto. */
+    fun viagemQuando(v: EstadoCarro.Viagem, now: Long): String = hora(v.inicio, now).replaceFirstChar { it.uppercase() }
+
+    fun viagemLinha(v: EstadoCarro.Viagem): String {
+        val min = ((v.fim - v.inicio) / MIN).toInt().coerceAtLeast(1)
+        val dur = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
+        return listOfNotNull(
+            "${dec(v.km)} km",
+            dur,
+            v.evPct?.let { "$it% elétrico" },
+            v.litros?.takeIf { it >= 0.05 }?.let { "${dec(it)} L" },
+        ).joinToString(", ")
+    }
+
+    /** O texto do widget: a frase principal e a energia. */
+    fun widget(e: EstadoCarro?, now: Long): Pair<String, String> {
+        if (e == null) return "Jarvis Celular" to "Abra o app para entrar"
+        val r = resumo(e).texto
+        val energia = listOfNotNull(e.bateria?.let { "bateria $it%" }, e.tanque?.let { "tanque $it%" }, e.autonomiaTotal?.let { "${num(it)} km" })
+            .joinToString(", ")
+        val quando = when {
+            e.ligado == true && now - e.em < 3 * MIN -> "agora"
+            else -> ha((now - e.em).coerceAtLeast(0L))
+        }
+        return r to listOf(energia, quando).filter { it.isNotBlank() }.joinToString(", ")
+    }
 }

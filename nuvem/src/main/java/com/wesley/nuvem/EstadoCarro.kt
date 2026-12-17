@@ -50,7 +50,24 @@ class EstadoCarro(
     val placarMes: Double? = null,
     /** A versão do Jarvis da central que mandou. */
     val versao: Int = 0,
+    // ---------- v104 (o app do celular refeito) ----------
+    /** Onde o carro está, por nome ("Rua X, Cidade"), quando a central sabe. */
+    val lugar: String? = null,
+    /** A distância até a casa salva no carro, em metros (a casa em si não sai do carro). */
+    val casaM: Int? = null,
+    /** Carregando na tomada (desligado e a bateria subindo). */
+    val carregando: Boolean? = null,
+    /** O consumo real da gasolina (km/l), como na aba Viagem. */
+    val kmL: Double? = null,
+    val kmSemana: Int? = null,
+    val kmMes: Int? = null,
+    /** % dos km do mês no elétrico. */
+    val evPctMes: Int? = null,
+    /** A próxima revisão ("Revisão em 1.200 km ou em 20 dias"). */
+    val manutencao: String? = null,
 ) {
+    /** Em casa (até 100 m da casa salva no carro). */
+    val emCasa: Boolean get() = (casaM ?: Int.MAX_VALUE) <= 100
     /** Janelas abertas (pelo menos 5%), pela ordem. */
     val janelasAbertas: List<Int> get() = janelas.indices.filter { (janelas[it] ?: 0) >= 5 }
     val destravadas: List<Int> get() = travas.indices.filter { travas[it] == 1 }
@@ -101,7 +118,42 @@ class EstadoCarro(
             placarMes?.let { p.put("mes", it) }
             o.put("placar", p)
         }
+        lugar?.let { o.put("lugar", it) }
+        casaM?.let { o.put("casa_m", it) }
+        carregando?.let { o.put("carregando", it) }
+        kmL?.let { o.put("km_l", it) }
+        kmSemana?.let { o.put("km_semana", it) }
+        kmMes?.let { o.put("km_mes", it) }
+        evPctMes?.let { o.put("ev_pct_mes", it) }
+        manutencao?.let { o.put("manutencao", it) }
         return o
+    }
+
+    /** v104: uma viagem da lista "últimas viagens" (carros/<uid>/viagens). */
+    class Viagem(val inicio: Long, val fim: Long, val km: Double, val evPct: Int?, val litros: Double?) {
+        fun toJson(): JSONObject = JSONObject().put("inicio", inicio).put("fim", fim).put("km", km).apply {
+            evPct?.let { put("ev_pct", it) }
+            litros?.let { put("litros", it) }
+        }
+
+        companion object {
+            /** Onde a lista fica no banco: carros/<uid>/viagens. */
+            const val PATH = "viagens"
+
+            fun fromJson(o: JSONObject): Viagem = Viagem(
+                o.optLong("inicio"), o.optLong("fim"), o.optDouble("km", 0.0),
+                if (o.has("ev_pct") && !o.isNull("ev_pct")) o.optInt("ev_pct") else null,
+                if (o.has("litros") && !o.isNull("litros")) o.optDouble("litros").takeIf { !it.isNaN() } else null,
+            )
+
+            /** A lista inteira num objeto ({"lista": [...]}: o banco guarda objetos). */
+            fun listJson(list: List<Viagem>): JSONObject = JSONObject().put("lista", JSONArray().apply { list.forEach { put(it.toJson()) } })
+
+            fun listFrom(o: JSONObject?): List<Viagem> {
+                val a = o?.optJSONArray("lista") ?: return emptyList()
+                return List(a.length()) { i -> fromJson(a.getJSONObject(i)) }
+            }
+        }
     }
 
     companion object {
@@ -172,6 +224,14 @@ class EstadoCarro(
                 placarSemana = placar?.dblOrNull("semana"),
                 placarMes = placar?.dblOrNull("mes"),
                 versao = o.optInt("versao"),
+                lugar = o.optString("lugar").ifBlank { null },
+                casaM = o.intOrNull("casa_m"),
+                carregando = o.boolOrNull("carregando"),
+                kmL = o.dblOrNull("km_l"),
+                kmSemana = o.intOrNull("km_semana"),
+                kmMes = o.intOrNull("km_mes"),
+                evPctMes = o.intOrNull("ev_pct_mes"),
+                manutencao = o.optString("manutencao").ifBlank { null },
             )
         }
 

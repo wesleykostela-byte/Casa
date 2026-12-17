@@ -711,6 +711,10 @@ class Config(ctx: Context) {
     var fbOffAt: Long
         get() = s("fb_off_at", "0").toLongOrNull() ?: 0L
         set(v) = putNow("fb_off_at", v.toString())
+    /** v104: a bateria (%) na hora de desligar; -1 = não sei. Subindo depois disso = carregando na tomada. */
+    var fbOffBattery: Int
+        get() = s("fb_off_battery", "-1").toIntOrNull() ?: -1
+        set(v) = putNow("fb_off_battery", v.toString())
     /** O último envio para o celular ("enviado às 18:32" ou o erro), para Configurações e o registro. */
     var fbStatus: String
         get() = s("fb_status", "ainda não conectado")

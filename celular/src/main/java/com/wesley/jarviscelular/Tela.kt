@@ -18,8 +18,9 @@ import android.widget.TextView
 import com.wesley.nuvem.EstadoCarro
 
 /**
- * As telas do app do celular, montadas em código (v101): a do carro (energia, portas e janelas, pneus, onde está,
- * viagem e economia) e a de entrar no Firebase. Mesmas cores e letras do Jarvis da central.
+ * As telas do app do celular, montadas em código. v104 (o app refeito para ser usado de verdade): primeiro a frase
+ * do que importa (tudo certo, ou o que ficou aberto) e a energia em dois anéis; depois o mapinha de onde o carro está, o
+ * carro (janelas, portas, travas e os pneus desenhados no lugar deles), as últimas viagens, a economia e os detalhes.
  */
 class Tela(private val ctx: Context) {
     private val density = ctx.resources.displayMetrics.density
@@ -40,6 +41,9 @@ class Tela(private val ctx: Context) {
     private val ambar = ctx.getColor(R.color.ambar)
     private val verde = ctx.getColor(R.color.verde)
 
+    /** O mapinha fica o mesmo entre as atualizações (os quadrados já carregados não piscam). */
+    private val mapa by lazy { MapaView(ctx) }
+
     private fun cor(t: Formato.Tom): Int = when (t) {
         Formato.Tom.OK -> verde
         Formato.Tom.ATENCAO -> ambar
@@ -54,18 +58,18 @@ class Tela(private val ctx: Context) {
         setLineSpacing(0f, 1.12f)
     }
 
+    private fun full(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = top }
+
     private fun card(title: String?): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(18f), dp(14f), dp(18f), dp(16f))
         background = GradientDrawable().apply {
             setColor(panel)
-            cornerRadius = dp(16f).toFloat()
+            cornerRadius = dp(18f).toFloat()
             setStroke(dp(1f), line)
         }
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(12f)
-        }
-        if (title != null) addView(label(title, 15f, muted, medium).apply { setPadding(0, 0, 0, dp(6f)) })
+        layoutParams = full(dp(12f))
+        if (title != null) addView(label(title, 14f, muted, medium).apply { setPadding(0, 0, 0, dp(8f)) })
     }
 
     /** Uma linha com o pontinho colorido na frente (verde = tudo certo, âmbar = atenção). */
@@ -73,16 +77,17 @@ class Tela(private val ctx: Context) {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(0, dp(4f), 0, dp(4f))
-        addView(Dot(ctx, cor(l.tom)), LinearLayout.LayoutParams(dp(10f), dp(10f)).apply { marginEnd = dp(10f) })
-        addView(label(l.texto, 17f, if (l.tom == Formato.Tom.ATENCAO) ambar else ink), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(Dot(ctx, cor(l.tom)), LinearLayout.LayoutParams(dp(9f), dp(9f)).apply { marginEnd = dp(10f) })
+        addView(label(l.texto, 16f, if (l.tom == Formato.Tom.ATENCAO) ambar else ink), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
 
     private fun button(s: String, primary: Boolean, onClick: () -> Unit): Button = Button(ctx).apply {
         text = s
         isAllCaps = false
         setTextColor(if (primary) bg else ink)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         typeface = medium
+        stateListAnimator = null
         background = GradientDrawable().apply {
             setColor(if (primary) ciano else bg)
             cornerRadius = dp(12f).toFloat()
@@ -92,112 +97,141 @@ class Tela(private val ctx: Context) {
         setOnClickListener { onClick() }
     }
 
+    private fun pair(a: View, b: View, gap: Float = 10f): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(a, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(View(ctx), LinearLayout.LayoutParams(dp(gap), 1))
+        addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
     /** Ações da tela do carro. */
     class Acoes(val atualizar: () -> Unit, val verNoMapa: () -> Unit, val irAteOCarro: () -> Unit, val sair: () -> Unit)
 
     /** O conteúdo da tela do carro. [e] = null: ainda sem nada do carro. */
-    fun carro(e: EstadoCarro?, now: Long, erro: String?, acoes: Acoes): LinearLayout {
+    fun carro(e: EstadoCarro?, viagens: List<EstadoCarro.Viagem>, now: Long, erro: String?, acoes: Acoes): LinearLayout {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f), dp(18f), dp(16f), dp(28f))
+            setPadding(dp(16f), dp(14f), dp(16f), dp(28f))
         }
-        root.addView(label("King", 30f, ink, semibold))
-        if (e == null) {
-            root.addView(label(erro ?: "Ainda sem notícias do carro. Ele manda o estado a cada minuto quando está ligado e conectado ao Firebase (Configurações do Jarvis, na central).", 17f, muted))
-            root.addView(button("Atualizar", true, acoes.atualizar).apply { layoutParams = full(dp(16f)) })
-            root.addView(button("Sair desta conta", false, acoes.sair).apply { layoutParams = full(dp(10f)) })
-            return root
-        }
-        val st = Formato.status(e, now)
-        root.addView(LinearLayout(ctx).apply {
+
+        // o topo: o nome, de quando é a leitura e o atualizar
+        val st = e?.let { Formato.status(it, now) }
+        val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2f), 0, 0)
-            addView(Dot(ctx, cor(st.tom)), LinearLayout.LayoutParams(dp(9f), dp(9f)).apply { marginEnd = dp(8f) })
-            addView(label(st.texto, 15f, muted), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        })
-        if (erro != null) root.addView(label("Não consegui atualizar agora: $erro.", 14f, ambar).apply { setPadding(0, dp(6f), 0, 0) })
-
-        // a energia: bateria e tanque lado a lado, com a autonomia embaixo
-        val energia = card("Energia")
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(gauge(e.bateria, "bateria", e.autonomiaEletrica?.let { "${Formato.num(it)} km" }, ciano), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(View(ctx), LinearLayout.LayoutParams(dp(16f), 1))
-        row.addView(gauge(e.tanque, "tanque", e.autonomiaTanque?.let { "${Formato.num(it)} km" }, ink), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        energia.addView(row)
-        Formato.autonomia(e)?.let { energia.addView(label(it, 15f, muted).apply { setPadding(0, dp(10f), 0, 0) }) }
-        root.addView(energia)
-
-        // portas, janelas e travas
-        val lines = listOfNotNull(Formato.travas(e), Formato.janelas(e), Formato.portas(e))
-        if (lines.isNotEmpty()) {
-            val seg = card("Portas e janelas")
-            lines.forEach { seg.addView(dotLine(it)) }
-            root.addView(seg)
         }
-
-        // os pneus, como no carro visto de cima
-        if (e.pneusPsi.any { it != null }) {
-            val p = card("Pneus (psi)")
-            for (r in 0 until 2) {
-                val prow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-                for (c in 0 until 2) {
-                    val i = r * 2 + c
-                    prow.addView(tyre(e, i), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                }
-                p.addView(prow)
-            }
-            root.addView(p)
-        }
-
-        // onde está
-        if (e.lat != null && e.lon != null) {
-            val w = card("Onde o carro está")
-            w.addView(label("Posição " + (e.localEm?.let { "de " + Formato.hora(it, now) } ?: "sem hora"), 17f))
-            val brow = LinearLayout(ctx).apply {
+        val names = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        names.addView(label("King", 30f, ink, semibold))
+        if (st != null) {
+            names.addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(10f), 0, 0)
-            }
-            brow.addView(button("Ver no mapa", false, acoes.verNoMapa), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            brow.addView(View(ctx), LinearLayout.LayoutParams(dp(10f), 1))
-            brow.addView(button("Ir até o carro", true, acoes.irAteOCarro), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            w.addView(brow)
-            root.addView(w)
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Dot(ctx, cor(st.tom)), LinearLayout.LayoutParams(dp(8f), dp(8f)).apply { marginEnd = dp(8f) })
+                addView(label(st.texto, 14f, muted))
+            })
+        }
+        head.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(button("Atualizar", false, acoes.atualizar))
+        root.addView(head)
+        if (erro != null) root.addView(label("Não consegui atualizar agora: $erro.", 14f, ambar).apply { setPadding(0, dp(8f), 0, 0) })
+
+        if (e == null) {
+            root.addView(label(
+                "Ainda sem notícias do carro. Com o carro ligado e conectado (Configurações do Jarvis, na central), ele manda o estado a cada minuto.",
+                16f, muted,
+            ).apply { setPadding(0, dp(16f), 0, 0) })
+            root.addView(button("Sair desta conta", false, acoes.sair).apply { layoutParams = full(dp(16f)) })
+            return root
         }
 
-        // a viagem e o placar da economia
-        val viagem = Formato.viagem(e)
-        val placar = Formato.placar(e)
-        if (viagem != null || placar != null) {
-            val v = card("Viagem e economia")
-            viagem?.let { v.addView(label("Viagem: $it", 17f)) }
-            placar?.let { v.addView(label("Economia: ${it.texto}, contra um sedã a gasolina", 17f, if (it.tom == Formato.Tom.OK) verde else ambar).apply { setPadding(0, dp(6f), 0, 0) }) }
+        // 1) o que importa e a energia
+        val hero = card(null)
+        val r = Formato.resumo(e)
+        hero.addView(label(r.texto, 21f, if (r.tom == Formato.Tom.NEUTRO) ink else cor(r.tom), medium))
+        val rings = pair(
+            Ring(ctx, e.bateria, ciano, line, "bateria", e.autonomiaEletrica?.let { "${Formato.num(it)} km" }, if (e.carregando == true) "carregando" else null, semibold, regular),
+            Ring(ctx, e.tanque, ink, line, "tanque", e.autonomiaTanque?.let { "${Formato.num(it)} km" }, null, semibold, regular),
+            gap = 8f,
+        ).apply { setPadding(0, dp(14f), 0, 0) }
+        hero.addView(rings)
+        e.autonomiaTotal?.let { total ->
+            hero.addView(label("Autonomia total de ${Formato.num(total)} km", 16f, muted).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(10f), 0, 0)
+            }, full(0))
+        }
+        root.addView(hero)
+
+        // 2) onde está
+        val where = card("Onde o carro está")
+        (mapa.parent as? ViewGroup)?.removeView(mapa)
+        mapa.show(e.lat, e.lon)
+        where.addView(mapa, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190f)))
+        val place = listOfNotNull(e.lugar, Formato.casa(e)).joinToString("\n")
+        if (place.isNotBlank()) where.addView(label(place, 16f).apply { setPadding(0, dp(10f), 0, 0) })
+        e.localEm?.let { where.addView(label("Posição de ${Formato.hora(it, now)}", 13f, muted)) }
+        if (e.lat != null && e.lon != null) {
+            where.addView(pair(button("Abrir no mapa", false, acoes.verNoMapa), button("Ir até o carro", true, acoes.irAteOCarro)).apply {
+                setPadding(0, dp(12f), 0, 0)
+            })
+        }
+        root.addView(where)
+
+        // 3) o carro: janelas, portas, travas e os pneus
+        val car = card("O carro")
+        listOfNotNull(Formato.janelas(e), Formato.portas(e), Formato.travas(e)).forEach { car.addView(dotLine(it)) }
+        if (e.pneusPsi.any { it != null }) {
+            car.addView(Pneus(ctx, e, ink, ambar, muted, line, panel, medium, regular), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210f)).apply {
+                topMargin = dp(8f)
+            })
+        }
+        root.addView(car)
+
+        // 4) as viagens
+        val trips = viagens.take(6)
+        if (trips.isNotEmpty() || e.viagemKm != null) {
+            val v = card("Viagens")
+            Formato.viagem(e)?.let { v.addView(label((if (e.ligado == true) "Agora: " else "A última: ") + it, 16f).apply { setPadding(0, 0, 0, dp(6f)) }) }
+            for (t in trips) {
+                v.addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, dp(8f), 0, dp(8f))
+                    addView(label(Formato.viagemQuando(t, now), 13f, muted))
+                    addView(label(Formato.viagemLinha(t), 16f))
+                })
+                v.addView(View(ctx).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)))
+            }
             root.addView(v)
         }
 
-        Formato.extras(e)?.let { root.addView(label(it, 14f, muted).apply { setPadding(dp(4f), dp(14f), dp(4f), 0) }) }
-        root.addView(button("Atualizar", true, acoes.atualizar).apply { layoutParams = full(dp(16f)) })
-        root.addView(button("Sair desta conta", false, acoes.sair).apply { layoutParams = full(dp(10f)) })
-        if (e.versao > 0) root.addView(label("Jarvis da central: Mark ${e.versao}", 13f, muted, light).apply { setPadding(dp(4f), dp(12f), 0, 0) })
+        // 5) a economia e o consumo
+        val placar = Formato.placar(e)
+        val kms = Formato.kms(e)
+        val consumo = Formato.consumo(e)
+        if (placar != null || kms != null || consumo != null) {
+            val ec = card("Economia e consumo")
+            placar?.let { ec.addView(label(it.texto, 18f, if (it.tom == Formato.Tom.OK) verde else ambar, medium)) }
+            if (placar != null) ec.addView(label("contra um sedã só a gasolina", 13f, muted))
+            kms?.let { ec.addView(label(it, 15f).apply { setPadding(0, dp(8f), 0, 0) }) }
+            consumo?.let { ec.addView(label(it, 15f)) }
+            root.addView(ec)
+        }
+
+        // 6) os detalhes
+        val det = card("Detalhes")
+        Formato.extras(e)?.let { det.addView(label(it, 15f)) }
+        e.manutencao?.let { det.addView(label(it, 15f).apply { setPadding(0, dp(6f), 0, 0) }) }
+        det.addView(label(
+            listOfNotNull(
+                "Leitura de ${Formato.hora(e.em, now)}",
+                e.versao.takeIf { it > 0 }?.let { "Jarvis da central: Mark $it" },
+            ).joinToString("\n"),
+            13f, muted, light,
+        ).apply { setPadding(0, dp(8f), 0, 0) })
+        root.addView(det)
+
+        root.addView(button("Sair desta conta", false, acoes.sair).apply { layoutParams = full(dp(16f)) })
         return root
-    }
-
-    private fun full(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = top }
-
-    /** Um mostrador: o número grande, a barra e o que ele dá em km. */
-    private fun gauge(pct: Int?, name: String, km: String?, color: Int): View = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        addView(label(pct?.let { "$it%" } ?: "--", 38f, color, medium))
-        addView(Bar(ctx, (pct ?: 0) / 100f, color, line), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8f)).apply { topMargin = dp(4f) })
-        addView(label(name + (km?.let { ", $it" } ?: ""), 15f, muted).apply { setPadding(0, dp(6f), 0, 0) })
-    }
-
-    private fun tyre(e: EstadoCarro, i: Int): View = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(0, dp(6f), 0, dp(6f))
-        val alert = e.pneusAlerta.getOrElse(i) { false }
-        addView(label(Formato.psi(e, i), 30f, if (alert) ambar else ink, medium))
-        addView(label(EstadoCarro.PNEU[i], 14f, if (alert) ambar else muted))
     }
 
     /** A tela de entrar: o mesmo Firebase do Jarvis do carro. */
@@ -250,18 +284,111 @@ class Tela(private val ctx: Context) {
         }
     }
 
-    /** A barra do mostrador. */
-    private class Bar(ctx: Context, private val frac: Float, private val color: Int, private val track: Int) : View(ctx) {
+    /** Um anel de energia: o arco da % e o número no meio; embaixo, o nome e quanto dá em km. */
+    private class Ring(
+        ctx: Context, private val pct: Int?, private val color: Int, private val track: Int,
+        private val name: String, private val km: String?, private val tag: String?,
+        private val big: Typeface?, private val small: Typeface?,
+    ) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val arc = RectF()
+        private val muted = ctx.getColor(R.color.muted)
+        private val ciano = ctx.getColor(R.color.ciano)
+        private val ink = ctx.getColor(R.color.text)
+
+        override fun onMeasure(wSpec: Int, hSpec: Int) {
+            setMeasuredDimension(MeasureSpec.getSize(wSpec), (176 * d).toInt())
+        }
+
+        override fun onDraw(c: Canvas) {
+            val cx = width / 2f
+            val r = 56 * d
+            val cy = 8 * d + r
+            arc.set(cx - r, cy - r, cx + r, cy + r)
+            p.style = Paint.Style.STROKE
+            p.strokeCap = Paint.Cap.ROUND
+            p.strokeWidth = 10 * d
+            p.color = track
+            c.drawArc(arc, 135f, 270f, false, p)
+            val f = ((pct ?: 0) / 100f).coerceIn(0f, 1f)
+            if (pct != null && f > 0f) {
+                p.color = color
+                c.drawArc(arc, 135f, 270f * f, false, p)
+            }
+            p.style = Paint.Style.FILL
+            p.textAlign = Paint.Align.CENTER
+            p.typeface = big
+            p.color = color
+            p.textSize = 32 * d
+            c.drawText(pct?.let { "$it%" } ?: "--", cx, cy + 11 * d, p)
+            p.typeface = small
+            p.color = muted
+            p.textSize = 14 * d
+            c.drawText(name, cx, cy + r + 8 * d, p)
+            km?.let {
+                p.color = ink
+                p.textSize = 15 * d
+                c.drawText(it, cx, cy + r + 27 * d, p)
+            }
+            tag?.let {
+                p.color = ciano
+                p.textSize = 12 * d
+                c.drawText(it, cx, cy - 22 * d, p)
+            }
+        }
+    }
+
+    /** Os pneus no lugar deles: o carro visto de cima, com o psi ao lado de cada roda (âmbar no que o carro alertou). */
+    private class Pneus(
+        ctx: Context, private val e: EstadoCarro, private val ink: Int, private val ambar: Int, private val muted: Int,
+        private val line: Int, private val body: Int, private val big: Typeface?, private val small: Typeface?,
+    ) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val r = RectF()
+
         override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
             val h = height.toFloat()
-            r.set(0f, 0f, width.toFloat(), h)
-            p.color = track
-            c.drawRoundRect(r, h / 2, h / 2, p)
-            r.set(0f, 0f, width * frac.coerceIn(0f, 1f), h)
-            p.color = color
-            if (r.width() > 0f) c.drawRoundRect(r, h / 2, h / 2, p)
+            val cw = 74 * d
+            val ch = h - 24 * d
+            val left = w / 2f - cw / 2f
+            val top = 12 * d
+            // a carroceria e os vidros
+            r.set(left, top, left + cw, top + ch)
+            p.style = Paint.Style.FILL
+            p.color = body
+            c.drawRoundRect(r, 30 * d, 30 * d, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2 * d
+            p.color = line
+            c.drawRoundRect(r, 30 * d, 30 * d, p)
+            r.set(left + 10 * d, top + ch * 0.24f, left + cw - 10 * d, top + ch * 0.36f)
+            c.drawRoundRect(r, 8 * d, 8 * d, p)
+            r.set(left + 10 * d, top + ch * 0.70f, left + cw - 10 * d, top + ch * 0.79f)
+            c.drawRoundRect(r, 8 * d, 8 * d, p)
+            // as rodas e o psi
+            val ys = floatArrayOf(top + ch * 0.17f, top + ch * 0.17f, top + ch * 0.83f, top + ch * 0.83f)
+            for (i in 0 until 4) {
+                val isLeft = i % 2 == 0
+                val alert = e.pneusAlerta.getOrElse(i) { false }
+                val wx = if (isLeft) left - 5 * d else left + cw - 9 * d
+                r.set(wx, ys[i] - 17 * d, wx + 14 * d, ys[i] + 17 * d)
+                p.style = Paint.Style.FILL
+                p.color = if (alert) ambar else muted
+                c.drawRoundRect(r, 5 * d, 5 * d, p)
+                val tx = if (isLeft) left - 22 * d else left + cw + 22 * d
+                p.textAlign = if (isLeft) Paint.Align.RIGHT else Paint.Align.LEFT
+                p.typeface = big
+                p.textSize = 26 * d
+                p.color = if (alert) ambar else ink
+                c.drawText(Formato.psi(e, i), tx, ys[i] + 4 * d, p)
+                p.typeface = small
+                p.textSize = 12 * d
+                p.color = if (alert) ambar else muted
+                c.drawText(if (alert) "baixo" else "psi", tx, ys[i] + 22 * d, p)
+            }
         }
     }
 }
