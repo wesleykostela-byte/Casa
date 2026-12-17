@@ -243,20 +243,11 @@ class CarroWidget : AppWidgetProvider() {
         fun anel(pct: Int?, cor: Int, trilho: Int, px: Int): Bitmap {
             val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
             val c = Canvas(b)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeWidth = px * 0.09f
-            }
-            val inset = p.strokeWidth / 2f + 1f
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val largura = px * 0.09f
+            val inset = largura / 2f + 1f
             val r = RectF(inset, inset, px - inset, px - inset)
-            p.color = trilho
-            c.drawArc(r, 135f, 270f, false, p)
-            val f = ((pct ?: 0) / 100f).coerceIn(0f, 1f)
-            if (pct != null && f > 0f) {
-                p.color = cor
-                c.drawArc(r, 135f, 270f * f, false, p)
-            }
+            Anel.desenhar(c, r, pct, cor, trilho, largura, p)
             return b
         }
 

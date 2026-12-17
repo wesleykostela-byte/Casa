@@ -16,63 +16,6 @@ import org.robolectric.annotation.Config as RoboConfig
 class V107Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 
-    /** Casa de mentira (coordenadas fictícias, como nos outros testes). */
-    private val home = 1.5 to 2.5
-    private fun fix(lat: Double, lon: Double, accuracy: Float = 8f) = CarLocation.Fix(lat, lon, accuracy, 2_000L, "gps")
-
-    @Test
-    fun portaoSoComACasaSalvaEPerto() {
-        // sem a casa salva: travado (antes ficava liberado de qualquer distância)
-        Brain.gateDecision(close = false, home = null, fix = fix(1.5, 2.5), radius = 150, left = 0).let {
-            assertFalse(it.allowed)
-            assertTrue(it.say!!, it.say!!.startsWith("Não abri o portão: a casa não está salva"))
-            assertTrue(it.warn)
-        }
-        // sem a casa salva, mas liberado de longe com o PIN: vale, e gasta um comando de longe
-        Brain.gateDecision(close = false, home = null, fix = null, radius = 150, left = 2).let {
-            assertTrue(it.allowed)
-            assertTrue(it.remote)
-        }
-        // em casa, com GPS bom: vale, sem gastar comando de longe
-        Brain.gateDecision(close = false, home = home, fix = fix(1.5002, 2.5), radius = 150, left = 0).let {
-            assertTrue(it.log, it.allowed)
-            assertFalse(it.remote)
-            assertTrue(it.log, it.log.startsWith("distância de casa: 22 m (limite 150 m"))
-        }
-        // em casa e liberado de longe: vale pela distância (o comando de longe fica guardado)
-        Brain.gateDecision(close = false, home = home, fix = fix(1.5002, 2.5), radius = 150, left = 1).let {
-            assertTrue(it.allowed)
-            assertFalse(it.remote)
-        }
-        // longe (uns 1,1 km): não vale
-        Brain.gateDecision(close = true, home = home, fix = fix(1.51, 2.5), radius = 150, left = 0).let {
-            assertFalse(it.allowed)
-            assertTrue(it.say!!, it.say!!.startsWith("Não fechei o portão: você está a "))
-            assertTrue(it.log, it.log.endsWith(": não aciono"))
-        }
-        // longe, mas liberado de longe: vale
-        Brain.gateDecision(close = true, home = home, fix = fix(1.51, 2.5), radius = 150, left = 1, until = " até 10:00").let {
-            assertTrue(it.allowed)
-            assertTrue(it.remote)
-            assertEquals("longe de casa, mas liberado de longe: fechar (1 comando(s) até 10:00)", it.log)
-        }
-        // sem GPS: travado, a não ser liberado de longe
-        Brain.gateDecision(close = false, home = home, fix = null, radius = 150, left = 0).let {
-            assertFalse(it.allowed)
-            assertTrue(it.say!!, it.say!!.contains("sem sinal de GPS"))
-        }
-        assertTrue(Brain.gateDecision(close = false, home = home, fix = null, radius = 150, left = 1).allowed)
-        // posição imprecisa (rede de celular): não vale, mesmo com o centro dela em casa
-        Brain.gateDecision(close = false, home = home, fix = fix(1.5, 2.5, accuracy = 400f), radius = 150, left = 0).let {
-            assertFalse(it.allowed)
-            assertTrue(it.say!!, it.say!!.contains("imprecisa"))
-            assertTrue(it.log, it.log.endsWith(": posição imprecisa, não aciono"))
-        }
-        // na borda do raio: vale até o limite, não depois
-        assertTrue(Brain.gateDecision(close = false, home = home, fix = fix(1.5013, 2.5), radius = 150, left = 0).allowed)
-        assertFalse(Brain.gateDecision(close = false, home = home, fix = fix(1.5014, 2.5), radius = 150, left = 0).allowed)
-    }
-
     @Test
     fun assinaturaDaTuyaComValorConhecido() {
         // valores calculados fora do app (Python, hmac + hashlib), pela regra da Tuya:

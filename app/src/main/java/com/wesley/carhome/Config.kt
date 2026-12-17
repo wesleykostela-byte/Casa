@@ -6,11 +6,17 @@ data class Light(val name: String, val deviceId: String, val code: String)
 
 /** Guarda as configurações no próprio aparelho (SharedPreferences). */
 class Config(ctx: Context) {
-    private val p = ctx.getSharedPreferences("carhome", Context.MODE_PRIVATE)
+    internal val p = ctx.getSharedPreferences("carhome", Context.MODE_PRIVATE)
     // v109: só para avisar o celular de uma mudança no portão (fraca: o Config fica guardado em objetos que vivem o app todo)
     private val appRef = java.lang.ref.WeakReference(ctx.applicationContext ?: ctx)
 
     init {
+        // v112 (auditoria COD-12): as migrações rodam uma vez por versão do esquema (antes, as três conferências rodavam a cada
+        // Config criado, em uns 90 lugares)
+        if (p.getString("schema", "") != SCHEMA) migrate()
+    }
+
+    private fun migrate() {
         // v7: o navegador padrão passou a ser o Waze (troca uma vez; depois vale o que estiver nas Configurações)
         // v24: o microfone só abre quando o usuário chama (volante ou botão), nunca sozinho
         if (!p.contains("mic_only_on_demand")) {
@@ -28,18 +34,15 @@ class Config(ctx: Context) {
             p.edit().putString("gate_sensor", "auto").putString("gate_sensor_learned", "invertido")
                 .putString("gate_fca_seen", "1").putString("gate_sensor_v44", "1").apply()
         }
+        p.edit().putString("schema", SCHEMA).apply()
     }
 
-    private fun s(k: String, d: String = ""): String = p.getString(k, d) ?: d
-    private fun put(k: String, v: String) = p.edit().putString(k, v.trim()).apply()
+    internal fun s(k: String, d: String = ""): String = p.getString(k, d) ?: d
+    internal fun put(k: String, v: String) = p.edit().putString(k, v.trim()).apply()
     /** Grava já no disco: usado antes de o app ser fechado à força para destravar o volante. */
-    private fun putNow(k: String, v: String) { p.edit().putString(k, v.trim()).commit() }
-    private fun flag(k: String, d: Boolean): Boolean = s(k, if (d) "1" else "0") == "1"
-    private fun putFlag(k: String, v: Boolean) = put(k, if (v) "1" else "0")
-
-    var anthropicKey: String
-        get() = s("anthropic_key")
-        set(v) = put("anthropic_key", v)
+    internal fun putNow(k: String, v: String) { p.edit().putString(k, v.trim()).commit() }
+    internal fun flag(k: String, d: Boolean): Boolean = s(k, if (d) "1" else "0") == "1"
+    internal fun putFlag(k: String, v: Boolean) = put(k, if (v) "1" else "0")
 
     var model: String
         get() = s("model", DEFAULT_MODEL)
@@ -48,19 +51,6 @@ class Config(ctx: Context) {
     var tuyaBaseUrl: String
         get() = s("tuya_base_url", REGIONS[0].second)
         set(v) = put("tuya_base_url", v)
-
-    var tuyaClientId: String
-        get() = s("tuya_client_id")
-        set(v) = put("tuya_client_id", v)
-
-    var tuyaSecret: String
-        get() = s("tuya_secret")
-        set(v) = put("tuya_secret", v)
-
-    /** v95: a chave do TomTom (o trânsito no mapa da aba Estrada). Fica só no aparelho; nunca vai para o registro. */
-    var tomtomKey: String
-        get() = s("tomtom_key")
-        set(v) = put("tomtom_key", v)
 
     /** v95: a aba Estrada mostra o mapa (a avenida à frente com o trânsito) no lugar do carro. */
     var estradaMapa: Boolean
@@ -93,22 +83,6 @@ class Config(ctx: Context) {
     var gateSensor: String
         get() = s("gate_sensor", "auto")
         set(v) = put("gate_sensor", v.lowercase().ifBlank { "auto" })
-
-    /**
-     * Como ler os fins de curso, aprendido com você: "normal" = gate1_fca ligado quer dizer aberto;
-     * "invertido" = gate1_fca ligado quer dizer fechado. Vazio = ainda não sabe.
-     */
-    var gateSensorLearned: String
-        get() = s("gate_sensor_learned")
-        set(v) = put("gate_sensor_learned", v)
-
-    /** Se cada fim de curso já foi visto ligado alguma vez (um módulo pode ter só o de fechado funcionando). */
-    var gateFcaSeen: Boolean
-        get() = flag("gate_fca_seen", false)
-        set(v) = putFlag("gate_fca_seen", v)
-    var gateFcfSeen: Boolean
-        get() = flag("gate_fcf_seen", false)
-        set(v) = putFlag("gate_fcf_seen", v)
 
     /** Valor exato que ABRE (e que FECHA) o portão no comando escolhido, se o módulo usar outros valores. Vazio = automático. */
     var gateOpenValue: String
@@ -190,20 +164,6 @@ class Config(ctx: Context) {
         get() = s("auto_app_name")
         set(v) = put("auto_app_name", v)
 
-    /** Quando abriu nesta partida do carro (0 = ainda não; zera ao desligar o carro). */
-    var autoAppLaunchedAt: Long
-        get() = s("auto_app_at").toLongOrNull() ?: 0L
-        set(v) = put("auto_app_at", v.toString())
-
-    /** Onde a janelinha do carro ficou (arrastada); -1 = o lugar de sempre. */
-    var carBubbleX: Int
-        get() = s("car_bubble_x").toIntOrNull() ?: -1
-        set(v) = put("car_bubble_x", v.toString())
-
-    var carBubbleY: Int
-        get() = s("car_bubble_y").toIntOrNull() ?: -1
-        set(v) = put("car_bubble_y", v.toString())
-
     /** Dois sinais de luz alta seguidos abrem o Jarvis em tela cheia, como um toque no ícone (veja [FlashWatch]). */
     var flashOpens: Boolean
         get() = flag("flash_opens", true)
@@ -214,69 +174,10 @@ class Config(ctx: Context) {
         get() = s("gate_style", "basculante").ifBlank { "basculante" }
         set(v) = put("gate_style", v)
 
-    /**
-     * Portão marcado à mão na tela ("fechado", "aberto" ou "" = vale o sensor): o módulo nem sempre avisa o fim de
-     * curso. Vale até o próximo comando do Jarvis ou até o sensor de fechado mudar ([gateManualFca] = o valor dele
-     * na hora da marcação, "true", "false" ou "" se não deu para ler).
-     */
-    var gateManualState: String
-        get() = s("gate_manual_state")
-        set(v) = put("gate_manual_state", v)
-
-    var gateManualAt: Long
-        get() = s("gate_manual_at").toLongOrNull() ?: 0L
-        set(v) = put("gate_manual_at", v.toString())
-
-    var gateManualFca: String
-        get() = s("gate_manual_fca")
-        set(v) = put("gate_manual_fca", v)
-
     /** A quantos metros de casa a pergunta da chegada aparece (separado do limite do portão). */
     var gateArriveM: Int
         get() = s("gate_arrive_m", "70").toIntOrNull()?.coerceIn(30, 500) ?: 70
         set(v) = put("gate_arrive_m", v.coerceIn(30, 500).toString())
-
-    /** Portão liberado de longe (pedido de propósito): até quando vale e quantos comandos ainda restam. */
-    var gateRemoteUntil: Long
-        get() = s("gate_remote_until").toLongOrNull() ?: 0L
-        set(v) = put("gate_remote_until", v.toString())
-
-    var gateRemoteLeft: Int
-        get() = s("gate_remote_left").toIntOrNull() ?: 0
-        set(v) = put("gate_remote_left", v.toString())
-
-    /**
-     * PIN para liberar o portão de longe. Fica guardado só como resumo (hash com sal), nunca o número:
-     * nem o registro nem a cópia das configurações mostram o PIN.
-     */
-    fun hasGatePin(): Boolean = s("gate_pin_hash").isNotBlank()
-
-    fun setGatePin(pin: String) {
-        val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        put("gate_pin_salt", salt)
-        put("gate_pin_hash", pinHash(salt, pin))
-        gatePinFails = 0
-        noteGateAreaChange("o PIN")
-    }
-
-    fun checkGatePin(pin: String): Boolean {
-        val salt = s("gate_pin_salt")
-        val stored = s("gate_pin_hash")
-        return stored.isNotBlank() && pinHash(salt, pin.trim()) == stored
-    }
-
-    private fun pinHash(salt: String, pin: String): String =
-        java.security.MessageDigest.getInstance("SHA-256").digest((salt + ":" + pin).toByteArray())
-            .joinToString("") { "%02x".format(it) }
-
-    /** Tentativas erradas seguidas e até quando o liberar de longe fica bloqueado depois de 3 erros. */
-    var gatePinFails: Int
-        get() = s("gate_pin_fails").toIntOrNull() ?: 0
-        set(v) = put("gate_pin_fails", v.toString())
-
-    var gatePinLockUntil: Long
-        get() = s("gate_pin_lock_until").toLongOrNull() ?: 0L
-        set(v) = put("gate_pin_lock_until", v.toString())
 
     /** Funções do carro (dados, janelas, ar, porta-malas) pelo ajudante aberto no ADB da central. */
     var carEnabled: Boolean
@@ -296,19 +197,6 @@ class Config(ctx: Context) {
         // v106 (auditoria EST-08): desligada por padrão (a captura era para descobrir os números do ACC; ligue para investigar)
         get() = flag("acc_capture", false)
         set(v) = putFlag("acc_capture", v)
-
-    /**
-     * Senha do ajudante do carro: gerada no primeiro uso e só vale dentro da central (o ajudante só
-     * escuta em 127.0.0.1). Impede que outro app da central mande comandos ao carro por ele.
-     */
-    fun carToken(): String {
-        val t = s("car_token")
-        if (t.length >= 32) return t
-        val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-        val fresh = bytes.joinToString("") { "%02x".format(it) }
-        put("car_token", fresh)
-        return fresh
-    }
 
     /** Coordenadas de casa. O portão só é acionado com o carro a até [homeRadius] metros daqui. */
     fun home(): Pair<Double, Double>? {
@@ -417,11 +305,6 @@ class Config(ctx: Context) {
         get() = flag("web_search", true)
         set(v) = putFlag("web_search", v)
 
-    /** Diagnóstico: o que aconteceu com a última notificação do WhatsApp (só o nome do contato, nunca o texto). */
-    var lastJarvisEvent: String
-        get() = s("last_jarvis_event", "nenhuma notificação do WhatsApp vista ainda")
-        set(v) = put("last_jarvis_event", v)
-
     /** Qual WhatsApp usar para falar com o Jarvis do trabalho: auto, business ou normal. */
     var whatsappApp: String
         get() = s("whatsapp_app", "auto")
@@ -432,11 +315,6 @@ class Config(ctx: Context) {
                 else -> "auto"
             }
         })
-
-    /** O WhatsApp que mostrou notificação por último (é o que está com a conta conectada). */
-    var whatsappSeen: String
-        get() = s("whatsapp_seen")
-        set(v) = put("whatsapp_seen", v)
 
     /** Dois toques no botão de mudo do volante chamam a voz. */
     var wheelWake: Boolean
@@ -451,20 +329,10 @@ class Config(ctx: Context) {
     /** 293 é o mudo do volante da BYD (KEYCODE_AUTO_VOLUME_MUTE): vale sempre. */
     fun wakeKeys(): Set<Int> = wakeKeyCodes.split(',', ' ', ';').mapNotNull { it.trim().toIntOrNull() }.toSet() + 293
 
-    /** Diagnóstico: última tecla física que o app viu. */
-    var lastKeySeen: String
-        get() = s("last_key_seen", "nenhuma tecla vista ainda")
-        set(v) = put("last_key_seen", v)
-
     /** Usar sempre a voz que vem dentro do app (não depender do motor de voz da central). */
     var embeddedVoice: Boolean
         get() = flag("embedded_voice", true)
         set(v) = putFlag("embedded_voice", v)
-
-    /** Diagnóstico: o que aconteceu na última vez que a voz foi chamada pelo volante. */
-    var lastWake: String
-        get() = s("last_wake", "a voz ainda não foi chamada pelo volante")
-        set(v) { put("last_wake", v); Registro.i("janelinha", v) }
 
     /** Modo live: depois dos dois toques, a conversa fica aberta até um tempo de silêncio. */
     var liveMode: Boolean
@@ -491,62 +359,7 @@ class Config(ctx: Context) {
         get() = s("live_silence", "15").toIntOrNull()?.coerceIn(5, 60) ?: 15
         set(v) = put("live_silence", v.coerceIn(5, 60).toString())
 
-    /** Diagnóstico: última medição do filtro de voz. */
-    var lastGate: String
-        get() = s("last_gate", "ainda não usado")
-        set(v) = put("last_gate", v)
-
-    /** Diagnóstico: última conferência do serviço do volante. */
-    var lastGuard: String
-        get() = s("last_guard", "ainda não conferido")
-        set(v) = putNow("last_guard", v)
-
-    /** Diagnóstico: as últimas conferências do serviço do volante (mais recente em cima). */
-    var guardLog: String
-        get() = s("guard_log", "")
-        set(v) = putNow("guard_log", v)
-
-    /** Controle para não ficar fechando o app em looping ao destravar o volante. */
-    var hardResetBoot: Long
-        get() = s("hard_reset_boot", "-1").toLongOrNull() ?: -1L
-        set(v) = putNow("hard_reset_boot", v.toString())
-    var hardResetCount: Int
-        get() = s("hard_reset_count", "0").toIntOrNull() ?: 0
-        set(v) = putNow("hard_reset_count", v.toString())
-    var hardResetAt: Long
-        get() = s("hard_reset_at", "0").toLongOrNull() ?: 0L
-        set(v) = putNow("hard_reset_at", v.toString())
-
-    /** Versão do app em que as permissões que faltavam já foram pedidas ao ADB. */
-    var lastAutoGrant: String
-        get() = s("last_auto_grant")
-        set(v) = put("last_auto_grant", v)
-
-    /**
-     * Diagnóstico: última leitura da localização do carro (com as coordenadas; aparece só no cabeçalho do registro).
-     * Para o registro de cada leitura vai [lastLocationLog], sem as coordenadas.
-     */
-    var lastLocation: String
-        get() = s("last_location", "ainda não lida")
-        set(v) { put("last_location", v); Registro.i("localização", v) }
-
-    /** Guarda a leitura com as coordenadas e anota no registro só [logLine] (sem elas). */
-    fun saveLocation(full: String, logLine: String) {
-        put("last_location", full)
-        Registro.i("localização", logLine)
-    }
-
     // ---------- v82 ----------
-
-    /** Guardar no aparelho o mapa de velocidades de Rondônia e Mato Grosso inteiro ([MapaLimites]). */
-    var limitRegionWanted: Boolean
-        get() = flag("limit_region_wanted", true)
-        set(v) = putFlag("limit_region_wanted", v)
-
-    /** A data do mapa (gerado em, ms) da região já guardada; 0 = nenhuma. */
-    var limitRegionBuilt: Long
-        get() = s("limit_region_built", "0").toLongOrNull() ?: 0L
-        set(v) = putNow("limit_region_built", v.toString())
 
     // ---------- v81 ----------
 
@@ -555,22 +368,12 @@ class Config(ctx: Context) {
         get() = s("home_route")
         set(v) = putNow("home_route", v)
 
-    /** A última linha da autonomia no registro (a cada 30 minutos com o carro ligado). */
-    var autonomyLoggedAt: Long
-        get() = s("autonomy_logged_at", "0").toLongOrNull() ?: 0L
-        set(v) = putNow("autonomy_logged_at", v.toString())
-
     // ---------- v78 ----------
 
     /** Mandar o resumo da semana no WhatsApp do registro (domingo depois das 18h; veja [Semana]). */
     var weeklyOn: Boolean
         get() = flag("weekly_on", true)
         set(v) = putFlag("weekly_on", v)
-
-    /** O domingo (18h) do último resumo mandado, para mandar um por semana. */
-    var weeklySentFor: Long
-        get() = s("weekly_sent_for", "0").toLongOrNull() ?: 0L
-        set(v) = putNow("weekly_sent_for", v.toString())
 
     /** A última [Manutencao] feita: quilometragem (null = não sei) e data (null = não sei). */
     fun maintKm(item: String): Int? = s("maint_km_$item").toIntOrNull()?.takeIf { it >= 0 }
@@ -594,11 +397,6 @@ class Config(ctx: Context) {
     var maintWarn: Boolean
         get() = flag("maint_warn", true)
         set(v) = putFlag("maint_warn", v)
-
-    /** O dia ("aaaammdd") do último aviso de manutenção: um por dia. */
-    var maintWarnedDay: String
-        get() = s("maint_warned_day")
-        set(v) = putNow("maint_warned_day", v)
 
     /** A saída de casa (veja [SaidaDeCasa]): ligada, horário ("05:00" a "09:30") e só nos dias úteis. */
     var departOn: Boolean
@@ -627,11 +425,6 @@ class Config(ctx: Context) {
         get() = flag("depart_route", true)
         set(v) = putFlag("depart_route", v)
 
-    /** O dia ("aaaammdd") da última saída de casa: uma por dia. */
-    var departDoneDay: String
-        get() = s("depart_done_day")
-        set(v) = putNow("depart_done_day", v)
-
     /** O trabalho, para a rota da saída de casa. Fica só no aparelho; nunca vai para o registro. */
     fun work(): Pair<Double, Double>? {
         val lat = s("work_lat").toDoubleOrNull() ?: return null
@@ -658,19 +451,6 @@ class Config(ctx: Context) {
 
     // ---------- v77 ----------
 
-    /**
-     * A última posição boa do carro com o hodômetro daquela hora, para a trava do portão sem GPS (veja
-     * [CarLocation.stillHere]). Fica só no aparelho; nunca vai para o registro.
-     */
-    var savedFix: String
-        get() = s("saved_fix")
-        set(v) = put("saved_fix", v)
-
-    /** O último hodômetro lido, em km (-1 = nenhum ainda). */
-    var lastOdo: Int
-        get() = s("last_odo", "-1").toIntOrNull() ?: -1
-        set(v) = put("last_odo", v.toString())
-
     // ---------- v75 ----------
 
     /** O pop-up da Estrada está no lugar da janelinha pequena (o botão "pop-up" da aba Estrada; veja [CarBubble]). */
@@ -678,85 +458,9 @@ class Config(ctx: Context) {
         get() = flag("car_popup", false)
         set(v) = putFlag("car_popup", v)
 
-    /** Quando o pop-up foi ligado: ele vale até a próxima viagem. */
-    var carPopupSince: Long
-        get() = s("car_popup_since", "0").toLongOrNull() ?: 0L
-        set(v) = put("car_popup_since", v.toString())
-
-    /** Onde o pop-up ficou (arrastado); -1 = junto da janelinha pequena. */
-    var carPopupX: Int
-        get() = s("car_popup_x").toIntOrNull() ?: -1
-        set(v) = put("car_popup_x", v.toString())
-
-    var carPopupY: Int
-        get() = s("car_popup_y").toIntOrNull() ?: -1
-        set(v) = put("car_popup_y", v.toString())
-
     // ---------- v74 ----------
 
-    /** Quando foi guardado o último retrato do sistema com o volante parado (no máximo um a cada 30 minutos). */
-    var wheelSnapshotAt: Long
-        get() = s("wheel_snapshot_at", "0").toLongOrNull() ?: 0L
-        set(v) = putNow("wheel_snapshot_at", v.toString())
-
-    /** Quando o volante foi destravado com o carro desligado pela última vez (no máximo uma vez a cada 10 minutos). */
-    var wheelCarOffAt: Long
-        get() = s("wheel_car_off_at", "0").toLongOrNull() ?: 0L
-        set(v) = putNow("wheel_car_off_at", v.toString())
-
-    /** A chave do Jarvis em "Desativar inicialização automática" da BYD: versão do app já conferida (veja [InicioAutomatico]). */
-    var autoStartVersion: String
-        get() = s("auto_start_version")
-        set(v) = putNow("auto_start_version", v)
-
-    /** Tentativas que falharam nesta versão ("versão:quantas"), para não insistir além de 3. */
-    var autoStartTries: String
-        get() = s("auto_start_tries")
-        set(v) = putNow("auto_start_tries", v)
-
-    /** O resultado da última conferência, com data e hora (vai no cabeçalho do registro). */
-    var autoStartLast: String
-        get() = s("auto_start_last")
-        set(v) = putNow("auto_start_last", v)
-
     // ---------- v101 (o app do celular) ----------
-
-    /**
-     * O Firebase do Wesley, para o app do celular: o endereço do banco, a chave de API da Web e o e-mail. A senha nunca é
-     * guardada: entra uma vez e fica só o refresh token ([fbRefresh]) e o usuário ([fbUid]). Nada disso vai para o registro.
-     */
-    var fbUrl: String
-        get() = s("fb_url")
-        set(v) = put("fb_url", v)
-    var fbKey: String
-        get() = s("fb_key")
-        set(v) = put("fb_key", v)
-    var fbEmail: String
-        get() = s("fb_email")
-        set(v) = put("fb_email", v)
-    var fbRefresh: String
-        get() = s("fb_refresh")
-        set(v) = putNow("fb_refresh", v)
-    var fbUid: String
-        get() = s("fb_uid")
-        set(v) = putNow("fb_uid", v)
-    /** Quando o carro foi desligado (relógio do carro, ms; 0 = ligado), para o "desligado às" do celular. */
-    var fbOffAt: Long
-        get() = s("fb_off_at", "0").toLongOrNull() ?: 0L
-        set(v) = putNow("fb_off_at", v.toString())
-    /** v104: a bateria (%) na hora de desligar; -1 = não sei. Subindo depois disso = carregando na tomada. */
-    var fbOffBattery: Int
-        get() = s("fb_off_battery", "-1").toIntOrNull() ?: -1
-        set(v) = putNow("fb_off_battery", v.toString())
-    /** O último envio para o celular ("enviado às 18:32" ou o erro), para Configurações e o registro. */
-    var fbStatus: String
-        get() = s("fb_status", "ainda não conectado")
-        set(v) = put("fb_status", v)
-
-    /** v106 (auditoria CEL-02): a hora de desligar guardada é aproximada (a primeira leitura desligada, não o momento). */
-    var fbOffApprox: Boolean
-        get() = flag("fb_off_approx", false)
-        set(v) = putFlag("fb_off_approx", v)
 
     // ---------- v100 (o Mark 100) ----------
 
@@ -764,10 +468,6 @@ class Config(ctx: Context) {
     var introOn: Boolean
         get() = flag("intro_on", true)
         set(v) = putFlag("intro_on", v)
-    /** Quando foi a última abertura (relógio do carro; no máximo uma a cada 20 minutos). */
-    var introAt: Long
-        get() = s("intro_at", "0").toLongOrNull() ?: 0L
-        set(v) = put("intro_at", v.toString())
 
     /** O preço do kWh em casa ("0,95"), para o placar da economia. Vazio = a energia da tomada não entra na conta. */
     var kwhPrice: String
@@ -789,10 +489,6 @@ class Config(ctx: Context) {
     var routeDest: String
         get() = s("route_dest")
         set(v) = put("route_dest", v)
-    /** Quando foi o último aviso de pneu perdendo pressão aos poucos (no máximo um por dia). */
-    var leakWarnAt: Long
-        get() = s("leak_warn_at", "0").toLongOrNull() ?: 0L
-        set(v) = put("leak_warn_at", v.toString())
 
     // ---------- v71 ----------
 
@@ -816,12 +512,6 @@ class Config(ctx: Context) {
     var warnTyres: Boolean
         get() = flag("warn_tyres", true)
         set(v) = putFlag("warn_tyres", v)
-    var fuelWarnAt: Long
-        get() = s("fuel_warn_at", "0").toLongOrNull() ?: 0L
-        set(v) = put("fuel_warn_at", v.toString())
-    var tyreWarnAt: Long
-        get() = s("tyre_warn_at", "0").toLongOrNull() ?: 0L
-        set(v) = put("tyre_warn_at", v.toString())
     /** Um bipe curto quando a voz foi entendida e o pedido seguiu (antes da resposta). */
     var beepOnHeard: Boolean
         get() = flag("beep_on_heard", true)
@@ -930,6 +620,8 @@ class Config(ctx: Context) {
     }
 
     companion object {
+        /** v112: a versão do esquema das preferências (as migrações de [migrate] rodam uma vez para cada uma). */
+        const val SCHEMA = "1"
         /** "a casa", "a casa e o raio", "a casa, o raio e o PIN". */
         internal fun joinWhat(items: List<String>): String =
             if (items.size <= 1) items.joinToString("") else items.dropLast(1).joinToString(", ") + " e " + items.last()

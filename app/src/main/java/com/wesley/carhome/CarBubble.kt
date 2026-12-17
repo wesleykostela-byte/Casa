@@ -112,7 +112,7 @@ internal class CarArt(private val ctx: Context) {
     companion object {
         /** Laranja do motor ligado (o painel do King também pinta o motor de laranja). */
         const val ENGINE_ON = 0xFFFF8A3D.toInt()
-        const val ENGINE_OFF = 0xFF5D6F87.toInt()
+        const val ENGINE_OFF = Cores.APAGADO
         const val CAR_LINE = 0xFF4A6386.toInt()
     }
 }

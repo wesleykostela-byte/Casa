@@ -335,16 +335,7 @@ class Tela(private val ctx: Context) {
             val r = 56 * d
             val cy = 8 * d + r
             arc.set(cx - r, cy - r, cx + r, cy + r)
-            p.style = Paint.Style.STROKE
-            p.strokeCap = Paint.Cap.ROUND
-            p.strokeWidth = 10 * d
-            p.color = track
-            c.drawArc(arc, 135f, 270f, false, p)
-            val f = ((pct ?: 0) / 100f).coerceIn(0f, 1f)
-            if (pct != null && f > 0f) {
-                p.color = color
-                c.drawArc(arc, 135f, 270f * f, false, p)
-            }
+            Anel.desenhar(c, arc, pct, color, track, 10 * d, p)
             p.style = Paint.Style.FILL
             p.textAlign = Paint.Align.CENTER
             p.typeface = big
@@ -426,6 +417,25 @@ class Tela(private val ctx: Context) {
                 p.color = if (alert) ambar else muted
                 c.drawText(if (alert) "baixo" else "psi", tx, ys[i] + 22 * d, p)
             }
+        }
+    }
+}
+
+/**
+ * v112 (auditoria COD-18): o anel de 270 graus (aberto embaixo) da bateria e do tanque, desenhado num lugar só: a tela do app
+ * e o widget usam este (antes cada um tinha o seu, e um podia mudar sem o outro).
+ */
+object Anel {
+    fun desenhar(c: Canvas, r: android.graphics.RectF, pct: Int?, cor: Int, trilho: Int, largura: Float, p: Paint) {
+        p.style = Paint.Style.STROKE
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = largura
+        p.color = trilho
+        c.drawArc(r, 135f, 270f, false, p)
+        val f = ((pct ?: 0) / 100f).coerceIn(0f, 1f)
+        if (pct != null && f > 0f) {
+            p.color = cor
+            c.drawArc(r, 135f, 270f * f, false, p)
         }
     }
 }

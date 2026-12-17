@@ -241,8 +241,8 @@ class UltimaHoraView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
     companion object {
         private const val ENGINE_BAND = 0x33FF8A3D
         private const val GAP_BAND = 0x88F3B545.toInt()
-        private const val HEV = 0xFFE8813D.toInt()
-        private const val DARK = 0xFF0B1422.toInt()
+        private const val HEV = Cores.HEV
+        private const val DARK = Cores.ESCURO
     }
 }
 

@@ -334,8 +334,8 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
     companion object {
         /** Laranja do trecho HEV (o mesmo tom do motor a combustão, um pouco mais escuro). */
-        private const val HEV = 0xFFE8813D.toInt()
-        private const val DARK = 0xFF0B1422.toInt()
+        private const val HEV = Cores.HEV
+        private const val DARK = Cores.ESCURO
         private const val GREEN_DARK = 0xFF1D4A40.toInt()
         private const val AMBER_DARK = 0xFF4A3A18.toInt()
     }

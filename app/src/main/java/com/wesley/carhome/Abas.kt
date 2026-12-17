@@ -121,7 +121,7 @@ internal class TelaArt(private val ctx: Context) {
         /** Verde do "dá para chegar" (sobra de autonomia). */
         const val GREEN = 0xFF3CC48C.toInt()
         /** Número apagado (leitura parada). */
-        const val DIM = 0xFF5D6F87.toInt()
+        const val DIM = Cores.APAGADO
 
         /** A plaquinha de velocidade (v79): o vermelho do aro, o branco do disco e o preto do número. */
         const val SIGN_RED = 0xFFD32F2F.toInt()

@@ -1079,7 +1079,7 @@ class SettingsActivity : AppCompatActivity() {
                     val fails = cfg.gatePinFails + 1
                     if (fails >= 3) {
                         cfg.gatePinFails = 0
-                        cfg.gatePinLockUntil = System.currentTimeMillis() + Brain.REMOTE_MS
+                        cfg.gatePinLockUntil = System.currentTimeMillis() + Portao.REMOTE_MS
                     } else {
                         cfg.gatePinFails = fails
                     }

@@ -13,7 +13,6 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.Executors
@@ -206,7 +205,8 @@ object Tiles {
 
     private val io = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
-    private val http by lazy { OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build() }
+    /** v112 (auditoria COD-18): o mesmo cliente do resto do app ([Conta.http]), com o prazo dos pedaços do mapa. */
+    private val http by lazy { Conta.http.newBuilder().connectTimeout(8, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build() }
     /** Guardados por 30 dias. */
     private const val KEEP_MS = 30L * 24 * 60 * 60_000L
 

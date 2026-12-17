@@ -748,7 +748,7 @@ class MainActivity : AppCompatActivity() {
                     showExchange(null, r, muted = false)
                     renderGate()
                     // volta a bloquear sozinho: redesenha quando acabar o prazo
-                    if (Brain.remoteLeft() > 0) handler.postDelayed({ if (resumed) renderGate() }, Brain.REMOTE_MS + 1000)
+                    if (Brain.remoteLeft() > 0) handler.postDelayed({ if (resumed) renderGate() }, Portao.REMOTE_MS + 1000)
                 }
                 .setNegativeButton("Cancelar", null)
                 .create()

@@ -4,8 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import java.io.ByteArrayInputStream
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -762,16 +760,14 @@ object MapaRuas {
         "https://api.tomtom.com/traffic/map/4/tile/flow/relative/$z/$x/$y.pbf?key=${URLEncoder.encode(key, "UTF-8")}"
 
     /** Um pedido ao TomTom: o código da resposta e o corpo (só com 200). Sem anotar a URL (tem a chave e o lugar). */
+    /** v112 (auditoria COD-18): pelo cliente compartilhado do app ([Net]), como os outros pedidos à internet. */
     private fun baixar(url: String): Pair<Int, ByteArray?> {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 8_000
-        c.readTimeout = 10_000
-        try {
-            val code = c.responseCode
-            if (code != 200) return code to null
-            return 200 to c.inputStream.use { it.readBytes() }.also { baixadosKb.addAndGet((it.size + 512L) / 1024L) }
-        } finally {
-            c.disconnect()
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", "JarvisCarro/1.0").build()
+        Net.client(callTimeoutSeconds = 20L, readTimeoutSeconds = 10L).newCall(req).execute().use { resp ->
+            if (resp.code != 200) return resp.code to null
+            val bytes = resp.body?.bytes() ?: return resp.code to null
+            baixadosKb.addAndGet((bytes.size + 512L) / 1024L)
+            return 200 to bytes
         }
     }
 
