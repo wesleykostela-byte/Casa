@@ -81,10 +81,12 @@ jobs:
           # v101: o app do celular (Jarvis Celular)
           cp celular/build/outputs/apk/release/celular-release.apk JarvisCelular.apk
 
-      # SEG-01: só com o segredo ASSINATURA_SENHA (a senha da chave nova, que fica cifrada em tools/); sem ele, a chave de sempre
+      # SEG-01: a chave nova (a senha dela é o segredo ASSINATURA_SENHA; a chave fica cifrada em tools/). v108: sem o segredo, a
+      # publicação para (uma versão só com a chave antiga não instalaria por cima da 108)
       - name: Chave nova (rotação)
         env:
           ASSINATURA_SENHA: ${{ secrets.ASSINATURA_SENHA }}
+          EXIGIR_CHAVE_NOVA: "1"
         run: bash tools/assinar.sh CasaNoCarro.apk JarvisCelular.apk
 
       - name: Notas da versão
@@ -97,6 +99,18 @@ jobs:
             echo "SHA-256 dos APKs:"
             echo '```'
             sha256sum CasaNoCarro.apk JarvisCelular.apk
+            echo '```'
+            # v108 (SEG-01): qual chave assinou (a nova, por rotação, ou só a antiga), conferido no próprio APK
+            BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+            CERTS=$("$BT/apksigner" verify --print-certs CasaNoCarro.apk 2>/dev/null | grep -i "certificate SHA-256" || true)
+            echo
+            if echo "$CERTS" | tr -d ':' | grep -qi "244d7cc23c13434fe614e41e677cf4702aff22406999f52ac460358cdae70108"; then
+              echo "Assinatura: chave nova, por rotação a partir da antiga (instala por cima da versão anterior)."
+            else
+              echo "Assinatura: chave antiga."
+            fi
+            echo '```'
+            echo "$CERTS" | sed 's/^ *//' | sort -u
             echo '```'
           } > notas.txt
           cat notas.txt

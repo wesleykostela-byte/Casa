@@ -2,6 +2,13 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 108: a chave nova de assinatura
+
+- Os dois apps passam a ser assinados com a chave nova, por rotação a partir da antiga (a que ficou pública no repositório):
+  instalam por cima da versão 107 sem perder as configurações, e daqui em diante um APK feito só com a chave antiga não instala
+  mais por cima. O Wesley colocou o segredo `ASSINATURA_SENHA` no GitHub em 17/12.
+- As notas de cada versão dizem qual chave assinou os APKs, conferido no próprio APK.
+
 ## Versão 107: as correções da auditoria (segunda parte)
 
 Pedido do Wesley em 17/12: "pode fazer todas as melhorias e versões necessárias sem eu pedir de novo". Esta versão fecha as

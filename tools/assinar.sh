@@ -10,9 +10,19 @@
 set -euo pipefail
 
 if [ -z "${ASSINATURA_SENHA:-}" ]; then
+  # v108: depois da troca, um APK só com a chave antiga não instala por cima. A publicação (EXIGIR_CHAVE_NOVA=1) para aqui em
+  # vez de soltar uma versão que ninguém consegue instalar
+  if [ "${EXIGIR_CHAVE_NOVA:-0}" = "1" ]; then
+    echo "::error::Falta o segredo ASSINATURA_SENHA no GitHub: desde a versão 108 os apps usam a chave nova, e um APK só com a antiga não instalaria por cima."
+    exit 1
+  fi
   echo "Sem a chave nova (segredo ASSINATURA_SENHA): os APKs ficam com a chave de sempre."
   exit 0
 fi
+
+# a senha não tem espaços: tira espaço ou quebra de linha que tenham vindo junto ao colar o segredo
+ASSINATURA_SENHA=$(printf '%s' "$ASSINATURA_SENHA" | tr -d '[:space:]')
+export ASSINATURA_SENHA
 
 BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
 APKSIGNER="$BT/apksigner"

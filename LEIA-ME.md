@@ -16,8 +16,9 @@ Os botões grandes na tela continuam lá como reserva.
 
 ## O que mudou
 
-A versão mais nova é a **107**: as correções da auditoria completa dos dois apps (portão, câmera de ré, celular, privacidade,
-estabilidade e publicação). O que mudou em cada versão está no [HISTORICO.md](HISTORICO.md).
+A versão mais nova é a **108**: os dois apps passam a ser assinados com a chave nova. A 107 trouxe as correções da auditoria
+completa dos dois apps (portão, câmera de ré, celular, privacidade, estabilidade e publicação). O que mudou em cada versão está
+no [HISTORICO.md](HISTORICO.md).
 
 ## 1. O que você precisa ter
 
@@ -280,8 +281,8 @@ Tudo roda no GitHub Actions; não precisa de Android Studio.
 - **Mapa de velocidades:** o fluxo "Mapa de velocidades" só publica a partir da `main`, e o arquivo é conferido por
   `tools/conferir_limites.py` antes de subir.
 - **Chave de assinatura (rotação):** a chave antiga (`app/carhome.keystore`) ficou pública no repositório. A chave nova fica
-  cifrada em `tools/chave-nova.p12.enc`; para ela entrar em uso, crie no GitHub o segredo **`ASSINATURA_SENHA`** (repositório →
-  *Settings → Secrets and variables → Actions → New repository secret*), com a senha que o Claude passou. A partir da versão
-  seguinte, os APKs saem assinados com a chave nova por rotação (`tools/assinar.sh`): instalam por cima da versão atual sem perder as
-  configurações, e um APK feito só com a chave antiga deixa de instalar por cima. Guarde a senha num lugar seguro: sem ela, a
-  próxima versão não sai com a chave nova.
+  cifrada em `tools/chave-nova.p12.enc`, e a senha dela está no segredo **`ASSINATURA_SENHA`** do GitHub (repositório →
+  *Settings → Secrets and variables → Actions*). Desde a versão 108, os APKs saem assinados com a chave nova por rotação
+  (`tools/assinar.sh`): instalaram por cima da 107 sem perder as configurações, e um APK feito só com a chave antiga não instala
+  mais por cima. As notas de cada versão dizem qual chave assinou. Sem o segredo, a publicação para com um aviso (uma versão só
+  com a chave antiga não instalaria por cima): não apague o segredo, e guarde a senha num lugar seguro.
