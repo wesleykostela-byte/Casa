@@ -1,0 +1,58 @@
+name: Voz embutida (release)
+
+# v111 (auditoria COD-06): a voz do app do carro sai do APK (72 dos 109 MB de cada atualização) e fica numa release fixa,
+# "voz-pt-br-3", que nunca vira a "latest" (o link do APK continua o mesmo). O app usa a voz que já copiou no aparelho e só
+# baixa esta (uma vez, conferindo o SHA-256) se não tiver. O zip é montado sempre igual (datas e ordem fixas): o SHA-256 que
+# o app confere não muda se este fluxo rodar de novo. Roda pelo botão ou num branch "voz-*".
+on:
+  workflow_dispatch:
+  push:
+    branches: ["voz-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voz-embutida
+  cancel-in-progress: false
+
+jobs:
+  voz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Baixar e conferir a voz
+        run: bash tools/baixar-voz.sh
+
+      - name: Montar o zip (sempre igual)
+        run: |
+          set -e
+          RAIZ=$(pwd)
+          cd app/src/main/assets
+          find voz -exec touch -h -d '2020-01-01 00:00:00 UTC' {} +
+          find voz -type f | LC_ALL=C sort > "$RAIZ/lista.txt"
+          rm -f "$RAIZ/voz-pt-br-3.zip"
+          TZ=UTC zip -X -9 -q "$RAIZ/voz-pt-br-3.zip" -@ < "$RAIZ/lista.txt"
+          cd "$RAIZ"
+          ls -l voz-pt-br-3.zip
+          sha256sum voz-pt-br-3.zip | tee voz-pt-br-3.zip.sha256
+          echo "arquivos: $(wc -l < lista.txt)"
+          unzip -l voz-pt-br-3.zip | tail -1
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if ! gh release view voz-pt-br-3 >/dev/null 2>&1; then
+            gh release create voz-pt-br-3 --title "Voz embutida (pt-BR)" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --notes "A voz que o Jarvis do carro baixa uma vez, se ainda não tiver (Piper pt-BR faber medium, pela biblioteca sherpa-onnx). Não é uma versão do app."
+          fi
+          gh release upload voz-pt-br-3 voz-pt-br-3.zip voz-pt-br-3.zip.sha256 --clobber
+          gh release view voz-pt-br-3 --json assets --jq '.assets[] | "\(.name) \(.size)"'
