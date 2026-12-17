@@ -25,21 +25,20 @@ export ANTIGA_SENHA
 ANTIGA_SENHA=$(grep -oP 'storePassword = "\K[^"]+' app/build.gradle.kts | head -1)
 ALIAS_NOVA="${ASSINATURA_ALIAS:-jarvis}"
 
-# a linhagem: a chave antiga passa a vez para a nova. A antiga fica sem "rollback" (o padrão do apksigner, aqui escrito por
-# extenso): um APK só com a antiga deixa de instalar por cima de uma versão já assinada com a nova
+# a linhagem: a chave antiga passa a vez para a nova. A antiga fica sem "rollback" (o padrão do apksigner): um APK só com a
+# antiga deixa de instalar por cima de uma versão já assinada com a nova (o teste no emulador confere isso)
 "$APKSIGNER" rotate --out "$DIR/linhagem.bin" \
   --old-signer --ks "$ANTIGA" --ks-key-alias carhome --ks-pass env:ANTIGA_SENHA \
   --new-signer --ks "$DIR/nova.p12" --ks-key-alias "$ALIAS_NOVA" --ks-pass env:ASSINATURA_SENHA
-"$APKSIGNER" lineage --in "$DIR/linhagem.bin" --out "$DIR/linhagem-final.bin" \
-  --signer --ks "$ANTIGA" --ks-key-alias carhome --ks-pass env:ANTIGA_SENHA --set-rollback false
-"$APKSIGNER" lineage --in "$DIR/linhagem-final.bin" --print-certs | head -20 || true
+[ -s "$DIR/linhagem.bin" ] || { echo "a linhagem não foi criada"; exit 1; }
+"$APKSIGNER" lineage --in "$DIR/linhagem.bin" --print-certs -v 2>&1 | head -30 || true
 
 for apk in "$@"; do
   # a central é Android 10 (API 29): a rotação vale do Android 9 (API 28) em diante
   "$APKSIGNER" sign --in "$apk" --out "$DIR/assinado.apk" \
     --ks "$ANTIGA" --ks-key-alias carhome --ks-pass env:ANTIGA_SENHA \
     --next-signer --ks "$DIR/nova.p12" --ks-key-alias "$ALIAS_NOVA" --ks-pass env:ASSINATURA_SENHA \
-    --lineage "$DIR/linhagem-final.bin" --rotation-min-sdk-version 28
+    --lineage "$DIR/linhagem.bin" --rotation-min-sdk-version 28
   mv "$DIR/assinado.apk" "$apk"
   echo "== $apk"
   "$APKSIGNER" verify --verbose --print-certs "$apk" | grep -E "Verified using|Signer|certificate SHA-256" | head -16 || true
