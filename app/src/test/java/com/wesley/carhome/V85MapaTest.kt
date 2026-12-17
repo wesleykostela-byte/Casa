@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * tela, a posição ruim não escolhe via, o rumo só vale andando e a leitura do Waze pega o número certo.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V85MapaTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 

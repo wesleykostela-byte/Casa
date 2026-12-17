@@ -11,7 +11,7 @@ import org.json.JSONObject
  * portas (as 4, o capô e o porta-malas: 1 = aberta); travas (as 4 portas: 1 = destravada); pneus (dianteiro esquerdo,
  * dianteiro direito, traseiro esquerdo, traseiro direito: psi e alerta do carro).
  */
-class EstadoCarro(
+data class EstadoCarro(
     /** Quando foi lido (relógio da central, ms). */
     val em: Long,
     val ligado: Boolean? = null,
@@ -53,7 +53,10 @@ class EstadoCarro(
     // ---------- v104 (o app do celular refeito) ----------
     /** Onde o carro está, por nome ("Rua X, Cidade"), quando a central sabe. */
     val lugar: String? = null,
-    /** A distância até a casa salva no carro, em metros (a casa em si não sai do carro). */
+    /**
+     * A distância até a casa salva no carro, em metros (a casa em si não sai do carro; v106: com o carro em casa, a posição
+     * também não vai).
+     */
     val casaM: Int? = null,
     /** Carregando na tomada (desligado e a bateria subindo). */
     val carregando: Boolean? = null,
@@ -65,7 +68,31 @@ class EstadoCarro(
     val evPctMes: Int? = null,
     /** A próxima revisão ("Revisão em 1.200 km ou em 20 dias"). */
     val manutencao: String? = null,
+    // ---------- v106 (auditoria) ----------
+    /**
+     * A hora de desligar é aproximada: o app da central foi reaberto com o carro já desligado e não viu o momento; vale a
+     * hora da primeira leitura desligada (o carro já estava desligado nela).
+     */
+    val desligadoAprox: Boolean? = null,
+    /**
+     * A hora do servidor do Firebase quando o estado foi gravado (o carro manda {".sv": "timestamp"}). O relógio da central
+     * já pulou uma hora sozinho: com esta hora, o celular corrige os horários do carro ([corrigido]).
+     */
+    val servidorEm: Long? = null,
 ) {
+    /** Quanto o relógio da central está atrasado (positivo) ou adiantado (negativo) em relação ao servidor; 0 = sem saber. */
+    val desvioMs: Long get() = servidorEm?.let { it - em }?.takeIf { kotlin.math.abs(it) >= DESVIO_MIN_MS } ?: 0L
+
+    /**
+     * v106 (auditoria CEL-04): os horários do carro acertados pela hora do servidor (a leitura, o desligar e a posição),
+     * quando o relógio da central está mais de 1 minuto fora. Sem a hora do servidor, igual.
+     */
+    fun corrigido(): EstadoCarro {
+        val d = desvioMs
+        if (d == 0L) return this
+        return copy(em = em + d, desligadoEm = desligadoEm?.plus(d), localEm = localEm?.plus(d))
+    }
+
     /** Em casa (até 100 m da casa salva no carro). */
     val emCasa: Boolean get() = (casaM ?: Int.MAX_VALUE) <= 100
     /** Janelas abertas (pelo menos 5%), pela ordem. */
@@ -126,11 +153,16 @@ class EstadoCarro(
         kmMes?.let { o.put("km_mes", it) }
         evPctMes?.let { o.put("ev_pct_mes", it) }
         manutencao?.let { o.put("manutencao", it) }
+        desligadoAprox?.let { o.put("desligado_aprox", it) }
+        servidorEm?.let { o.put("srv", it) }
         return o
     }
 
     /** v104: uma viagem da lista "últimas viagens" (carros/<uid>/viagens). */
-    class Viagem(val inicio: Long, val fim: Long, val km: Double, val evPct: Int?, val litros: Double?) {
+    data class Viagem(val inicio: Long, val fim: Long, val km: Double, val evPct: Int?, val litros: Double?) {
+        /** v106: os horários acertados pelo desvio do relógio da central ([EstadoCarro.desvioMs]). */
+        fun corrigida(desvioMs: Long): Viagem = if (desvioMs == 0L) this else copy(inicio = inicio + desvioMs, fim = fim + desvioMs)
+
         fun toJson(): JSONObject = JSONObject().put("inicio", inicio).put("fim", fim).put("km", km).apply {
             evPct?.let { put("ev_pct", it) }
             litros?.let { put("litros", it) }
@@ -182,10 +214,26 @@ class EstadoCarro(
             "  }\n" +
             "}"
 
+        /** O relógio da central só é corrigido com mais de 1 minuto de diferença (menos é o tempo do envio). */
+        const val DESVIO_MIN_MS = 60_000L
+
         private fun ints(l: List<Int?>): JSONArray = JSONArray().apply { l.forEach { put(it ?: JSONObject.NULL) } }
 
-        private fun intList(a: JSONArray?, n: Int): List<Int?> =
-            List(n) { i -> if (a == null || i >= a.length() || a.isNull(i)) null else a.optInt(i) }
+        /**
+         * Uma lista do carro. v106 (auditoria CEL-13): o Realtime Database não guarda null, e uma lista com buracos
+         * ([null, 2, null, 2]) pode voltar como objeto ({"1": 2, "3": 2}); aí cada posição vem pela chave.
+         */
+        private fun intList(v: Any?, n: Int): List<Int?> = when (v) {
+            is JSONArray -> List(n) { i -> if (i >= v.length() || v.isNull(i)) null else v.optInt(i) }
+            is JSONObject -> List(n) { i -> val k = i.toString(); if (v.has(k) && !v.isNull(k)) v.optInt(k) else null }
+            else -> List(n) { null }
+        }
+
+        private fun boolList(v: Any?, n: Int): List<Boolean> = when (v) {
+            is JSONArray -> List(n) { i -> i < v.length() && v.optBoolean(i) }
+            is JSONObject -> List(n) { i -> v.optBoolean(i.toString()) }
+            else -> List(n) { false }
+        }
 
         private fun JSONObject.intOrNull(k: String): Int? = if (has(k) && !isNull(k)) optInt(k) else null
         private fun JSONObject.longOrNull(k: String): Long? = if (has(k) && !isNull(k)) optLong(k) else null
@@ -195,7 +243,7 @@ class EstadoCarro(
         fun fromJson(o: JSONObject): EstadoCarro {
             val aut = o.optJSONObject("autonomia")
             val pneus = o.optJSONObject("pneus")
-            val alertas = pneus?.optJSONArray("alerta")
+            val alertas = pneus?.opt("alerta")
             val ar = o.optJSONObject("ar")
             val local = o.optJSONObject("local")
             val viagem = o.optJSONObject("viagem")
@@ -213,11 +261,11 @@ class EstadoCarro(
                 autonomiaTanque = aut?.intOrNull("tanque"),
                 hodometro = o.intOrNull("hodometro"),
                 fora = o.intOrNull("fora"),
-                janelas = intList(o.optJSONArray("janelas"), 4),
-                portas = intList(o.optJSONArray("portas"), 6),
-                travas = intList(o.optJSONArray("travas"), 4),
-                pneusPsi = intList(pneus?.optJSONArray("psi"), 4),
-                pneusAlerta = List(4) { i -> alertas != null && i < alertas.length() && alertas.optBoolean(i) },
+                janelas = intList(o.opt("janelas"), 4),
+                portas = intList(o.opt("portas"), 6),
+                travas = intList(o.opt("travas"), 4),
+                pneusPsi = intList(pneus?.opt("psi"), 4),
+                pneusAlerta = boolList(alertas, 4),
                 arLigado = ar?.boolOrNull("ligado"),
                 arTemp = ar?.intOrNull("temp"),
                 lat = local?.dblOrNull("lat"),
@@ -238,6 +286,8 @@ class EstadoCarro(
                 kmMes = o.intOrNull("km_mes"),
                 evPctMes = o.intOrNull("ev_pct_mes"),
                 manutencao = o.optString("manutencao").ifBlank { null },
+                desligadoAprox = o.boolOrNull("desligado_aprox"),
+                servidorEm = o.longOrNull("srv"),
             )
         }
 

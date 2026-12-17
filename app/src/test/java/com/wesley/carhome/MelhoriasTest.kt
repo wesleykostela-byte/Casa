@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * do tempo guardada, registro sem dados pessoais, avisos falados de tanque e pneu, bipe e frases gravadas.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class MelhoriasTest {
     private lateinit var app: Application
 

@@ -10,8 +10,8 @@
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
     android:paddingStart="16dp"
-    android:paddingTop="8dp"
-    android:paddingEnd="8dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="4dp"
     android:paddingBottom="12dp">
 
     <LinearLayout
@@ -33,19 +33,20 @@
             android:id="@+id/wConferido"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="atualizado às 21:40"
+            android:text="conferido às 21:40"
             android:textColor="@color/muted"
             android:textSize="11sp" />
 
+        <!-- v106 (auditoria CEL-14): área de toque maior (44 x 40 dp) -->
         <ImageView
             android:id="@+id/wAtualizar"
-            android:layout_width="34dp"
-            android:layout_height="32dp"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
             android:contentDescription="Atualizar"
-            android:paddingStart="9dp"
-            android:paddingTop="7dp"
-            android:paddingEnd="7dp"
-            android:paddingBottom="7dp"
+            android:paddingStart="14dp"
+            android:paddingTop="11dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="11dp"
             android:src="@drawable/ic_w_atualizar" />
     </LinearLayout>
 

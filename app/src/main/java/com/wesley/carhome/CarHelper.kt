@@ -31,6 +31,15 @@ import java.util.concurrent.atomic.AtomicReference
 object CarHelper {
     private val LOGGED = setOf("janelas", "ar", "portamalas", "catalogo", "acc_catalogo")
 
+    /** v106 (auditoria EST-02): o prazo do app no fim do pedido ("@prazo=<ms>"); vencido, o pedido não é executado. */
+    const val DEADLINE = "@prazo="
+
+    /** Tira o prazo do pedido; devolve as partes sem ele e o prazo (0 = sem prazo). */
+    internal fun splitDeadline(parts: List<String>): Pair<List<String>, Long> {
+        val d = parts.lastOrNull()?.takeIf { it.startsWith(DEADLINE) } ?: return parts to 0L
+        return parts.dropLast(1) to (d.removePrefix(DEADLINE).toLongOrNull() ?: 0L)
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         val port = args.getOrNull(0)?.toIntOrNull() ?: CarLink.PORT
@@ -129,7 +138,7 @@ object CarHelper {
             try {
                 s.soTimeout = 10_000
                 val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
-                val parts = line?.trim()?.split(Regex("\\s+")).orEmpty()
+                val (parts, deadline) = splitDeadline(line?.trim()?.split(Regex("\\s+")).orEmpty())
                 if (parts.getOrNull(0) == token && parts.getOrNull(1) == "farol_espera") {
                     handedOff = true
                     answerFlashWait(s, parts, version, car, bus)
@@ -141,6 +150,11 @@ object CarHelper {
                     parts.getOrNull(1) == "sair" -> {
                         quit = true
                         JSONObject().put("ok", true)
+                    }
+                    // o app já desistiu deste pedido (ficou na fila atrás de um comando demorado): não executa
+                    deadline > 0L && System.currentTimeMillis() > deadline -> {
+                        log("${parts.getOrNull(1)}: o app já tinha desistido; não executei")
+                        JSONObject().put("ok", false).put("erro", "vencido")
                     }
                     else -> onCarThread(car, parts.getOrNull(1).orEmpty()) { bus.handle(parts.drop(1)) }
                 }

@@ -69,12 +69,18 @@ class TuyaClient(
         return mac.doFinal(s.toByteArray()).joinToString("") { "%02X".format(it) }
     }
 
+    /**
+     * v106 (auditoria COD-03): a assinatura de um pedido à Tuya (HMAC-SHA256 em maiúsculas de client_id + token + hora +
+     * "método\nsha256(corpo)\n\ncaminho"), separada para o teste de valor conhecido.
+     */
+    internal fun signature(method: String, path: String, body: String, accessToken: String, t: String): String =
+        hmacUpper(clientId + accessToken + t + "$method\n${sha256Hex(body)}\n\n$path")
+
     private fun request(method: String, path: String, body: String?, useToken: Boolean, log: Boolean = true, retried: Boolean = false): JSONObject {
         val t = (System.currentTimeMillis() + clockOffset).toString()
         val bodyStr = body ?: ""
-        val stringToSign = "$method\n${sha256Hex(bodyStr)}\n\n$path"
         val accessToken = if (useToken) token.orEmpty() else ""
-        val sign = hmacUpper(clientId + accessToken + t + stringToSign)
+        val sign = signature(method, path, bodyStr, accessToken, t)
 
         val builder = Request.Builder()
             .url(baseUrl.trimEnd('/') + path)

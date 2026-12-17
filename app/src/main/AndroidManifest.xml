@@ -162,6 +162,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- v106 (auditoria SEG-09): o "destravado" vem só do shell do ADB (que tem a permissão DUMP) -->
+        <receiver
+            android:name=".ReligarReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
         <service
             android:name=".KeepAliveService"
             android:exported="false"

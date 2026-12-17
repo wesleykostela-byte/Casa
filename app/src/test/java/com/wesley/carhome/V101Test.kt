@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** v101: o Jarvis da central mandando o estado do carro para o app do celular (pelo Firebase do Wesley). */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V101Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 
@@ -109,7 +109,9 @@ class V101Test {
         )
         // vazio não dá; qualquer outra coisa é tentada (quem diz se está errado é o banco)
         assertEquals(null, Firebase.resolveUrl("  "))
-        assertTrue(Firebase.urlOk("https://exemplo.com"))
+        // v106 (auditoria SEG-11): um endereço que não é do Firebase é recusado (o login iria para ele)
+        assertFalse(Firebase.urlOk("https://exemplo.com"))
+        assertEquals(null, Firebase.resolveUrl("exemplo.com.br/banco"))
         // o banco de outra região indica o endereço certo
         val body = """{"error" : "Database lives in a different region. Please change your database URL to https://meu-carro-1a2b3-default-rtdb.europe-west1.firebasedatabase.app"}"""
         assertEquals("https://meu-carro-1a2b3-default-rtdb.europe-west1.firebasedatabase.app", Firebase.regionUrl(body))

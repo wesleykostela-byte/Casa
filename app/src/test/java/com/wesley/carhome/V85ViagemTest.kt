@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * Coordenadas de mentira (perto de 1,5 / 2,5, que não é a casa de ninguém).
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V85ViagemTest {
     /** v91: estes testes contam 0,48 L por ponto do ponteiro (a conta de antes da bomba, [Tanque]). */
     @org.junit.Before

@@ -16,6 +16,9 @@ import android.os.Looper
 object CarWatch {
     private const val FAST_MS = 5_000L
     private const val SLOW_MS = 60_000L
+    /** v106: o ritmo com o carro desligado há mais de 2 minutos. */
+    private const val OFF_MS = 15_000L
+    @Volatile private var offSince = 0L
     private const val WARN_GAP_MS = 5 * 60_000L
 
     private var thread: HandlerThread? = null
@@ -107,35 +110,45 @@ object CarWatch {
                 s.odometer?.let { if (it != lastOdo) { lastOdo = it; cfg.lastOdo = it } }
                 check(app, cfg, s)
                 // a conta da viagem (aba Viagem): tempo, motor, EV x HEV, hodômetro e tanque
-                if (s.hasData) try { Viagem.onReading(app, s, full) } catch (e: Exception) { }
+                if (s.hasData) parte("viagem") { Viagem.onReading(app, s, full) }
                 // v100: a autonomia até o destino (o posto no caminho), na leitura completa (o tanque vem nela)
-                if (s.hasData && full && s.on == true) try { PostoNoCaminho.onReading(app, cfg, s) } catch (e: Exception) { }
+                if (s.hasData && full && s.on == true) parte("posto no caminho") { PostoNoCaminho.onReading(app, cfg, s) }
                 // v101: o estado do carro para o app do celular (a cada minuto ligado)
-                if (s.hasData) try { Celular.onReading(app, s) } catch (e: Exception) { }
+                if (s.hasData) parte("celular") { Celular.onReading(app, s) }
                 // a última hora (a cada 10 s) e os pneus (a cada 2 horas), para as abas Última hora e Pneus
                 if (s.hasData) {
                     val newest = listOfNotNull(CarLink.live, CarLink.full)
-                    try {
+                    parte("última hora") {
                         UltimaHora.onReading(
                             app, s,
                             battery = newest.filter { it.battery != null }.maxByOrNull { it.gotAt }?.battery,
                             fuel = newest.filter { it.fuel != null }.maxByOrNull { it.gotAt }?.fuel,
                         )
-                    } catch (e: Exception) { }
-                    if (full) try { PneusLog.onReading(app, s) } catch (e: Exception) { }
+                    }
+                    if (full) parte("pneus") { PneusLog.onReading(app, s) }
                 }
                 if (s.hasData) {
-                    try { GateAuto.onCar(app, cfg, s) } catch (e: Exception) { }
+                    parte("portão na ré") { GateAuto.onCar(app, cfg, s) }
                     // v93: a saída de casa começa a 200 m de casa (o portão fica para trás)
-                    try { SaidaDeCasa.maybeRun(app, "a 200 m de casa") } catch (e: Exception) { }
-                    try { AutoApp.onCar(app, cfg, s) } catch (e: Exception) { }
+                    parte("saída de casa") { SaidaDeCasa.maybeRun(app, "a 200 m de casa") }
+                    parte("app de radar") { AutoApp.onCar(app, cfg, s) }
                     // v87: andando, a captura do ACC (a cada segundo, numa linha própria)
-                    try { AccCaptura.onCar(app, cfg, s) } catch (e: Exception) { }
+                    parte("captura do ACC") { AccCaptura.onCar(app, cfg, s) }
                     // perto de casa: a cada segundo, para a ré abrir o portão na hora
                     if (GateAuto.wantsFast()) next = 1_000L
                 }
+                // v106 (auditoria EST-07): desligado há mais de 2 minutos (a central acordada, carregando), lê a cada 15 s em vez
+                // de 5 s; a partida chega pelo aviso do sistema ([BootReceiver] chama [checkNow]) e a leitura volta ao normal
+                if (s.on == false) {
+                    if (offSince == 0L) offSince = now
+                    if (now - offSince >= 2 * 60_000L && next == FAST_MS && !Brain.hasQuestion()) next = OFF_MS
+                } else {
+                    offSince = 0L
+                }
             }
         } catch (e: Exception) {
+            // v106 (auditoria EST-06): um erro do próprio app (não do carro) fica anotado
+            if (e !is CarException) Falhas.anota("vigia", e)
             if (wasOn == true) {
                 // carro ligado: tenta de novo logo e, na segunda falha seguida, reabre o ajudante (antes esperava um
                 // minuto e não reabria; em 12/12 a velocidade ficou presa em 84 km/h)
@@ -241,7 +254,7 @@ object CarWatch {
             // primeiro apaga o "ligado" do disco: se a BYD fechar o app agora, o app reaberto não avisa de novo
             clearSeenOn(app)
             // v101: o celular fica sabendo já (a BYD fecha o app uns 2 s depois)
-            try { Celular.onCarOff(app) } catch (e: Exception) { }
+            parte("celular no desligar") { Celular.onCarOff(app) }
             Registro.i("carro", "carro desligado; janelas ${s.windows}, portas ${s.doors}")
             if (cfg.carWarnOff) warn(app, s)
         }
@@ -253,11 +266,11 @@ object CarWatch {
         if (on && was != true) tyreCheckUntil = android.os.SystemClock.elapsedRealtime() + TYRE_CHECK_MS
         if (!on) tyreCheckUntil = 0L
         if (on) {
-            try { checkTyres(app, cfg, s) } catch (e: Exception) { }
-            try { checkFuel(app, cfg, s) } catch (e: Exception) { }
+            parte("aviso de pneu") { checkTyres(app, cfg, s) }
+            parte("aviso de tanque") { checkFuel(app, cfg, s) }
             if (leakCheckAt != 0L && now >= leakCheckAt) {
                 leakCheckAt = 0L
-                try { checkSlowLeak(app, cfg) } catch (e: Exception) { }
+                parte("pneu perdendo pressão") { checkSlowLeak(app, cfg) }
             }
         }
     }

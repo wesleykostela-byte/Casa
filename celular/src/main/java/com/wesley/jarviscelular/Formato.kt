@@ -54,6 +54,15 @@ object Formato {
     /** "às 18:32" (hoje), "ontem às 18:32" ou "14/12 às 18:32" (para "Desligado às 18:32" sem "às ontem às"). */
     fun quando(at: Long, now: Long): String = hora(at, now).let { if (it.contains("às")) it else "às $it" }
 
+    /**
+     * v106: "Desligado às 18:32", ou "Desligado antes das 18:32" quando a hora é aproximada (o app da central não viu o
+     * momento de desligar; vale a primeira leitura com o carro já desligado).
+     */
+    fun desligado(e: EstadoCarro, now: Long): String = "Desligado" + (e.desligadoEm?.let { at ->
+        val q = quando(at, now)
+        " " + if (e.desligadoAprox == true) q.replace("às", "antes das") else q
+    } ?: "")
+
     /** A linha de cima: ligado agora, desligado às tal hora, ou sem notícias. */
     fun status(e: EstadoCarro, now: Long): Linha {
         val age = (now - e.em).coerceAtLeast(0L)
@@ -62,7 +71,7 @@ object Formato {
             // ligado na última leitura, mas sem notícias: a central fechou o app antes de avisar que desligou
             e.ligado == true -> Linha("Sem notícias do carro ${ha(age)} (estava ligado)", Tom.ATENCAO)
             e.ligado == false -> Linha(
-                "Desligado" + (e.desligadoEm?.let { " ${quando(it, now)}" } ?: "") + (if (age >= 3 * MIN) ", leitura de ${ha(age)}" else ""),
+                desligado(e, now) + (if (age >= 3 * MIN) ", lido ${ha(age)}" else ""),
                 Tom.NEUTRO,
             )
             else -> Linha("Última leitura ${ha(age)}", Tom.NEUTRO)
@@ -177,12 +186,21 @@ object Formato {
         val pneus = e.pneusAlerta.indices.filter { e.pneusAlerta[it] }
         if (pneus.isNotEmpty()) problemas += if (pneus.size == 1) "pneu ${EstadoCarro.PNEU[pneus[0]]} baixo" else "${pneus.size} pneus baixos"
         if (problemas.isNotEmpty()) return Linha("Atenção: " + joinPt(problemas), Tom.ATENCAO)
-        val known = e.travas.any { it != null } || e.janelas.any { it != null }
+        // v106 (auditoria CEL-01): "fechado" e "travado" só com o valor lido; o que não veio não conta como fechado
+        val windowsRead = e.janelas.all { it != null }
+        val trunkRead = e.portas.getOrNull(5) != null
+        val locksRead = e.travas.all { it != null }
         return when {
-            e.ligado == true -> Linha("Rodando" + (e.velocidade?.takeIf { it > 0 }?.let { " a $it km/h" } ?: ""), Tom.OK)
-            known && depoisDeDesligar(e) -> Linha("Tudo certo: travado e fechado", Tom.OK)
-            known -> Linha("Tudo certo: janelas e porta-malas fechados", Tom.OK)
-            else -> Linha("Sem a leitura das portas", Tom.NEUTRO)
+            e.ligado == true -> {
+                val v = e.velocidade
+                if ((v == null || v == 0) && (e.marcha == "P" || v == 0)) Linha("Ligado, parado", Tom.OK)
+                else Linha("Rodando" + (v?.takeIf { it > 0 }?.let { " a $it km/h" } ?: ""), Tom.OK)
+            }
+            windowsRead && trunkRead && depoisDeDesligar(e) && locksRead -> Linha("Tudo certo: travado e fechado", Tom.OK)
+            windowsRead && trunkRead && depoisDeDesligar(e) -> Linha("Janelas e porta-malas fechados; travas sem leitura", Tom.NEUTRO)
+            windowsRead && trunkRead -> Linha("Tudo certo: janelas e porta-malas fechados", Tom.OK)
+            windowsRead -> Linha("Janelas fechadas; porta-malas sem leitura", Tom.NEUTRO)
+            else -> Linha("Sem a leitura de todas as janelas", Tom.NEUTRO)
         }
     }
 
@@ -251,14 +269,15 @@ object Formato {
             else -> e.lugar?.let { out += Item(Icone.LOCAL, it, Tom.NEUTRO) }
         }
         when (e.ligado) {
-            true -> out += if (now - e.em < 3 * MIN) Item(Icone.LIGADO, "Ligado agora", Tom.OK)
-            else Item(Icone.LIGADO, "Ligado, leitura ${quando(e.em, now)}", Tom.ATENCAO)
-            false -> out += Item(Icone.PARADO, "Desligado" + (e.desligadoEm?.let { " ${quando(it, now)}" } ?: ""), Tom.NEUTRO)
+            // v106 (auditoria CEL-06): hora fixa, não "agora" (o widget fica até a próxima olhada sem mudar)
+            true -> out += Item(Icone.LIGADO, "Ligado, leitura ${quando(e.em, now)}", if (now - e.em < 3 * MIN) Tom.OK else Tom.ATENCAO)
+            false -> out += Item(Icone.PARADO, desligado(e, now), Tom.NEUTRO)
             null -> {}
         }
         e.autonomiaTotal?.let { out += Item(Icone.AUTONOMIA, "${num(it)} km de autonomia", Tom.NEUTRO) }
         pneusItem(e)?.let { out += it }
-        e.fora?.let { out += Item(Icone.TEMPERATURA, "$it °C lá fora", Tom.NEUTRO) }
+        // a temperatura de uma leitura de horas atrás não é a de agora
+        e.fora?.takeIf { now - e.em < HORA }?.let { out += Item(Icone.TEMPERATURA, "$it °C lá fora", Tom.NEUTRO) }
         e.kmSemana?.let { km ->
             out += Item(Icone.ROTA, "${num(km)} km em 7 dias" + (e.evPctMes?.let { ", $it% elétrico no mês" } ?: ""), Tom.NEUTRO)
         }
@@ -283,15 +302,24 @@ object Formato {
         return Item(Icone.PNEU, if (lo == hi) "Pneus com $lo psi" else "Pneus de $lo a $hi psi", Tom.NEUTRO)
     }
 
-    /** A linha do widget largo e baixo: "Autonomia 838 km, em casa". */
-    fun widgetLargo(e: EstadoCarro): String = listOfNotNull(
+    /** A linha do widget largo e baixo: "Autonomia 838 km, em casa" (v106: e a hora da leitura, se tiver mais de 1 hora). */
+    fun widgetLargo(e: EstadoCarro, now: Long): String = listOfNotNull(
         e.autonomiaTotal?.let { "Autonomia ${num(it)} km" },
         casa(e)?.replaceFirstChar { if (e.autonomiaTotal != null) it.lowercase() else it.toString() },
+        leituraVelha(e, now),
     ).joinToString(", ")
 
-    /** A linha do widget pequeno: "Bateria 58%, tanque 100%". */
-    fun widgetPequeno(e: EstadoCarro): String = listOfNotNull(
+    /** A linha do widget pequeno: "Bateria 58%, tanque 100%" (v106: e a hora da leitura, se tiver mais de 1 hora). */
+    fun widgetPequeno(e: EstadoCarro, now: Long): String = listOfNotNull(
         e.bateria?.let { "Bateria $it%" },
         e.tanque?.let { (if (e.bateria != null) "tanque" else "Tanque") + " $it%" },
+        leituraVelha(e, now),
     ).joinToString(", ")
+
+    /** "leitura das 18:32" quando a leitura do carro tem mais de 1 hora (com o carro desligado, é a do desligar). */
+    fun leituraVelha(e: EstadoCarro, now: Long): String? {
+        if (now - e.em <= HORA) return null
+        val q = quando(e.em, now)
+        return if (q.startsWith("às ")) "leitura das " + q.removePrefix("às ") else "leitura de $q"
+    }
 }

@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** Versão 78: o resumo da semana no WhatsApp, a manutenção e a saída de casa. */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V78Test {
     /** v91: estes testes contam 0,48 L por ponto do ponteiro (a conta de antes da bomba, [Tanque]). */
     @org.junit.Before

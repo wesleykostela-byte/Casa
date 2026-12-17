@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * funções por número (faixas, ponto cego, volante) pelo get genérico, e os valores que mudam o tempo todo calados.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V88Test {
     private val fake = "com.wesley.carhome.fakecar."
     private lateinit var app: Application

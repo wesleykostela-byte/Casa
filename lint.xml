@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  v107 (auditoria COD-13): o lint dos três módulos (app do carro, celular e nuvem).
+  - Texto fixo em português nas telas é aceitável num app de uso pessoal: HardcodedText e SetTextI18n desligados (eram 285
+    dos 440 avisos e escondiam os importantes).
+  - Avisos que aparecem sozinhos com o tempo (versão nova de uma biblioteca no Maven), sem mudança no código, também
+    desligados: senão a verificação ficaria vermelha do nada. As atualizações de versão são feitas de propósito (COD-19).
+  - Vazamento de memória (StaticFieldLeak) e objetos criados durante o desenho (DrawAllocation) viram erro: os que já
+    existiam ficam no lint-baseline.xml de cada módulo e são tratados aos poucos; um novo reprova a verificação.
+-->
+<lint>
+    <issue id="HardcodedText" severity="ignore" />
+    <issue id="SetTextI18n" severity="ignore" />
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <issue id="OldTargetApi" severity="ignore" />
+    <issue id="StaticFieldLeak" severity="error" />
+    <issue id="DrawAllocation" severity="error" />
+</lint>

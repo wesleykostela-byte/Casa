@@ -15,6 +15,7 @@ import android.widget.TextView
 import com.wesley.nuvem.EstadoCarro
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,7 +31,7 @@ import org.robolectric.annotation.Config as RoboConfig
 /** O app do celular (v101, refeito na v104): as frases, os avisos e as telas (imagens em build/telas). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@RoboConfig(sdk = [34], application = Application::class, qualifiers = "w393dp-h852dp-port-xxhdpi")
+@RoboConfig(sdk = [29, 34], application = Application::class, qualifiers = "w393dp-h852dp-port-xxhdpi")
 class CelularTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 
@@ -159,7 +160,8 @@ class CelularTest {
         assertEquals("A 3,2 km de casa, Rua das Flores, Cidade Exemplo", l[0].texto)
         assertEquals("Traseiro direito: 26 psi", l[3].texto)
         assertEquals(Formato.Tom.ATENCAO, l[3].tom)
-        assertEquals("Ligado agora", Formato.widgetItens(rodando, now)[1].texto)
+        // v106: hora fixa (o widget fica sem mudar até a próxima olhada)
+        assertEquals("Ligado, leitura às 21:39", Formato.widgetItens(rodando, now)[1].texto)
         // ligado, mas sem notícias há 1 hora: não aparece como rodando
         val velho = exemplo(at(16, 20, 40), true, pneuAlerta = false)
         assertEquals("Sem notícias do carro desde 20:39", Formato.widgetResumo(velho, now).texto)
@@ -178,11 +180,13 @@ class CelularTest {
             widget(CarroWidget.Tamanho.GRANDE, null, now, 360, 190),
         )
         val itens = Formato.widgetItens(casa, now)
-        assertEquals(7, itens.size)
-        assertEquals("31 °C lá fora", itens[4].texto)
-        assertEquals("268 km em 7 dias, 45% elétrico no mês", itens[5].texto)
-        assertEquals("Autonomia 644 km, em casa", Formato.widgetLargo(casa))
-        assertEquals("Bateria 42%, tanque 75%", Formato.widgetPequeno(casa))
+        // v106: a temperatura de uma leitura de 3 horas atrás não aparece como se fosse de agora
+        assertEquals(6, itens.size)
+        assertEquals("268 km em 7 dias, 45% elétrico no mês", itens[4].texto)
+        assertEquals("31 °C lá fora", Formato.widgetItens(casa, at(16, 18, 50))[4].texto)
+        assertEquals("Autonomia 644 km, em casa, leitura das 18:32", Formato.widgetLargo(casa, now))
+        assertEquals("Bateria 42%, tanque 75%, leitura das 18:32", Formato.widgetPequeno(casa, now))
+        assertEquals("Bateria 42%, tanque 75%", Formato.widgetPequeno(casa, at(16, 19, 0)))
         assertEquals(CarroWidget.Tamanho.GRANDE, CarroWidget.tamanho(370, 190))
         assertEquals(CarroWidget.Tamanho.LARGO, CarroWidget.tamanho(370, 90))
         assertEquals(CarroWidget.Tamanho.ALTO, CarroWidget.tamanho(370, 290))
@@ -191,6 +195,38 @@ class CelularTest {
         val ontem = at(17, 9, 0)
         assertEquals("Desligado ontem às 18:32", Formato.widgetItens(casa, ontem)[1].texto)
         assertTrue(Formato.status(casa, ontem).texto.startsWith("Desligado ontem às 18:32"))
+    }
+
+    @Test
+    fun auditoriaNoCelular() {
+        val now = at(16, 21, 40)
+        // CEL-01: as travas sem leitura não viram "travado"
+        val semTravas = EstadoCarro(
+            em = at(16, 18, 40), ligado = false, desligadoEm = at(16, 18, 32),
+            janelas = listOf(0, 0, 0, 0), portas = listOf(0, 0, 0, 0, 0, 0), travas = listOf(null, null, null, null),
+        )
+        assertEquals("Janelas e porta-malas fechados; travas sem leitura", Formato.resumo(semTravas).texto)
+        assertEquals("Sem a leitura de todas as janelas", Formato.resumo(EstadoCarro(em = now, ligado = false, janelas = listOf(0, null, 0, 0))).texto)
+        // CEL-16: parado em P não é "Rodando"; "lido há", não "leitura de há"
+        assertEquals("Ligado, parado", Formato.resumo(EstadoCarro(em = now, ligado = true, marcha = "P", velocidade = 0)).texto)
+        assertTrue(Formato.status(exemplo(now, false, pneuAlerta = false), now).texto.endsWith(", lido há 3 h"))
+        // CEL-02: a hora de desligar aproximada
+        val aprox = EstadoCarro(em = at(16, 20, 0), ligado = false, desligadoEm = at(16, 20, 0), desligadoAprox = true)
+        assertEquals("Desligado antes das 20:00", Formato.desligado(aprox, now))
+        // CEL-08: a mesma leitura do pneu não avisa de novo depois da meia-noite
+        val pneu = exemplo(at(16, 23, 50), true)
+        val k1 = Avisos.check(pneu, at(16, 23, 55), emptySet()).map { it.key }
+        assertTrue(k1.any { it.startsWith("pneu-") })
+        assertTrue(Avisos.check(pneu, at(17, 0, 10), k1.toSet()).none { it.key.startsWith("pneu-") })
+        // CEL-03: ligado e sem notícias há 10 minutos, com a janela aberta: um aviso com cuidado
+        val sumiu = exemplo(at(16, 21, 20), true, janela = 30, pneuAlerta = false)
+        assertEquals("O King pode ter ficado aberto", Avisos.check(sumiu, now, emptySet()).single().titulo)
+        assertTrue(Avisos.check(sumiu, at(16, 21, 25), emptySet()).isEmpty())
+        // CEL-11: as chaves avisadas há mais de 3 dias saem
+        assertEquals(setOf("nova"), Avisos.loadKeys("""{"velha":1,"nova":${now - 60_000L}}""", now).keys)
+        // CEL-15: com o carro ligado, o aviso de "ficou aberto" sai da barra
+        assertFalse(Avisos.stillOpen(exemplo(now, true)))
+        assertTrue(Avisos.stillOpen(exemplo(now, false, janela = 30)))
     }
 
     @Test

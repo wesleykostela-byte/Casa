@@ -43,6 +43,9 @@ object Abertura {
     @Volatile private var view: AberturaView? = null
     private var voice: Voice? = null
 
+    /** A frase desta abertura saiu direto pela voz embutida (sem um [Voice]): para parar junto se ela sumir antes. */
+    private var localSpeech = false
+
     /** A abertura está na tela agora (o [CarLive] lê o carro rápido para ela sumir se a marcha sair do P). */
     val showing: Boolean get() = view != null
 
@@ -105,10 +108,24 @@ object Abertura {
         view = v
         Registro.i("abertura", "Mark ${markOf(app)}: abertura na partida")
         try { CarLive.poke(app) } catch (e: Exception) { }
-        // a voz embutida já carregada fala na hora certa
-        val vc = try { Voice(app) } catch (e: Throwable) { null }
+        // v107 (auditoria EST-09): com a voz embutida, a abertura não carrega a voz na partida (uns 3 s de processador na hora
+        // mais pesada da central): fala a frase já gravada (fica gravada depois da primeira vez que a voz carrega) ou a voz
+        // já carregada; sem nenhuma das duas, fica sem a fala desta vez. Com a voz da central, como antes.
+        val embedded = try { Config(app).embeddedVoice } catch (e: Throwable) { true }
+        val vc = if (embedded) null else try { Voice(app) } catch (e: Throwable) { null }
         voice = vc
-        main.postDelayed({ if (view === v) vc?.speak(LINE, "abertura", flush = true) }, VOICE_AT_MS)
+        localSpeech = false
+        main.postDelayed({
+            if (view !== v) return@postDelayed
+            when {
+                vc != null -> vc.speak(LINE, "abertura", flush = true)
+                LocalTts.ready || LocalTts.recorded(app, LINE) -> {
+                    localSpeech = true
+                    try { LocalTts.speak(app, LINE, flush = true) { } } catch (e: Throwable) { }
+                }
+                else -> Registro.i("abertura", "sem a fala desta vez: a voz embutida ainda não carregou (a frase fica gravada para as próximas)")
+            }
+        }, VOICE_AT_MS)
         main.postDelayed({ close(app, v, "fim") }, DURATION_MS)
         // a marcha saiu do P (ré, D) ou o carro andou: some na hora. v106: na dúvida, some também: enquanto ela aparece o
         // painel lê a marcha 4 vezes por segundo, e sem leitura nova há mais de 1,2 s ela não fica tapando a câmera de ré
@@ -139,6 +156,7 @@ object Abertura {
         try { (app.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) } catch (e: Exception) { }
         if (why != "fim") {
             voice?.stop()
+            if (localSpeech) try { LocalTts.stop() } catch (e: Throwable) { }
             Registro.i("abertura", "sumiu antes do fim: $why")
         }
         // a voz termina a frase e é liberada depois

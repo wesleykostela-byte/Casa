@@ -30,6 +30,8 @@ class MainActivity : Activity() {
     private var erro: String? = null
     private var setupStatus: String? = null
     @Volatile private var loading = false
+    /** v106 (auditoria CEL-12): a tela está na frente (a atualização de 20 s só roda assim). */
+    private var resumed = false
 
     private val tick = object : Runnable {
         override fun run() {
@@ -63,20 +65,63 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         if (Conta.connected(this)) {
             main.removeCallbacks(tick)
             main.post(tick)
         }
+        // os avisos sobre o celular (avisos desligados, bateria restrita) podem ter mudado nas configurações
+        render()
     }
 
     override fun onPause() {
+        resumed = false
         main.removeCallbacks(tick)
         super.onPause()
     }
 
     override fun onDestroy() {
+        // v106 (auditoria CEL-12): para a atualização antes de fechar o executor (antes a próxima derrubava o app)
+        main.removeCallbacks(tick)
         io.shutdownNow()
         super.onDestroy()
+    }
+
+    /**
+     * v106 (auditoria CEL-06 e CEL-15): o que impede os avisos de chegar com o app fechado: os avisos desligados neste
+     * celular, ou a economia de bateria segurando a olhada de 15 em 15 minutos (a Samsung segura bastante).
+     */
+    private fun cartoes(): List<Tela.Cartao> {
+        val out = ArrayList<Tela.Cartao>()
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        if (nm != null && !nm.areNotificationsEnabled()) {
+            out += Tela.Cartao("Os avisos do King estão desligados neste celular: janela aberta e pneu baixo não vão aparecer.", "Ligar os avisos") {
+                open(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+            }
+        }
+        // v106 (auditoria SEG-06): as regras do banco abertas deixam qualquer pessoa ler o carro
+        if (Conta.regrasAbertas(this)) {
+            out += Tela.Cartao(
+                "As regras do banco do Firebase estão abertas: qualquer pessoa com o endereço consegue ler o carro. Copie as regras e cole no Firebase, em Realtime Database > Regras, e publique.",
+                "Copiar as regras",
+            ) {
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Regras do banco", EstadoCarro.REGRAS))
+                Toast.makeText(this, "Regras copiadas. Cole no Firebase, em Realtime Database > Regras.", Toast.LENGTH_LONG).show()
+            }
+        }
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+            out += Tela.Cartao(
+                "Com a economia de bateria, o celular pode demorar horas para olhar o carro com o app fechado. Libere o Jarvis Celular para os avisos chegarem na hora.",
+                "Liberar a bateria",
+            ) {
+                val ask = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                if (ask.resolveActivity(packageManager) != null) open(ask)
+                else open(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+        return out
     }
 
     /** Mostra a tela certa (entrar ou o carro), sem perder a rolagem. */
@@ -86,7 +131,7 @@ class MainActivity : Activity() {
         if (!Conta.connected(this)) {
             scroll.addView(tela.setup(setupStatus, ::entrar, Triple(Conta.url(this), Conta.key(this), Conta.email(this))))
         } else {
-            scroll.addView(tela.carro(last, trips, System.currentTimeMillis(), erro, Tela.Acoes(::refresh, ::verNoMapa, ::irAteOCarro, ::sair)))
+            scroll.addView(tela.carro(last, trips, System.currentTimeMillis(), erro, Tela.Acoes(::refresh, ::verNoMapa, ::irAteOCarro, ::sair), loading, cartoes()))
             scroll.post { scroll.scrollTo(0, y) }
         }
     }
@@ -111,6 +156,7 @@ class MainActivity : Activity() {
                     val (e, t) = Conta.fetch(app)
                     last = e
                     trips = t
+                    Conta.conferirRegras(app)
                 } catch (x: Firebase.Erro) {
                     // o login deu certo, o banco não: sai do login para corrigir o endereço
                     f.signOut()
@@ -129,7 +175,8 @@ class MainActivity : Activity() {
                     startExtras()
                     CarroWidget.updateAll(app)
                     main.removeCallbacks(tick)
-                    main.post(tick)
+                    // v106: só com a tela na frente (se você saiu durante o login, começa no onResume)
+                    if (resumed) main.post(tick)
                 }
             }
         }
@@ -137,15 +184,19 @@ class MainActivity : Activity() {
 
     /** Busca o carro no Firebase (estado e viagens), avisa o que for novo e atualiza o widget. */
     private fun refresh() {
-        if (!Conta.connected(this) || loading) return
+        if (!Conta.connected(this) || loading || io.isShutdown) return
         loading = true
+        // v106 (auditoria CEL-10): o botão mostra "Atualizando..." enquanto lê
+        render()
         val app = applicationContext
+        if (io.isShutdown) return
         io.execute {
             var got: Pair<EstadoCarro?, List<EstadoCarro.Viagem>>? = null
             var problem: String? = null
             try {
                 got = Conta.fetch(app)
                 got.first?.let { Avisos.notify(app, it) }
+                Conta.conferirRegrasDeVezEmQuando(app)
             } catch (e: Firebase.Erro) {
                 problem = e.motivo
             } catch (e: Exception) {

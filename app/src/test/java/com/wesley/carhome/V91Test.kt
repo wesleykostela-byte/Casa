@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * uns 110 km, e o consumo real começou o dia em 24 km/l e terminou em 15. O trecho com o tanque cheio sai da conta.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V91Test {
     private lateinit var app: Application
     private val minute = 60_000L

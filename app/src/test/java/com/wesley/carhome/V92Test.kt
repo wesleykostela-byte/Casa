@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * "fechar" + pausa + "portão" de 14/12, 19h45, que fechava a janelinha no meio.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V92Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 

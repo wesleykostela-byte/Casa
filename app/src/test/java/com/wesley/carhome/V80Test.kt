@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * desligado); e, sem GPS num estacionamento coberto, o Jarvis não sabia nem a cidade.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V80Test {
     @Test
     fun respostaComPerguntaVoltaAOuvir() {

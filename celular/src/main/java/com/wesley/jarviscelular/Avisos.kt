@@ -26,8 +26,25 @@ object Avisos {
     const val CHANNEL = "avisos"
     private const val JOB_ID = 104
     private const val OLD_MS = 6 * 60 * 60_000L
+    /** v106: sem notícias do carro "ligado" há tanto tempo, o desligar provavelmente se perdeu. */
+    const val SEM_NOTICIA_MS = 10 * 60_000L
+    /** v106: o aviso de "ficou aberto" usa um número só, para sair quando o carro fechar ou ligar. */
+    private const val ID_ABERTO = 1_001
+    /** v106: as chaves avisadas ficam guardadas por 3 dias. */
+    private const val KEEP_KEYS_MS = 3 * 24 * 60 * 60_000L
+    private val lock = Any()
 
     class Aviso(val key: String, val titulo: String, val texto: String)
+
+    /** Janela, porta-malas e capô abertos na leitura (o que vale com o carro desligado). */
+    private fun abertos(e: EstadoCarro): ArrayList<String> {
+        val itens = ArrayList<String>()
+        val open = e.janelasAbertas
+        if (open.isNotEmpty()) itens += if (open.size == 1) "a janela ${EstadoCarro.JANELA[open[0]]} aberta" else "${open.size} janelas abertas"
+        if (e.portaMalasAberto) itens += "o porta-malas aberto"
+        if (e.capoAberto) itens += "o capô aberto"
+        return itens
+    }
 
     /** O que avisar agora (as chaves já avisadas ficam de fora). */
     internal fun check(e: EstadoCarro, now: Long, avisados: Set<String>): List<Aviso> {
@@ -35,20 +52,30 @@ object Avisos {
         val out = ArrayList<Aviso>()
         if (e.ligado == false) {
             val off = e.desligadoEm ?: e.em
-            val itens = ArrayList<String>()
-            val open = e.janelasAbertas
-            if (open.isNotEmpty()) itens += if (open.size == 1) "a janela ${EstadoCarro.JANELA[open[0]]} aberta" else "${open.size} janelas abertas"
-            if (e.portaMalasAberto) itens += "o porta-malas aberto"
-            if (e.capoAberto) itens += "o capô aberto"
+            val itens = abertos(e)
             if (Formato.depoisDeDesligar(e) && e.destravadas.isNotEmpty()) itens += "as portas destravadas"
             if (itens.isNotEmpty()) {
                 val h = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(off))
-                out += Aviso("aberto-$off-${itens.size}", "O King ficou aberto", "Desligado às $h com " + junta(itens) + ".")
+                val quando = if (e.desligadoAprox == true) "Desligado antes das $h" else "Desligado às $h"
+                out += Aviso("aberto-$off-${itens.size}", "O King ficou aberto", "$quando com " + junta(itens) + ".")
+            }
+        } else if (e.ligado == true && now - e.em >= SEM_NOTICIA_MS) {
+            // v106 (auditoria CEL-03): a última leitura é "ligado" e não veio mais nada há 10 minutos: o aviso do desligar
+            // pode ter se perdido (a BYD fecha o app logo depois). Se nessa leitura havia algo aberto, avisa uma vez, com cuidado
+            val itens = abertos(e)
+            if (itens.isNotEmpty()) {
+                val h = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(e.em))
+                out += Aviso(
+                    "semnoticia-${e.em}",
+                    "O King pode ter ficado aberto",
+                    "Sem notícias do carro desde $h. Na última leitura, com o carro ligado, estava com " + junta(itens) + ".",
+                )
             }
         }
         val pneus = e.pneusAlerta.indices.filter { e.pneusAlerta[it] }
         if (pneus.isNotEmpty()) {
-            val dia = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(now))
+            // v106 (auditoria CEL-08): o dia da leitura, não o de hoje (a mesma leitura não avisa de novo depois da meia-noite)
+            val dia = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(e.em))
             val nomes = pneus.map { "${EstadoCarro.PNEU[it]} (${e.pneusPsi.getOrNull(it)?.let { p -> "$p psi" } ?: "sem leitura"})" }
             out += Aviso("pneu-$dia", "Pneu com pressão baixa", "O carro avisou: pneu " + junta(nomes) + ".")
         }
@@ -66,19 +93,43 @@ object Avisos {
         }
     }
 
-    /** Mostra os avisos novos e guarda as chaves (para não repetir). */
-    fun notify(ctx: Context, e: EstadoCarro, now: Long = System.currentTimeMillis()) {
+    /**
+     * As chaves já avisadas, com a hora (v106, auditoria CEL-11: antes um conjunto sem ordem, que podia esquecer uma
+     * chave recente e avisar de novo).
+     */
+    internal fun loadKeys(raw: String?, now: Long): MutableMap<String, Long> {
+        val out = LinkedHashMap<String, Long>()
+        try {
+            val o = org.json.JSONObject(raw ?: return out)
+            for (k in o.keys()) {
+                val at = o.optLong(k)
+                if (now - at in 0 until KEEP_KEYS_MS) out[k] = at
+            }
+        } catch (x: Exception) {
+        }
+        return out
+    }
+
+    /** O aviso de "ficou aberto" ainda vale? Com o carro ligado ou tudo fechado numa leitura nova, ele sai da barra. */
+    internal fun stillOpen(e: EstadoCarro): Boolean = e.ligado == false && (abertos(e).isNotEmpty() || (Formato.depoisDeDesligar(e) && e.destravadas.isNotEmpty()))
+
+    /** Mostra os avisos novos e guarda as chaves (para não repetir). Um por vez (a tela, o job e o widget chamam). */
+    fun notify(ctx: Context, e: EstadoCarro, now: Long = System.currentTimeMillis()) = synchronized(lock) {
         val prefs = Conta.prefs(ctx)
-        val done = prefs.getStringSet("avisados", emptySet()).orEmpty()
-        val novos = check(e, now, done)
-        if (novos.isEmpty()) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return@synchronized
+        // v106 (auditoria CEL-15): o carro ligou ou fechou: o aviso antigo de "ficou aberto" sai da barra
+        if (!stillOpen(e) && !(e.ligado == true && now - e.em >= SEM_NOTICIA_MS)) {
+            try { nm.cancel(ID_ABERTO) } catch (x: Exception) { }
+        }
+        val keys = loadKeys(prefs.getString("avisados_em", null), now)
+        val novos = check(e, now, keys.keys)
+        if (novos.isEmpty()) return@synchronized
         channel(ctx)
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val open = PendingIntent.getActivity(
             ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        for ((i, a) in novos.withIndex()) {
+        for (a in novos) {
             val n = Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(R.drawable.ic_aviso)
                 .setContentTitle(a.titulo)
@@ -87,11 +138,13 @@ object Avisos {
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build()
-            try { nm.notify(a.key.hashCode() + i, n) } catch (x: SecurityException) { }
+            val id = if (a.key.startsWith("aberto-") || a.key.startsWith("semnoticia-")) ID_ABERTO else a.key.hashCode()
+            try { nm.notify(id, n) } catch (x: SecurityException) { }
+            keys[a.key] = now
         }
-        // guarda as últimas 30 chaves
-        val keep = (done + novos.map { it.key }).toList().takeLast(30).toSet()
-        prefs.edit().putStringSet("avisados", keep).apply()
+        val o = org.json.JSONObject()
+        for ((k, at) in keys) o.put(k, at)
+        prefs.edit().putString("avisados_em", o.toString()).remove("avisados").apply()
     }
 
     /** Agenda a olhada a cada 15 minutos (com internet), que continua depois de reiniciar o celular. */

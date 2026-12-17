@@ -724,7 +724,7 @@ object MapaRuas {
         try {
             val code = c.responseCode
             if (code != 200) return code to null
-            return 200 to c.inputStream.use { it.readBytes() }
+            return 200 to c.inputStream.use { it.readBytes() }.also { baixadosKb.addAndGet((it.size + 512L) / 1024L) }
         } finally {
             c.disconnect()
         }
@@ -771,9 +771,12 @@ object MapaRuas {
             .putString("v96_pedacos_mes", dia.take(7)).putInt("v96_pedacos_mes_n", m + 1).apply()
     }
 
+    /** v106 (auditoria EST-11): quantos KB do TomTom desde que o app abriu (o registro passa a mostrar o tamanho, não só a quantidade). */
+    private val baixadosKb = java.util.concurrent.atomic.AtomicLong(0L)
+
     internal fun contagem(ctx: Context): String {
         val (d, m) = contados(ctx)
-        return "$d pedaços hoje e $m no mês"
+        return "$d pedaços hoje e $m no mês (${baixadosKb.get()} KB baixados desde que o app abriu)"
     }
 
     // ---------- o formato dos pedaços (Mapbox Vector Tile, em protobuf) ----------

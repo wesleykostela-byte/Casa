@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import androidx.core.content.pm.PackageInfoCompat
 import com.wesley.carhome.fakecar.FakeCar
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,7 +31,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * e a conversa do app com o ajudante pela porta local.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class CarroTest {
     private val fake = "com.wesley.carhome.fakecar."
     private lateinit var app: Application
@@ -288,6 +289,23 @@ class CarroTest {
             }
             assertTrue(wrong, wrong.contains("\"senha\""))
             assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
+
+            // v106 (auditoria EST-02): o pedido que chega depois de o app desistir dele não mexe no carro
+            val late = Socket("127.0.0.1", CarLink.PORT).use { s ->
+                s.getOutputStream().write("$token janelas 0,1,2,3 abrir ${CarHelper.DEADLINE}${System.currentTimeMillis() - 1000}\n".toByteArray())
+                s.getOutputStream().flush()
+                BufferedReader(InputStreamReader(s.getInputStream())).readLine()
+            }
+            assertTrue(late, late.contains("\"vencido\""))
+            assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
+            // dentro do prazo, vale
+            val onTime = Socket("127.0.0.1", CarLink.PORT).use { s ->
+                s.getOutputStream().write("$token janelas 3 abrir ${CarHelper.DEADLINE}${System.currentTimeMillis() + 20_000}\n".toByteArray())
+                s.getOutputStream().flush()
+                BufferedReader(InputStreamReader(s.getInputStream())).readLine()
+            }
+            assertTrue(onTime, JSONObject(onTime).getBoolean("ok"))
+            assertEquals(100, FakeCar.windows[3])
         } finally {
             server.close()
             ht.quitSafely()

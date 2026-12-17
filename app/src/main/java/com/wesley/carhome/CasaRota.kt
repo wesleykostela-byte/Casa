@@ -76,9 +76,11 @@ object CasaRota {
         asking = true
         worker.execute {
             try {
+                // v106 (auditoria SEG-10): a casa vai aos servidores públicos de rota com 2 casas (uns 1 km), não 3: para a
+                // distância pela estrada até em casa isso não muda nada que importe
                 val path = String.format(
-                    Locale.US, "%.3f,%.3f;%.3f,%.3f?overview=false&alternatives=false&steps=false",
-                    round3(lon), round3(lat), round3(home.second), round3(home.first),
+                    Locale.US, "%.3f,%.3f;%.2f,%.2f?overview=false&alternatives=false&steps=false",
+                    round3(lon), round3(lat), home.second, home.first,
                 )
                 var meters: Double? = null
                 var err = ""

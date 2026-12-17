@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** v106 (auditoria de 17/12): o portão pelo sinal de luz, a câmera de ré livre, o painel só em P e o resto do lote 1. */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V106Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 
@@ -133,10 +133,65 @@ class V106Test {
     }
 
     @Test
+    fun registroMaisLimpo() {
+        // par de coordenadas com 3 casas, telefone fixo com DDD, rodovia: saem; o milhar (1.230 km) e datas ficam
+        val out = Registro.scrub("perto de 1.234, -2.345; fixo (00) 3222-1234; Rodovia Exemplo, km 3; 1.230 km; 20261216")
+        assertTrue(out, out.contains("(posição), (posição)"))
+        assertTrue(out, out.contains("(telefone)"))
+        assertTrue(out, out.contains("(endereço)"))
+        assertTrue(out, out.contains("1.230 km"))
+        assertTrue(out, out.contains("20261216"))
+        assertEquals("senha=***", Registro.redact("senha=abc12345"))
+        assertEquals("a senha errada", Registro.redact("a senha errada"))
+    }
+
+    @Test
+    fun soOAppAbreJaOuvindo() {
+        val i = android.content.Intent().putExtra(MainActivity.EXTRA_LISTEN, true)
+        assertFalse(MainActivity.listenAllowed(i))
+        assertFalse(MainActivity.listenAllowed(android.content.Intent(i).putExtra(MainActivity.EXTRA_LISTEN_TOKEN, "chute")))
+        assertTrue(MainActivity.listenAllowed(android.content.Intent(i).putExtra(MainActivity.EXTRA_LISTEN_TOKEN, MainActivity.LISTEN_TOKEN)))
+    }
+
+    @Test
+    fun tuyaSoDataCentersConhecidos() {
+        assertEquals("https://openapi.tuyaeu.com", Config.regionUrl("https://openapi.tuyaeu.com/"))
+        assertEquals(Config.REGIONS[0].second, Config.regionUrl("https://site-de-outra-pessoa.com"))
+    }
+
+    @Test
     fun tanqueBaixoDizQueAAutonomiaEDaByd() {
         assertEquals(
             "Atenção: o tanque está com 12%, cerca de 6 litros. Pela BYD, dá uns 70 km com o combustível.",
             CarWatch.fuelWarning(12, 70),
         )
+    }
+
+    @Test
+    fun prazoDoPedidoSaiAntesDeExecutar() {
+        val (parts, prazo) = CarHelper.splitDeadline(listOf("tk", "ar", "temp", "22", "${CarHelper.DEADLINE}1734451200000"))
+        assertEquals(listOf("tk", "ar", "temp", "22"), parts)
+        assertEquals(1734451200000L, prazo)
+        // sem prazo (app antigo): o pedido fica igual
+        assertEquals(listOf("tk", "ler") to 0L, CarHelper.splitDeadline(listOf("tk", "ler")))
+        assertEquals(emptyList<String>() to 0L, CarHelper.splitDeadline(emptyList()))
+        // prazo ilegível: sai do pedido, mas não vale como prazo
+        assertEquals(listOf("tk", "ler") to 0L, CarHelper.splitDeadline(listOf("tk", "ler", "${CarHelper.DEADLINE}xyz")))
+    }
+
+    @Test
+    fun falhaFicaNoRegistroSemLotar() {
+        Falhas.reset()
+        parte("teste-falha") { throw IllegalStateException("quebrou de propósito") }
+        val first = Falhas.lastLine.orEmpty()
+        assertTrue(first, first.startsWith("teste-falha: IllegalStateException: quebrou de propósito ("))
+        // a segunda, logo depois, não entra (no máximo uma vez a cada 10 minutos por parte)
+        parte("teste-falha") { throw IllegalStateException("de novo") }
+        assertEquals(first, Falhas.lastLine)
+        // o erro não sai da parte
+        var depois = false
+        parte("outra") { error("x") }
+        depois = true
+        assertTrue(depois)
     }
 }

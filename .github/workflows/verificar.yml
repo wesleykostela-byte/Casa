@@ -36,10 +36,23 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-4.14.1-android-all-34
+          key: robolectric-4.14.1-android-all-29-34
 
       - name: Baixar biblioteca de voz
         run: bash tools/baixar-voz.sh --so-biblioteca
+
+      # v107 (auditoria COD-13): sem a linha de base de algum módulo, cria antes de compilar (o lint vital da release pararia
+      # o build) e mostra no log, em base64, para ela entrar no repositório
+      - name: Linha de base do lint (só se faltar)
+        run: |
+          if [ ! -f app/lint-baseline.xml ] || [ ! -f celular/lint-baseline.xml ] || [ ! -f nuvem/lint-baseline.xml ]; then
+            gradle lintDebug --continue --no-daemon -Dlint.baselines.continue=true || true
+            for m in app celular nuvem; do
+              echo "===== BASE $m"
+              gzip -9c "$m/lint-baseline.xml" 2>/dev/null | base64 -w 76 || true
+              echo "===== FIM"
+            done
+          fi
 
       # o APK de release, como o publicado (pega também o lint vital da release)
       - name: Compilar
@@ -69,15 +82,23 @@ jobs:
             grep -A25 "<failure" "$x" | head -60 || true
           done
 
+      # v107 (auditoria COD-13): o lint dos três módulos aparece no log (antes só o do carro), e um erro novo (fora da linha de
+      # base de cada módulo) deixa a verificação vermelha
       - name: Lint
-        continue-on-error: true
         run: |
-          gradle lintDebug --no-daemon
-          echo "===== LINT ====="
-          cat app/build/reports/lint-texto.txt || true
+          set +e
+          gradle lintDebug --continue --no-daemon
+          ok=$?
+          for m in app celular nuvem; do
+            echo "===== LINT $m ====="
+            cat "$m/build/reports/lint-texto.txt" 2>/dev/null || echo "(sem relatório)"
+          done
+          exit $ok
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: lint
-          path: app/build/reports/lint-results-debug.*
+          path: |
+            */build/reports/lint-results-debug.*
+            */lint-baseline.xml

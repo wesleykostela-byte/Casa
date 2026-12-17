@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * distância de casa pela rota e folga de 10%; e o mapa de velocidades guardado no carro.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V81Test {
     /** v91: estes testes contam 0,48 L por ponto do ponteiro (a conta de antes da bomba, [Tanque]). */
     @org.junit.Before

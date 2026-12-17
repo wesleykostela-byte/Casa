@@ -121,7 +121,9 @@ object CarLive {
                         stalled = true
                         Registro.w("carro", "a leitura do carro parou há ${(now - lastOk) / 1000} s ($lastError)")
                     }
-                    CarLink.restart(app, "a leitura do carro parou ($lastError)")
+                    // v106 (auditoria EST-02): com um comando em andamento (o ar esperando o carro confirmar), a fila do
+                    // ajudante está ocupada; reabrir agora derrubaria o comando no meio
+                    if (!CarLink.commandRunning()) CarLink.restart(app, "a leitura do carro parou ($lastError)")
                 }
                 Stats.lineIfDue(now)?.let { Registro.i("carro", it) }
                 // v79: a plaquinha de velocidade (GPS rápido e a leitura do Waze) anda junto com a leitura do painel

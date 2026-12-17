@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * andando (o arquivo só com o que muda, o que passa a ser lido a cada segundo, a marca falada).
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V87Test {
     private val fake = "com.wesley.carhome.fakecar."
     private lateinit var app: Application
@@ -198,12 +198,13 @@ class V87Test {
         assertTrue(Registro.clockText("dd/MM HH:mm:ss").matches(Regex("\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}")))
     }
 
+    /** v107 (auditoria EST-08): a captura do ACC vem desligada; liga nas Configurações para investigar. */
     @Test
-    fun capturaLigadaPorPadrao() {
+    fun capturaDesligadaPorPadrao() {
         val cfg = Config(app)
-        assertTrue(cfg.accCapture)
-        cfg.accCapture = false
-        assertFalse(Config(app).accCapture)
+        assertFalse(cfg.accCapture)
         cfg.accCapture = true
+        assertTrue(Config(app).accCapture)
+        cfg.accCapture = false
     }
 }

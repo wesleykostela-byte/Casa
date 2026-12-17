@@ -123,7 +123,7 @@ class OverlayService : Service() {
             startActivity(
                 Intent(this, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    .putExtra(MainActivity.EXTRA_LISTEN, true)
+                    .putExtra(MainActivity.EXTRA_LISTEN, true).putExtra(MainActivity.EXTRA_LISTEN_TOKEN, MainActivity.LISTEN_TOKEN)
             )
             finish()
             return START_NOT_STICKY
@@ -839,7 +839,7 @@ class OverlayService : Service() {
                     ctx.startActivity(
                         Intent(ctx, MainActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                            .putExtra(MainActivity.EXTRA_LISTEN, true)
+                            .putExtra(MainActivity.EXTRA_LISTEN, true).putExtra(MainActivity.EXTRA_LISTEN_TOKEN, MainActivity.LISTEN_TOKEN)
                     )
                 } catch (e2: Exception) { }
             }

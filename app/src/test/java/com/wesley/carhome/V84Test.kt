@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * inicialização automática da BYD ficou ligada: a conferência de cada minuto só tentava nos 10 minutos seguintes.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V84Test {
     @Test
     fun conferenciaTentaAteOCarroParar() {

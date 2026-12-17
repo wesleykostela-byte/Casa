@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * painel a cada segundo em P, os retratos do sistema com o volante parado e o reconhecimento de voz no registro.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V74Test {
 
     /** Um item de tela de mentira (texto, chave, linha, lista), como o serviço de acessibilidade vê. */

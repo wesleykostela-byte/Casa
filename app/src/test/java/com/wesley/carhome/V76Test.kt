@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** Versão 76: o consumo real (km no HEV pelos litros do tanque) e a autonomia do tanque por ele. */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V76Test {
     /** v91: estes testes contam 0,48 L por ponto do ponteiro (a conta de antes da bomba, [Tanque]). */
     @org.junit.Before

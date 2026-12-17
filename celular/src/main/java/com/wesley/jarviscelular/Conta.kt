@@ -55,14 +55,22 @@ object Conta {
         cached = null
     }
 
+    /** O último estado lido, com os horários acertados pela hora do servidor (v106: o relógio da central já pulou). */
     fun lastState(ctx: Context): EstadoCarro? =
-        prefs(ctx).getString("ultimo", null)?.let { try { EstadoCarro.fromJson(JSONObject(it)) } catch (e: Exception) { null } }
+        prefs(ctx).getString("ultimo", null)?.let { try { EstadoCarro.fromJson(JSONObject(it)).corrigido() } catch (e: Exception) { null } }
 
     /** v105: quando o celular leu o carro pela última vez (0 = nunca). */
     fun conferido(ctx: Context): Long = prefs(ctx).getLong("conferido", 0L)
 
-    fun lastTrips(ctx: Context): List<EstadoCarro.Viagem> =
-        prefs(ctx).getString("viagens", null)?.let { try { EstadoCarro.Viagem.listFrom(JSONObject(it)) } catch (e: Exception) { null } }.orEmpty()
+    fun lastTrips(ctx: Context): List<EstadoCarro.Viagem> {
+        val d = raw(ctx)?.desvioMs ?: 0L
+        return prefs(ctx).getString("viagens", null)?.let { try { EstadoCarro.Viagem.listFrom(JSONObject(it)) } catch (e: Exception) { null } }
+            .orEmpty().map { it.corrigida(d) }
+    }
+
+    /** O último estado como veio do carro (sem acertar os horários): para saber o desvio do relógio. */
+    private fun raw(ctx: Context): EstadoCarro? =
+        prefs(ctx).getString("ultimo", null)?.let { try { EstadoCarro.fromJson(JSONObject(it)) } catch (e: Exception) { null } }
 
     /**
      * Lê o carro no Firebase e guarda (estado e viagens). Devolve o estado novo (null = nada gravado ainda).
@@ -80,11 +88,44 @@ object Conta {
         if (f.dbUrl != url(ctx)) p.putString("url", f.dbUrl)
         p.putLong("conferido", System.currentTimeMillis())
         p.apply()
-        return (o?.let { EstadoCarro.fromJson(it) } ?: lastState(ctx)) to (t?.let { EstadoCarro.Viagem.listFrom(it) } ?: lastTrips(ctx))
+        val e = o?.let { EstadoCarro.fromJson(it) }
+        val d = e?.desvioMs ?: 0L
+        return (e?.corrigido() ?: lastState(ctx)) to (t?.let { EstadoCarro.Viagem.listFrom(it).map { v -> v.corrigida(d) } } ?: lastTrips(ctx))
+    }
+
+    /**
+     * v106 (auditoria CEL-10): só o estado (o botão do widget, que tem pouco tempo): sem as viagens e a configuração.
+     * Devolve o estado novo (null = nada gravado ainda). Lança [Firebase.Erro] ou erro de rede. Fora da thread da tela.
+     */
+    fun fetchEstado(ctx: Context): EstadoCarro? {
+        val f = client(ctx) ?: throw Firebase.Erro("falta entrar")
+        val o = f.get(EstadoCarro.PATH)
+        val p = prefs(ctx).edit()
+        if (o != null) p.putString("ultimo", o.toString())
+        if (f.dbUrl != url(ctx)) p.putString("url", f.dbUrl)
+        p.putLong("conferido", System.currentTimeMillis())
+        p.apply()
+        return o?.let { EstadoCarro.fromJson(it).corrigido() } ?: lastState(ctx)
+    }
+
+    /** v106 (auditoria SEG-06): da última conferência, as regras do banco estavam abertas. */
+    fun regrasAbertas(ctx: Context): Boolean = prefs(ctx).getBoolean("regras_abertas", false)
+
+    /** Confere se as regras do banco estão fechadas (lê sem login) e guarda o resultado. Fora da thread da tela. */
+    fun conferirRegras(ctx: Context) {
+        val r = client(ctx)?.regrasFechadas() ?: return
+        prefs(ctx).edit().putBoolean("regras_abertas", !r).putLong("regras_em", System.currentTimeMillis()).apply()
+    }
+
+    /** O mesmo, no máximo a cada 6 horas (com o app aberto). */
+    fun conferirRegrasDeVezEmQuando(ctx: Context) {
+        val last = prefs(ctx).getLong("regras_em", 0L)
+        if (System.currentTimeMillis() - last in 0 until 6 * 60 * 60_000L) return
+        conferirRegras(ctx)
     }
 
     fun signOut(ctx: Context) {
         client(ctx)?.signOut()
-        prefs(ctx).edit().remove("ultimo").remove("viagens").remove("avisados").remove("tomtom").remove("conferido").apply()
+        prefs(ctx).edit().remove("ultimo").remove("viagens").remove("avisados").remove("avisados_em").remove("tomtom").remove("conferido").remove("regras_abertas").remove("regras_em").apply()
     }
 }

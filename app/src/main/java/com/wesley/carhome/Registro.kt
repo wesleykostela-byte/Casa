@@ -156,6 +156,8 @@ object Registro {
         Regex("(?i)([?&]auth=)[A-Za-z0-9._%\\-]{8,}") to "$1***",
         Regex("(?i)(idToken|id_token|refreshToken|firebase_chave|firebase_senha|fb_refresh|fb_key)([\"'=: ]+)[A-Za-z0-9._\\-]{6,}") to "$1$2***",
         Regex("AIza[0-9A-Za-z_\\-]{20,}") to "AIza***",
+        // v106 (auditoria SEG-08): senhas (do Firebase, do PIN digitado por engano num campo de texto)
+        Regex("(?i)(password|passwd|senha)(\"?\\s*[=:]\\s*\"?)[^\\s\"',;]{4,}") to "$1$2***",
     )
 
     /** Tira do texto qualquer coisa que pareça chave ou token. */
@@ -270,8 +272,12 @@ object Registro {
     }
 
     private val COORD = Regex("(?<![\\d.,])-?\\d{1,3}[.,]\\d{4,}(?![\\d])")
+    /** v106 (auditoria SEG-08): um par "lat, lon" com 3 casas (uns 100 m) também é posição (sozinho, 1.230 é milhar). */
+    private val COORD_PAIR = Regex("(?<![\\d.,])-?\\d{1,3}\\.\\d{3,}\\s*,\\s*-?\\d{1,3}\\.\\d{3,}(?![\\d])")
     private val PHONE = Regex("(?<![\\d])(?:\\+?55[\\s-]?)?\\(?\\d{2}\\)?[\\s-]?9\\d{4}[\\s-]?\\d{4}(?![\\d])")
-    private val STREET = Regex("(?i)\\b(rua|avenida|av\\.|alameda|travessa|praça)\\s+[^,;\\n)\"]{2,60}")
+    /** v106: telefone fixo, só com o DDD (entre parênteses ou depois do +55), para não pegar datas e números do carro. */
+    private val LANDLINE = Regex("(?<![\\d])(?:\\+?55[\\s-]?\\d{2}|\\(\\d{2}\\))[\\s-]?[2-5]\\d{3}[\\s-]?\\d{4}(?![\\d])")
+    private val STREET = Regex("(?i)\\b(rua|avenida|av\\.|alameda|travessa|praça|rodovia|estrada)\\s+[^,;\\n)\"]{2,60}")
     private val DEVICE_ID = Regex("\\b[a-z0-9]{20,24}\\b")
 
     /** "notificação de \"Fulano\" ignorada" (como as versões até a 84 guardavam): o nome de outra pessoa. */
@@ -289,8 +295,10 @@ object Registro {
      * nomes de rua e ids de aparelho da Tuya. Os números do carro, os horários e o resto ficam.
      */
     fun scrub(s: String): String = s
+        .replace(COORD_PAIR, "(posição), (posição)")
         .replace(COORD, "(posição)")
         .replace(PHONE, "(telefone)")
+        .replace(LANDLINE, "(telefone)")
         .replace(STREET, "(endereço)")
         .replace(DEVICE_ID) { m -> if (m.value.any { it.isDigit() } && m.value.any { it.isLetter() }) "(id)" else m.value }
 

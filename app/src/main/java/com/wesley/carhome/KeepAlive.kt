@@ -151,6 +151,10 @@ class KeepAliveService : Service() {
 /** Agendamento do sistema: a cada ~15 min (e depois de reiniciar) reabre o serviço fixo. */
 class RestartJob : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
+        // v106 (auditoria EST-01): com o app vivo e a última leitura dizendo "carro desligado", o agendamento não faz nada (o
+        // vigia segue sozinho). Antes ele podia mexer no volante e até fechar e reabrir o app à força com o carro parado
+        val s = CarNow.latest()
+        if (s != null && s.on == false && CarNow.ageMs(s) < 30 * 60_000L) return false
         KeepAlive.start(this, "agendamento")
         return false
     }

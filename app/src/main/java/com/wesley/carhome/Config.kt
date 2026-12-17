@@ -290,7 +290,8 @@ class Config(ctx: Context) {
      * registro enviado ([AccCaptura]). Para descobrir o que cada número quer dizer antes da tela "tipo Tesla".
      */
     var accCapture: Boolean
-        get() = flag("acc_capture", true)
+        // v106 (auditoria EST-08): desligada por padrão (a captura era para descobrir os números do ACC; ligue para investigar)
+        get() = flag("acc_capture", false)
         set(v) = putFlag("acc_capture", v)
 
     /**
@@ -322,7 +323,7 @@ class Config(ctx: Context) {
         p.edit().remove("home_lat").remove("home_lon").apply()
     }
 
-    /** "2.823500, -60.675800" (como o Google Maps mostra), ou vazio. */
+    /** "1.500000, 2.500000" (como o Google Maps mostra), ou vazio. */
     val homeText: String
         get() = home()?.let { "%.6f, %.6f".format(java.util.Locale.US, it.first, it.second) } ?: ""
 
@@ -341,7 +342,7 @@ class Config(ctx: Context) {
         get() = s("nav_app", "waze")
         set(v) = put("nav_app", if (v.lowercase().contains("waze")) "waze" else "maps")
 
-    /** Número do WhatsApp do Jarvis, com país e DDD (ex.: 5595999998888). */
+    /** Número do WhatsApp do Jarvis, com país e DDD (ex.: 5500999998888). */
     var jarvisNumber: String
         get() = s("jarvis_number")
         set(v) = put("jarvis_number", v.filter { it.isDigit() })
@@ -619,7 +620,7 @@ class Config(ctx: Context) {
         p.edit().remove("work_lat").remove("work_lon").remove("work_name").apply()
     }
 
-    /** "2.823500, -60.675800", ou vazio. */
+    /** "1.500000, 2.500000", ou vazio. */
     val workText: String
         get() = work()?.let { "%.6f, %.6f".format(java.util.Locale.US, it.first, it.second) } ?: ""
 
@@ -719,6 +720,11 @@ class Config(ctx: Context) {
     var fbStatus: String
         get() = s("fb_status", "ainda não conectado")
         set(v) = put("fb_status", v)
+
+    /** v106 (auditoria CEL-02): a hora de desligar guardada é aproximada (a primeira leitura desligada, não o momento). */
+    var fbOffApprox: Boolean
+        get() = flag("fb_off_approx", false)
+        set(v) = putFlag("fb_off_approx", v)
 
     // ---------- v100 (o Mark 100) ----------
 
@@ -915,7 +921,7 @@ class Config(ctx: Context) {
         )
 
         /**
-         * Lê "latitude, longitude" como o Google Maps mostra ("2.823500, -60.675800"). Aceita vírgula
+         * Lê "latitude, longitude" como o Google Maps mostra ("1.500000, 2.500000"). Aceita vírgula
          * decimal ("2,8235 -60,6758"). Null se não forem duas coordenadas válidas.
          */
         fun parseCoordinates(text: String): Pair<Double, Double>? {
@@ -943,12 +949,17 @@ class Config(ctx: Context) {
         /** Valores de exemplo do config-exemplo.txt ("COLE-...", "DEVICE-ID-...", o número de exemplo). */
         private fun isPlaceholder(v: String): Boolean =
             v.contains("COLE") || v.startsWith("DEVICE-ID") || v.contains("=DEVICE-ID") ||
-                v == "Nome=DeviceID" || v == "5595900000000"
+                v == "Nome=DeviceID" || v == "5500900000000"
 
         /** Aceita o endereço do data center ou o nome dele (ex.: "Western America", "us", "Américas Oeste"). */
         fun regionUrl(v: String): String {
             val t = v.trim()
-            if (t.startsWith("http", ignoreCase = true)) return t.trimEnd('/')
+            // v106 (auditoria SEG-11): um endereço colado só vale se for um dos data centers da Tuya (a assinatura dos
+            // pedidos iria para ele)
+            if (t.startsWith("http", ignoreCase = true)) {
+                val u = t.trimEnd('/').lowercase()
+                return REGIONS.firstOrNull { it.second.equals(u, ignoreCase = true) }?.second ?: REGIONS[0].second
+            }
             val k = t.lowercase()
             return when {
                 k.contains("east") || k.contains("leste") || k.contains("ueaz") -> REGIONS[1].second

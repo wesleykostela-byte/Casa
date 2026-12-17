@@ -839,7 +839,8 @@ internal class CenaArt(private val art: TelaArt) {
         /** v92: quanto tempo o carro da frente continua na tela depois da última leitura com carro. */
         const val LEAD_HOLD_MS = 600L
 
-        const val FRAME_MS = 33L
+        // v106 (auditoria EST-04): 20 quadros por segundo (eram 30); as faixas andam pelo tempo, não pelo quadro
+        const val FRAME_MS = 50L
         const val BLINK_MS = 340L
         const val BLINK_FRAME_MS = 120L
 

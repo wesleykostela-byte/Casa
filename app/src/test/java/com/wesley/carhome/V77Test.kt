@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** Versão 77: a trava do portão sem sinal de GPS (a posição guardada só vale se o carro não andou, pelo hodômetro). */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V77Test {
     @Test
     fun posicaoGuardadaSoValeComOCarroParado() {

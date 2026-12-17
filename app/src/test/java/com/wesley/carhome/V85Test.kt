@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * a chave da inicialização automática sem leitura do carro, a hora da Tuya e o registro sem endereço nem coordenadas.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V85Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 

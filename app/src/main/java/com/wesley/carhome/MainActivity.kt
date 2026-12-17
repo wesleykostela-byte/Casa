@@ -167,7 +167,7 @@ class MainActivity : AppCompatActivity() {
         answer = greeting()
         intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it in Abas.LABELS.indices }?.let { Abas.current = it }
         buildUi()
-        if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) listenRequested = true
+        if (intent?.let { listenAllowed(it) } == true) listenRequested = true
 
         // quando o Jarvis do trabalho responde: mostra na faixa e fala
         JarvisListener.onReply = { _, line -> onWorkReply(line) }
@@ -404,7 +404,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getIntExtra(EXTRA_TAB, -1).takeIf { it in Abas.LABELS.indices }?.let { if (it != Abas.current) openTab(it) else ui.showTab(it) }
-        if (intent.getBooleanExtra(EXTRA_LISTEN, false)) {
+        if (listenAllowed(intent)) {
             listenRequested = true
             if (resumed) startRequestedListen()
         }
@@ -1124,6 +1124,15 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_LISTEN = "ouvir"
+        /**
+         * v106 (auditoria SEG-09): a tela é aberta por qualquer app (é a do ícone); o "abrir já ouvindo" só vale com esta
+         * senha, sorteada quando o app abre, que só a janelinha do próprio Jarvis conhece. Outro app não abre o microfone.
+         */
+        const val EXTRA_LISTEN_TOKEN = "ouvir_senha"
+        val LISTEN_TOKEN: String = java.util.UUID.randomUUID().toString()
+
+        internal fun listenAllowed(i: Intent): Boolean =
+            i.getBooleanExtra(EXTRA_LISTEN, false) && i.getStringExtra(EXTRA_LISTEN_TOKEN) == LISTEN_TOKEN
         /** Abrir já numa aba (v75: o "Jarvis" do pop-up da Estrada abre a aba Estrada). */
         const val EXTRA_TAB = "aba"
         private const val REQ_MIC = 7

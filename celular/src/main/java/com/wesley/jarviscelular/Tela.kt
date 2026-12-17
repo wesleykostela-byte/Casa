@@ -107,8 +107,17 @@ class Tela(private val ctx: Context) {
     /** Ações da tela do carro. */
     class Acoes(val atualizar: () -> Unit, val verNoMapa: () -> Unit, val irAteOCarro: () -> Unit, val sair: () -> Unit)
 
-    /** O conteúdo da tela do carro. [e] = null: ainda sem nada do carro. */
-    fun carro(e: EstadoCarro?, viagens: List<EstadoCarro.Viagem>, now: Long, erro: String?, acoes: Acoes): LinearLayout {
+    /** v106 (auditoria CEL-06/CEL-15): um aviso no topo da tela, com um botão (avisos desligados, bateria restrita). */
+    class Cartao(val texto: String, val botao: String, val acao: () -> Unit)
+
+    /**
+     * O conteúdo da tela do carro. [e] = null: ainda sem nada do carro. [atualizando] (v106): a leitura está em andamento
+     * (o botão mostra "Atualizando..."). [cartoes]: os avisos sobre o próprio celular.
+     */
+    fun carro(
+        e: EstadoCarro?, viagens: List<EstadoCarro.Viagem>, now: Long, erro: String?, acoes: Acoes,
+        atualizando: Boolean = false, cartoes: List<Cartao> = emptyList(),
+    ): LinearLayout {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16f), dp(14f), dp(16f), dp(28f))
@@ -131,9 +140,15 @@ class Tela(private val ctx: Context) {
             })
         }
         head.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(button("Atualizar", false, acoes.atualizar))
+        head.addView(button(if (atualizando) "Atualizando..." else "Atualizar", false, acoes.atualizar).apply { isEnabled = !atualizando })
         root.addView(head)
         if (erro != null) root.addView(label("Não consegui atualizar agora: $erro.", 14f, ambar).apply { setPadding(0, dp(8f), 0, 0) })
+        for (c in cartoes) {
+            val box = card(null)
+            box.addView(label(c.texto, 15f, ambar))
+            box.addView(button(c.botao, true, c.acao).apply { layoutParams = full(dp(10f)) })
+            root.addView(box)
+        }
 
         if (e == null) {
             root.addView(label(
@@ -166,7 +181,10 @@ class Tela(private val ctx: Context) {
         val where = card("Onde o carro está")
         (mapa.parent as? ViewGroup)?.removeView(mapa)
         // v104: satélite (com a chave do TomTom que o carro passou) ou o mapa aberto
-        mapa.show(e.lat, e.lon, Conta.tomtom(ctx))
+        // v106 (auditoria SEG-10): em casa, o carro não manda a posição; o mapa diz "Em casa"
+        mapa.show(e.lat, e.lon, Conta.tomtom(ctx), if (e.emCasa) "Em casa" else "Sem a posição do carro")
+        mapa.contentDescription = if (e.lat != null) "Mapa com a posição do carro" + (e.lugar?.let { ": $it" } ?: "") else
+            if (e.emCasa) "O carro está em casa" else "Sem a posição do carro"
         where.addView(mapa, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190f)))
         val place = listOfNotNull(e.lugar, Formato.casa(e)).joinToString("\n")
         if (place.isNotBlank()) where.addView(label(place, 16f).apply { setPadding(0, dp(10f), 0, 0) })
@@ -225,6 +243,8 @@ class Tela(private val ctx: Context) {
         det.addView(label(
             listOfNotNull(
                 "Leitura de ${Formato.hora(e.em, now)}",
+                // v106 (auditoria CEL-06): quando o celular conferiu o banco pela última vez (com o app fechado, a cada 15 min)
+                Conta.conferido(ctx).takeIf { it > 0L }?.let { "O celular conferiu ${Formato.quando(it, now)}" },
                 e.versao.takeIf { it > 0 }?.let { "Jarvis da central: Mark $it" },
             ).joinToString("\n"),
             13f, muted, light,
@@ -292,14 +312,22 @@ class Tela(private val ctx: Context) {
         private val big: Typeface?, private val small: Typeface?,
     ) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
+        /** v106 (auditoria CEL-14): o texto acompanha o tamanho de fonte do celular. */
+        private val fs = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 1f, ctx.resources.displayMetrics)
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val arc = RectF()
         private val muted = ctx.getColor(R.color.muted)
         private val ciano = ctx.getColor(R.color.ciano)
         private val ink = ctx.getColor(R.color.text)
 
+        init {
+            // v106 (auditoria CEL-14): o leitor de tela lê o anel
+            contentDescription = "${name.replaceFirstChar { it.uppercase() }} ${pct?.let { "$it%" } ?: "sem leitura"}" +
+                (km?.let { ", $it" } ?: "") + (tag?.let { ", $it" } ?: "")
+        }
+
         override fun onMeasure(wSpec: Int, hSpec: Int) {
-            setMeasuredDimension(MeasureSpec.getSize(wSpec), (176 * d).toInt())
+            setMeasuredDimension(MeasureSpec.getSize(wSpec), (176 * d + 40 * (fs - d).coerceAtLeast(0f)).toInt())
         }
 
         override fun onDraw(c: Canvas) {
@@ -321,21 +349,21 @@ class Tela(private val ctx: Context) {
             p.textAlign = Paint.Align.CENTER
             p.typeface = big
             p.color = color
-            p.textSize = 32 * d
-            c.drawText(pct?.let { "$it%" } ?: "--", cx, cy + 11 * d, p)
+            p.textSize = 32 * fs
+            c.drawText(pct?.let { "$it%" } ?: "--", cx, cy + 11 * fs, p)
             p.typeface = small
             p.color = muted
-            p.textSize = 14 * d
-            c.drawText(name, cx, cy + r + 8 * d, p)
+            p.textSize = 14 * fs
+            c.drawText(name, cx, cy + r + 8 * fs, p)
             km?.let {
                 p.color = ink
-                p.textSize = 15 * d
-                c.drawText(it, cx, cy + r + 27 * d, p)
+                p.textSize = 15 * fs
+                c.drawText(it, cx, cy + r + 27 * fs, p)
             }
             tag?.let {
                 p.color = ciano
-                p.textSize = 12 * d
-                c.drawText(it, cx, cy - 22 * d, p)
+                p.textSize = 12 * fs
+                c.drawText(it, cx, cy - 22 * fs, p)
             }
         }
     }
@@ -346,8 +374,16 @@ class Tela(private val ctx: Context) {
         private val line: Int, private val body: Int, private val big: Typeface?, private val small: Typeface?,
     ) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
+        private val fs = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 1f, ctx.resources.displayMetrics)
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val r = RectF()
+
+        init {
+            // v106 (auditoria CEL-14): o leitor de tela lê os quatro pneus
+            contentDescription = "Pneus: " + (0 until 4).joinToString(", ") { i ->
+                EstadoCarro.PNEU[i] + " " + Formato.psi(e, i) + " psi" + if (e.pneusAlerta.getOrElse(i) { false }) " (baixo)" else ""
+            }
+        }
 
         override fun onDraw(c: Canvas) {
             val w = width.toFloat()
@@ -382,11 +418,11 @@ class Tela(private val ctx: Context) {
                 val tx = if (isLeft) left - 22 * d else left + cw + 22 * d
                 p.textAlign = if (isLeft) Paint.Align.RIGHT else Paint.Align.LEFT
                 p.typeface = big
-                p.textSize = 26 * d
+                p.textSize = 26 * fs
                 p.color = if (alert) ambar else ink
                 c.drawText(Formato.psi(e, i), tx, ys[i] + 4 * d, p)
                 p.typeface = small
-                p.textSize = 12 * d
+                p.textSize = 12 * fs
                 p.color = if (alert) ambar else muted
                 c.drawText(if (alert) "baixo" else "psi", tx, ys[i] + 22 * d, p)
             }

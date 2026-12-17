@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** Versão 79: a plaquinha de velocidade máxima (pelo mapa aberto e pela tela do Waze). */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V79Test {
     // um lugar de mentira (não é de ninguém): as vias são desenhadas em metros a partir dele
     private val lat0 = 1.5

@@ -148,7 +148,7 @@ object LocalAdb {
                 "settings put secure accessibility_enabled 1",
                 "sleep 3",
                 "cmd notification allow_listener $listener",
-                "am broadcast --include-stopped-packages -a $pkg.RELIGAR -n $pkg/.BootReceiver",
+                "am broadcast --include-stopped-packages -a $pkg.RELIGAR -n $pkg/.ReligarReceiver",
             )
             if (reopenScreen) steps.add("am start -n $pkg/.MainActivity")
             val r = adb.shell("nohup sh -c '" + steps.joinToString("; ") + "' </dev/null >/dev/null 2>&1 &")
@@ -216,7 +216,11 @@ object LocalAdb {
             // em 14.000 letras deixava esta parte de fora)
             section(
                 "Antes de fechar o app à força (todas as fontes)",
-                "logcat -d -b main,system,events -v time 2>/dev/null | grep -vE '$NOISE' | grep -B 45 'Force stopping $pkg' | tail -60",
+                // v106 (auditoria SEG-08): só as linhas do sistema que fecha e abre apps e as do próprio Jarvis (antes ia o
+                // texto de todos os apps da central)
+                "logcat -d -b main,system,events -v time 2>/dev/null | grep -vE '$NOISE' | " +
+                    "grep -E 'ActivityManager|ActivityTaskManager|am_|Process|lowmemorykiller|PackageManager|$pkg' | " +
+                    "grep -B 45 'Force stopping $pkg' | tail -60",
                 6000,
             )
             section("Serviços do app no Android", "dumpsys activity services $pkg 2>&1 | head -150", 7000)

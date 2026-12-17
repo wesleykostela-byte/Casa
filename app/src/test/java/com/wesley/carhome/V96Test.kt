@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config as RoboConfig
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V96Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 
@@ -227,7 +227,7 @@ class V96Test {
     fun noLimiteParaDeBaixar() {
         assertTrue(MapaRuas.podeBaixar(app, 10))
         MapaRuas.contar(app)
-        assertEquals("1 pedaços hoje e 1 no mês", MapaRuas.contagem(app))
+        assertTrue(MapaRuas.contagem(app).startsWith("1 pedaços hoje e 1 no mês ("))
         val p = Config.prefsOf(app)
         p.edit().putInt("v96_pedacos_dia_n", MapaRuas.LIMITE_DIA - 5).apply()
         assertFalse(MapaRuas.podeBaixar(app, 10))

@@ -5,6 +5,8 @@
     <!-- v104: os avisos (janela aberta, pneu baixo) e a olhada de 15 em 15 minutos que volta depois de reiniciar -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- v106 (auditoria CEL-06): pedir para os avisos não ficarem presos na economia de bateria -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- para saber se o Waze está instalado ("Ir até o carro") -->
     <queries>

@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config as RoboConfig
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V94Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 

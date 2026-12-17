@@ -12,6 +12,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
@@ -42,17 +43,28 @@ class CarroWidget : AppWidgetProvider() {
             super.onReceive(context, intent)
             return
         }
-        // o botão de atualizar: mostra "atualizando", lê o carro e redesenha
+        // o botão de atualizar: mostra "atualizando", lê o carro e redesenha. v106 (auditoria CEL-10): só o estado, com no
+        // máximo 8 s (o Android dá pouco tempo a quem recebe um aviso); falhando, mostra "sem conexão" por um tempo
         val app = context.applicationContext
         val pending = goAsync()
         updateAll(app, atualizando = true)
         Thread({
+            var ok = false
             try {
                 if (Conta.connected(app)) {
-                    val (e, _) = Conta.fetch(app)
-                    if (e != null) Avisos.notify(app, e)
+                    val job = java.util.concurrent.Executors.newSingleThreadExecutor()
+                    try {
+                        val e = job.submit<com.wesley.nuvem.EstadoCarro?> { Conta.fetchEstado(app) }.get(8, java.util.concurrent.TimeUnit.SECONDS)
+                        if (e != null) Avisos.notify(app, e)
+                        ok = true
+                    } finally {
+                        job.shutdownNow()
+                    }
                 }
-            } catch (x: Exception) { }
+            } catch (x: Exception) {
+                Log.i(TAG, "atualizar pelo widget falhou: ${x.javaClass.simpleName}")
+            }
+            if (!ok) falhouAt = System.currentTimeMillis()
             updateAll(app)
             pending.finish()
         }, "widget").start()
@@ -62,6 +74,9 @@ class CarroWidget : AppWidgetProvider() {
 
     companion object {
         const val ATUALIZAR = "com.wesley.jarviscelular.ATUALIZAR"
+        private const val TAG = "widget"
+        /** v106: quando o botão de atualizar falhou (o widget mostra "sem conexão" por 2 minutos). */
+        @Volatile private var falhouAt = 0L
         /** O anel da bateria e do tanque (dp). */
         private const val ANEL_DP = 52
 
@@ -81,7 +96,10 @@ class CarroWidget : AppWidgetProvider() {
             for (id in ids) {
                 try {
                     manager.updateAppWidget(id, views(app, e, now, conferido, atualizando, manager.getAppWidgetOptions(id)))
-                } catch (x: Exception) { }
+                } catch (x: Exception) {
+                    // v106 (auditoria EST-06/COD-15): o erro fica no logcat em vez de sumir
+                    Log.w(TAG, "não atualizei o widget $id: ${x.javaClass.simpleName}: ${x.message}")
+                }
             }
         }
 
@@ -126,7 +144,10 @@ class CarroWidget : AppWidgetProvider() {
             }
             val v = RemoteViews(ctx.packageName, layout)
             val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            v.setOnClickPendingIntent(R.id.wRoot, PendingIntent.getActivity(ctx, 1, Intent(ctx, MainActivity::class.java), flags))
+            // v106 (auditoria CEL-12): com o app já aberto atrás, volta para ele em vez de abrir outra cópia da tela
+            val open = Intent(ctx, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            v.setOnClickPendingIntent(R.id.wRoot, PendingIntent.getActivity(ctx, 1, open, flags))
             if (t != Tamanho.PEQUENO) {
                 val refresh = Intent(ctx, CarroWidget::class.java).setAction(ATUALIZAR)
                 v.setOnClickPendingIntent(R.id.wAtualizar, PendingIntent.getBroadcast(ctx, 2, refresh, flags))
@@ -135,9 +156,12 @@ class CarroWidget : AppWidgetProvider() {
             if (t == Tamanho.GRANDE || t == Tamanho.ALTO) {
                 v.setTextViewText(
                     R.id.wConferido,
+                    // v106 (auditoria CEL-05): é a hora em que o celular conferiu o banco, não a da leitura do carro (essa está
+                    // nas linhas: "Desligado às", "Ligado, leitura às")
                     when {
                         atualizando -> "atualizando"
-                        conferido > 0L -> "atualizado " + Formato.quando(conferido, now)
+                        now - falhouAt in 0 until 2 * 60_000L -> "sem conexão agora"
+                        conferido > 0L -> "conferido " + Formato.quando(conferido, now)
                         else -> ""
                     },
                 )
@@ -159,10 +183,10 @@ class CarroWidget : AppWidgetProvider() {
             v.setTextViewText(R.id.wResumo, r.texto)
             v.setTextColor(R.id.wResumo, cor(ctx, r.tom, ctx.getColor(R.color.text)))
             when (t) {
-                Tamanho.PEQUENO -> v.setTextViewText(R.id.wLinha, Formato.widgetPequeno(e))
+                Tamanho.PEQUENO -> v.setTextViewText(R.id.wLinha, Formato.widgetPequeno(e, now))
                 Tamanho.LARGO -> {
                     aneis(v, e, bat, tan)
-                    v.setTextViewText(R.id.wLinha, Formato.widgetLargo(e))
+                    v.setTextViewText(R.id.wLinha, Formato.widgetLargo(e, now))
                 }
                 Tamanho.GRANDE, Tamanho.ALTO -> {
                     aneis(v, e, bat, tan)
@@ -236,7 +260,5 @@ class CarroWidget : AppWidgetProvider() {
             return b
         }
 
-        /** Se já pediu a permissão de avisos (Android 13 ou mais novo). */
-        fun needsPermission(): Boolean = Build.VERSION.SDK_INT >= 33
     }
 }

@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-4.14.1-android-all-34
+          key: robolectric-4.14.1-android-all-29-34
 
       - name: Cache da voz embutida
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -81,10 +81,9 @@ jobs:
           # v101: o app do celular (Jarvis Celular)
           cp celular/build/outputs/apk/release/celular-release.apk JarvisCelular.apk
 
-      # SEG-01: só com os segredos ASSINATURA_B64 e ASSINATURA_SENHA; sem eles, a chave de sempre
+      # SEG-01: só com o segredo ASSINATURA_SENHA (a senha da chave nova, que fica cifrada em tools/); sem ele, a chave de sempre
       - name: Chave nova (rotação)
         env:
-          ASSINATURA_B64: ${{ secrets.ASSINATURA_B64 }}
           ASSINATURA_SENHA: ${{ secrets.ASSINATURA_SENHA }}
         run: bash tools/assinar.sh CasaNoCarro.apk JarvisCelular.apk
 

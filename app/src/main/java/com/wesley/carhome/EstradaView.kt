@@ -152,6 +152,23 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     /** v94: o botão "painel" (manda a tela do painel para o painel de instrumentos). */
     private val button2 = RectF()
     private val view = RectF()
+
+    // v107 (auditoria EST-04): os retângulos do desenho criados uma vez só (antes eram uns 15 objetos novos a cada quadro,
+    // 20 a 30 quadros por segundo com o carro andando)
+    private val areaBox = RectF()
+    private val colBox = RectF()
+    private val restBox = RectF()
+    private val cards = Array(4) { RectF() }
+    private val leftBox = RectF()
+    private val rightBox = RectF()
+    private val engineBox = RectF()
+    private val homeInner = RectF()
+
+    /** Põe o retângulo nestas bordas e devolve ele mesmo (sem criar outro). */
+    private fun RectF.at(l: Float, t: Float, r: Float, b: Float): RectF {
+        set(l, t, r, b)
+        return this
+    }
     private val clip = Path()
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -294,7 +311,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         art.card(c, button2, edge = if (painelOn) art.ciano else art.line, background = art.bg)
         art.text(c, label2, button2.centerX(), button2.centerY() + art.dp(7f), art.dp(20f), if (painelOn) art.text else art.muted, art.medium, Paint.Align.CENTER, bw2 - art.dp(16f))
         infoLine(c, d, button2.right + art.dp(22f), button.centerY() + art.dp(7f), w - padX)
-        val area = RectF(padX, top + headH + art.dp(12f), w - padX, h - art.dp(12f))
+        val area = areaBox.at(padX, top + headH + art.dp(12f), w - padX, h - art.dp(12f))
         if (land) landscape(c, d, area) else portrait(c, d, area)
         // as faixas andando e a seta piscando: o próximo quadro (parado e sem seta, nada)
         if (cena.nextFrameMs > 0 && !framePending) {
@@ -309,15 +326,15 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val viewW = (a.width() - gap) * 0.668f
         view.set(a.left, a.top, a.left + viewW, a.bottom)
         scene(c, d, view)
-        val col = RectF(view.right + gap, a.top, a.right, a.bottom)
+        val col = colBox.at(view.right + gap, a.top, a.right, a.bottom)
         val g = art.dp(12f)
         val rem = col.height() - 3 * g
         var y = col.top
-        fun next(f: Float): RectF = RectF(col.left, y, col.right, y + rem * f).also { y = it.bottom + g }
-        gearCard(c, d, next(0.188f))
-        energyCard(c, d, next(0.295f))
-        engineCard(c, d, next(0.231f))
-        homeCard(c, d, RectF(col.left, y, col.right, col.bottom))
+        fun next(i: Int, f: Float): RectF = cards[i].at(col.left, y, col.right, y + rem * f).also { y = it.bottom + g }
+        gearCard(c, d, next(0, 0.188f))
+        energyCard(c, d, next(1, 0.295f))
+        engineCard(c, d, next(2, 0.231f))
+        homeCard(c, d, cards[3].at(col.left, y, col.right, col.bottom))
     }
 
     /** Em pé: a visão em cima; embaixo a marcha e o motor lado a lado, a bateria e o tanque, e a casa. */
@@ -326,16 +343,16 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val viewH = min(a.height() * 0.50f, a.width() * 0.80f)
         view.set(a.left, a.top, a.right, a.top + viewH)
         scene(c, d, view)
-        val rest = RectF(a.left, view.bottom + g, a.right, a.bottom)
+        val rest = restBox.at(a.left, view.bottom + g, a.right, a.bottom)
         val rem = rest.height() - 2 * g
         val row1 = rem * 0.30f
         val row2 = rem * 0.36f
         val half = (rest.width() - g) / 2
-        gearCard(c, d, RectF(rest.left, rest.top, rest.left + half, rest.top + row1))
-        engineCard(c, d, RectF(rest.left + half + g, rest.top, rest.right, rest.top + row1))
+        gearCard(c, d, cards[0].at(rest.left, rest.top, rest.left + half, rest.top + row1))
+        engineCard(c, d, cards[1].at(rest.left + half + g, rest.top, rest.right, rest.top + row1))
         val y2 = rest.top + row1 + g
-        energyCard(c, d, RectF(rest.left, y2, rest.right, y2 + row2))
-        homeCard(c, d, RectF(rest.left, y2 + row2 + g, rest.right, rest.bottom))
+        energyCard(c, d, cards[2].at(rest.left, y2, rest.right, y2 + row2))
+        homeCard(c, d, cards[3].at(rest.left, y2 + row2 + g, rest.right, rest.bottom))
     }
 
     /** A cor da velocidade: branca; apagada sem leitura ou com a leitura parada (acima da máxima, só a plaquinha muda). */
@@ -776,8 +793,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val padX = art.dp(22f)
         val gap = art.dp(20f)
         val half = (r.width() - 2 * padX - gap) / 2
-        val left = RectF(r.left + padX, r.top, r.left + padX + half, r.bottom)
-        val right = RectF(left.right + gap, r.top, r.right - padX, r.bottom)
+        val left = leftBox.at(r.left + padX, r.top, r.left + padX + half, r.bottom)
+        val right = rightBox.at(left.right + gap, r.top, r.right - padX, r.bottom)
         block(c, left, d.battery?.let { "$it%" } ?: "--", art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""), art.muted, art.dp(40f), art.dp(14f))
         block(c, right, d.fuel?.let { "$it%" } ?: "--", art.text, tankCaption(d), art.muted, art.dp(40f), art.dp(14f), extra = d.fuel?.let { " (" + CarState.liters(it) + ")" })
     }
@@ -795,7 +812,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val iw = min(art.dp(44f), r.height() * 0.5f)
         val ih = iw * 36f / 40f
         val color = car.engineTextColor(on)
-        engineIcon(c, RectF(r.left + padX, r.centerY() - ih / 2, r.left + padX + iw, r.centerY() + ih / 2), color)
+        engineIcon(c, engineBox.at(r.left + padX, r.centerY() - ih / 2, r.left + padX + iw, r.centerY() + ih / 2), color)
         val mode = when (d.ev) { true -> "EV"; false -> "HEV"; null -> null }
         val what = when (on) {
             true -> "motor a combustão ligado"
@@ -829,7 +846,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         art.card(c, r)
         val home = d.homeKm
         val range = d.range
-        val inner = RectF(r.left + art.dp(22f), r.top, r.right - art.dp(22f), r.bottom)
+        val inner = homeInner.at(r.left + art.dp(22f), r.top, r.right - art.dp(22f), r.bottom)
         fun show(big: String, color: Int, caption: String, capColor: Int = art.muted) =
             block(c, inner, big, color, caption, capColor, art.dp(32f), art.dp(15f), art.semibold)
         when {

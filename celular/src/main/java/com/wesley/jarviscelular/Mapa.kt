@@ -60,10 +60,14 @@ class MapaView(ctx: Context) : View(ctx) {
     private val sat: Boolean get() = key.isNotBlank()
     private val zoom: Int get() = if (sat) SAT_ZOOM else OSM_ZOOM
 
+    /** O texto sem a posição ("Sem a posição do carro", ou "Em casa": v106, em casa o carro não manda a posição). */
+    private var vazio = "Sem a posição do carro"
+
     /** Mostra o carro em [lat], [lon]. [tomtomKey] vazio = o mapa aberto em vez do satélite. */
-    fun show(lat: Double?, lon: Double?, tomtomKey: String) {
+    fun show(lat: Double?, lon: Double?, tomtomKey: String, semPosicao: String = "Sem a posição do carro") {
         val keyChanged = tomtomKey != key
         key = tomtomKey
+        vazio = semPosicao
         if (lat == null || lon == null) { has = false; invalidate(); return }
         if (has && !keyChanged && this.lat == lat && this.lon == lon) return
         this.lat = lat
@@ -138,7 +142,8 @@ class MapaView(ctx: Context) : View(ctx) {
             p.color = 0xFFFFFFFF.toInt()
             c.drawCircle(w / 2f, h / 2f, 7.5f * density, p)
             // a atribuição das imagens
-            val credit = if (sat) "© TomTom, Maxar" else "© OpenStreetMap"
+            // v106 (auditoria CEL-17): a atribuição que o OpenStreetMap pede
+            val credit = if (sat) "© TomTom, Maxar" else "© colaboradores do OpenStreetMap"
             p.style = Paint.Style.FILL
             p.textSize = 10f * density
             p.textAlign = Paint.Align.RIGHT
@@ -154,7 +159,7 @@ class MapaView(ctx: Context) : View(ctx) {
             p.color = muted
             p.textSize = 14f * density
             p.textAlign = Paint.Align.CENTER
-            c.drawText("Sem a posição do carro", w / 2f, h / 2f, p)
+            c.drawText(vazio, w / 2f, h / 2f, p)
         }
         c.restore()
     }
@@ -239,14 +244,35 @@ object Tiles {
         }
     }
 
+    /** No máximo tantos quadrados do mapa aberto guardados no celular (v106, auditoria CEL-17). */
+    private const val MAX_FILES = 300
+
     /** O mapa aberto: do celular se baixado há menos de 30 dias; senão da internet (e guarda). */
     private fun osm(ctx: Context, name: String, z: Int, x: Int, y: Int): Bitmap? {
         val dir = File(ctx.cacheDir, "mapa").apply { mkdirs() }
         val f = File(dir, name)
         if (!(f.exists() && System.currentTimeMillis() - f.lastModified() < KEEP_MS)) {
-            try { download(OSM, z, x, y, "")?.let { f.writeBytes(it) } } catch (e: Exception) { }
+            try {
+                download(OSM, z, x, y, "")?.let { bytes ->
+                    // v106: grava num arquivo temporário e troca o nome (um app fechado no meio não deixa um quadrado quebrado)
+                    val tmp = File(dir, "$name.${Thread.currentThread().id}.tmp")
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(f)) tmp.delete()
+                    trim(dir)
+                }
+            } catch (e: Exception) {
+            }
         }
         return if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+    }
+
+    /** Apaga os quadrados de mais de 30 dias e os mais velhos além de [MAX_FILES]. */
+    private fun trim(dir: File) {
+        val files = dir.listFiles()?.filter { it.isFile } ?: return
+        val now = System.currentTimeMillis()
+        files.filter { now - it.lastModified() > KEEP_MS || it.name.endsWith(".tmp") && now - it.lastModified() > 60_000L }.forEach { it.delete() }
+        val left = files.filter { it.exists() && !it.name.endsWith(".tmp") }
+        if (left.size > MAX_FILES) left.sortedBy { it.lastModified() }.take(left.size - MAX_FILES).forEach { it.delete() }
     }
 
     /** Baixa um quadrado (o primeiro endereço que responder). */

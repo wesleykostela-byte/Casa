@@ -225,8 +225,6 @@ object Brain {
 
     // ---------- ações ----------
 
-    fun doOpenGate(): String = doGate(close = false)
-
     /**
      * Aciona o portão pela Tuya (módulo do portão no Smart Life, ou um relé Wi-Fi).
      * Com a casa salva em Configurações, só aciona com o carro perto dela.
@@ -476,54 +474,79 @@ object Brain {
      * Devolve null quando pode acionar; senão, a frase dizendo por que não acionou.
      */
     private fun homeCheck(close: Boolean): String? {
-        val verb = if (close) "fechei" else "abri"
-        // v106 (auditoria): sem a casa salva o portão ficava liberado de qualquer distância; agora fica travado (falha
-        // fechado), a não ser liberado de longe com o PIN
-        val home = cfg.home() ?: run {
-            if (remoteLeft() > 0) {
-                Registro.i("portão", "sem a casa salva, mas liberado de longe: ${if (close) "fechar" else "abrir"}")
-                farCommand = true
-                return null
-            }
-            Registro.w("portão", "não acionei: a casa não está salva (sem ela não dá para saber a distância)")
-            return "Não $verb o portão: a casa não está salva em Configurações, então ele fica travado. " +
-                "Salve a casa, ou toque em Liberar de longe e digite o PIN."
-        }
-        val radius = cfg.homeRadius
+        val home = cfg.home()
         // posição de até 10 s (perto de casa o GPS entrega uma por segundo); mais velha, pede uma nova. Sem sinal, só vale a
         // última posição se o carro não andou desde ela, pelo hodômetro (v77: num estacionamento coberto, longe de casa,
-        // a tela liberou os botões sem posição nenhuma)
-        val fix = try { CarLocation.gateFix(ctx, 6000) } catch (e: Throwable) { null }
+        // a tela liberou os botões sem posição nenhuma). Sem a casa salva, nem pede a posição.
+        val fix = if (home == null) null else try { CarLocation.gateFix(ctx, 6000) } catch (e: Throwable) { null }
+        val v = gateDecision(close, home, fix, cfg.homeRadius, remoteLeft(), " até ${Fmt.clock(cfg.gateRemoteUntil)}")
+        if (v.warn) Registro.w("portão", v.log) else Registro.i("portão", v.log)
+        if (v.remote) farCommand = true
+        return v.say
+    }
+
+    /** v106 (auditoria COD-03): o que a trava do portão decidiu. [say] é a frase do "não" (null = pode acionar). */
+    internal data class GateVerdict(val say: String?, val remote: Boolean, val log: String, val warn: Boolean) {
+        val allowed: Boolean get() = say == null
+    }
+
+    /**
+     * v106 (auditoria COD-03): "posso acionar o portão?", sem GPS nem configurações aqui dentro (dá para testar todos os
+     * casos). [home] é a casa salva (null = não salva), [fix] a posição para o portão (null = sem sinal), [radius] o raio
+     * em metros e [left] quantos comandos de longe ainda restam (0 = não está liberado de longe).
+     */
+    internal fun gateDecision(
+        close: Boolean,
+        home: Pair<Double, Double>?,
+        fix: CarLocation.Fix?,
+        radius: Int,
+        left: Int,
+        until: String = "",
+    ): GateVerdict {
+        val verb = if (close) "fechei" else "abri"
+        val what = if (close) "fechar" else "abrir"
+        // v106 (auditoria): sem a casa salva o portão ficava liberado de qualquer distância; agora fica travado (falha
+        // fechado), a não ser liberado de longe com o PIN
+        if (home == null) {
+            if (left > 0) return GateVerdict(null, true, "sem a casa salva, mas liberado de longe: $what", false)
+            return GateVerdict(
+                "Não $verb o portão: a casa não está salva em Configurações, então ele fica travado. " +
+                    "Salve a casa, ou toque em Liberar de longe e digite o PIN.",
+                false, "não acionei: a casa não está salva (sem ela não dá para saber a distância)", true,
+            )
+        }
+        val d = fix?.let { CarLocation.distanceM(home.first, home.second, it.lat, it.lon) }
         // liberado de longe (de propósito, pela tela ou pela voz): vale sem olhar a distância
-        val left = remoteLeft()
-        if (left > 0 && (fix == null || CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon) > radius)) {
-            Registro.i("portão", "longe de casa, mas liberado de longe: ${if (close) "fechar" else "abrir"} ($left comando(s) até ${Fmt.clock(cfg.gateRemoteUntil)})")
-            farCommand = true
-            return null
+        if (left > 0 && (d == null || d > radius)) {
+            return GateVerdict(null, true, "longe de casa, mas liberado de longe: $what ($left comando(s)$until)", false)
         }
-        if (fix == null) {
-            Registro.w("portão", "não acionei: sem sinal de GPS e sem como saber se o carro está em casa")
-            return "Não $verb o portão: estou sem sinal de GPS e não dá para saber se você está perto de casa. " +
-                "Por segurança, ele fica travado. Se precisar mesmo, toque em Liberar de longe, embaixo dos botões do portão, e digite o PIN."
+        if (fix == null || d == null) {
+            return GateVerdict(
+                "Não $verb o portão: estou sem sinal de GPS e não dá para saber se você está perto de casa. " +
+                    "Por segurança, ele fica travado. Se precisar mesmo, toque em Liberar de longe, embaixo dos botões do portão, e digite o PIN.",
+                false, "não acionei: sem sinal de GPS e sem como saber se o carro está em casa", true,
+            )
         }
-        val d = CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
         // v85: uma posição imprecisa (rede de celular ou Wi-Fi, centenas de metros) não libera o portão: o centro dela
         // pode cair perto de casa com o carro longe
         val vague = fix.accuracy > MAX_GATE_ACCURACY_M
-        Registro.i(
-            "portão",
-            "distância de casa: ${d.roundToInt()} m (limite $radius m; posição de ${fix.ageMs / 1000} s atrás, " +
-                "precisão ${fix.accuracy.roundToInt()} m, ${fix.provider})" +
-                (if (vague) ": posição imprecisa, não aciono" else if (d > radius) ": não aciono" else ""),
-        )
+        val log = "distância de casa: ${d.roundToInt()} m (limite $radius m; posição de ${fix.ageMs / 1000} s atrás, " +
+            "precisão ${fix.accuracy.roundToInt()} m, ${fix.provider})" +
+            (if (vague) ": posição imprecisa, não aciono" else if (d > radius) ": não aciono" else "")
         if (vague) {
-            return "Não $verb o portão: a posição do carro está imprecisa agora (uns ${fix.accuracy.roundToInt()} metros) e não dá " +
-                "para ter certeza de que você está perto de casa. Tente de novo em instantes."
+            return GateVerdict(
+                "Não $verb o portão: a posição do carro está imprecisa agora (uns ${fix.accuracy.roundToInt()} metros) e não dá " +
+                    "para ter certeza de que você está perto de casa. Tente de novo em instantes.",
+                false, log, false,
+            )
         }
-        if (d <= radius) return null
-        return "Não $verb o portão: você está a ${Fmt.spokenDistance(d)} de casa, e por segurança ele só " +
-            "${if (close) "fecha" else "abre"} a até ${Fmt.spokenDistance(radius.toFloat())}. " +
-            "Se precisar mesmo, toque em Liberar de longe, embaixo dos botões do portão, e digite o PIN: aí ele abre e fecha daqui por 5 minutos."
+        if (d <= radius) return GateVerdict(null, false, log, false)
+        return GateVerdict(
+            "Não $verb o portão: você está a ${Fmt.spokenDistance(d)} de casa, e por segurança ele só " +
+                "${if (close) "fecha" else "abre"} a até ${Fmt.spokenDistance(radius.toFloat())}. " +
+                "Se precisar mesmo, toque em Liberar de longe, embaixo dos botões do portão, e digite o PIN: aí ele abre e fecha daqui por 5 minutos.",
+            false, log, false,
+        )
     }
 
     /** Precisão máxima de uma posição para acionar o portão (o GPS dá 5 a 20 m; a rede, centenas). */
@@ -1059,12 +1082,6 @@ object Brain {
         return "${light.name} ${if (on) "ligada" else "desligada"}."
     }
 
-    fun doToggleLight(light: Light): String {
-        val t = tuya ?: return "Tuya não configurada."
-        val current = t.getSwitch(light.deviceId, light.code)
-        return doSetLight(light, !current)
-    }
-
     fun doAllLights(on: Boolean): String {
         if (lights.isEmpty()) return "Nenhuma luz cadastrada."
         return lights.joinToString(" ") {
@@ -1318,12 +1335,6 @@ object Brain {
         pending = p
         flashable = if (flash) p else null
         if (flash) try { FlashYes.watch(ctx, p.id) } catch (e: Throwable) { }
-    }
-
-    /** Desiste da pergunta (ex.: o portão já foi fechado sozinho): um "sim" atrasado não aciona de novo. */
-    fun cancelConfirm(question: String) {
-        pending?.takeIf { it.question == question }?.let { it.done.set(true); pending = null }
-        flashable?.takeIf { it.question == question }?.let { it.done.set(true); flashable = null }
     }
 
     /** A pergunta [id] ainda espera um sinal de luz alta? */
@@ -1784,6 +1795,10 @@ object Brain {
      * O texto de sistema do Claude em duas partes: a fixa (regras, ferramentas, luzes), que a API guarda no cache por
      * 1 hora e cobra 10% nas chamadas seguintes, e a do momento (hora e onde o carro está), que muda a cada pedido.
      */
+    /**
+     * v106 (auditoria SEG-10): a posição vai ao Claude com 3 casas (uns 100 m), não 5 (1 m): a cidade e o bairro bastam para
+     * as respostas, e as ferramentas que precisam da posição exata (rota, mapa, tempo) a pegam no próprio aparelho.
+     */
     fun systemPrompt(here: CarLocation.Here? = null, before: Pair<CarLocation.Here, Long>? = null): ClaudeClient.Prompt {
         val names = if (lights.isEmpty()) "nenhuma" else lights.joinToString { it.name }
         val now = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")).format(java.util.Date())
@@ -1797,7 +1812,7 @@ object Brain {
         val place = if (here != null) {
             val where = listOfNotNull(here.street, here.city, here.region).joinToString(", ")
             "O carro está agora em " + (if (where.isNotBlank()) where else "local sem endereço conhecido") +
-                " (latitude %.5f, longitude %.5f).".format(Locale.US, here.lat, here.lon)
+                " (latitude %.3f, longitude %.3f).".format(Locale.US, here.lat, here.lon)
         } else if (before != null) {
             // v80: sem GPS agora, mas com a última posição conhecida (o carro costuma estar no mesmo lugar)
             val (h, at) = before
@@ -1806,7 +1821,7 @@ object Brain {
             "Sem sinal de GPS agora (garagem ou estacionamento coberto). A última posição conhecida, de " +
                 (if (mins < 120) "$mins minutos atrás" else "${mins / 60} horas atrás") + ", era em " +
                 (if (where.isNotBlank()) where else "local sem endereço conhecido") +
-                " (latitude %.5f, longitude %.5f).".format(Locale.US, h.lat, h.lon) +
+                " (latitude %.3f, longitude %.3f).".format(Locale.US, h.lat, h.lon) +
                 " Para lugares pedidos sem a cidade (shopping, restaurante, posto), procure primeiro nessa cidade, sem perguntar."
         } else "A localização do carro não está disponível; se o pedido depender dela, pergunte a cidade ou o bairro."
         val abilities = if (cfg.carEnabled) "abrir o portão de casa, ligar ou desligar luzes, abrir a rota no navegador, mandar mensagem ao Jarvis e ler e comandar o carro (janelas, ar-condicionado e porta-malas)"

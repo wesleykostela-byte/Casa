@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** Os históricos das abas Última hora, Pneus e Portão (v72). */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class HistoricoTest {
     private lateinit var app: Application
     private val t0 = java.util.Calendar.getInstance().apply { set(2026, 11, 12, 20, 0, 0) }.timeInMillis

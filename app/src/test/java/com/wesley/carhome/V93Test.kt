@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * 200 m, com o portão para trás.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V93Test {
     private fun passo(armed: Boolean, d: Float?, radius: Int = 100) = SaidaDeCasa.passo(armed, d, radius)
 

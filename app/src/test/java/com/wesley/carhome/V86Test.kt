@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * começo da viagem, o CamSam não volta para a câmera da BYD, o motor vira um resumo e o registro não pula de hora.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V86Test {
 
     /** "casa" e jeitos de dizer ir para casa são a casa salva; outros lugares com "casa" no nome não são. */

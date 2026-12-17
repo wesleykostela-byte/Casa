@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * sem coordenadas nem nome de outras conversas.
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V85ServicosTest {
 
     private val app: Application get() = RuntimeEnvironment.getApplication()
@@ -176,6 +176,9 @@ class V85ServicosTest {
         assertTrue(JarvisListener.matchesJarvis("Assistente", listOf("0|5500912345678@s.whatsapp.net", null), "Jarvis", "+55 00 91234-5678"))
         assertFalse(JarvisListener.matchesJarvis("Assistente", listOf("0|5500987654321@s.whatsapp.net"), "Jarvis", "5500912345678"))
         assertFalse(JarvisListener.matchesJarvis("Jarvis", emptyList(), "", "5500912345678"))
+        // v106 (auditoria SEG-07): um grupo com o nome exato do Jarvis (ou com o número dele dentro) não é o Jarvis
+        assertFalse(JarvisListener.matchesJarvis("Jarvis", emptyList(), "Jarvis", "", group = true))
+        assertFalse(JarvisListener.matchesJarvis("Assistente", listOf("0|5500912345678@s.whatsapp.net"), "Jarvis", "5500912345678", group = true))
     }
 
     /** Avisos de carro ligado: só os esperados, e o mesmo ligar por dois avisos conta uma vez. */
@@ -187,7 +190,9 @@ class V85ServicosTest {
         assertNull(BootReceiver.reasonFor(Intent.ACTION_LOCKED_BOOT_COMPLETED, pkg))
         assertNull(BootReceiver.reasonFor("com.outro.app.QUALQUER", pkg))
         assertNull(BootReceiver.reasonFor("", pkg))
-        assertEquals("destravado", BootReceiver.reasonFor("$pkg.RELIGAR", pkg))
+        // v106 (auditoria SEG-09): o "destravado" só pelo receptor protegido (o shell do ADB)
+        assertNull(BootReceiver.reasonFor("$pkg.RELIGAR", pkg))
+        assertEquals("destravado", BootReceiver.reasonFor("$pkg.RELIGAR", pkg, fromShell = true))
         assertEquals("app atualizado", BootReceiver.reasonFor(Intent.ACTION_MY_PACKAGE_REPLACED, pkg))
         assertNotNull(BootReceiver.reasonFor(Intent.ACTION_TIMEZONE_CHANGED, pkg))
         assertFalse(BootReceiver.duplicateCarOn(0L, 1_000L))

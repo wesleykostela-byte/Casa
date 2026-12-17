@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** A conta da viagem (aba Viagem, v71) com leituras de mentira do vigia do carro. */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class ViagemTest {
     /** v91: estes testes contam 0,48 L por ponto do ponteiro (a conta de antes da bomba, [Tanque]). */
     @org.junit.Before

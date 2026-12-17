@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config as RoboConfig
  * no painel só com a aba aberta, e a velocidade sempre branca (acima da máxima só a plaquinha muda).
  */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V90Test {
     private val fake = "com.wesley.carhome.fakecar."
     private lateinit var app: Application

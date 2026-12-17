@@ -105,7 +105,12 @@ object Celular {
             lastSent = SystemClock.elapsedRealtime()
             Registro.i("celular", "conectado ao Firebase e o banco recebeu o estado")
             cfg.fbStatus = "conectado às " + clock.format(Date())
-            "Conectado: o banco recebeu o estado do carro. Com o carro ligado, ele vai para o celular a cada minuto."
+            // v106 (auditoria SEG-06): confere se as regras do banco estão fechadas (sem elas, qualquer um lê o carro)
+            val aberto = f.regrasFechadas() == false
+            if (aberto) Registro.w("celular", "as regras do banco estão ABERTAS: qualquer pessoa com o endereço lê o carro")
+            "Conectado: o banco recebeu o estado do carro. Com o carro ligado, ele vai para o celular a cada minuto." +
+                if (aberto) "\n\nATENÇÃO: as regras do banco estão abertas, e qualquer pessoa com o endereço consegue ler o carro. " +
+                    "No Firebase, em Realtime Database > Regras, cole as regras que estão no LEIA-ME e publique." else ""
         } catch (e: Firebase.Erro) {
             cfg.fbStatus = "não conectou: ${e.motivo}"
             Registro.w("celular", "não conectou: ${e.motivo}")
@@ -139,7 +144,14 @@ object Celular {
             if (KeepAlive.recentWithin(lastSent, now, EVERY_OFF_MS)) return
             val bat = s.battery?.roundToInt() ?: return
             if (bat == lastBattery) return
-            send(app, offAt = cfg.fbOffAt.takeIf { it > 0L } ?: System.currentTimeMillis(), why = "desligado (bateria mudou)")
+            // v106 (auditoria CEL-02): sem a hora de desligar guardada (o app reaberto com o carro já desligado), fica a hora
+            // desta primeira leitura desligada, marcada como aproximada, e não a de cada envio (cada envio virava um
+            // "desligou agora": a hora errada, as travas nunca valiam e o aviso de janela aberta se repetia)
+            val off = cfg.fbOffAt.takeIf { it > 0L } ?: System.currentTimeMillis().also {
+                cfg.fbOffAt = it
+                cfg.fbOffApprox = true
+            }
+            send(app, offAt = off, why = "desligado (bateria mudou)")
         }
     }
 
@@ -150,6 +162,7 @@ object Celular {
         if (!configured(cfg)) return
         val at = System.currentTimeMillis()
         cfg.fbOffAt = at
+        cfg.fbOffApprox = false
         // v104: a bateria na hora de desligar (subindo depois = carregando na tomada)
         cfg.fbOffBattery = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxByOrNull { it.gotAt }?.battery?.roundToInt() ?: -1
         send(app, offAt = at, why = "desligou", force = true)
@@ -157,7 +170,9 @@ object Celular {
 
     /** O carro ligou: o "desligado às" anterior não vale mais. */
     fun onCarOn(ctx: Context) {
-        Config(ctx.applicationContext).fbOffAt = 0L
+        val cfg = Config(ctx.applicationContext)
+        cfg.fbOffAt = 0L
+        cfg.fbOffApprox = false
     }
 
     private fun send(app: Context, offAt: Long?, why: String, force: Boolean = false) {
@@ -167,9 +182,14 @@ object Celular {
         worker.execute {
             val cfg = Config(app)
             try {
-                val e = build(app, offAt)
                 val f = client(app) ?: return@execute
-                f.put(EstadoCarro.PATH, e.toJson())
+                // v106 (auditoria CEL-03): no desligar, primeiro o essencial (desligado, janelas, portas, travas), já pronto,
+                // e só depois o resto (estatísticas, placar, revisão): a BYD fecha o app uns 2 s depois de desligar
+                if (why == "desligou") {
+                    try { f.put(EstadoCarro.PATH, withServerTime(build(app, offAt, light = true))) } catch (x: Exception) { }
+                }
+                val e = build(app, offAt)
+                f.put(EstadoCarro.PATH, withServerTime(e))
                 // o banco indicou outro endereço (outra região): fica o novo
                 if (f.dbUrl != cfg.fbUrl) {
                     cfg.fbUrl = f.dbUrl
@@ -214,25 +234,32 @@ object Celular {
     private fun <T> pickList(list: List<CarState>, f: (CarState) -> List<T?>): List<T?>? =
         list.map(f).firstOrNull { l -> l.any { it != null } }
 
-    /** O estado de agora, montado com as últimas leituras do carro, a posição, a viagem e o placar. */
-    internal fun build(app: Context, offAt: Long?): EstadoCarro {
+    /**
+     * v106 (auditoria CEL-04): o JSON do estado com a hora do servidor do Firebase ("srv"), que o celular usa para acertar
+     * os horários quando o relógio da central pula.
+     */
+    private fun withServerTime(e: EstadoCarro): org.json.JSONObject =
+        e.toJson().put("srv", org.json.JSONObject().put(".sv", "timestamp"))
+
+    /** O estado de agora, montado com as últimas leituras do carro, a posição, a viagem e o placar. [light]: só o essencial. */
+    internal fun build(app: Context, offAt: Long?, light: Boolean = false): EstadoCarro {
         val reads = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).sortedByDescending { it.gotAt }
-        return build(app, reads, offAt)
+        return build(app, reads, offAt, light)
     }
 
-    internal fun build(app: Context, reads: List<CarState>, offAt: Long?): EstadoCarro {
+    internal fun build(app: Context, reads: List<CarState>, offAt: Long?, light: Boolean = false): EstadoCarro {
         val now = System.currentTimeMillis()
         val fuel = pick(reads) { it.fuel }
         val evRange = pick(reads) { it.evRange }
-        val real = try { Consumo.real(Viagem.current(app)) } catch (e: Exception) { null }
-        val calc = try { Autonomia.calc(app, fuel, evRange, real, withHome = false) } catch (e: Exception) { null }
+        val real = if (light) null else try { Consumo.real(Viagem.current(app)) } catch (e: Exception) { null }
+        val calc = if (light) null else try { Autonomia.calc(app, fuel, evRange, real, withHome = false) } catch (e: Exception) { null }
         val fix = try { CarLocation.lastFix(app) } catch (e: Exception) { null }
-        val trip = try { Viagem.current(app) } catch (e: Exception) { null }
-        val placar = try { Placar.resumo(app, now) } catch (e: Exception) { null }
+        val trip = if (light) null else try { Viagem.current(app) } catch (e: Exception) { null }
+        val placar = if (light) null else try { Placar.resumo(app, now) } catch (e: Exception) { null }
         val cfg = Config(app)
         // v104: os km da semana e do mês (com ou sem o preço do litro) e o placar (só com o preço)
         val price = Viagem.price(cfg.fuelPrice)
-        val stats = try {
+        val stats = if (light) null else try {
             val recs = Semana.recsSince(app, minOf(Placar.startOfMonth(now), now - 7 * 24 * 60 * 60_000L), now)
             Placar.resumoOf(recs, now, price ?: 0.0, Placar.sedanOf(cfg), Placar.kwhOf(cfg.kwhPrice))
         } catch (e: Exception) { null }
@@ -248,6 +275,9 @@ object Celular {
             }
         }
         val on = if (offAt != null) false else pick(reads) { it.on }
+        val casaM = if (home != null && fix != null) CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second).roundToInt() else null
+        // v106 (auditoria SEG-10): em casa, a posição não vai para a nuvem (o celular mostra "Em casa")
+        val showFix = fix?.takeIf { casaM == null || casaM > 100 }
         return EstadoCarro(
             em = now,
             ligado = on,
@@ -268,9 +298,9 @@ object Celular {
             pneusAlerta = alerts?.map { it == true } ?: List(4) { false },
             arLigado = pick(reads) { it.acOn },
             arTemp = pick(reads) { it.acTemp },
-            lat = fix?.lat?.let { Math.round(it * 1e5) / 1e5 },
-            lon = fix?.lon?.let { Math.round(it * 1e5) / 1e5 },
-            localEm = fix?.let { now - it.ageMs },
+            lat = showFix?.lat?.let { Math.round(it * 1e5) / 1e5 },
+            lon = showFix?.lon?.let { Math.round(it * 1e5) / 1e5 },
+            localEm = showFix?.let { now - it.ageMs },
             viagemKm = trip?.km?.roundToInt(),
             viagemLitros = trip?.liters?.let { Math.round(it * 10.0) / 10.0 },
             viagemEvPct = trip?.evShare?.let { (it * 100).roundToInt() },
@@ -279,13 +309,14 @@ object Celular {
             placarMes = placar?.month?.takeIf { it.km >= 0.5 }?.saved?.let { Math.round(it * 100.0) / 100.0 },
             versao = try { Abertura.markOf(app) } catch (e: Exception) { 0 },
             lugar = here?.let { listOfNotNull(it.street, it.city).filter { s -> s.isNotBlank() }.joinToString(", ") }?.ifBlank { null },
-            casaM = if (home != null && fix != null) CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second).roundToInt() else null,
+            casaM = casaM,
             carregando = if (on == false && bat != null && cfg.fbOffBattery >= 0) bat > cfg.fbOffBattery + 1 else null,
             kmL = real?.overallKmL?.let { Math.round(it * 10.0) / 10.0 },
             kmSemana = stats?.week?.km?.roundToInt(),
             kmMes = stats?.month?.km?.roundToInt(),
             evPctMes = stats?.month?.takeIf { it.km >= 1.0 }?.let { (it.evKm / it.km * 100).roundToInt().coerceIn(0, 100) },
-            manutencao = try { Manutencao.nextLine(app) } catch (e: Exception) { null },
+            manutencao = if (light) null else try { Manutencao.nextLine(app) } catch (e: Exception) { null },
+            desligadoAprox = if (on == false && cfg.fbOffApprox) true else null,
         )
     }
 }

@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config as RoboConfig
 
 /** v103: o portão no sinal de luz (dois sinais a até 200 m de casa), no lugar das perguntas da ré e do D. */
 @RunWith(RobolectricTestRunner::class)
-@RoboConfig(sdk = [34], application = Application::class)
+@RoboConfig(sdk = [29, 34], application = Application::class)
 class V103Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 

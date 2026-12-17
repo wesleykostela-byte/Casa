@@ -41,6 +41,15 @@ class Firebase(
      */
     @Volatile var dbUrl: String = resolveUrl(dbUrl).orEmpty()
         private set
+
+    /** Para os testes (um servidor falso no lugar do Google): os endereços do login e da renovação. */
+    internal var loginBase = "https://identitytoolkit.googleapis.com"
+    internal var tokenBase = "https://securetoken.googleapis.com"
+
+    /** Para os testes: o endereço do banco sem passar pela conferência de ser do Firebase. */
+    internal fun bancoDeTeste(url: String) {
+        dbUrl = url
+    }
     @Volatile private var idToken: String? = null
     @Volatile private var expiresAt = 0L
 
@@ -50,7 +59,7 @@ class Firebase(
     fun signIn(email: String, password: String): String {
         val body = JSONObject().put("email", email.trim()).put("password", password).put("returnSecureToken", true)
         val req = Request.Builder()
-            .url("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + enc(apiKey))
+            .url("$loginBase/v1/accounts:signInWithPassword?key=" + enc(apiKey))
             .post(body.toString().toRequestBody(JSON))
             .build()
         val o = call(req)
@@ -80,10 +89,17 @@ class Firebase(
         val refresh = tokens.refreshToken
         if (refresh.isBlank()) throw Erro("falta entrar com o e-mail e a senha")
         val req = Request.Builder()
-            .url("https://securetoken.googleapis.com/v1/token?key=" + enc(apiKey))
+            .url("$tokenBase/v1/token?key=" + enc(apiKey))
             .post(FormBody.Builder().add("grant_type", "refresh_token").add("refresh_token", refresh).build())
             .build()
-        val o = call(req)
+        val o = try {
+            call(req)
+        } catch (e: Erro) {
+            // v106 (auditoria): senha trocada, usuário apagado ou desativado: o refresh token não serve mais. Apaga, para o
+            // app voltar à tela de entrar (antes ficava tentando para sempre, e os avisos paravam calados)
+            if (e.motivo == LOGIN_VENCEU || e.motivo.startsWith("o usuário está desativado")) tokens.refreshToken = ""
+            throw e
+        }
         val token = o.optString("id_token")
         if (token.isBlank()) throw Erro("o Firebase não renovou o login")
         o.optString("refresh_token").takeIf { it.isNotBlank() }?.let { tokens.refreshToken = it }
@@ -101,7 +117,29 @@ class Firebase(
 
     /** Grava [json] em carros/<uid>/<parte> (substitui o que estava). */
     fun put(part: String, json: JSONObject) {
-        db { Request.Builder().url(url(part)).put(json.toString().toRequestBody(JSON)).build() }
+        // v106: print=silent: o banco responde 204 sem devolver o mesmo JSON (metade do tráfego)
+        db { Request.Builder().url(url(part) + "&print=silent").put(json.toString().toRequestBody(JSON)).build() }
+    }
+
+    /**
+     * v106 (auditoria SEG-06): as regras do banco estão fechadas? Lê o estado SEM o login: o certo é o banco recusar.
+     * true = fechadas; false = ABERTAS (qualquer pessoa com o endereço lê o carro); null = não deu para saber.
+     */
+    fun regrasFechadas(): Boolean? {
+        val uid = tokens.uid.ifBlank { return null }
+        if (dbUrl.isBlank()) return null
+        return try {
+            val req = Request.Builder().url("$dbUrl/carros/${enc(uid)}/estado.json?shallow=true").get().build()
+            http.newCall(req).execute().use { r ->
+                when (r.code) {
+                    401, 403 -> true
+                    200 -> false
+                    else -> null
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Lê carros/<uid>/<parte>; null = nada gravado ainda. */
@@ -116,23 +154,38 @@ class Firebase(
      * passa a usar o endereço indicado e tenta de novo uma vez. O nome do servidor que não existe vira "endereço errado".
      */
     private fun db(build: () -> Request): String {
-        for (attempt in 0 until 2) {
+        var renewed = false
+        for (attempt in 0 until 3) {
             val req = build()
+            var retry = false
             try {
                 http.newCall(req).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (resp.isSuccessful) return text
-                    if (resp.code == 401) { idToken = null; expiresAt = 0L }
                     val moved = regionUrl(text)
-                    if (attempt == 0 && moved != null && moved != dbUrl) {
-                        dbUrl = moved
-                    } else {
-                        throw Erro(motivo(resp.code, text))
+                    when {
+                        // v106 (auditoria): 401 com o token vencido no meio do caminho: renova e tenta de novo uma vez, antes
+                        // de culpar as regras do banco
+                        resp.code == 401 && !renewed -> {
+                            idToken = null
+                            expiresAt = 0L
+                            renewed = true
+                            retry = true
+                        }
+                        moved != null && moved != dbUrl && attempt < 2 -> {
+                            dbUrl = moved
+                            retry = true
+                        }
+                        else -> {
+                            if (resp.code == 401) { idToken = null; expiresAt = 0L }
+                            throw Erro(motivo(resp.code, text))
+                        }
                     }
                 }
             } catch (e: java.net.UnknownHostException) {
                 throw Erro("o endereço do banco não existe: confira o endereço")
             }
+            if (!retry) break
         }
         throw Erro("o banco não respondeu")
     }
@@ -151,6 +204,9 @@ class Firebase(
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
+        /** O login não vale mais (o app volta para a tela de entrar). */
+        const val LOGIN_VENCEU = "o login venceu: entre de novo"
+
         /** Renova 5 minutos antes de vencer. */
         private const val SKEW_MS = 5 * 60_000L
 
@@ -161,7 +217,7 @@ class Firebase(
          * - o próprio endereço, com ou sem https, com barra, caminho, espaços ou letra maiúscula
          *   ("Https://x-default-rtdb.firebaseio.com/ ");
          * - o link do console do Firebase (".../project/<projeto>/database/<banco>/data/~2F");
-         * - só o nome do projeto ou do banco ("jarvis-carro-ecd9f" ou "jarvis-carro-ecd9f-default-rtdb").
+         * - só o nome do projeto ou do banco ("meu-carro-1a2b3" ou "meu-carro-1a2b3-default-rtdb").
          * Fica "https://<banco>.firebaseio.com" (ou o firebasedatabase.app colado). Se o banco morar em outra região, ele
          * mesmo indica o endereço certo na primeira resposta ([db]). null = vazio.
          */
@@ -182,14 +238,15 @@ class Firebase(
                 val instance = if (host.endsWith("-default-rtdb")) host else "$host-default-rtdb"
                 return "https://$instance.firebaseio.com"
             }
-            // outro endereço qualquer: tenta assim mesmo (a resposta do banco diz se está errado)
-            return "https://$host"
+            // v106 (auditoria): outro endereço qualquer é recusado. O login (o token) vai no endereço do banco: um erro de
+            // digitação que caísse no site de outra pessoa entregaria o token a ela
+            return null
         }
 
         /** O endereço como fica guardado (vazio = nada colado). */
         fun normalizeUrl(raw: String): String = resolveUrl(raw).orEmpty()
 
-        /** Dá para tentar com isto? (v102: qualquer coisa não vazia; quem diz se está errado é o banco.) */
+        /** Dá para tentar com isto? (v106: só endereços do Firebase, o link do console ou o nome do projeto.) */
         fun urlOk(raw: String): Boolean = resolveUrl(raw) != null
 
         /** O endereço que o banco manda usar quando mora em outra região; null = não é esse o erro. */
@@ -212,7 +269,7 @@ class Firebase(
                 msg.contains("USER_DISABLED") -> "o usuário está desativado no Firebase"
                 msg.contains("OPERATION_NOT_ALLOWED") || msg.contains("PASSWORD_LOGIN_DISABLED") -> "o login com e-mail e senha não está ativado no Firebase (Authentication)"
                 msg.contains("API_KEY_INVALID") || msg.contains("API key not valid") -> "a chave de API está errada"
-                msg.contains("TOKEN_EXPIRED") || msg.contains("INVALID_REFRESH_TOKEN") || msg.contains("USER_NOT_FOUND") -> "o login venceu: entre de novo"
+                msg.contains("TOKEN_EXPIRED") || msg.contains("INVALID_REFRESH_TOKEN") || msg.contains("USER_NOT_FOUND") -> LOGIN_VENCEU
                 msg.contains("TOO_MANY_ATTEMPTS") -> "muitas tentativas: espere um pouco"
                 code == 401 || msg.contains("Permission denied", true) -> "o banco recusou: confira as regras do banco"
                 msg.contains("different region", true) -> "o banco mora em outra região: cole o endereço que aparece no topo da página do banco"

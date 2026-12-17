@@ -87,7 +87,10 @@ class JarvisListener : NotificationListenerService() {
         // Casa pelo número (o WhatsApp põe o número na etiqueta da notificação) OU pelo nome exato do contato. v85: antes
         // valia qualquer conversa com "Jarvis" no nome (um grupo "Jarvis ..." era lido em voz alta e o Responder dele
         // passava a receber os recados). O nome de outras conversas também não fica mais guardado.
-        if (!matchesJarvis(title, listOf(sbn.tag, sbn.key, n.shortcutId), name, cfg.jarvisNumber)) {
+        // v106 (auditoria SEG-07): conversa de grupo nunca é o Jarvis do trabalho (um grupo com o mesmo nome dele, criado por
+        // qualquer pessoa, passava a receber os recados e era lido em voz alta)
+        val group = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) || extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) != null
+        if (!matchesJarvis(title, listOf(sbn.tag, sbn.key, n.shortcutId), name, cfg.jarvisNumber, group)) {
             // v85: uma conversa com o nome do Jarvis no título, mas sem o número dele: fica anotado (sem o título), para
             // dar para ver se as respostas do Jarvis do trabalho pararam de ser lidas por causa disso
             if (title.contains(name, ignoreCase = true)) {
@@ -161,14 +164,18 @@ class JarvisListener : NotificationListenerService() {
 
         /**
          * A notificação é da conversa do Jarvis do trabalho (v85)? Pelo número ([number], os últimos 8 dígitos nas
-         * etiquetas [ids] ou no título) ou pelo título igual ao nome configurado ([name]), sem a contagem de mensagens.
+         * etiquetas [ids] ou no título); só sem o número preenchido, pelo título igual ao nome configurado ([name]), sem a
+         * contagem de mensagens.
          * "Jarvis Equipe" ou um grupo "Jarvis: Fulano" não são mais o Jarvis.
          */
-        internal fun matchesJarvis(title: String, ids: List<String?>, name: String, number: String): Boolean {
+        internal fun matchesJarvis(title: String, ids: List<String?>, name: String, number: String, group: Boolean = false): Boolean {
+            if (group) return false
             val digits = number.filter { it.isDigit() }.takeLast(8)
             if (digits.length == 8) {
                 val all = (ids + title).joinToString(" ") { it.orEmpty() }.filter { it.isDigit() || it == ' ' }
-                if (all.contains(digits)) return true
+                // v107 (auditoria SEG-07): com o número preenchido, só vale pelo número. Antes, uma conversa de outro número
+                // com o mesmo nome do Jarvis também valia (quem quisesse receber os recados do trabalho só precisava do nome)
+                return all.contains(digits)
             }
             val wanted = name.trim()
             if (wanted.isEmpty()) return false

@@ -875,7 +875,7 @@ object CarLocation {
 
     /**
      * Sem posição nova (garagem, estacionamento coberto): a última conhecida, de qualquer idade, com o nome do lugar e
-     * de quando é (v80). Em 13/12, num estacionamento coberto em Cuiabá, "me leva ao Shopping Estação" sem dizer a cidade
+     * de quando é (v80). Em 13/12, num estacionamento coberto numa viagem, "me leva ao shopping" sem dizer a cidade
      * foi procurado no Brasil todo, porque a posição tinha mais de 15 minutos e o Jarvis ficava sem nenhuma. Usa a mais
      * nova entre a do sistema e a guardada pelo app (que sobrevive ao app fechado). Null = nenhuma posição desde sempre.
      */

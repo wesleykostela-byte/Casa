@@ -47,10 +47,18 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            // v107 (auditoria COD-08): também como Android 10, além do 14
+            all { it.maxHeapSize = "2g" }
         }
     }
     lint {
-        abortOnError = false
+        // v107 (auditoria COD-13): regras em lint.xml (raiz), avisos antigos no lint-baseline.xml deste módulo
+        lintConfig = rootProject.file("lint.xml")
+        baseline = file("lint-baseline.xml")
+        // um erro novo (fora da linha de base) reprova a verificação
+        abortOnError = true
+        textReport = true
+        textOutput = file("build/reports/lint-texto.txt")
     }
 }
 

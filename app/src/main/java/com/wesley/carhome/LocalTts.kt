@@ -88,6 +88,8 @@ object LocalTts {
             try {
                 if (engine != null || !Config(app).embeddedVoice) return@postDelayed
                 if (!WhatsAppSender.isRunning()) return@postDelayed
+                // v106 (auditoria EST-07): com o carro desligado (o "destravar" com o carro parado), não carrega a voz
+                if (CarNow.latest()?.on == false) return@postDelayed
                 Registro.i("voz", "carregando a voz antes do primeiro pedido (o volante já funciona)")
                 prepare(app)
             } catch (e: Throwable) { }
@@ -133,6 +135,10 @@ object LocalTts {
         "Não consegui concluir o pedido.",
         "O portão já está fechado.",
         "O portão já está aberto.",
+        // v106 (auditoria EST-09): a fala da abertura (gravada, sai na hora, sem gerar com a central sobrecarregada)
+        Abertura.LINE,
+        // v106: a confirmação do portão pelo sinal de luz
+        "Portão acionado.",
     )
 
     /** Fala o texto inteiro sem pausas entre as frases. */
@@ -298,6 +304,10 @@ object LocalTts {
         val hex = md.digest("$VERSION|$SPEED|$text".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         return File(File(app.filesDir, "voz-frases"), "$hex.pcm")
     }
+
+    /** v107: a frase fixa [text] já está gravada (toca sem carregar a voz)? Não lê o arquivo, só vê se ele existe. */
+    fun recorded(ctx: Context, text: String): Boolean =
+        text in FIXED && (clips.containsKey(text) || try { cacheFile(ctx.applicationContext, text).exists() } catch (e: Throwable) { false })
 
     /** A frase fixa já gravada, ou null (frase que não é fixa, ou ainda não gravada). */
     internal fun cached(app: Context, text: String): Clip? {

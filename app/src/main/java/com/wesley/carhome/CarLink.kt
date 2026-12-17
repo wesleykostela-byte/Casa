@@ -73,6 +73,7 @@ object CarLink {
         val reopen = slow >= 2 && restartAllowed()
         if (!reopen) {
             val first = send(token, cmd, timeoutMs)
+            noteVersion(first, version)
             if (good(first, version)) return remember(cmd, first!!, "ajudante")
         }
         var old: JSONObject? = null
@@ -80,6 +81,7 @@ object CarLink {
             // outra linha pode ter acabado de abrir o ajudante
             if (!reopen) {
                 val again = send(token, cmd, timeoutMs)
+                noteVersion(again, version)
                 if (good(again, version)) return remember(cmd, again!!, "ajudante")
                 if (again != null && again.optString("erro") != "senha") old = again
             }
@@ -100,6 +102,17 @@ object CarLink {
         }
         val r = send(token, cmd, timeoutMs) ?: throw CarException("O ajudante do carro abriu, mas não respondeu.")
         return remember(cmd, r, "ajudante")
+    }
+
+    /**
+     * v106 (auditoria EST-02): o ajudante que está aberto é desta versão do app? Só então os pedidos levam o prazo
+     * ("@prazo="): o ajudante de uma versão antiga (logo depois de atualizar) leria o prazo como mais uma palavra do
+     * pedido (no "ar temp 22", os algarismos dele virariam as zonas do ar).
+     */
+    @Volatile private var sameVersion = false
+
+    private fun noteVersion(r: JSONObject?, version: Long) {
+        if (r != null && r.has("v")) sameVersion = r.optLong("v") == version
     }
 
     private fun good(r: JSONObject?, version: Long): Boolean =
@@ -171,7 +184,24 @@ object CarLink {
         try { send(Config(ctx.applicationContext).carToken(), "sair", 3000) } catch (e: Exception) { }
     }
 
+    /** v106 (auditoria EST-02): os pedidos que mexem no carro (o CarLive não reabre o ajudante no meio deles). */
+    private val COMMANDS = setOf("janelas", "ar", "portamalas")
+    @Volatile private var commandUntil = 0L
+
+    /** Um comando (ar, janelas, porta-malas) está em andamento agora? */
+    fun commandRunning(): Boolean = android.os.SystemClock.elapsedRealtime() < commandUntil
+
     private fun send(token: String, cmd: String, timeoutMs: Int): JSONObject? {
+        val isCommand = cmd.substringBefore(' ') in COMMANDS
+        if (isCommand) commandUntil = android.os.SystemClock.elapsedRealtime() + timeoutMs
+        try {
+            return sendNow(token, cmd, timeoutMs)
+        } finally {
+            if (isCommand) commandUntil = 0L
+        }
+    }
+
+    private fun sendNow(token: String, cmd: String, timeoutMs: Int): JSONObject? {
         val s = Socket()
         try {
             s.connect(InetSocketAddress("127.0.0.1", PORT), 700)
@@ -181,7 +211,10 @@ object CarLink {
         }
         try {
             s.soTimeout = timeoutMs
-            s.getOutputStream().write("$token $cmd\n".toByteArray(Charsets.UTF_8))
+            // v106 (auditoria EST-02): o prazo vai junto: se o ajudante só chegar ao pedido depois de o app desistir, ele não
+            // executa (antes o ar ou a janela mudavam do nada, depois de o Jarvis dizer "o carro demorou demais")
+            val ask = if (sameVersion) "$token $cmd ${CarHelper.DEADLINE}${System.currentTimeMillis() + timeoutMs}" else "$token $cmd"
+            s.getOutputStream().write("$ask\n".toByteArray(Charsets.UTF_8))
             s.getOutputStream().flush()
             val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine() ?: return null
             return JSONObject(line)
@@ -228,6 +261,7 @@ object CarLink {
                 Thread.sleep(500)
                 val p = try { send(token, "ping", 3000) } catch (e: CarException) { null }
                 if (p != null && p.optBoolean("ok") && p.optLong("v") == version) {
+                    sameVersion = true
                     startFails = 0
                     slow = 0
                     lastError = null
