@@ -73,4 +73,16 @@ class V111Test {
         assertTrue(VozBaixar.installed(app, dir, "3"))
         assertFalse(VozBaixar.installed(app, dir, "4"))
     }
+
+    /** v112 (auditoria COD-11): as regras da conversa num lugar só, iguais para a janelinha e a tela principal. */
+    @Test
+    fun regrasDaConversaNumLugarSo() {
+        assertTrue(Conversa.goodbye("Valeu, Jarvis!"))
+        assertTrue(Conversa.goodbye("tchau tchau"))
+        assertFalse(Conversa.goodbye("fecha o portão"))
+        assertTrue(Conversa.bareClose("Jarvis, fecha."))
+        assertEquals("fechar portão", Conversa.joinAfterClose("fechar.", "portão"))
+        // a janelinha usa as mesmas
+        assertEquals(Conversa.goodbye("pode fechar"), OverlayService.goodbye("pode fechar"))
+    }
 }

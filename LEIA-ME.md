@@ -16,9 +16,9 @@ Os botões grandes na tela continuam lá como reserva.
 
 ## O que mudou
 
-A versão mais nova é a **108**: os dois apps passam a ser assinados com a chave nova. A 107 trouxe as correções da auditoria
-completa dos dois apps (portão, câmera de ré, celular, privacidade, estabilidade e publicação). O que mudou em cada versão está
-no [HISTORICO.md](HISTORICO.md).
+As versões 106 a 113 trouxeram as correções da auditoria completa dos dois apps (portão, câmera de ré, celular, privacidade,
+estabilidade, publicação e código), a chave nova de assinatura e atualizações bem menores (a voz saiu de dentro do APK). O que
+mudou em cada versão está no [HISTORICO.md](HISTORICO.md).
 
 ## 1. O que você precisa ter
 
@@ -277,7 +277,13 @@ Tudo roda no GitHub Actions; não precisa de Android Studio.
   e a release `vN` com os dois APKs e o SHA-256 de cada um nas notas.
 - **Número da versão:** `VERSAO` = número da execução do "Gerar APK" + o número em `versao-salto.txt` (o salto existe para a
   numeração continuar de onde parou quando o fluxo foi recriado). O celular usa o mesmo número do carro.
-- **Voz embutida:** `tools/baixar-voz.sh` baixa a biblioteca e o modelo de voz numa versão fixa, conferindo o SHA-256.
+- **Compilar em casa:** `./gradlew assembleRelease` (o Gradle Wrapper do repositório baixa o Gradle 8.9, conferindo o SHA-256).
+- **Voz embutida:** `tools/baixar-voz.sh --so-biblioteca` baixa a biblioteca sherpa-onnx numa versão fixa, conferindo o SHA-256.
+  A voz em si não entra no APK: o fluxo "Voz embutida (release)" (`voz.yml`, num branch `voz-*`) monta um zip sempre igual e o
+  publica na release fixa `voz-pt-br-3`; o app usa a voz que já está no aparelho ou baixa esse zip uma vez, conferindo o
+  SHA-256 que está no código (`VozBaixar.kt`).
+- **Lint:** as regras ficam em `lint.xml` e os avisos antigos em `lint-baseline.xml` de cada módulo. Um erro novo (como um
+  vazamento de memória ou um objeto criado durante o desenho) deixa a verificação vermelha.
 - **Mapa de velocidades:** o fluxo "Mapa de velocidades" só publica a partir da `main`, e o arquivo é conferido por
   `tools/conferir_limites.py` antes de subir.
 - **Chave de assinatura (rotação):** a chave antiga (`app/carhome.keystore`) ficou pública no repositório. A chave nova fica

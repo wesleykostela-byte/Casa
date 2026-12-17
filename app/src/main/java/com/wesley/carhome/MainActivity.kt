@@ -926,6 +926,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun listen(forWork: Boolean) {
+        continued = false
         voice.stop()
         speaking = false
         listenForWork = forWork
@@ -942,7 +943,8 @@ class MainActivity : AppCompatActivity() {
             recognizer = it
         }
         try {
-            rec.startListening(speechIntent(this))
+            // v112 (auditoria COD-11): o texto aparece enquanto a pessoa fala, como na janelinha
+            rec.startListening(speechIntent(this).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
             listening = true
             setOrb(OrbView.Mode.LISTENING)
         } catch (e: Exception) {
@@ -980,10 +982,17 @@ class MainActivity : AppCompatActivity() {
             if (text.isNullOrBlank()) {
                 Registro.i("tela", "reconhecimento de voz: voltou sem texto")
                 showExchange(null, "Não entendi. Toque no círculo para tentar de novo.", muted = true)
+            } else if (continued && !listenForWork && !Brain.hasQuestion() && Conversa.goodbye(text) && !Conversa.bareClose(text)) {
+                // v112 (auditoria COD-11): na conversa que continuou sozinha (a resposta perguntou de volta, ou o modo
+                // conversa), "tchau", "valeu" ou "pode fechar" encerram, como na janelinha (antes iam para o Claude)
+                Registro.i("tela", "despedida: \"$text\"")
+                showExchange("Você disse: $text", "Até mais.", muted = false)
+                speak("Até mais.", reopen = false)
             } else {
                 Bipe.heard(this@MainActivity)
                 heard(text)
             }
+            continued = false
         }
 
         override fun onError(error: Int) {
@@ -1004,9 +1013,16 @@ class MainActivity : AppCompatActivity() {
         override fun onBeginningOfSpeech() {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
-        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (!listening) return
+            val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+            if (!heard.isNullOrBlank()) showExchange("Você disse: $heard", "…", muted = true)
+        }
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
+
+    /** v112: esta escuta é a da conversa que continuou sozinha depois de uma resposta (não um toque no círculo). */
+    private var continued = false
 
     private fun heard(text: String) {
         if (listenForWork) {
@@ -1112,6 +1128,7 @@ class MainActivity : AppCompatActivity() {
         if (id == UTT_ANSWER && reopenAfter && resumed && !listening && voice.ready) {
             reopenAfter = false
             listen(forWork = false)
+            continued = listening
         }
     }
 

@@ -2,6 +2,32 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versões 109 a 113: o que faltava da auditoria
+
+Pedido do Wesley em 17/12: "pode seguir conforme falou aí, e me avisa no final para atualizar uma única vez".
+
+**O que você nota**
+- **Aviso no celular quando a casa, o raio ou o PIN do portão mudam no carro** ("se não foi você, confira as Configurações").
+- **Atualizações bem menores:** a voz saiu de dentro do APK (o do carro passou de 109 para uns 37 MB). O app usa a voz que já
+  está no aparelho; numa instalação do zero, baixa uma vez de uma release fixa do repositório ("voz-pt-br-3"), conferindo o
+  SHA-256, e continua de onde parou se a internet cair.
+- **A velocidade e a marcha não congelam mais enquanto o ar ou as janelas são comandados:** os comandos rodam numa linha
+  própria no ajudante, e só cada chamada ao carro passa pela linha do carro.
+- **Aba Estrada mais leve:** a linha de cima e os cartões são gravados uma vez por leitura; a cada quadro vai só a visão do carro.
+  No modo Mapa, a vista é montada fora da linha da tela e as ruas são desenhadas numa passada só.
+- **TomTom:** o trânsito é baixado só dos pedaços no caminho à frente.
+- **Botões do pop-up da Estrada maiores** (68 dp).
+- **Tela principal:** o texto aparece enquanto você fala, e na conversa que continua sozinha "tchau" ou "valeu" encerram.
+
+**Por dentro**
+- A trava do portão (quando pode acionar, o liberar de longe com PIN) num arquivo próprio (Portao.kt), testada caso a caso.
+- As configurações separadas em ajustes, chaves (ConfigSegredos.kt) e estado (ConfigEstado.kt); as migrações rodam uma vez só.
+- As regras da conversa (despedida, "fechar" sozinho) num lugar só para a tela e a janelinha (Conversa.kt).
+- Mais erros que sumiam em silêncio agora vão para o registro.
+- Menos repetição: cores, o anel da bateria do celular e um cliente de internet só.
+- Ferramentas atualizadas (AGP 8.7.3, Gradle 8.9, compileSdk 35, AndroidX), Gradle Wrapper no repositório, testes do portão
+  num arquivo próprio e as telas dos testes também como artefato.
+
 ## Versão 108: a chave nova de assinatura
 
 - Os dois apps passam a ser assinados com a chave nova, por rotação a partir da antiga (a que ficou pública no repositório):

@@ -689,13 +689,6 @@ class OverlayService : Service() {
         /** Depois de uma resposta que termina com pergunta, quanto tempo a janelinha insiste em ouvir (v80). */
         private const val FOLLOW_UP_MS = 20_000L
 
-        private val GOODBYE = Regex(
-            "^(?:(?:ok|tá|ta|beleza|certo)\\s+)?(?:tchau(?:\\s+tchau)?|at[eé]\\s+(?:mais|logo)|valeu|" +
-                "(?:muito\\s+)?obrigad[oa]|brigad[oa]|pode\\s+fechar|fecha(?:r)?(?:\\s+a\\s+janelinha)?|" +
-                "encerra(?:r)?(?:\\s+a\\s+conversa)?|s[oó]\\s+isso|[eé]\\s+s[oó]\\s+isso|por\\s+enquanto\\s+[eé]\\s+s[oó]|" +
-                "nada(?:\\s+n[aã]o)?|deixa(?:\\s+pra\\s+l[aá])?|cancela(?:r)?|para|pare|chega)$"
-        )
-
         /** v100: o tamanho da bolinha na janelinha. */
         const val ORB_DP = 104
 
@@ -733,27 +726,15 @@ class OverlayService : Service() {
             else -> 0xFFFFFFFF.toInt()
         }
 
-        /** v92: o verbo sozinho, que pode ser o começo de "fechar portão" (ou só a despedida). */
-        private val BARE_CLOSE = Regex("^(?:fecha|fechar)$")
-
         /** v92: quanto tempo o "fechar" sozinho espera o resto da frase. */
         private const val CLOSE_WAIT_MS = 8_000L
 
-        /** A frase sem pontuação, sem o "Jarvis" e com um espaço só entre as palavras, em minúsculas. */
-        internal fun normalized(text: String): String = text.lowercase()
-            .replace(Regex("[.,!?;:]"), " ")
-            .replace(Regex("\\bj[aá]rvis\\b"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-
-        /** A frase inteira é uma despedida? */
-        internal fun goodbye(text: String): Boolean = GOODBYE.matches(normalized(text))
-
-        /** v92: a frase é só "fechar" ou "fecha" (talvez o começo de "fechar portão")? */
-        internal fun bareClose(text: String): Boolean = BARE_CLOSE.matches(normalized(text))
-
-        /** v92: o "fechar" que esperou e o resto que veio depois, numa frase só ("fechar" + "portão" = "fechar portão"). */
-        internal fun joinAfterClose(start: String, rest: String): String = "${start.trim().trimEnd('.', ',', '!')} ${rest.trim()}"
+        // v112 (auditoria COD-11): as regras da conversa (despedida, "fechar" sozinho, juntar o resto) ficam em [Conversa],
+        // usadas pela janelinha e pela tela principal
+        internal fun normalized(text: String): String = Conversa.normalized(text)
+        internal fun goodbye(text: String): Boolean = Conversa.goodbye(text)
+        internal fun bareClose(text: String): Boolean = Conversa.bareClose(text)
+        internal fun joinAfterClose(start: String, rest: String): String = Conversa.joinAfterClose(start, rest)
 
         /** O erro do reconhecimento de voz em palavras, para o registro ("ninguém falou" é diferente de "não entendeu"). */
         fun errorName(code: Int): String = when (code) {

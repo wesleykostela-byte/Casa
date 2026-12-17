@@ -29,8 +29,7 @@ jobs:
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          gradle-version: "8.7"
+        # v113 (auditoria COD-16): a versão do Gradle vem do wrapper do repositório (gradlew, com o SHA-256 conferido)
 
       - name: Cache do Robolectric
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -46,7 +45,7 @@ jobs:
       - name: Linha de base do lint (só se faltar)
         run: |
           if [ ! -f app/lint-baseline.xml ] || [ ! -f celular/lint-baseline.xml ] || [ ! -f nuvem/lint-baseline.xml ]; then
-            gradle lintDebug --continue --no-daemon -Dlint.baselines.continue=true || true
+            ./gradlew lintDebug --continue --no-daemon -Dlint.baselines.continue=true || true
             for m in app celular nuvem; do
               echo "===== BASE $m"
               gzip -9c "$m/lint-baseline.xml" 2>/dev/null | base64 -w 76 || true
@@ -56,11 +55,11 @@ jobs:
 
       # o APK de release, como o publicado (pega também o lint vital da release)
       - name: Compilar
-        run: gradle assembleRelease --no-daemon --warning-mode all
+        run: ./gradlew assembleRelease --no-daemon --warning-mode all
 
       # monta a tela principal sem a central (Robolectric) e põe as imagens no log, em base64
       - name: Testes da tela
-        run: gradle testDebugUnitTest --continue --no-daemon
+        run: ./gradlew testDebugUnitTest --continue --no-daemon
 
       - name: Imagens da tela
         if: always()
@@ -97,7 +96,7 @@ jobs:
       - name: Lint
         run: |
           set +e
-          gradle lintDebug --continue --no-daemon
+          ./gradlew lintDebug --continue --no-daemon
           ok=$?
           for m in app celular nuvem; do
             echo "===== LINT $m ====="

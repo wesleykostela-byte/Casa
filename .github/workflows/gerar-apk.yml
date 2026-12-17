@@ -41,8 +41,7 @@ jobs:
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          gradle-version: "8.7"
+        # v113 (auditoria COD-16): a versão do Gradle vem do wrapper do repositório (gradlew, com o SHA-256 conferido)
 
       # o Android usado nos testes (Robolectric) tem centenas de MB e o Maven Central às vezes recusa (429): fica guardado
       - name: Cache do Robolectric
@@ -71,10 +70,10 @@ jobs:
 
       # com teste falhando, a release não sai
       - name: Testes
-        run: gradle testDebugUnitTest --continue --no-daemon
+        run: ./gradlew testDebugUnitTest --continue --no-daemon
 
       - name: Compilar (release)
-        run: gradle assembleRelease --no-daemon
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Renomear
         run: |
