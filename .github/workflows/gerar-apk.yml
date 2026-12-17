@@ -1,56 +1,65 @@
 name: Gerar APK
 
+# Em todo push na main: roda os testes e, só se passarem, compila os APKs de release e publica a release vNNN (a "latest",
+# o link que a central e o celular baixam).
+# v107 (auditoria): testes antes de publicar (COD-02), APK de release em vez do de depuração (SEG-02), voz com versão
+# fixa e conferida (COD-07), ações fixadas pelo commit e permissões mínimas (SEG-05), cache do Robolectric (COD-09),
+# notas da release com o que mudou e o SHA-256 dos APKs, e a chave nova por rotação quando houver os segredos (SEG-01).
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "tools/limites.py"
+      - "tools/conferir_limites.py"
+      - ".github/workflows/mapa.yml"
+      - ".github/workflows/verificar.yml"
+      - ".github/workflows/chave.yml"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: gerar-apk
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: "8.7"
 
-      # Voz embutida: biblioteca sherpa-onnx + voz Piper em português do Brasil (código aberto).
-      # São grandes demais para ficar no repositório, então são baixadas a cada compilação.
+      # o Android usado nos testes (Robolectric) tem centenas de MB e o Maven Central às vezes recusa (429): fica guardado
+      - name: Cache do Robolectric
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.14.1-android-all-34
+
+      - name: Cache da voz embutida
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .voz-tmp
+          key: voz-${{ hashFiles('tools/baixar-voz.sh') }}
+
+      # Voz embutida: biblioteca sherpa-onnx + voz Piper em português do Brasil (código aberto), versão fixa e conferida
       - name: Baixar voz embutida
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          mkdir -p app/libs app/src/main/assets/voz tmpvoz
-          # A partir da 2.0 o sherpa-onnx parou de usar o espeak-ng (que dá a pronúncia em
-          # português às vozes Piper). Por isso fica fixo na última versão 1.x.
-          TAG=$(gh release list -R k2-fsa/sherpa-onnx --limit 200 --json tagName -q '.[].tagName' | grep -E '^v1\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-          echo "Versão do sherpa-onnx: $TAG"
-          [ -n "$TAG" ] || { echo "nenhuma versão 1.x encontrada"; exit 1; }
-          gh release download "$TAG" -R k2-fsa/sherpa-onnx --pattern '*.aar' --dir tmpvoz
-          ls -la tmpvoz
-          AAR=$(ls tmpvoz/*.aar | grep -E '/sherpa-onnx-[0-9.]+\.aar$' | head -1)
-          [ -n "$AAR" ] || { echo "AAR do sherpa-onnx não encontrado"; exit 1; }
-          echo "Usando $AAR"
-          cp "$AAR" app/libs/sherpa-onnx.aar
-          curl -fL --retry 3 -o tmpvoz/voz.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2
-          tar xjf tmpvoz/voz.tar.bz2 -C tmpvoz
-          D=$(ls -d tmpvoz/vits-piper-*/ | head -1)
-          ls -la "$D"
-          cp "$D"/*.onnx app/src/main/assets/voz/modelo.onnx
-          cp "$D"/tokens.txt app/src/main/assets/voz/
-          cp -r "$D"/espeak-ng-data app/src/main/assets/voz/
-          du -sh app/src/main/assets/voz app/libs
-          unzip -l app/libs/sherpa-onnx.aar | tail -15
+        run: bash tools/baixar-voz.sh
 
       # O número da versão: o número da compilação mais o salto do arquivo versao-salto.txt. A compilação 98 virou a
       # versão 100 (o Mark 100); daí em diante segue 101, 102...
@@ -59,16 +68,41 @@ jobs:
           SALTO=$(tr -dc '0-9' < versao-salto.txt 2>/dev/null || true)
           echo "VERSAO=$(( GITHUB_RUN_NUMBER + ${SALTO:-0} ))" >> "$GITHUB_ENV"
 
-      - name: Compilar
-        run: gradle assembleDebug --no-daemon
+      # com teste falhando, a release não sai
+      - name: Testes
+        run: gradle testDebugUnitTest --continue --no-daemon
+
+      - name: Compilar (release)
+        run: gradle assembleRelease --no-daemon
 
       - name: Renomear
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk CasaNoCarro.apk
+          cp app/build/outputs/apk/release/app-release.apk CasaNoCarro.apk
           # v101: o app do celular (Jarvis Celular)
-          cp celular/build/outputs/apk/debug/celular-debug.apk JarvisCelular.apk
+          cp celular/build/outputs/apk/release/celular-release.apk JarvisCelular.apk
 
-      - uses: actions/upload-artifact@v4
+      # SEG-01: só com os segredos ASSINATURA_B64 e ASSINATURA_SENHA; sem eles, a chave de sempre
+      - name: Chave nova (rotação)
+        env:
+          ASSINATURA_B64: ${{ secrets.ASSINATURA_B64 }}
+          ASSINATURA_SENHA: ${{ secrets.ASSINATURA_SENHA }}
+        run: bash tools/assinar.sh CasaNoCarro.apk JarvisCelular.apk
+
+      - name: Notas da versão
+        run: |
+          {
+            echo "Versão ${VERSAO}"
+            echo
+            git log -1 --pretty=%B | head -20
+            echo
+            echo "SHA-256 dos APKs:"
+            echo '```'
+            sha256sum CasaNoCarro.apk JarvisCelular.apk
+            echo '```'
+          } > notas.txt
+          cat notas.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: CasaNoCarro-apk
           path: |
@@ -77,10 +111,11 @@ jobs:
 
       # Publica o APK numa "Release": o link de download fica sempre o mesmo:
       # https://github.com/SEU-USUARIO/SEU-REPOSITORIO/releases/latest/download/CasaNoCarro.apk
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: v${{ env.VERSAO }}
           name: Casa no Carro ${{ env.VERSAO }}
+          body_path: notas.txt
           files: |
             CasaNoCarro.apk
             JarvisCelular.apk

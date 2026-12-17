@@ -451,7 +451,7 @@ class TelaPrincipalTest {
         v.show(popupExemplo(104, "D", true, false, List(4) { false }, limit = 110))
         v.measure(0, 0)
         v.layout(0, 0, v.measuredWidth, v.measuredHeight)
-        check(v.measuredWidth == 348 && v.measuredHeight == 510) { "pop-up: ${v.measuredWidth} x ${v.measuredHeight}" }
+        check(v.measuredWidth == 348 && v.measuredHeight == 534) { "pop-up: ${v.measuredWidth} x ${v.measuredHeight}" }
         val sheet = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(sheet)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)

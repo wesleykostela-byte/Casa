@@ -1,0 +1,62 @@
+name: Testar a troca de chave
+
+# v107 (auditoria SEG-01): prova, num emulador Android 10 (o da central) e num Android 14 (celular), que a troca de chave
+# por rotação funciona antes de ela ser usada de verdade: a versão com a chave nova instala por cima da antiga (sem perder
+# as configurações) e, depois, um APK assinado só com a chave antiga (a pública) é recusado. Usa uma chave de teste criada
+# na hora (a de verdade fica nos segredos do GitHub e só entra no Gerar APK).
+on:
+  workflow_dispatch:
+  push:
+    branches: ["teste-chave*"]
+
+permissions:
+  contents: read
+
+jobs:
+  emulador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Duas versões publicadas do app do celular (a chave antiga)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v104 -R "${{ github.repository }}" -p JarvisCelular.apk -O velho.apk
+          gh release download v105 -R "${{ github.repository }}" -p JarvisCelular.apk -O novo.apk
+          ls -la *.apk
+
+      - name: Chave de teste e rotação
+        run: |
+          keytool -genkeypair -keystore teste.p12 -storetype PKCS12 -storepass teste-senha -keypass teste-senha \
+            -alias jarvis -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Teste da troca de chave"
+          cp novo.apk rotacionado.apk
+          ASSINATURA_B64=$(base64 -w0 teste.p12) ASSINATURA_SENHA=teste-senha bash tools/assinar.sh rotacionado.apk
+
+      - name: Liberar o KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash tools/teste-chave.sh

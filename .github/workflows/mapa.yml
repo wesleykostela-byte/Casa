@@ -8,13 +8,16 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "23 7 5 * *"
+  # v107 (auditoria COD-05): só da main (antes um branch de verificação publicava o mapa que o carro usa)
   push:
+    branches: [main]
     paths:
       - "tools/limites.py"
+      - "tools/conferir_limites.py"
       - ".github/workflows/mapa.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: mapa-de-velocidades
@@ -24,10 +27,14 @@ jobs:
   mapa:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -36,7 +43,7 @@ jobs:
           set -e
           sudo apt-get update -q
           sudo apt-get install -y -q osmium-tool
-          pip install --quiet osmium
+          pip install --quiet "osmium==4.4.0"
           osmium --version | head -1
           python -c "import osmium.version as v; print('pyosmium', v.pyosmium_release)"
 
@@ -61,7 +68,8 @@ jobs:
           set -e
           python tools/limites.py vias.osm.pbf limites-brasil.bin
           ls -la limites-brasil.bin
-          head -c 4 limites-brasil.bin | grep -q JVL1
+          # v107: confere o arquivo de verdade (índice e uma amostra de quadradinhos) antes de publicar
+          python tools/conferir_limites.py limites-brasil.bin
 
       - name: Publicar
         env:

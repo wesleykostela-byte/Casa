@@ -604,7 +604,7 @@ class CarroTest {
         Brain.reload(app)
         Brain.cfg.gateFlashYes = false // o teste não lê o carro: chama a resposta direto
         var ran = 0
-        Brain.askConfirm("Quer que eu abra o portão?", close = false) { ran++; "Abrindo o portão." }
+        Brain.askConfirm("Quer que eu abra o portão?", close = false, flash = true) { ran++; "Abrindo o portão." }
         assertTrue(Brain.hasQuestion())
         val id = Brain.questionId()
         Brain.confirmByFlash(app, id)
@@ -614,13 +614,13 @@ class CarroTest {
         Brain.answer("sim") // um "sim" atrasado por voz não aciona de novo
         assertEquals(1, ran)
 
-        Brain.askConfirm("Quer que eu feche o portão?", close = true) { ran++; "Fechando." }
+        Brain.askConfirm("Quer que eu feche o portão?", close = true, flash = true) { ran++; "Fechando." }
         val id2 = Brain.questionId()
         assertEquals("Tudo bem.", Brain.answer("não").text)
         Brain.confirmByFlash(app, id2)
         assertEquals(1, ran)
 
-        Brain.askConfirm("Quer que eu abra o portão?", close = false) { ran++; "Abrindo o portão." }
+        Brain.askConfirm("Quer que eu abra o portão?", close = false, flash = true) { ran++; "Abrindo o portão." }
         val id3 = Brain.questionId()
         Brain.answer("como está o tempo")
         assertTrue(Brain.hasQuestion())

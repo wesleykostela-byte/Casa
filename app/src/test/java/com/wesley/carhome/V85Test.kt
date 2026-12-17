@@ -84,7 +84,7 @@ class V85Test {
         Brain.reload(app)
         Brain.cfg.gateFlashYes = false
         var ran = 0
-        Brain.askConfirm("Quer que eu feche o portão?", close = true) { ran++; "Fechando." }
+        Brain.askConfirm("Quer que eu feche o portão?", close = true, flash = true) { ran++; "Fechando." }
         assertTrue(Brain.voicePending())
         assertTrue(Brain.repliesToQuestion("pode fechar"))
         assertTrue(Brain.repliesToQuestion("deixa"))
@@ -93,7 +93,7 @@ class V85Test {
         assertEquals(1, ran)
         assertFalse(Brain.voicePending())
 
-        Brain.askConfirm("Quer que eu abra o portão?", close = false) { ran++; "Abrindo." }
+        Brain.askConfirm("Quer que eu abra o portão?", close = false, flash = true) { ran++; "Abrindo." }
         Brain.answer("abre o Spotify")
         assertEquals(1, ran) // não abriu o portão
         assertFalse(Brain.voicePending()) // a voz gastou a pergunta
@@ -101,7 +101,7 @@ class V85Test {
         assertFalse(Brain.repliesToQuestion("sim"))
 
         // despedida com a pergunta no ar: nem a voz nem o sinal de luz acionam depois
-        Brain.askConfirm("Quer que eu abra o portão?", close = false) { ran++; "Abrindo." }
+        Brain.askConfirm("Quer que eu abra o portão?", close = false, flash = true) { ran++; "Abrindo." }
         val id = Brain.questionId()
         Brain.cancelPending("despedida")
         assertFalse(Brain.hasQuestion())
