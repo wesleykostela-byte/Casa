@@ -499,12 +499,12 @@ internal class CenaArt(private val art: TelaArt) {
         val zMax = MapaRuas.FRENTE_M + 100.0
         // as ruas: as menores primeiro, as maiores por cima; depois o trânsito delas
         if (v != null) {
-            for (classe in 4 downTo 0) {
+            // v110 (auditoria EST-05): numa passada só, na ordem já separada (as menores primeiro)
+            for (w in v.paraDesenhar) {
+                val classe = w.classe
+                if (classe !in 0..4) continue
                 val half = M3_LARG[classe] / 2
-                for (w in v.vias) {
-                    if (w.classe != classe) continue
-                    pedacos(w.xs, w.zs, zMin, zMax) { fita(c, -half, half, M3_COR[classe]) }
-                }
+                pedacos(w.xs, w.zs, zMin, zMax) { fita(c, -half, half, M3_COR[classe]) }
             }
             for (f in v.fluxos) {
                 val half = M3_LARG[f.classe] * 0.2

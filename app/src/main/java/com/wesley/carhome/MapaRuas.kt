@@ -55,6 +55,8 @@ object MapaRuas {
 
     private const val TRANSITO_MS = 120_000L
     private const val TRANSITO_PARADO_MS = 240_000L
+    /** v110: a largura (para cada lado) do caminho em que o trânsito é baixado. */
+    internal const val TRANSITO_LADO_M = 200.0
     /** Trânsito mais velho que isso (sem internet) não pinta mais as ruas. */
     private const val TRANSITO_VELHO_MS = 10 * 60_000L
     private const val ENTRE_LOTES_MS = 10_000L
@@ -130,7 +132,13 @@ object MapaRuas {
         val fluxos: List<FluxoCarro> = emptyList(),
         val nossa: Nossa? = null,
         val aviso: String? = null,
-    )
+    ) {
+        /**
+         * v110 (auditoria EST-05): as vias na ordem do desenho (as menores primeiro, as maiores por cima; na mesma classe, a
+         * ordem de sempre), separadas uma vez só: o desenho passa uma vez pela lista (antes passava cinco, uma por classe).
+         */
+        val paraDesenhar: List<ViaCarro> by lazy { vias.sortedByDescending { it.classe } }
+    }
 
     // ---------- o estado ----------
 
@@ -156,6 +164,9 @@ object MapaRuas {
     @Volatile private var anotadoEm = -10 * 60_000L
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "mapa-ruas").apply { isDaemon = true } }
 
+    /** v110: a linha que monta a vista (separada da que baixa os pedaços: um download lento não atrasa o mapa na tela). */
+    private val execVista = Executors.newSingleThreadExecutor { r -> Thread(r, "mapa-vista").apply { isDaemon = true } }
+
     /** O mapa está aparecendo: a aba Estrada aberta, no modo mapa. */
     fun aparecendo(ctx: Context): Boolean =
         KeepAlive.screenVisible && Abas.current == Abas.ESTRADA && Config(ctx).estradaMapa
@@ -178,7 +189,11 @@ object MapaRuas {
         val t = transitos
         val faltaMapa = precisa.filter { it !in m }
         val idade = if (kmh >= 4.0) TRANSITO_MS else TRANSITO_PARADO_MS
-        val faltaTransito = if (key == transitoRecusado) emptyList() else precisa.filter { k -> t[k]?.let { now - it.em >= idade } ?: true }
+        // v110 (auditoria EST-11): o trânsito só dos pedaços no caminho (a faixa de 200 m para cada lado, à frente), e não de
+        // todos os da vista: é o que vira as marcas da nossa via e os fluxos por perto
+        val caminho = pedacosDaVista(lat, lon, h, lado = TRANSITO_LADO_M).toSet()
+        val faltaTransito = if (key == transitoRecusado) emptyList()
+        else precisa.filter { k -> k in caminho && (t[k]?.let { now - it.em >= idade } ?: true) }
         if (faltaMapa.isEmpty() && faltaTransito.isEmpty()) return
         // no máximo um lote a cada 10 s; o pedaço em que o carro está, se faltar, sai na hora
         val aqui = chave(ZOOM, pedacoX(mercX(lon), ZOOM), pedacoY(mercY(lat), ZOOM))
@@ -321,13 +336,42 @@ object MapaRuas {
         val now = SystemClock.elapsedRealtime()
         val nota = if (key == transitoRecusado) TRANSITO_RECUSADO else if (aviso == SEM_INTERNET) "sem internet: o trânsito volta quando a conexão voltar" else null
         val ck = "${p[0]},${p[1]},$h,$versao,${now / 60_000L},$nota"
-        ultimaVista?.let { if (ck == ultimaChave) return it }
-        val tr = transitos.values.filter { now - it.em < TRANSITO_VELHO_MS }
-        val v = montarVista(p[0], p[1], h, m.values.flatMap { it.itens }, tr.flatMap { it.itens }, nota)
-        ultimaVista = v
-        ultimaChave = ck
-        return v
+        val prev = ultimaVista
+        if (prev != null && ck == ultimaChave) return prev
+        val vias = m.values.flatMap { it.itens }
+        val tr = transitos.values.filter { now - it.em < TRANSITO_VELHO_MS }.flatMap { it.itens }
+        // a primeira vista é montada na hora (a tela não fica sem mapa); as seguintes, na linha do mapa
+        if (prev == null) {
+            val v = montarVista(p[0], p[1], h, vias, tr, nota)
+            ultimaVista = v
+            ultimaChave = ck
+            return v
+        }
+        // v110 (auditoria EST-05): com a posição nova (1 a 2 s andando), a vista nova é montada na linha do mapa e a tela
+        // segue com a anterior até ela ficar pronta (antes era montada na linha da tela, a cada leitura do painel)
+        if (!montando) {
+            montando = true
+            try {
+                execVista.execute {
+                    try {
+                        val v = montarVista(p[0], p[1], h, vias, tr, nota)
+                        ultimaVista = v
+                        ultimaChave = ck
+                    } catch (e: Throwable) {
+                        Falhas.anota("mapa: montar a vista", e)
+                    } finally {
+                        montando = false
+                    }
+                }
+            } catch (e: Throwable) {
+                montando = false
+            }
+        }
+        return prev
     }
+
+    /** Uma vista nova está sendo montada na linha do mapa. */
+    @Volatile private var montando = false
 
     // ---------- a vista (sem Android: os testes usam direto) ----------
 
@@ -679,7 +723,7 @@ object MapaRuas {
     internal fun partes(k: Long) = Triple((k ushr 50).toInt(), ((k ushr 25) and 0x1FFFFFF).toInt(), (k and 0x1FFFFFF).toInt())
 
     /** Os pedaços que a vista de [lat], [lon] olhando para [heading] precisa, do mais perto do carro para o mais longe. */
-    internal fun pedacosDaVista(lat: Double, lon: Double, heading: Double): List<Long> {
+    internal fun pedacosDaVista(lat: Double, lon: Double, heading: Double, lado: Double = LADO_M): List<Long> {
         val k = cos(Math.toRadians(lat))
         val cx = mercX(lon)
         val cy = mercY(lat)
@@ -690,7 +734,8 @@ object MapaRuas {
         var minY = Double.MAX_VALUE
         var maxX = -Double.MAX_VALUE
         var maxY = -Double.MAX_VALUE
-        for ((x, z) in listOf(-LADO_M to FRENTE_M, LADO_M to FRENTE_M, -160.0 to -ATRAS_M, 160.0 to -ATRAS_M)) {
+        val atrasLado = minOf(160.0, lado)
+        for ((x, z) in listOf(-lado to FRENTE_M, lado to FRENTE_M, -atrasLado to -ATRAS_M, atrasLado to -ATRAS_M)) {
             val e = x * ch + z * sh
             val n = -x * sh + z * ch
             val mx = cx + e / k
@@ -1089,6 +1134,7 @@ object MapaRuas {
         versao++
         ultimaVista = null
         ultimaChave = ""
+        montando = false
     }
 
     /** Para os testes: o carro em [lat], [lon] olhando para [heading] (sem passar pela localização). */

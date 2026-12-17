@@ -158,7 +158,6 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     private val areaBox = RectF()
     private val colBox = RectF()
     private val restBox = RectF()
-    private val cards = Array(4) { RectF() }
     private val leftBox = RectF()
     private val rightBox = RectF()
     private val engineBox = RectF()
@@ -205,6 +204,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
 
     fun show(d: EstradaData) {
         data = d
+        fixoSujo = true
         contentDescription = describe(d)
         invalidate()
     }
@@ -287,6 +287,23 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         return true
     }
 
+    // v110 (auditoria EST-04): a linha de cima e os cartões mudam no máximo duas vezes por segundo (a cada leitura), mas a
+    // visão do carro anda 20 vezes por segundo. Com aceleração (a central), a parte fixa fica gravada numa RenderNode e só é
+    // refeita quando chega uma leitura nova ou o tamanho muda; a cada quadro vai só a visão.
+    private var fixo: android.graphics.RenderNode? = null
+    private var fixoSujo = true
+
+    /** Onde ficam os quatro cartões (calculado antes de desenhar). */
+    private val cardGear = RectF()
+    private val cardEnergy = RectF()
+    private val cardEngine = RectF()
+    private val cardHome = RectF()
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        fixoSujo = true
+    }
+
     override fun onDraw(c: Canvas) {
         val d = data ?: EMPTY
         val w = width.toFloat()
@@ -297,6 +314,34 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         // linha de cima (v76): o botão pop-up na esquerda e, do lado, a hora e a temperatura, a viagem, o consumo real e a
         // distância de casa
         val headH = art.dp(46f)
+        val area = areaBox.at(padX, top + headH + art.dp(12f), w - padX, h - art.dp(12f))
+        if (land) landscape(area) else portrait(area)
+        if (android.os.Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated && width > 0 && height > 0) {
+            val node = fixo ?: android.graphics.RenderNode("estrada-fixa").also { fixo = it }
+            if (fixoSujo || !node.hasDisplayList() || node.width != width || node.height != height) {
+                node.setPosition(0, 0, width, height)
+                val rc = node.beginRecording(width, height)
+                try {
+                    drawFixed(rc, d, w, padX, top, headH)
+                } finally {
+                    node.endRecording()
+                }
+                fixoSujo = false
+            }
+            c.drawRenderNode(node)
+        } else {
+            drawFixed(c, d, w, padX, top, headH)
+        }
+        scene(c, d, view)
+        // as faixas andando e a seta piscando: o próximo quadro (parado e sem seta, nada)
+        if (cena.nextFrameMs > 0 && !framePending) {
+            framePending = true
+            postDelayed(frame, cena.nextFrameMs)
+        }
+    }
+
+    /** A parte fixa: a linha de cima (botões, hora, viagem, consumo) e os quatro cartões. */
+    private fun drawFixed(c: Canvas, d: EstradaData, w: Float, padX: Float, top: Float, headH: Float) {
         val bw = art.dp(112f)
         val bh = art.dp(44f)
         button.set(padX, top + (headH - bh) / 2, padX + bw, top + (headH + bh) / 2)
@@ -311,48 +356,43 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         art.card(c, button2, edge = if (painelOn) art.ciano else art.line, background = art.bg)
         art.text(c, label2, button2.centerX(), button2.centerY() + art.dp(7f), art.dp(20f), if (painelOn) art.text else art.muted, art.medium, Paint.Align.CENTER, bw2 - art.dp(16f))
         infoLine(c, d, button2.right + art.dp(22f), button.centerY() + art.dp(7f), w - padX)
-        val area = areaBox.at(padX, top + headH + art.dp(12f), w - padX, h - art.dp(12f))
-        if (land) landscape(c, d, area) else portrait(c, d, area)
-        // as faixas andando e a seta piscando: o próximo quadro (parado e sem seta, nada)
-        if (cena.nextFrameMs > 0 && !framePending) {
-            framePending = true
-            postDelayed(frame, cena.nextFrameMs)
-        }
+        gearCard(c, d, cardGear)
+        energyCard(c, d, cardEnergy)
+        engineCard(c, d, cardEngine)
+        homeCard(c, d, cardHome)
     }
 
     /** Deitada (a opção B): a visão com dois terços da largura e a coluna dos cartões na direita. */
-    private fun landscape(c: Canvas, d: EstradaData, a: RectF) {
+    private fun landscape(a: RectF) {
         val gap = art.dp(16f)
         val viewW = (a.width() - gap) * 0.668f
         view.set(a.left, a.top, a.left + viewW, a.bottom)
-        scene(c, d, view)
         val col = colBox.at(view.right + gap, a.top, a.right, a.bottom)
         val g = art.dp(12f)
         val rem = col.height() - 3 * g
         var y = col.top
-        fun next(i: Int, f: Float): RectF = cards[i].at(col.left, y, col.right, y + rem * f).also { y = it.bottom + g }
-        gearCard(c, d, next(0, 0.188f))
-        energyCard(c, d, next(1, 0.295f))
-        engineCard(c, d, next(2, 0.231f))
-        homeCard(c, d, cards[3].at(col.left, y, col.right, col.bottom))
+        fun next(r: RectF, f: Float): RectF = r.at(col.left, y, col.right, y + rem * f).also { y = it.bottom + g }
+        next(cardGear, 0.188f)
+        next(cardEnergy, 0.295f)
+        next(cardEngine, 0.231f)
+        cardHome.at(col.left, y, col.right, col.bottom)
     }
 
     /** Em pé: a visão em cima; embaixo a marcha e o motor lado a lado, a bateria e o tanque, e a casa. */
-    private fun portrait(c: Canvas, d: EstradaData, a: RectF) {
+    private fun portrait(a: RectF) {
         val g = art.dp(14f)
         val viewH = min(a.height() * 0.50f, a.width() * 0.80f)
         view.set(a.left, a.top, a.right, a.top + viewH)
-        scene(c, d, view)
         val rest = restBox.at(a.left, view.bottom + g, a.right, a.bottom)
         val rem = rest.height() - 2 * g
         val row1 = rem * 0.30f
         val row2 = rem * 0.36f
         val half = (rest.width() - g) / 2
-        gearCard(c, d, cards[0].at(rest.left, rest.top, rest.left + half, rest.top + row1))
-        engineCard(c, d, cards[1].at(rest.left + half + g, rest.top, rest.right, rest.top + row1))
+        cardGear.at(rest.left, rest.top, rest.left + half, rest.top + row1)
+        cardEngine.at(rest.left + half + g, rest.top, rest.right, rest.top + row1)
         val y2 = rest.top + row1 + g
-        energyCard(c, d, cards[2].at(rest.left, y2, rest.right, y2 + row2))
-        homeCard(c, d, cards[3].at(rest.left, y2 + row2 + g, rest.right, rest.bottom))
+        cardEnergy.at(rest.left, y2, rest.right, y2 + row2)
+        cardHome.at(rest.left, y2 + row2 + g, rest.right, rest.bottom)
     }
 
     /** A cor da velocidade: branca; apagada sem leitura ou com a leitura parada (acima da máxima, só a plaquinha muda). */
