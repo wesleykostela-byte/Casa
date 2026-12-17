@@ -290,7 +290,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     // v110 (auditoria EST-04): a linha de cima e os cartões mudam no máximo duas vezes por segundo (a cada leitura), mas a
     // visão do carro anda 20 vezes por segundo. Com aceleração (a central), a parte fixa fica gravada numa RenderNode e só é
     // refeita quando chega uma leitura nova ou o tamanho muda; a cada quadro vai só a visão.
-    private var fixo: android.graphics.RenderNode? = null
+    private val fixo: android.graphics.RenderNode? =
+        if (android.os.Build.VERSION.SDK_INT >= 29) android.graphics.RenderNode("estrada-fixa") else null
     private var fixoSujo = true
 
     /** Onde ficam os quatro cartões (calculado antes de desenhar). */
@@ -316,8 +317,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val headH = art.dp(46f)
         val area = areaBox.at(padX, top + headH + art.dp(12f), w - padX, h - art.dp(12f))
         if (land) landscape(area) else portrait(area)
-        if (android.os.Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated && width > 0 && height > 0) {
-            val node = fixo ?: android.graphics.RenderNode("estrada-fixa").also { fixo = it }
+        val node = fixo
+        if (android.os.Build.VERSION.SDK_INT >= 29 && node != null && c.isHardwareAccelerated && width > 0 && height > 0) {
             if (fixoSujo || !node.hasDisplayList() || node.width != width || node.height != height) {
                 node.setPosition(0, 0, width, height)
                 val rc = node.beginRecording(width, height)
