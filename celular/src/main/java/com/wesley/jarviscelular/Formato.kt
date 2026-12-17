@@ -76,7 +76,7 @@ object Formato {
      * v104: uma leitura de pelo menos 1 minuto depois de desligar (a central ficou acordada, carregando): aí as travas e as
      * portas valem. Na leitura da hora de desligar você ainda está dentro do carro, sem ter travado.
      */
-    fun depoisDeDesligar(e: EstadoCarro): Boolean = e.ligado == false && e.desligadoEm != null && e.em - e.desligadoEm >= 60_000L
+    fun depoisDeDesligar(e: EstadoCarro): Boolean = e.ligado == false && (e.desligadoEm?.let { e.em - it >= 60_000L } ?: false)
 
     private fun portasValem(e: EstadoCarro): Boolean = e.ligado == true || depoisDeDesligar(e)
 
