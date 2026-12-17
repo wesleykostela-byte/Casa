@@ -1,7 +1,12 @@
 package com.wesley.carhome
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.text.InputType
 import android.provider.Settings
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -185,7 +190,7 @@ class SettingsActivity : AppCompatActivity() {
             if (!android.provider.Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Falta liberar a janela por cima dos apps (Liberar pelo ADB da central).", Toast.LENGTH_LONG).show()
             } else {
-                Abertura.show(this)
+                Abertura.show(this, test = true)
             }
         }
         etLogName = findViewById(R.id.etLogName)
@@ -242,14 +247,16 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnPaste).setOnClickListener {
             val box = findViewById<EditText>(R.id.etPaste)
+            cfg.protectGateArea = gatePinNeeded()
             val keys = cfg.importFields(box.text.toString())
             if (keys.isNotEmpty()) {
                 box.setText("")
                 fillFields()
+                clearClipboard()
             }
             Registro.i("configurações", "texto colado: ${if (keys.isEmpty()) "nenhum campo" else keys.joinToString(", ")}")
-            tvResult.text = if (keys.isNotEmpty()) "Importados ${keys.size} campos: ${keys.joinToString(", ")}."
-            else "Não achei nenhum campo no texto colado (o formato é chave=valor, por exemplo tuya_secret=...)."
+            tvResult.text = (if (keys.isNotEmpty()) "Importados ${keys.size} campos: ${keys.joinToString(", ")}. Apague a mensagem com as chaves no WhatsApp."
+            else "Não achei nenhum campo no texto colado (o formato é chave=valor, por exemplo tuya_secret=...).") + gateAreaNote()
         }
         findViewById<Button>(R.id.btnAdbGrant).setOnClickListener { grantByAdb() }
         findViewById<Button>(R.id.btnAutoStart).setOnClickListener { fixAutoStart() }
@@ -563,16 +570,19 @@ class SettingsActivity : AppCompatActivity() {
                 tvResult.text = "Não consegui a posição do carro (${cfg.lastLocation}). Confira em \"Testar a localização do carro\"."
                 return@launch
             }
-            cfg.setHome(fix.lat, fix.lon)
-            etHome.setText(cfg.homeText)
-            val acc = Math.round(fix.accuracy)
-            Registro.i("configurações", "casa salva pela posição do carro (precisão $acc m, ${fix.provider}, de ${fix.ageMs / 1000} s atrás)")
-            val sb = StringBuilder("Casa salva: ${cfg.homeText}")
-            if (acc > 0) sb.append(" (precisão de uns $acc m)")
-            sb.append(".\nO portão só vai abrir e fechar com o carro a até ${cfg.homeRadius} m daqui.")
-            if (acc > 100) sb.append("\nA precisão está fraca. Se puder, espere o GPS firmar e toque de novo.")
-            if (fix.ageMs > 120_000) sb.append("\nEssa posição é de ${fix.ageMs / 60_000} minutos atrás. Se o carro andou desde então, toque de novo.")
-            tvResult.text = sb.toString()
+            // v106: com o PIN do portão cadastrado, mudar a casa pede o PIN
+            withGatePin("a casa", onDenied = { tvResult.text = "A casa não mudou (falta o PIN do portão)." }) {
+                cfg.setHome(fix.lat, fix.lon)
+                etHome.setText(cfg.homeText)
+                val acc = Math.round(fix.accuracy)
+                Registro.i("configurações", "casa salva pela posição do carro (precisão $acc m, ${fix.provider}, de ${fix.ageMs / 1000} s atrás)")
+                val sb = StringBuilder("Casa salva: ${cfg.homeText}")
+                if (acc > 0) sb.append(" (precisão de uns $acc m)")
+                sb.append(".\nO portão só vai abrir e fechar com o carro a até ${cfg.homeRadius} m daqui.")
+                if (acc > 100) sb.append("\nA precisão está fraca. Se puder, espere o GPS firmar e toque de novo.")
+                if (fix.ageMs > 120_000) sb.append("\nEssa posição é de ${fix.ageMs / 60_000} minutos atrás. Se o carro andou desde então, toque de novo.")
+                tvResult.text = sb.toString()
+            }
         }
     }
 
@@ -701,10 +711,12 @@ class SettingsActivity : AppCompatActivity() {
             Toast.makeText(this, "O PIN precisa ter de 4 a 8 números. Ele não foi trocado.", Toast.LENGTH_LONG).show()
             return
         }
-        cfg.setGatePin(pin)
-        etGatePin.setText("")
-        etGatePin.hint = "PIN cadastrado. Digite outro para trocar."
-        Registro.i("configurações", "PIN do portão de longe cadastrado")
+        withGatePin("o PIN", onDenied = { etGatePin.setText("") }) {
+            cfg.setGatePin(pin)
+            etGatePin.setText("")
+            etGatePin.hint = "PIN cadastrado. Digite outro para trocar."
+            Registro.i("configurações", "PIN do portão de longe cadastrado")
+        }
     }
 
     /** O WhatsApp do registro vale na hora, mesmo sem tocar em Salvar. */
@@ -1005,10 +1017,80 @@ class SettingsActivity : AppCompatActivity() {
     private fun importPendingPaste() {
         val box = findViewById<EditText>(R.id.etPaste) ?: return
         if (box.text.isNullOrBlank()) return
+        cfg.protectGateArea = gatePinNeeded()
         if (cfg.importFields(box.text.toString()).isNotEmpty()) {
             box.setText("")
             fillFields()
+            clearClipboard()
         }
+        gateAreaNote().takeIf { it.isNotEmpty() }?.let { Toast.makeText(this, it.trim(), Toast.LENGTH_LONG).show() }
+    }
+
+    /** v106 (auditoria): o texto com as chaves não fica na área de transferência depois de importado. */
+    private fun clearClipboard() {
+        try {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        } catch (e: Exception) {
+        }
+    }
+
+    /** O aviso de que a casa e o raio não mudaram pelo texto colado (com PIN, mudam só na tela). */
+    private fun gateAreaNote(): String =
+        if (cfg.gateAreaSkipped.isEmpty()) "" else " A casa e a distância do portão não mudaram pelo texto colado: com o PIN cadastrado, mude na tela (o app pede o PIN)."
+
+    /** Até quando o PIN digitado aqui vale para outras mudanças (5 minutos, pelo relógio desde que a central ligou). */
+    private var pinOkUntil = 0L
+
+    /** v106: mudar a casa, a distância ou o PIN pede o PIN atual (se houver um cadastrado e não digitado há pouco). */
+    private fun gatePinNeeded(): Boolean = cfg.hasGatePin() && SystemClock.elapsedRealtime() >= pinOkUntil
+
+    /**
+     * v106 (auditoria): quem pegar a central por uns segundos não tira a trava de distância do portão. Com PIN cadastrado,
+     * [apply] só roda com o PIN certo (3 erros bloqueiam por 5 minutos, como o liberar de longe); senão roda [onDenied].
+     */
+    private fun withGatePin(what: String, onDenied: () -> Unit, apply: () -> Unit) {
+        if (!gatePinNeeded()) {
+            apply()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now < cfg.gatePinLockUntil) {
+            Toast.makeText(this, "PIN bloqueado por erros até ${Fmt.clock(cfg.gatePinLockUntil)}: $what não mudou.", Toast.LENGTH_LONG).show()
+            onDenied()
+            return
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "PIN do portão"
+        }
+        var answered = false
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("PIN do portão")
+            .setMessage("Para mudar $what, digite o PIN do portão.")
+            .setView(input)
+            .setPositiveButton("Confirmar") { _, _ ->
+                answered = true
+                if (cfg.checkGatePin(input.text.toString())) {
+                    cfg.gatePinFails = 0
+                    pinOkUntil = SystemClock.elapsedRealtime() + 5 * 60_000L
+                    apply()
+                } else {
+                    val fails = cfg.gatePinFails + 1
+                    if (fails >= 3) {
+                        cfg.gatePinFails = 0
+                        cfg.gatePinLockUntil = System.currentTimeMillis() + Brain.REMOTE_MS
+                    } else {
+                        cfg.gatePinFails = fails
+                    }
+                    Registro.w("configurações", "PIN errado ao mudar $what: nada mudou")
+                    Toast.makeText(this, "PIN errado: $what não mudou.", Toast.LENGTH_LONG).show()
+                    onDenied()
+                }
+            }
+            .setNegativeButton("Cancelar") { _, _ -> answered = true; onDenied() }
+            .setOnDismissListener { if (!answered) onDenied() }
+            .show()
     }
 
     private fun save() {
@@ -1107,6 +1189,17 @@ class SettingsActivity : AppCompatActivity() {
     private fun saveHome() {
         val before = cfg.homeText to cfg.homeRadius
         val text = etHome.text.toString().trim()
+        val radius = etHomeRadius.text.toString().filter { it.isDigit() }.toIntOrNull()
+        // v106: só pede o PIN se a casa ou a distância mudaram de verdade
+        val changed = text != cfg.homeText || (radius != null && radius.coerceIn(Config.MIN_RADIUS, Config.MAX_RADIUS) != cfg.homeRadius)
+        if (!changed) return
+        withGatePin("a casa ou a distância do portão", onDenied = {
+            etHome.setText(cfg.homeText)
+            etHomeRadius.setText(cfg.homeRadius.toString())
+        }) { applyHome(before, text, radius) }
+    }
+
+    private fun applyHome(before: Pair<String, Int>, text: String, radius: Int?) {
         if (text.isEmpty()) {
             cfg.clearHome()
         } else {
@@ -1118,10 +1211,11 @@ class SettingsActivity : AppCompatActivity() {
                 etHome.setText(cfg.homeText)
             }
         }
-        etHomeRadius.text.toString().filter { it.isDigit() }.toIntOrNull()?.let { cfg.homeRadius = it }
+        radius?.let { cfg.homeRadius = it }
+        etHomeRadius.setText(cfg.homeRadius.toString())
         val after = cfg.homeText to cfg.homeRadius
         if (after != before) {
-            Registro.i("configurações", "casa " + (if (after.first.isBlank()) "apagada (portão sem limite de distância)" else "salva, limite de ${after.second} m"))
+            Registro.i("configurações", "casa " + (if (after.first.isBlank()) "apagada (o portão fica travado, só com o liberar de longe)" else "salva, limite de ${after.second} m"))
         }
     }
 

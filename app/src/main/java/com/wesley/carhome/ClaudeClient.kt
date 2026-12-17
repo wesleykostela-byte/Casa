@@ -156,7 +156,13 @@ class ClaudeClient(val apiKey: String, val model: String) {
                     // v85: cancelado no meio: nenhuma ferramenta (portão, luz, janela) roda depois disso
                     if (stopped()) throw IOException("Canceled")
                     toolRan = true
-                    val out = exec(name, block.optJSONObject("input") ?: JSONObject())
+                    val input = block.optJSONObject("input") ?: JSONObject()
+                    // v106 (auditoria): depois de uma pesquisa na internet, o texto das páginas está na conversa e pode trazer
+                    // instruções escondidas; aí nada que mexe no mundo (portão, janelas, mensagens) roda sem você pedir de novo
+                    val out = if (searched && actsOnWorld(name, input)) {
+                        Registro.w("claude", "depois de pesquisar na internet, o modelo pediu $name: não executei")
+                        "Não executado: por segurança, depois de uma pesquisa na internet o Jarvis não aciona isso. Diga ao usuário para pedir de novo."
+                    } else exec(name, input)
                     actions.add("$name: $out")
                     results.put(
                         JSONObject()
@@ -286,6 +292,13 @@ class ClaudeClient(val apiKey: String, val model: String) {
     }
 
     companion object {
+        /** v106: as ferramentas que agem no mundo (fora do carro ou na casa). */
+        internal fun actsOnWorld(name: String, input: JSONObject): Boolean = when (name) {
+            "abrir_portao", "fechar_portao", "janelas_do_carro", "porta_malas", "enviar_ao_jarvis", "controlar_luz", "ar_do_carro" -> true
+            "trabalho_e_saida" -> input.optString("acao", "consultar") != "consultar"
+            else -> false
+        }
+
         /** Cache de 1 hora: entre um pedido e outro no carro costuma passar mais de 5 minutos. */
         private val CACHE: JSONObject get() = JSONObject().put("type", "ephemeral").put("ttl", "1h")
 

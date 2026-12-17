@@ -817,7 +817,15 @@ class Config(ctx: Context) {
      * linha só (acontece quando o celular cola o texto sem as quebras de linha).
      * Retorna os nomes das chaves lidas.
      */
+    /**
+     * v106 (auditoria): com o PIN do portão cadastrado, o texto colado não muda a casa nem o raio (a tela pede o PIN);
+     * [gateAreaSkipped] diz o que ficou de fora.
+     */
+    var protectGateArea = false
+    val gateAreaSkipped = mutableListOf<String>()
+
     fun importFields(text: String): List<String> {
+        gateAreaSkipped.clear()
         val lines = text.replace("\r", "\n").lines()
         // várias linhas: linhas de comentário (#) saem inteiras; tudo numa linha só: o comentário
         // depois de um valor é cortado mais abaixo
@@ -849,11 +857,22 @@ class Config(ctx: Context) {
                 "portao_sensor" -> gateSensor = value
                 "portao_valor_abrir" -> gateOpenValue = value
                 "portao_valor_fechar" -> gateCloseValue = value
-                "portao_raio" -> homeRadius = value.filter { it.isDigit() }.toIntOrNull() ?: continue
+                "portao_raio" -> {
+                    val r = value.filter { it.isDigit() }.toIntOrNull() ?: continue
+                    if (protectGateArea && r.coerceIn(MIN_RADIUS, MAX_RADIUS) != homeRadius) { gateAreaSkipped += key; continue }
+                    homeRadius = r
+                }
                 "casa_coordenadas" -> {
-                    if (value.isBlank()) clearHome()
-                    else {
+                    if (value.isBlank()) {
+                        if (protectGateArea && home() != null) { gateAreaSkipped += key; continue }
+                        clearHome()
+                    } else {
                         val c = parseCoordinates(value) ?: continue
+                        val h = home()
+                        if (protectGateArea && (h == null || CarLocation.distanceM(h.first, h.second, c.first, c.second) > 5f)) {
+                            gateAreaSkipped += key
+                            continue
+                        }
                         setHome(c.first, c.second)
                     }
                 }
@@ -882,7 +901,8 @@ class Config(ctx: Context) {
 
         const val DEFAULT_MODEL = "claude-haiku-5-5"
         const val MIN_RADIUS = 50
-        const val MAX_RADIUS = 50_000
+        /** v106 (auditoria): até 1 km (era 50 km): longe disso o portão não abre nem fecha sem o liberar de longe com PIN. */
+        const val MAX_RADIUS = 1_000
         const val MIN_EVERY_KM = 1_000
         const val MAX_EVERY_KM = 60_000
 

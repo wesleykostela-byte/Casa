@@ -125,7 +125,7 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         val colW = (w - 2 * pad) / 2
         stat(c, pad, y, colW, d.battery?.let { "$it%" } ?: "--", art.ciano, "bateria" + (d.evRange?.let { " · ${CarState.num(it)} km" } ?: ""))
         stat(
-            c, pad + colW, y, colW, d.fuel?.let { "$it%" } ?: "--", art.text, "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" } ?: ""),
+            c, pad + colW, y, colW, d.fuel?.let { "$it%" } ?: "--", art.text, "tanque" + (d.fuelRange?.let { " · ${CarState.num(it)} km" + if (d.fuelRangeReal) "" else " (est.)" } ?: ""),
             extra = d.fuel?.let { CarState.liters(it) },
         )
         y += art.dp(52f)
@@ -204,11 +204,11 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
     }
 
     companion object {
-        /** 232 x 340 dp: na tela do King (1920 x 1080, 240 dpi) dá 348 x 510 pixels; a área do app tem 604 dp de altura. */
+        /** 232 x 356 dp: na tela do King (1920 x 1080, 240 dpi) dá 348 x 534 pixels; a área do app tem 604 dp de altura. v106: botões de 60 dp (eram 44), para tocar dirigindo. */
         const val WIDTH_DP = 232f
-        const val HEIGHT_DP = 340f
+        const val HEIGHT_DP = 356f
         private const val PAD_DP = 12f
-        private const val BUTTON_DP = 44f
+        private const val BUTTON_DP = 60f
         private const val PANEL = 0xF0152538.toInt()
 
         const val NONE = 0

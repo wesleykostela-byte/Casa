@@ -185,7 +185,7 @@ class MelhoriasTest {
 
     @Test
     fun avisosDeTanqueEPneu() {
-        assertEquals("Atenção: o tanque está com 12%, cerca de 6 litros. Dá uns 70 km com o combustível.", CarWatch.fuelWarning(12, 70))
+        assertEquals("Atenção: o tanque está com 12%, cerca de 6 litros. Pela BYD, dá uns 70 km com o combustível.", CarWatch.fuelWarning(12, 70))
         assertEquals("Atenção: o tanque está com 2%, cerca de 1 litro.", CarWatch.fuelWarning(2, null))
         assertEquals("Atenção: o tanque está com 1%, menos de 1 litro.", CarWatch.fuelWarning(1, 0))
 

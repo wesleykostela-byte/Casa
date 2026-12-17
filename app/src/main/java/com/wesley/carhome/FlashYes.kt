@@ -3,9 +3,10 @@ package com.wesley.carhome
 import android.content.Context
 
 /**
- * Sinal de luz alta = "sim" (Configurações > Portão). Enquanto o app espera a resposta de uma pergunta dele
- * ("Quer que eu abra o portão?"), lê a luz alta pelo ajudante do carro algumas vezes por segundo. A luz alta
- * ACENDENDO depois da pergunta (um sinal de luz, ou ligar a luz alta) responde "sim". Vale por 1 minuto.
+ * Sinal de luz alta = "sim" (Configurações > Portão). Enquanto o app espera a resposta de uma pergunta do portão
+ * ("Quer que eu abra o portão?"), lê a luz alta pelo ajudante do carro algumas vezes por segundo. Um sinal curto (acesa
+ * por até 1,2 s) depois da pergunta responde "sim". v106: vale por 20 s, só nas perguntas do portão e devagar (antes
+ * qualquer acender valia por 1 minuto, em qualquer pergunta).
  *
  * Por que: na ré, com o portão perto do carro, o sensor de estacionamento apita alto e o reconhecimento de voz
  * não entende a resposta (registro de 11/12, 21:31). A central informa a luz alta: 1 acesa, 0 apagada
@@ -16,11 +17,18 @@ import android.content.Context
  */
 object FlashYes {
     const val POLL_MS = 150L
-    const val WINDOW_MS = 60_000L
+    /** v106: 20 s (era 1 minuto): ligar a luz alta para enxergar, bem depois da pergunta, não responde mais. */
+    const val WINDOW_MS = 20_000L
+    /** v106: um sinal de verdade (aceso por até 1,2 s), não ligar a luz alta e deixar. */
+    const val MAX_ON_MS = 1_200L
     private const val TAG = "sinal de luz"
 
     /** A luz alta acendeu agora? (de apagada para acesa; sem leitura antes, não conta) */
     fun rising(prev: Int?, now: Int?): Boolean = prev == 0 && now != null && now > 0
+
+    /** v106: a luz alta apagou agora, depois de acesa por até [MAX_ON_MS] (um sinal curto)? [riseAt] 0 = não viu acender. */
+    fun shortFlashEnded(prev: Int?, now: Int?, riseAt: Long, at: Long): Boolean =
+        prev != null && prev > 0 && now == 0 && riseAt > 0L && at - riseAt in 0..MAX_ON_MS
 
     private val lock = Any()
     @Volatile private var watching = 0L
@@ -50,6 +58,7 @@ object FlashYes {
     private fun loop(app: Context) {
         var id = -1L
         var prev: Int? = null
+        var riseAt = 0L
         var misses = 0
         var reads = 0
         try {
@@ -63,6 +72,7 @@ object FlashYes {
                     if (watching != id) {
                         id = watching
                         prev = null
+                        riseAt = 0L
                     }
                 }
                 val v = try {
@@ -88,10 +98,21 @@ object FlashYes {
                 } else {
                     misses = 0
                     reads++
-                    if (rising(prev, v)) {
-                        lastYesAt = System.currentTimeMillis()
-                        Registro.i(TAG, "luz alta acendeu depois da pergunta (${reads} leituras)")
-                        Brain.confirmByFlash(app, id)
+                    val at = System.currentTimeMillis()
+                    if (rising(prev, v)) riseAt = at
+                    if (shortFlashEnded(prev, v, riseAt, at)) {
+                        riseAt = 0L
+                        // v106: andando rápido não é resposta para o portão (é sinal para outro carro)
+                        val speed = CarNow.fresh(3_000L)?.speed
+                        if (speed != null && speed > GateFlash.MAX_KMH) {
+                            Registro.i(TAG, "sinal de luz a ${speed.toInt()} km/h: não vale como \"sim\"")
+                        } else {
+                            lastYesAt = at
+                            Registro.i(TAG, "sinal de luz depois da pergunta (${reads} leituras)")
+                            Brain.confirmByFlash(app, id)
+                        }
+                    } else if (prev != null && prev > 0 && v == 0) {
+                        riseAt = 0L
                     }
                     prev = v
                 }

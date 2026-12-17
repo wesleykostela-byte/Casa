@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import kotlin.math.roundToInt
 
 /**
  * Dois sinais de luz alta seguidos: um sinal é a luz alta acesa por pouco tempo (até [maxOnMs]); o segundo
@@ -116,38 +117,105 @@ internal class FlashDetector(private val read: () -> Int?) {
  * O portão no sinal de luz (v103, pedido do Wesley em 16/12): com o carro a até 200 m de casa, os dois sinais de luz alta
  * acionam o portão como o controle, sem perguntar; a janelinha fala "Portão acionado". Mais longe, os sinais seguem
  * abrindo o Jarvis (se ligado), e o portão fica travado como o botão.
+ *
+ * v106 (auditoria de 17/12):
+ * - a posição é a mesma dos botões do portão ([CarLocation.gateNow]: GPS bom de até 2 minutos ou a guardada com o carro
+ *   parado desde ela); perto de casa sem posição boa, avisa que o portão está travado em vez de abrir o Jarvis;
+ * - só devagar (até 30 km/h) e chegando, saindo (de ré, ainda em casa, ligado há até 5 minutos) ou bem na frente (até
+ *   60 m): passar na rua piscando para alguém não aciona;
+ * - um bipe na hora em que os sinais são aceitos; outro par com o comando em andamento ou até 30 s depois não aperta de
+ *   novo (o portão ainda anda).
  */
 object GateFlash {
     const val RADIUS_M = 200f
     /** A posição usada pode ter até 2 minutos (parado em casa o GPS às vezes demora). */
     private const val FIX_MS = 2 * 60_000L
-    /** Dois pares de sinais em menos de 5 s acionam uma vez só (o portão leva uns segundos para começar). */
-    private const val GAP_MS = 5_000L
+    /** Mais rápido que isso, os sinais não são para o portão. */
+    const val MAX_KMH = 30.0
+    /** Bem na frente do portão: vale sem saber se está chegando ou saindo. */
+    const val FRONT_M = 60f
+    /** Depois de um comando, outro par de sinais não aciona de novo por este tempo (o portão ainda anda). */
+    const val QUIET_MS = 30_000L
     private const val TAG = "sinal de luz"
-    @Volatile private var lastAt = 0L
+    @Volatile private var busy = false
+    @Volatile private var doneAt = 0L
 
     /** Os sinais valem para o portão? (ligado, casa salva, a posição recente e a até 200 m) */
     internal fun near(enabled: Boolean, distanceM: Float?, fixAgeMs: Long?): Boolean =
         enabled && distanceM != null && fixAgeMs != null && fixAgeMs <= FIX_MS && distanceM <= RADIUS_M
 
-    /** Os dois sinais acabaram de acontecer: perto de casa aciona o portão e devolve true; longe, devolve false. */
-    fun handle(ctx: Context): Boolean {
+    /**
+     * v106: o momento combina com mexer no portão? Null = combina; senão, o motivo (para o registro). Devagar (sem saber a
+     * velocidade, só bem na frente) e chegando, saindo ou bem na frente.
+     */
+    internal fun context(speedKmh: Double?, gear: String?, distanceM: Float, approaching: Boolean, atHome: Boolean, onForMs: Long?): String? {
+        if (speedKmh == null) {
+            if (distanceM > FRONT_M) return "sem a velocidade do carro"
+        } else if (speedKmh > MAX_KMH) {
+            return "a ${speedKmh.roundToInt()} km/h"
+        }
+        val ok = gear == "R" || atHome || approaching || distanceM <= FRONT_M || (onForMs != null && onForMs <= 5 * 60_000L)
+        return if (ok) null else "passando perto de casa, sem estar chegando nem saindo"
+    }
+
+    /** Pode acionar agora, pelo tempo? (nenhum comando em andamento e nenhum nos últimos 30 s) */
+    internal fun quiet(busy: Boolean, doneAt: Long, now: Long): Boolean = !busy && !KeepAlive.recentWithin(doneAt, now, QUIET_MS)
+
+    /**
+     * Os dois sinais acabaram de acontecer: perto de casa trata do portão (aciona, ou explica por que não) e devolve true;
+     * longe, devolve false (aí os sinais podem abrir o Jarvis). [st]: a leitura do carro feita agora.
+     */
+    fun handle(ctx: Context, st: CarState?): Boolean {
         val app = ctx.applicationContext
         val cfg = Config(app)
-        val home = cfg.home()
-        val fix = CarLocation.lastFix(app)
-        val dist = if (home != null && fix != null) CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second) else null
-        if (!near(cfg.gateFlash, dist, fix?.ageMs)) return false
+        if (!cfg.gateFlash) return false
+        val home = cfg.home() ?: return false
+        val fix = CarLocation.gateNow(app)
+        val dist = fix?.let { CarLocation.distanceM(it.lat, it.lon, home.first, home.second) }
+        if (dist == null || !near(true, dist, fix?.ageMs)) {
+            // pelo último palpite (até da rede) está perto de casa, mas sem posição boa: o portão fica travado, e os sinais
+            // não abrem o Jarvis por cima da câmera de ré (era o que acontecia logo depois de ligar, com o GPS demorando)
+            val rough = CarLocation.lastFix(app)?.let { CarLocation.distanceM(it.lat, it.lon, home.first, home.second) }
+            if (dist == null && rough != null && rough <= RADIUS_M * 2) {
+                Registro.i(TAG, "dois sinais perto de casa, mas sem posição boa do GPS: o portão fica travado")
+                Handler(Looper.getMainLooper()).post {
+                    OverlayService.notice(app, "Estou sem posição boa do GPS agora, então o portão fica travado. Tente de novo em instantes.")
+                }
+                return true
+            }
+            return false
+        }
         val now = android.os.SystemClock.elapsedRealtime()
-        if (KeepAlive.recentWithin(lastAt, now, GAP_MS)) {
-            Registro.i(TAG, "dois sinais de novo logo depois: o portão já foi acionado")
+        if (!quiet(busy, doneAt, now)) {
+            Registro.i(TAG, "dois sinais de novo com o portão ainda andando: não aciono de novo")
             return true
         }
-        lastAt = now
-        Registro.i(TAG, "dois sinais de luz alta perto de casa: acionando o portão")
-        val text = try { Brain.reload(app); Brain.doGateRemote("sinal de luz") } catch (e: Exception) { "Não consegui acionar o portão agora." }
-        Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
+        val why = context(st?.speed, st?.gear, dist, HomeWatch.approaching(), HomeWatch.atHome(), CarNow.onForMs())
+        if (why != null) {
+            Registro.i(TAG, "dois sinais a ${dist.roundToInt()} m de casa, mas $why: o portão não é acionado")
+            return true
+        }
+        busy = true
+        try {
+            beep()
+            Registro.i(TAG, "dois sinais de luz alta a ${dist.roundToInt()} m de casa: acionando o portão")
+            val text = try { Brain.reload(app); Brain.doGateRemote("sinal de luz") } catch (e: Exception) { "Não consegui acionar o portão agora." }
+            Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
+        } finally {
+            busy = false
+            doneAt = android.os.SystemClock.elapsedRealtime()
+        }
         return true
+    }
+
+    /** O bipe de "sinais aceitos" (a confirmação falada só vem depois que a Tuya responde). */
+    private fun beep() {
+        try {
+            val tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 80)
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 250)
+            Handler(Looper.getMainLooper()).postDelayed({ try { tg.release() } catch (e: Exception) { } }, 800L)
+        } catch (e: Exception) {
+        }
     }
 }
 
@@ -212,11 +280,19 @@ object FlashWatch {
             Registro.i(TAG, "dois sinais de luz alta logo depois de responder uma pergunta: não abro o Jarvis")
             return
         }
+        // v106: a marcha e a velocidade de agora, lidas na hora (a leitura guardada pode ter segundos)
+        val st = CarNow.readNow(app)
         // v103: perto de casa (até 200 m), os dois sinais são o controle do portão
-        if (GateFlash.handle(app)) return
+        if (GateFlash.handle(app, st)) return
         if (!Config(app).flashOpens) return
         if (KeepAlive.screenVisible) {
             Registro.i(TAG, "dois sinais de luz alta: o Jarvis já está na tela")
+            return
+        }
+        // v106: nunca por cima da câmera de ré; sem saber a marcha, também não
+        val gear = st?.gear
+        if (gear == null || gear == "R") {
+            Registro.i(TAG, "dois sinais de luz alta ${if (gear == "R") "de ré" else "sem saber a marcha"}: não abro o Jarvis (a câmera de ré fica livre)")
             return
         }
         Registro.i(TAG, "dois sinais de luz alta: abrindo o Jarvis")

@@ -38,6 +38,27 @@ object SaidaDeCasa {
     private const val TAG = "saída de casa"
 
     @Volatile private var running = false
+
+    /** v106: o dia em que o pedido do resumo ao Jarvis do trabalho ficou para a primeira parada em P (vazio = nenhum). */
+    @Volatile private var pendingJarvisDay = ""
+
+    /** v106: o carro acabou de parar em P: manda o pedido do resumo que ficou esperando (só no mesmo dia). */
+    fun onParked(app: Context) {
+        val day = pendingJarvisDay
+        if (day.isEmpty()) return
+        pendingJarvisDay = ""
+        if (day != today(System.currentTimeMillis())) return
+        Thread({
+            try {
+                Brain.reload(app)
+                val cfg = Config(app)
+                val r = Brain.doSendJarvis(cfg.departJarvisText)
+                Registro.i(TAG, "parado em P: pedi o resumo ao Jarvis do trabalho ($r)")
+            } catch (e: Exception) {
+                Registro.w(TAG, "parado em P, não consegui pedir o resumo: ${e.message}")
+            }
+        }, "saida-de-casa-p").start()
+    }
     /** Quando o carro ligou (relógio desde que a central ligou; 0 = desligado). */
     @Volatile private var onAt = 0L
     /** A partida ([onAt]) em que o carro não estava em casa: não confere de novo até a próxima partida. */
@@ -212,9 +233,17 @@ object SaidaDeCasa {
         // 1. o resumo do dia, pedido ao Jarvis do trabalho (a resposta é lida quando chegar)
         var asked = false
         if (cfg.departJarvis && cfg.jarvisNumber.isNotBlank()) {
-            val r = try { Brain.doSendJarvis(cfg.departJarvisText) } catch (e: Exception) { "não consegui: ${e.message}" }
-            asked = r.startsWith("Mensagem enviada") || r.contains("aperto o enviar")
-            Registro.i(TAG, "Jarvis do trabalho: $r")
+            // v106 (auditoria): com o carro andando, só pelo "Responder" da notificação (sem trocar a tela para o WhatsApp no
+            // trajeto); sem ele, o pedido fica para a primeira parada em P
+            val moving = (CarNow.fresh(6_000L)?.speed ?: 0.0) > 5.0
+            val r = try { Brain.doSendJarvis(cfg.departJarvisText, notifyOnly = moving) } catch (e: Exception) { "não consegui: ${e.message}" }
+            if (r == Brain.NO_REPLY_YET) {
+                pendingJarvisDay = today(now)
+                Registro.i(TAG, "Jarvis do trabalho: o carro está andando e não há notificação para responder; peço quando parar em P")
+            } else {
+                asked = r.startsWith("Mensagem enviada") || r.contains("aperto o enviar")
+                Registro.i(TAG, "Jarvis do trabalho: $r")
+            }
         }
 
         // 2. bom dia com o tempo (onde o carro está; sem posição, em casa)

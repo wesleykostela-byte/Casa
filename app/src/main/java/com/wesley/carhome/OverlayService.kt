@@ -606,9 +606,28 @@ class OverlayService : Service() {
         return try {
             manager.addView(box, params)
             wm = manager; card = box; title = t; body = b
+            // v106: de ré, a janelinha some (continua falando e ouvindo) e a câmera de ré fica livre
+            cardShowing = true
+            try { CarLive.poke(this) } catch (e: Exception) { }
+            main.removeCallbacks(reverseWatch)
+            main.post(reverseWatch)
             true
         } catch (e: Exception) {
             false
+        }
+    }
+
+    /** v106: confere a marcha a cada 300 ms com a janelinha aberta: de ré ela fica invisível; fora da ré, volta. */
+    private val reverseWatch = object : Runnable {
+        override fun run() {
+            val c = card ?: return
+            val r = CarNow.reversing()
+            val want = if (r) android.view.View.INVISIBLE else android.view.View.VISIBLE
+            if (c.visibility != want) {
+                c.visibility = want
+                if (r) Registro.i("janelinha", "de ré: a janelinha some da tela (a câmera de ré fica livre) e volta ao sair da ré")
+            }
+            main.postDelayed(this, 300L)
         }
     }
 
@@ -626,6 +645,8 @@ class OverlayService : Service() {
     }
 
     private fun removeCard() {
+        main.removeCallbacks(reverseWatch)
+        cardShowing = false
         val c = card ?: return
         try { wm?.removeView(c) } catch (e: Exception) { }
         card = null; title = null; body = null; orb = null
@@ -654,6 +675,10 @@ class OverlayService : Service() {
         /** true enquanto a janelinha de voz está aberta. */
         @Volatile var running = false
         @Volatile private var instance: OverlayService? = null
+
+        /** v106: a janelinha de voz está na tela (o painel lê a marcha rápido para ela sumir na ré). */
+        @Volatile var cardShowing = false
+            private set
         private const val CHANNEL = "voz"
         private const val NOTIFICATION_ID = 41
         private const val UTT = "janelinha"

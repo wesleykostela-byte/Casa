@@ -55,6 +55,11 @@ object Abertura {
         on && was != true && (was == false || !KeepAlive.recentWithin(seenOnAt, now, RESTART_ON_MS))
 
     /** Pode abrir agora: ligada em Configurações, longe da última abertura, parado em P. */
+    /** v106: sem leitura nova da marcha há mais que isso, a abertura some (na dúvida, a câmera de ré fica livre). */
+    const val STALE_MS = 1_200L
+    /** O tempo de a primeira leitura rápida chegar, logo depois de aparecer. */
+    const val GRACE_MS = 1_500L
+
     internal fun allowed(on: Boolean, lastAt: Long, now: Long, gear: String?, speed: Double?): Boolean =
         on && (now - lastAt !in 0 until MIN_GAP_MS) && gear == "P" && (speed ?: 0.0) < 1.0
 
@@ -72,8 +77,11 @@ object Abertura {
         main.post { show(app) }
     }
 
-    /** Mostra a abertura (também pelo botão de teste em Configurações). Chame na thread da tela. */
-    fun show(ctx: Context) {
+    /**
+     * Mostra a abertura (também pelo botão de teste em Configurações, [test]: aí não some por falta de leitura do carro).
+     * Chame na thread da tela.
+     */
+    fun show(ctx: Context, test: Boolean = false) {
         val app = ctx.applicationContext
         if (view != null) return
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -102,14 +110,21 @@ object Abertura {
         voice = vc
         main.postDelayed({ if (view === v) vc?.speak(LINE, "abertura", flush = true) }, VOICE_AT_MS)
         main.postDelayed({ close(app, v, "fim") }, DURATION_MS)
-        // a marcha saiu do P (ré, D) ou o carro andou: some na hora
+        // a marcha saiu do P (ré, D) ou o carro andou: some na hora. v106: na dúvida, some também: enquanto ela aparece o
+        // painel lê a marcha 4 vezes por segundo, e sem leitura nova há mais de 1,2 s ela não fica tapando a câmera de ré
+        val shownAt = SystemClock.elapsedRealtime()
         val watch = object : Runnable {
             override fun run() {
                 if (view !== v) return
-                val s = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxByOrNull { it.gotAt }
-                val fresh = s != null && SystemClock.elapsedRealtime() - s.gotAt < 5_000L
-                if (fresh && (s!!.gear != null && s.gear != "P" || (s.speed ?: 0.0) >= 1.0)) {
+                val s = CarNow.latest()
+                val now = SystemClock.elapsedRealtime()
+                val age = s?.let { CarNow.ageMs(it, now) } ?: Long.MAX_VALUE
+                if (age < 5_000L && (s!!.gear != null && s.gear != "P" || (s.speed ?: 0.0) >= 1.0)) {
                     close(app, v, "a marcha saiu do P (${s.gear})")
+                    return
+                }
+                if (!test && age > STALE_MS && now - shownAt > GRACE_MS) {
+                    close(app, v, "sem leitura nova da marcha")
                     return
                 }
                 main.postDelayed(this, 100L)

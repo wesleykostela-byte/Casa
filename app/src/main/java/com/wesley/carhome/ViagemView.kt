@@ -169,7 +169,9 @@ class ViagemView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         val big = if (w.km < 0.5) "--" else Placar.money(w.saved)
         val caption = if (good) "economia em 7 dias" else "a mais em 7 dias"
         fun short(c: Placar.Conta) = if (c.km < 0.5) "--" else (if (c.saved < -0.5) "-" else "") + Placar.money(c.saved)
-        return Stat(big, if (good) art.green else art.ambar, caption, "hoje ${short(p.today)}, no mês ${short(p.month)}")
+        // v106 (auditoria): sem o preço do kWh, a energia da tomada entra como zero; o cartão avisa (a voz já avisava)
+        val note = "hoje ${short(p.today)}, no mês ${short(p.month)}" + if (p.kwhPrice == null) "; sem a energia da tomada" else ""
+        return Stat(big, if (good) art.green else art.ambar, caption, note)
     }
 
     private fun statRow(c: Canvas, cards: List<Stat>, a: RectF, cols: Int, gap: Float) {

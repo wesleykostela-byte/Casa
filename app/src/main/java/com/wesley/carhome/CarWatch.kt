@@ -179,6 +179,7 @@ object CarWatch {
             lastParkedTrigger = now
         }
         try { InicioAutomatico.maybeRun(app, "parou em P") } catch (e: Throwable) { }
+        try { SaidaDeCasa.onParked(app) } catch (e: Throwable) { }
     }
 
     private fun seenOnAt(app: Context): Long = try { Config.prefsOf(app).getLong(KEY_SEEN_ON, 0L) } catch (e: Exception) { 0L }
@@ -222,6 +223,9 @@ object CarWatch {
         val parked = parkedNow(s.gear, s.speed)
         if (justParked(wasParked, parked)) onParked(app)
         if (parked != null) wasParked = parked
+        // v106: desde quando está ligado (o portão pelo sinal de luz vale nos primeiros minutos, saindo de casa)
+        if (on && was != true) CarNow.onAt = android.os.SystemClock.elapsedRealtime()
+        if (!on) CarNow.onAt = 0L
         // v78: a saída de casa confere uns 20 s depois de ligar
         if (on && was != true) SaidaDeCasa.carOn(app)
         if (on && was != true) try { Celular.onCarOn(app) } catch (e: Exception) { }
@@ -314,12 +318,15 @@ object CarWatch {
     /** Abaixo disto o tanque é avisado (v70). */
     const val FUEL_LOW_PCT = 15
 
-    /** "Atenção: o tanque está com 12%, cerca de 6 litros. Dá uns 70 km com o combustível." */
+    /**
+     * "Atenção: o tanque está com 12%, cerca de 6 litros. Pela BYD, dá uns 70 km com o combustível." v106 (auditoria): a
+     * autonomia é a da BYD (que erra bastante), então a frase diz de onde vem.
+     */
     fun fuelWarning(pct: Int, rangeKm: Int?): String {
         val liters = kotlin.math.round(CarState.TANK_L * pct.coerceIn(0, 100) / 100.0).toInt()
         val amount = if (liters < 1) "menos de 1 litro" else "cerca de $liters ${if (liters == 1) "litro" else "litros"}"
         return "Atenção: o tanque está com $pct%, $amount." +
-            (rangeKm?.takeIf { it > 0 }?.let { " Dá uns ${CarState.num(it)} km com o combustível." } ?: "")
+            (rangeKm?.takeIf { it > 0 }?.let { " Pela BYD, dá uns ${CarState.num(it)} km com o combustível." } ?: "")
     }
 
     /**

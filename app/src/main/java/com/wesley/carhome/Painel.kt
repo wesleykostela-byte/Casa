@@ -111,6 +111,22 @@ object Painel {
     /** A janela do painel que o Jarvis abriu está aparecendo. */
     fun open(): Boolean = janela != null
 
+    /** v106: o painel do Jarvis pode ficar na tela? Ligado, em P e parado. */
+    internal fun parkedForPanel(gear: String?, speed: Double?, on: Boolean?): Boolean = on != false && gear == "P" && (speed ?: 0.0) < 1.0
+
+    /** v106: confere a cada atualização da janela; fora do P, sem leitura há mais de 2 s ou desligado, tira. Na linha da tela. */
+    internal fun guard() {
+        if (janela == null) return
+        val st = CarNow.fresh(2_000L)
+        val why = when {
+            st == null -> "a leitura do carro parou"
+            !parkedForPanel(st.gear, st.speed, st.on) -> "o carro saiu do P (${st.gear})"
+            else -> return
+        }
+        Registro.i(TAG, "$why: tirei a tela do painel (ela só fica parado em P)")
+        close()
+    }
+
     /** Tira a janela do painel. Na linha da tela. */
     fun close() {
         val v = janela ?: return
@@ -162,6 +178,13 @@ object Painel {
      */
     fun send(ctx: Context): String {
         val app = ctx.applicationContext
+        // v106 (auditoria): a janela cobre o painel de instrumentos inteiro (velocímetro e luzes de alerta originais). Até ser
+        // conferida no carro, só aparece parado em P, e sai sozinha ao sair do P, com a leitura do carro parada ou desligando
+        val st = CarNow.fresh(2_000L)
+        if (st == null || !parkedForPanel(st.gear, st.speed, st.on)) {
+            Registro.i(TAG, "não mandei para o painel: ${if (st == null) "sem leitura recente do carro" else "fora do P (${st.gear})"}")
+            return "Por segurança, só mostro no painel com o carro ligado e parado em P."
+        }
         val list = try { telas(app) } catch (e: Exception) { emptyList() }
         Registro.i(TAG, "mandar para o painel; telas: " + describe(list))
         val t = pick(list) ?: return "Não achei a tela do painel: a central mostrou ${list.size} tela" + (if (list.size == 1) "." else "s.")
@@ -226,6 +249,8 @@ class PainelView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
                 show(estradaNow(context, withHome = false))
             } catch (e: Exception) {
             }
+            // v106: a janela do Jarvis no painel só fica parado em P
+            try { Painel.guard() } catch (e: Exception) { }
             postDelayed(this, REFRESH_MS)
         }
     }

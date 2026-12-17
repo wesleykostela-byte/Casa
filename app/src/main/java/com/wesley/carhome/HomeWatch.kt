@@ -21,6 +21,8 @@ object HomeWatch {
     /** Chegou perto (até 150 m) e não passou da distância da pergunta em 3 min: está em casa, não pergunta mais. */
     const val SETTLE_MS = 3 * 60_000L
     private const val MIN_GAP_MS = 3 * 60_000L
+    /** v106: depois de um comando do portão (sinal de luz, botão, voz), as perguntas esperam o portão terminar. */
+    const val AFTER_COMMAND_MS = 3 * 60_000L
 
     enum class Event { NONE, ARRIVING, LEAVING }
 
@@ -47,7 +49,26 @@ object HomeWatch {
     }
 
     @Volatile private var watch = Watch()
-    @Volatile private var lastAskAt = 0L
+    /** v106: a espera é separada para a chegada e a saída (passar em frente de casa fazia a da saída ser descartada). */
+    @Volatile private var lastArriveAskAt = 0L
+    @Volatile private var lastLeaveAskAt = 0L
+    /** v106: as últimas distâncias de casa (hora pelo relógio de parede, metros), para saber se está chegando. */
+    private val recent = ArrayDeque<Pair<Long, Float>>()
+
+    /**
+     * Chegando agora? Alguma distância de 5 a 60 s atrás era pelo menos 15 m maior que a de agora. Sem casa salva ou sem
+     * posições, false.
+     */
+    fun approaching(now: Long = System.currentTimeMillis()): Boolean = synchronized(recent) { approachingIn(recent.toList(), now) }
+
+    internal fun approachingIn(list: List<Pair<Long, Float>>, now: Long): Boolean {
+        val cur = list.lastOrNull() ?: return false
+        if (now - cur.first > 15_000L) return false
+        return list.any { (t, d) -> now - t in 5_000L..60_000L && d >= cur.second + 15f }
+    }
+
+    /** O vigia acha que o carro está em casa (chegou a até 100 m e ainda não saiu a mais de 150 m com GPS bom). */
+    fun atHome(): Boolean = watch.wasHome
     @Volatile private var checking = false
     @Volatile private var cfg: Config? = null
 
@@ -57,6 +78,11 @@ object HomeWatch {
         val home = c.home() ?: return
         if (accuracy > 150f) return
         val d = CarLocation.distanceM(home.first, home.second, lat, lon)
+        synchronized(recent) {
+            val now = System.currentTimeMillis()
+            recent.addLast(now to d)
+            while (recent.isNotEmpty() && (now - recent.first().first > 90_000L || recent.size > 120)) recent.removeFirst()
+        }
         // a pergunta só aparece onde o portão já pode abrir (limite de distância em Configurações)
         val arrive = minOf(c.gateArriveM.toFloat(), c.homeRadius.toFloat())
         val ev = synchronized(this) {
@@ -72,7 +98,15 @@ object HomeWatch {
     }
 
     private fun check(ctx: Context, arriving: Boolean, d: Float) {
-        if (checking || System.currentTimeMillis() - lastAskAt < MIN_GAP_MS) return
+        val now = System.currentTimeMillis()
+        val last = if (arriving) lastArriveAskAt else lastLeaveAskAt
+        if (checking || now - last in 0 until MIN_GAP_MS) return
+        // v106: um comando acabou de ser mandado (o sinal de luz, por exemplo): o sensor ainda não sabe para onde o portão
+        // foi, e um "sim" agora apertaria de novo (reabrindo o que acabou de fechar)
+        if (now - Brain.lastCommandAt in 0 until AFTER_COMMAND_MS) {
+            Registro.i("casa", "${if (arriving) "chegando" else "saindo"}: o portão foi acionado há pouco; não pergunto")
+            return
+        }
         checking = true
         val app = ctx.applicationContext
         Thread {
@@ -100,9 +134,9 @@ object HomeWatch {
     }
 
     private fun ask(ctx: Context, question: String, close: Boolean) {
-        lastAskAt = System.currentTimeMillis()
+        if (close) lastLeaveAskAt = System.currentTimeMillis() else lastArriveAskAt = System.currentTimeMillis()
         Registro.i("casa", "perguntei: $question")
-        Brain.askConfirm(question, close) { Brain.doGate(close, origin = if (close) "pergunta ao sair" else "pergunta ao chegar") }
+        Brain.askConfirm(question, close, flash = true) { Brain.doGate(close, origin = if (close) "pergunta ao sair" else "pergunta ao chegar") }
         Handler(Looper.getMainLooper()).post { OverlayService.ask(ctx, question) }
     }
 }

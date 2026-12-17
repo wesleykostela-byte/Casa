@@ -22,6 +22,9 @@ object CarLive {
      * central, que já trabalha no limite na partida (fila de 26 nos 8 núcleos em 13/12, 10:12).
      */
     const val PARKED_PERIOD_MS = 1_000L
+
+    /** v106: com a abertura aparecendo (ela tem de sumir na hora em que a marcha sai do P). */
+    const val INTRO_PERIOD_MS = 250L
     private const val TIMEOUT_MS = 2_500
 
     /** Sem leitura nova há tanto tempo, com esta leitura rodando: o número fica apagado na tela. */
@@ -57,7 +60,8 @@ object CarLive {
     }
 
     private fun wanted(app: Context): Boolean =
-        carOn && (KeepAlive.screenVisible || CarBubble.showing || Painel.visible || Abertura.showing) && Config(app).carEnabled
+        carOn && (KeepAlive.screenVisible || CarBubble.showing || Painel.visible || Abertura.showing || OverlayService.cardShowing) &&
+            Config(app).carEnabled
 
     /**
      * v90: com a aba Estrada aberta na tela, o painel traz também o ACC, a faixa e as luzes para a visão do carro
@@ -122,7 +126,7 @@ object CarLive {
                 Stats.lineIfDue(now)?.let { Registro.i("carro", it) }
                 // v79: a plaquinha de velocidade (GPS rápido e a leitura do Waze) anda junto com a leitura do painel
                 try { Limite.tick(app, CarLink.live?.speed) } catch (e: Exception) { }
-                Thread.sleep(delayAfter(ok, took, parked))
+                Thread.sleep(delayAfter(ok, took, parked, Abertura.showing))
             }
         } catch (e: InterruptedException) {
         } finally {
@@ -138,8 +142,9 @@ object CarLive {
      * Quanto esperar até a próxima leitura: meio segundo (1 s em P) menos o que esta levou. Se levou mais que isso,
      * espera o mesmo tanto (com o carro lento, o ritmo cai pela metade); se falhou, 1 s.
      */
-    internal fun delayAfter(ok: Boolean, tookMs: Long, parked: Boolean = false): Long {
-        val period = if (parked) PARKED_PERIOD_MS else PERIOD_MS
+    internal fun delayAfter(ok: Boolean, tookMs: Long, parked: Boolean = false, intro: Boolean = false): Long {
+        // v106: com a abertura na tela, 4 leituras por segundo mesmo em P (ela some na hora em que a marcha sai do P)
+        val period = if (intro) INTRO_PERIOD_MS else if (parked) PARKED_PERIOD_MS else PERIOD_MS
         return when {
             !ok -> 1_000L
             tookMs >= period -> tookMs.coerceAtMost(5_000L)

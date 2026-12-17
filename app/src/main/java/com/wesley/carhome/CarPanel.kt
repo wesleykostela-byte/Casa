@@ -57,7 +57,8 @@ class CarPanel(val root: View) {
             s.fuelRange?.let { "${CarState.num(it)} km a combustível" },
         )
         if (range.isNotEmpty()) {
-            row("Autonomia", range.joinToString(", ") + if (range.size == 2) ", ${CarState.num(s.range!!)} km no total" else "", false)
+            // v106: estes km são os da BYD (o Jarvis tem a conta dele na aba Estrada)
+            row("Autonomia (BYD)", range.joinToString(", ") + if (range.size == 2) ", ${CarState.num(s.range!!)} km no total" else "", false)
         }
         s.outside?.let { row("Lá fora", "$it °C", false) }
         acLine(s)?.let { row("Ar", it, false) }

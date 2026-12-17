@@ -662,8 +662,9 @@ object CarBubble {
 
     private fun refresh() {
         val v = view ?: return
-        // na tela do Jarvis os pneus já aparecem no painel
-        v.visibility = if (KeepAlive.screenVisible) View.GONE else View.VISIBLE
+        // na tela do Jarvis os pneus já aparecem no painel. v106: de ré, a janelinha e o pop-up somem (a câmera de ré fica
+        // livre) e voltam ao sair da ré
+        v.visibility = if (KeepAlive.screenVisible || CarNow.reversing()) View.GONE else View.VISIBLE
         if (v is EstradaPopupView) {
             val app = appCtx ?: return
             v.show(estradaNow(app, withHome = false))

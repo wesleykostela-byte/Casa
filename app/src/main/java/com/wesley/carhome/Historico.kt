@@ -229,10 +229,33 @@ object PneusLog {
             val last = samples.lastOrNull()
             if (last != null && now - last.at in 0 until EVERY_MS) return
             if (last != null && last.at > now + 60_000L) samples.clear()
-            samples += Sample(now, List(4) { s.tyres.getOrNull(it) })
+            val cur = List(4) { s.tyres.getOrNull(it) }
+            // v106 (auditoria): calibrou ou esvaziou um pneu: a conta do vazamento lento recomeça (senão a queda feita à mão
+            // num pneu virava "perdendo pressão aos poucos" por até uma semana)
+            if (last != null && calibrated(last.kpa, cur)) {
+                samples.clear()
+                Registro.i("pneus", "um pneu mudou 1,5 psi ou mais em relação aos outros de uma leitura para a outra (calibragem): a conta do vazamento lento recomeça")
+            }
+            samples += Sample(now, cur)
             while (samples.isNotEmpty() && samples.first().at < now - KEEP_MS) samples.removeAt(0)
             save()
         }
+    }
+
+    /**
+     * v106: calibrou (ou esvaziou) um pneu entre duas leituras? A diferença dele para a média dos outros mudou 1,5 psi
+     * (10,3 kPa) ou mais. O pneu esquentando sobe nos quatro juntos e não conta; um vazamento lento leva dias.
+     */
+    internal fun calibrated(a: List<Int?>, b: List<Int?>): Boolean = (0 until 4).any { i ->
+        val ra = relTo(a, i)
+        val rb = relTo(b, i)
+        ra != null && rb != null && kotlin.math.abs(rb - ra) >= 10.3
+    }
+
+    private fun relTo(k: List<Int?>, i: Int): Double? {
+        val own = k.getOrNull(i) ?: return null
+        val others = (0 until 4).filter { it != i }.mapNotNull { k.getOrNull(it) }
+        return if (others.size < 2) null else own - others.average()
     }
 
     fun snapshot(ctx: Context? = null): List<Sample> = synchronized(lock) {

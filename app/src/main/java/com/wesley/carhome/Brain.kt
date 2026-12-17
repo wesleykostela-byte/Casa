@@ -141,6 +141,8 @@ object Brain {
         c.city = here?.city ?: before?.first?.city
         c.region = here?.region ?: before?.first?.region
         var leftApp = false
+        // v106: o que já foi feito nesta fala (portão, janelas, luzes): se a conversa cair depois, a resposta conta
+        val acted = java.util.Collections.synchronizedList(mutableListOf<String>())
         val reply = try {
             c.chat(text, buildTools(), systemPrompt(here, before), cfg.webSearch, onText, stop) { name, args ->
                 if (name == "navegar" || name == "escolher_no_mapa" || name == "enviar_ao_jarvis") leftApp = true
@@ -150,17 +152,39 @@ object Brain {
                 // v78/v85: "abre o Jarvis" leva para a tela do app: a janelinha não fica ouvindo por cima dela
                 if (name == "abrir_app" && Regex("(?i)j[aá]rvis").containsMatchIn(args.optString("nome"))) leftApp = true
                 if (name == "trabalho_e_saida") work.set(true)
-                execTool(name, args)
+                execTool(name, args).also { r -> if (name in ACTIONS && !r.startsWith("Erro")) acted.add(r) }
             }
         } catch (e: Exception) {
-            if (stop() || e.message.orEmpty().contains("Canceled", true)) {
+            val cancelled = stop() || e.message.orEmpty().contains("Canceled", true)
+            if (cancelled) {
                 Registro.i("claude", "conversa cancelada")
             } else {
                 Registro.e("claude", "a conversa falhou", e)
             }
-            friendlyError(e)
+            if (acted.isNotEmpty()) {
+                // v106 (auditoria): sem isso a voz dizia só "estou sem internet", e o portão já tinha sido acionado
+                Registro.i("claude", "a conversa parou depois de ${acted.size} ação(ões): conto o que foi feito")
+                actionsSummary(acted.toList(), cancelled)
+            } else {
+                friendlyError(e)
+            }
         }
         return splitAnswer(reply, leftApp)
+    }
+
+    /** v106: sem notificação do Jarvis para responder, e o WhatsApp não pode abrir agora (carro andando). */
+    const val NO_REPLY_YET = "Sem notificação do Jarvis para responder agora."
+
+    /** v106: as ferramentas que fazem algo (para contar o que foi feito se a conversa cair no meio). */
+    private val ACTIONS = setOf(
+        "abrir_portao", "fechar_portao", "controlar_luz", "janelas_do_carro", "ar_do_carro", "porta_malas", "enviar_ao_jarvis",
+        "navegar", "painel_de_instrumentos", "protocolo",
+    )
+
+    /** "Abrindo o portão. Depois disso, perdi a conexão." */
+    internal fun actionsSummary(done: List<String>, cancelled: Boolean): String {
+        val feito = done.joinToString(" ") { it.trim().let { s -> if (s.endsWith(".") || s.endsWith("!") || s.endsWith("?")) s else "$s." } }
+        return "$feito " + if (cancelled) "Depois disso, parei." else "Depois disso, perdi a conexão."
     }
 
     /**
@@ -452,9 +476,20 @@ object Brain {
      * Devolve null quando pode acionar; senão, a frase dizendo por que não acionou.
      */
     private fun homeCheck(close: Boolean): String? {
-        val home = cfg.home() ?: return null
-        val radius = cfg.homeRadius
         val verb = if (close) "fechei" else "abri"
+        // v106 (auditoria): sem a casa salva o portão ficava liberado de qualquer distância; agora fica travado (falha
+        // fechado), a não ser liberado de longe com o PIN
+        val home = cfg.home() ?: run {
+            if (remoteLeft() > 0) {
+                Registro.i("portão", "sem a casa salva, mas liberado de longe: ${if (close) "fechar" else "abrir"}")
+                farCommand = true
+                return null
+            }
+            Registro.w("portão", "não acionei: a casa não está salva (sem ela não dá para saber a distância)")
+            return "Não $verb o portão: a casa não está salva em Configurações, então ele fica travado. " +
+                "Salve a casa, ou toque em Liberar de longe e digite o PIN."
+        }
+        val radius = cfg.homeRadius
         // posição de até 10 s (perto de casa o GPS entrega uma por segundo); mais velha, pede uma nova. Sem sinal, só vale a
         // última posição se o carro não andou desde ela, pelo hodômetro (v77: num estacionamento coberto, longe de casa,
         // a tela liberou os botões sem posição nenhuma)
@@ -1138,7 +1173,8 @@ object Brain {
             listOf(WhatsAppSender.BUSINESS, "com.whatsapp")).distinct()
     }
 
-    fun doSendJarvis(message: String): String {
+    /** [notifyOnly] (v106): só pelo "Responder" da notificação, sem abrir o WhatsApp na tela (com o carro andando). */
+    fun doSendJarvis(message: String, notifyOnly: Boolean = false): String {
         Registro.i("whatsapp", "recado para o Jarvis do trabalho: \"${forLog(message.take(300))}\"")
         WhatsAppSender.returnToApp = !overlayMode
         if (message.isBlank()) return "Faltou a mensagem para o Jarvis."
@@ -1149,6 +1185,7 @@ object Brain {
         if (JarvisListener.replyViaNotification(ctx, message, whatsappOrder())) {
             return "Mensagem enviada ao Jarvis. A resposta dele será lida em voz alta quando chegar."
         }
+        if (notifyOnly) return NO_REPLY_YET
         // 2º: abre a conversa no WhatsApp e aperta Enviar
         // (o envio automático depende do serviço de acessibilidade estar rodando, não só ligado)
         val auto = WhatsAppSender.isEnabled(ctx) && WhatsAppSender.ensureRunning(ctx)
@@ -1269,13 +1306,18 @@ object Brain {
      * "quer que eu feche?"). Se a próxima fala for sim (ou vier um sinal de luz alta), faz [action]; se for
      * não, deixa para lá; qualquer outra coisa segue o caminho normal.
      */
-    fun askConfirm(question: String, close: Boolean, onNo: (() -> Unit)? = null, action: () -> String) {
+    /**
+     * Uma pergunta do app esperando "sim" ou "não". v106: o sinal de luz alta só responde às perguntas do portão
+     * ([flash]); as outras (posto no caminho, rota do trabalho, janelas ao desligar) são feitas andando ou sem relação
+     * com o portão, e ligar a luz alta para enxergar respondia "sim" sem querer.
+     */
+    fun askConfirm(question: String, close: Boolean, onNo: (() -> Unit)? = null, flash: Boolean = false, action: () -> String) {
         val p = Pending(pendingSeq.incrementAndGet(), question, System.currentTimeMillis(), close, onNo, action)
         pending?.done?.set(true)
         flashable?.done?.set(true)
         pending = p
-        flashable = p
-        try { FlashYes.watch(ctx, p.id) } catch (e: Throwable) { }
+        flashable = if (flash) p else null
+        if (flash) try { FlashYes.watch(ctx, p.id) } catch (e: Throwable) { }
     }
 
     /** Desiste da pergunta (ex.: o portão já foi fechado sozinho): um "sim" atrasado não aciona de novo. */

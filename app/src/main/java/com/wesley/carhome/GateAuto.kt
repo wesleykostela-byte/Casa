@@ -173,7 +173,7 @@ object GateAuto {
             }
             val question = if (close) ASK_CLOSE else ASK_OPEN
             Registro.i(TAG, "$why: " + (st?.let { "portão lido como ${it.name}; " } ?: "") + "perguntei: $question")
-            Brain.askConfirm(question, close = close) {
+            Brain.askConfirm(question, close = close, flash = true) {
                 if (close) closeWhenStopped(app) else Brain.doGate(close = false, origin = "pergunta da ré")
             }
             Handler(Looper.getMainLooper()).post { OverlayService.ask(app, question) }
