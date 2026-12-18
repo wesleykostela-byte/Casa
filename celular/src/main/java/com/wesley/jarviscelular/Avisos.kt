@@ -58,7 +58,7 @@ object Avisos {
         if (mudouEm != null && mudouEm > 0L && now - mudouEm in 0 until PORTAO_AVISO_MS) {
             val h = SimpleDateFormat("dd/MM 'às' HH:mm", Locale("pt", "BR")).format(Date(mudouEm))
             out += Aviso(
-                "portao-$mudouEm",
+                "portao-${mudouEm - e.acertoMs}",
                 "Mudança no portão do carro",
                 "No Jarvis do carro, mudaram ${e.portaoMudou ?: "a área do portão"} ($h). Se não foi você, confira as Configurações no carro.",
             )
@@ -70,7 +70,8 @@ object Avisos {
             if (itens.isNotEmpty()) {
                 val h = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(off))
                 val quando = if (e.desligadoAprox == true) "Desligado antes das $h" else "Desligado às $h"
-                out += Aviso("aberto-$off-${itens.size}", "O King ficou aberto", "$quando com " + junta(itens) + ".")
+                // v116 (auditoria CEL2-01): a chave pela hora como veio do carro (o acerto do relógio muda a cada estado)
+                out += Aviso("aberto-${off - e.acertoMs}-${itens.size}", "O King ficou aberto", "$quando com " + junta(itens) + ".")
             }
         } else if (e.ligado == true && now - e.em >= SEM_NOTICIA_MS) {
             // v106 (auditoria CEL-03): a última leitura é "ligado" e não veio mais nada há 10 minutos: o aviso do desligar
@@ -79,7 +80,7 @@ object Avisos {
             if (itens.isNotEmpty()) {
                 val h = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(e.em))
                 out += Aviso(
-                    "semnoticia-${e.em}",
+                    "semnoticia-${e.em - e.acertoMs}",
                     "O King pode ter ficado aberto",
                     "Sem notícias do carro desde $h. Na última leitura, com o carro ligado, estava com " + junta(itens) + ".",
                 )
@@ -88,7 +89,7 @@ object Avisos {
         val pneus = e.pneusAlerta.indices.filter { e.pneusAlerta[it] }
         if (pneus.isNotEmpty()) {
             // v106 (auditoria CEL-08): o dia da leitura, não o de hoje (a mesma leitura não avisa de novo depois da meia-noite)
-            val dia = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(e.em))
+            val dia = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(e.em - e.acertoMs))
             val nomes = pneus.map { "${EstadoCarro.PNEU[it]} (${e.pneusPsi.getOrNull(it)?.let { p -> "$p psi" } ?: "sem leitura"})" }
             out += Aviso("pneu-$dia", "Pneu com pressão baixa", "O carro avisou: pneu " + junta(nomes) + ".")
         }
@@ -150,9 +151,10 @@ object Avisos {
                 .setStyle(Notification.BigTextStyle().bigText(a.texto))
                 .setContentIntent(open)
                 .setAutoCancel(true)
-                .build()
             val id = if (a.key.startsWith("aberto-") || a.key.startsWith("semnoticia-")) ID_ABERTO else a.key.hashCode()
-            try { nm.notify(id, n) } catch (x: SecurityException) { }
+            // v116 (auditoria CEL2-01): o "ficou aberto" que só troca o texto do que já está na barra não toca de novo
+            if (id == ID_ABERTO) n.setOnlyAlertOnce(true)
+            try { nm.notify(id, n.build()) } catch (x: SecurityException) { }
             keys[a.key] = now
         }
         val o = org.json.JSONObject()

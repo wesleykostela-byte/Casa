@@ -548,8 +548,12 @@ class Config(ctx: Context) {
     /**
      * v106 (auditoria): com o PIN do portão cadastrado, o texto colado não muda a casa nem o raio (a tela pede o PIN);
      * [gateAreaSkipped] diz o que ficou de fora.
+     * v116 (segunda auditoria, SEG2-01): a proteção vale sozinha sempre que há PIN. Antes nascia desligada e só a tela de
+     * colar a ligava: a importação por arquivo trocava a casa e o raio sem PIN. Só a tela, com o PIN certo digitado há
+     * pouco, libera, por [gatePinOk].
      */
-    var protectGateArea = false
+    var gatePinOk = false
+    private val protectGateArea: Boolean get() = hasGatePin() && !gatePinOk
     val gateAreaSkipped = mutableListOf<String>()
 
     fun importFields(text: String): List<String> {

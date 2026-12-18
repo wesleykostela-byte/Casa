@@ -103,8 +103,12 @@ object FlashYes {
                     if (shortFlashEnded(prev, v, riseAt, at)) {
                         riseAt = 0L
                         // v106: andando rápido não é resposta para o portão (é sinal para outro carro)
-                        val speed = CarNow.fresh(3_000L)?.speed
-                        if (speed != null && speed > GateFlash.MAX_KMH) {
+                        // v116 (auditoria USO2-04): sem a velocidade de agora, lê o carro; sem conseguir, não vale (antes
+                        // valia a qualquer velocidade)
+                        val speed = CarNow.fresh(3_000L)?.speed ?: CarNow.readNow(app)?.speed
+                        if (speed == null) {
+                            Registro.i(TAG, "sinal de luz sem a velocidade do carro: não vale como \"sim\"")
+                        } else if (speed > GateFlash.MAX_KMH) {
                             Registro.i(TAG, "sinal de luz a ${speed.toInt()} km/h: não vale como \"sim\"")
                         } else {
                             lastYesAt = at

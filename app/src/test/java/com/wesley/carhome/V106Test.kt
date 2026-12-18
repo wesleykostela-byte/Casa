@@ -22,18 +22,19 @@ class V106Test {
     @Test
     fun portaoPeloSinalSoNoMomentoCerto() {
         // chegando devagar: vale
-        assertNull(GateFlash.context(20.0, "D", 120f, approaching = true, atHome = false, onForMs = 30 * 60_000L))
+        assertNull(GateFlash.context(20.0, "D", 120f, approaching = true, stillAtHome = false))
         // saindo de ré: vale
-        assertNull(GateFlash.context(4.0, "R", 30f, approaching = false, atHome = true, onForMs = 60_000L))
-        // logo depois de ligar em casa (saindo, ainda em D devagar): vale
-        assertNull(GateFlash.context(12.0, "D", 170f, approaching = false, atHome = false, onForMs = 2 * 60_000L))
+        assertNull(GateFlash.context(4.0, "R", 30f, approaching = false, stillAtHome = true))
+        // logo depois de sair de casa (parado em casa há pouco, ainda em D devagar): vale
+        assertNull(GateFlash.context(12.0, "D", 170f, approaching = false, stillAtHome = true))
         // passando rápido pela rua de casa, piscando para alguém: não vale
-        assertEquals("a 50 km/h", GateFlash.context(50.0, "D", 150f, approaching = true, atHome = false, onForMs = 30 * 60_000L))
-        // passando devagar sem estar chegando nem saindo (ligado há tempo): não vale
-        assertNotNull(GateFlash.context(20.0, "D", 150f, approaching = false, atHome = false, onForMs = 30 * 60_000L))
-        // sem a velocidade: só bem na frente do portão
-        assertNotNull(GateFlash.context(null, null, 120f, approaching = true, atHome = false, onForMs = null))
-        assertNull(GateFlash.context(null, null, 40f, approaching = false, atHome = false, onForMs = null))
+        assertEquals("a 50 km/h", GateFlash.context(50.0, "D", 150f, approaching = true, stillAtHome = false))
+        // passando devagar sem estar chegando nem saindo: não vale
+        assertNotNull(GateFlash.context(20.0, "D", 150f, approaching = false, stillAtHome = false))
+        // sem a velocidade: não vale (v116: nem bem na frente do portão; de ré, sim)
+        assertNotNull(GateFlash.context(null, null, 120f, approaching = true, stillAtHome = false))
+        assertNotNull(GateFlash.context(null, null, 40f, approaching = false, stillAtHome = false))
+        assertNull(GateFlash.context(null, "R", 40f, approaching = false, stillAtHome = false))
     }
 
     @Test
@@ -47,14 +48,14 @@ class V106Test {
     @Test
     fun chegandoPelaDistancia() {
         val now = 1_000_000L
-        // 40 s atrás a 300 m, agora a 120 m: chegando
-        assertTrue(HomeWatch.approachingIn(listOf(now - 40_000L to 300f, now - 1_000L to 120f), now))
+        // v116: a distância caindo agora (de 4 a 12 s antes, mais longe): chegando
+        assertTrue(HomeWatch.approachingIn(listOf(now - 11_000L to 160f, now - 6_000L to 140f, now - 1_000L to 120f), now))
         // parado no mesmo lugar: não
-        assertFalse(HomeWatch.approachingIn(listOf(now - 40_000L to 125f, now - 1_000L to 120f), now))
+        assertFalse(HomeWatch.approachingIn(listOf(now - 11_000L to 125f, now - 6_000L to 122f, now - 1_000L to 120f), now))
         // indo embora: não
-        assertFalse(HomeWatch.approachingIn(listOf(now - 40_000L to 50f, now - 1_000L to 120f), now))
+        assertFalse(HomeWatch.approachingIn(listOf(now - 11_000L to 50f, now - 1_000L to 120f), now))
         // a posição mais nova é velha (mais de 15 s): não sabe
-        assertFalse(HomeWatch.approachingIn(listOf(now - 50_000L to 300f, now - 20_000L to 120f), now))
+        assertFalse(HomeWatch.approachingIn(listOf(now - 30_000L to 300f, now - 20_000L to 120f), now))
         assertFalse(HomeWatch.approachingIn(emptyList(), now))
     }
 
@@ -116,7 +117,7 @@ class V106Test {
         val cfg = Config(app)
         cfg.setHome(1.5, 2.5)
         cfg.homeRadius = 300
-        cfg.protectGateArea = true
+        cfg.setGatePin("4321")   // v116: com PIN, a proteção vale sozinha
         val keys = cfg.importFields("casa_coordenadas=1.6, 2.6\nportao_raio=900\nmodelo=claude-haiku-5-5")
         assertEquals(listOf("casa_coordenadas", "portao_raio"), cfg.gateAreaSkipped.toList())
         assertTrue("modelo" in keys)
@@ -125,10 +126,12 @@ class V106Test {
         // a mesma casa (só formatada diferente) não conta como mudança
         cfg.importFields("casa_coordenadas=1.5000001, 2.5000001")
         assertTrue(cfg.gateAreaSkipped.isEmpty())
-        // sem PIN (sem proteção): muda como antes, e o raio tem teto de 1 km
-        cfg.protectGateArea = false
+        // com o PIN digitado na tela (ou sem PIN): muda como antes, e o raio tem teto de 1 km
+        cfg.gatePinOk = true
         cfg.importFields("portao_raio=50000")
         assertEquals(1_000, cfg.homeRadius)
+        cfg.gatePinOk = false
+        cfg.put("gate_pin_hash", "")
         cfg.clearHome()
     }
 

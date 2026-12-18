@@ -112,9 +112,12 @@ class SettingsActivity : AppCompatActivity() {
             if (uri == null) return@registerForActivityResult
             try {
                 val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                // v116 (auditoria SEG2-01): com PIN, a casa e o raio do portão só mudam com o PIN digitado, como no colar
+                cfg.gatePinOk = !gatePinNeeded()
                 val n = cfg.importText(text)
                 fillFields()
-                tvResult.text = "Importados $n campos do arquivo."
+                Registro.i("configurações", "arquivo importado: $n campos" + if (cfg.gateAreaSkipped.isEmpty()) "" else " (sem a área do portão)")
+                tvResult.text = "Importados $n campos do arquivo." + gateAreaNote()
             } catch (e: Exception) {
                 tvResult.text = "Não consegui ler o arquivo: ${e.message}"
             }
@@ -247,7 +250,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnPaste).setOnClickListener {
             val box = findViewById<EditText>(R.id.etPaste)
-            cfg.protectGateArea = gatePinNeeded()
+            cfg.gatePinOk = !gatePinNeeded()
             val keys = cfg.importFields(box.text.toString())
             if (keys.isNotEmpty()) {
                 box.setText("")
@@ -1017,7 +1020,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun importPendingPaste() {
         val box = findViewById<EditText>(R.id.etPaste) ?: return
         if (box.text.isNullOrBlank()) return
-        cfg.protectGateArea = gatePinNeeded()
+        cfg.gatePinOk = !gatePinNeeded()
         if (cfg.importFields(box.text.toString()).isNotEmpty()) {
             box.setText("")
             fillFields()
@@ -1037,7 +1040,7 @@ class SettingsActivity : AppCompatActivity() {
 
     /** O aviso de que a casa e o raio não mudaram pelo texto colado (com PIN, mudam só na tela). */
     private fun gateAreaNote(): String =
-        if (cfg.gateAreaSkipped.isEmpty()) "" else " A casa e a distância do portão não mudaram pelo texto colado: com o PIN cadastrado, mude na tela (o app pede o PIN)."
+        if (cfg.gateAreaSkipped.isEmpty()) "" else " A casa e a distância do portão não mudaram pela importação: com o PIN cadastrado, mude na tela (o app pede o PIN)."
 
     /** Até quando o PIN digitado aqui vale para outras mudanças (5 minutos, pelo relógio desde que a central ligou). */
     private var pinOkUntil = 0L

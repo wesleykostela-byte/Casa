@@ -234,6 +234,8 @@ object CarWatch {
         }
         // v85: parou em P agora (a chave da BYD de inicialização automática, se ficou pendente)
         val parked = parkedNow(s.gear, s.speed)
+        // v116 (auditoria USO2-01): parado em casa (para o portão pelo sinal de luz saber que é "saindo de casa")
+        if (on) try { HomeWatch.onCarReading(app, s.gear, s.speed) } catch (e: Exception) { }
         if (justParked(wasParked, parked)) onParked(app)
         if (parked != null) wasParked = parked
         // v106: desde quando está ligado (o portão pelo sinal de luz vale nos primeiros minutos, saindo de casa)

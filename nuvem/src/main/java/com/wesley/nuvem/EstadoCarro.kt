@@ -84,6 +84,12 @@ data class EstadoCarro(
     val portaoMudouEm: Long? = null,
     /** O que mudou: "a casa", "o raio", "o PIN" (ou juntos: "a casa e o raio"). */
     val portaoMudou: String? = null,
+    /**
+     * v116 (segunda auditoria, CEL2-01): quanto [corrigido] somou aos horários (0 = como vieram do carro). Não vai para
+     * o JSON. As chaves dos avisos usam as horas sem o acerto, que não mudam de um estado para outro (o acerto muda alguns
+     * milissegundos a cada envio).
+     */
+    val acertoMs: Long = 0L,
 ) {
     /** Quanto o relógio da central está atrasado (positivo) ou adiantado (negativo) em relação ao servidor; 0 = sem saber. */
     val desvioMs: Long get() = servidorEm?.let { it - em }?.takeIf { kotlin.math.abs(it) >= DESVIO_MIN_MS } ?: 0L
@@ -95,7 +101,10 @@ data class EstadoCarro(
     fun corrigido(): EstadoCarro {
         val d = desvioMs
         if (d == 0L) return this
-        return copy(em = em + d, desligadoEm = desligadoEm?.plus(d), localEm = localEm?.plus(d), portaoMudouEm = portaoMudouEm?.plus(d))
+        return copy(
+            em = em + d, desligadoEm = desligadoEm?.plus(d), localEm = localEm?.plus(d), portaoMudouEm = portaoMudouEm?.plus(d),
+            acertoMs = acertoMs + d,
+        )
     }
 
     /** Em casa (até 100 m da casa salva no carro). */

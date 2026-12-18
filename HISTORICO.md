@@ -2,6 +2,20 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 116: portão e direção (segunda auditoria)
+
+- **Portão pelo sinal de luz só chegando ou saindo de verdade (USO2-01):** chegando é a distância caindo agora (antes, passando
+  em frente de casa, continuava "chegando" depois de passar), e bem na frente do portão só até 15 km/h; saindo é de ré ou
+  parado em casa há até 2 minutos (o "ligado há 5 minutos" saiu). Sem a velocidade do carro, só de ré.
+- **O aviso "O portão pode ter ficado aberto" não some mais** depois de um comando ao sair: o sensor é conferido de novo uns
+  3 minutos depois, e o aviso vem se o portão não estiver fechado.
+- **Dois sinais logo depois de abrir pela voz, pela tela ou pelo "sim" não apertam o portão de novo (USO2-02)**, e o comando do
+  sinal de luz sem confirmação da Tuya conta como comando.
+- **A ré segura as janelas do Jarvis até outra marcha ser lida (USO2-04)**; sem a velocidade, o "sim" pela luz alta não vale e a
+  saída de casa conta o carro como andando (o pedido ao Jarvis do trabalho não abre o WhatsApp no trajeto).
+- **Importar por arquivo também pede o PIN para mudar a casa e o raio do portão (SEG2-01).**
+- **Celular:** com o relógio da central fora, os avisos "ficou aberto" e "Mudança no portão" não se repetem mais (CEL2-01).
+
 ## Versões 114 e 115: o recado por voz para o Jarvis da empresa
 
 - **114:** "manda mensagem pro meu Jarvis da empresa", "do serviço" ou "mandar para o meu Jarvis" vão direto para o Jarvis do
