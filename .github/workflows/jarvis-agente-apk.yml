@@ -1,0 +1,54 @@
+name: Jarvis Agente - APK
+
+# Branch separado do app do carro: só compila o Jarvis Agente (celular/tablet).
+# A release sai com --latest=false: o link "latest" do app do carro não muda.
+on:
+  push:
+    branches: ["jarvis-agente"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-agente-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/jarvis-agente'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Compilar APK
+        env:
+          KEYSTORE_FILE: ${{ github.workspace }}/app/jarvis-release.keystore
+          KEYSTORE_PASSWORD: "V63AauPlJBPro7UVEv8HKvi6"
+          KEY_ALIAS: jarvis
+        run: gradle --no-daemon assembleRelease
+      - name: Publicar release (sem virar a latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+        run: |
+          APK="JarvisAgente-v1.0.$N.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          gh release create "jarvis-agente-v1.0.$N" "$APK" \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Jarvis Agente v1.0.$N (celular/tablet)" \
+            --notes "Agente de voz para o S24 Ultra e o Tab S12 Ultra. Não é o app do carro. SHA-256: $SHA" \
+            --latest=false

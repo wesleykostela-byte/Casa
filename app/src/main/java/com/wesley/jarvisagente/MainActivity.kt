@@ -1,0 +1,177 @@
+package com.wesley.jarvisagente
+
+import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.util.TypedValue
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Tela de configuração: chave da API, modelo e permissões. */
+class MainActivity : Activity() {
+
+    private lateinit var prefs: Prefs
+    private lateinit var statusAcc: TextView
+    private lateinit var statusMic: TextView
+    private lateinit var statusKey: TextView
+
+    private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(28f), dp(20f), dp(40f))
+        }
+        fun h(t: String) = TextView(this).apply {
+            text = t; textSize = 18f; setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(22f), 0, dp(6f))
+        }
+        fun p(t: String) = TextView(this).apply { text = t; textSize = 14f; setPadding(0, dp(2f), 0, dp(6f)) }
+        fun b(t: String, onClick: () -> Unit) = Button(this).apply { text = t; setOnClickListener { onClick() } }
+
+        col.addView(TextView(this).apply {
+            text = "Jarvis Agente"; textSize = 26f; setTypeface(typeface, Typeface.BOLD)
+        })
+        col.addView(p("Toque na bolha flutuante e fale. Comandos simples rodam no aparelho; o resto vai para o Claude, que vê a tela e age por você. Toque longo na bolha para parar."))
+
+        // 1. Status
+        col.addView(h("Situação"))
+        statusAcc = p(""); statusMic = p(""); statusKey = p("")
+        col.addView(statusAcc); col.addView(statusMic); col.addView(statusKey)
+
+        // 2. Chave
+        col.addView(h("1. Chave da API da Anthropic"))
+        col.addView(p("Fica guardada só neste aparelho. Crie em console.anthropic.com → API Keys."))
+        val keyField = EditText(this).apply {
+            hint = "sk-ant-…"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            if (prefs.apiKey.isNotEmpty()) setText(prefs.apiKey)
+        }
+        col.addView(keyField)
+        val modelField = EditText(this).apply {
+            hint = "modelo"
+            setText(prefs.model)
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        col.addView(p("Modelo (sonnet = equilíbrio; haiku = mais rápido e barato; opus = mais esperto):"))
+        col.addView(modelField)
+        val speakBox = CheckBox(this).apply { text = "Falar as respostas em voz alta"; isChecked = prefs.speak }
+        val confirmBox = CheckBox(this).apply { text = "Confirmar por voz antes de enviar, postar, comprar ou apagar"; isChecked = prefs.confirmSensitive }
+        col.addView(speakBox); col.addView(confirmBox)
+        col.addView(b("Salvar") {
+            prefs.apiKey = keyField.text.toString()
+            prefs.model = modelField.text.toString()
+            prefs.speak = speakBox.isChecked
+            prefs.confirmSensitive = confirmBox.isChecked
+            Toast.makeText(this, "Salvo", Toast.LENGTH_SHORT).show()
+            refresh()
+        })
+        col.addView(b("Testar chave") {
+            prefs.apiKey = keyField.text.toString(); prefs.model = modelField.text.toString()
+            testKey()
+        })
+
+        // 3. Permissões
+        col.addView(h("2. Microfone"))
+        col.addView(b("Permitir microfone") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) })
+
+        col.addView(h("3. Ativar o agente (Acessibilidade)"))
+        col.addView(p("Em Acessibilidade → Apps instalados → Jarvis Agente → ativar.\n\nSe aparecer \"Configuração restrita\": volte, abra Informações do app (botão abaixo) → menu ⋮ no canto → \"Permitir configurações restritas\", e tente de novo."))
+        col.addView(b("Abrir Acessibilidade") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+        col.addView(b("Informações do app") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        })
+
+        col.addView(h("4. Testar sem voz"))
+        val testField = EditText(this).apply { hint = "ex.: abra o relógio e mostre o relógio mundial" }
+        col.addView(testField)
+        col.addView(b("Executar") {
+            val svc = AgentService.instance
+            if (svc == null) { Toast.makeText(this, "Ative o agente na Acessibilidade primeiro", Toast.LENGTH_LONG).show(); return@b }
+            val t = testField.text.toString().trim()
+            if (t.isEmpty()) return@b
+            moveTaskToBack(true)
+            svc.runCommand(t)
+        })
+
+        col.addView(h("Dicas"))
+        col.addView(p("• Locais (sem internet): abrir app pelo nome, voltar, tela inicial, recentes, notificações, lanterna, volume, print, rolar, que horas são.\n• Pelo Claude: tudo o que envolve ler a tela, vários passos ou perguntas (\"pesquise no Maps restaurantes perto de mim\", \"qual prato você recomenda?\", \"mostre onde fica o NFC\").\n• Diga \"para\" ou toque longo na bolha para interromper."))
+
+        setContentView(ScrollView(this).apply {
+            addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
+    }
+
+    override fun onResume() { super.onResume(); refresh() }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refresh()
+    }
+
+    private fun accessibilityOn(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        val me = ComponentName(this, AgentService::class.java).flattenToString()
+        return enabled.split(':').any { it.equals(me, ignoreCase = true) }
+    }
+
+    private fun refresh() {
+        fun mark(ok: Boolean, t: String, v: TextView) {
+            v.text = (if (ok) "✅ " else "⚠️ ") + t
+            v.setTextColor(if (ok) Color.rgb(102, 187, 106) else Color.rgb(255, 167, 38))
+        }
+        mark(accessibilityOn(), if (accessibilityOn()) "Agente ativo (bolha na tela)" else "Agente desativado — ative na Acessibilidade", statusAcc)
+        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        mark(mic, if (mic) "Microfone liberado" else "Microfone não liberado", statusMic)
+        val key = prefs.apiKey.isNotBlank()
+        mark(key, if (key) "Chave configurada (${prefs.model})" else "Sem chave — só comandos locais", statusKey)
+    }
+
+    private fun testKey() {
+        statusKey.text = "Testando…"
+        Thread {
+            val msg = try {
+                val body = JSONObject().put("model", prefs.model).put("max_tokens", 20)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Diga só: ok")))
+                val c = (URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; doOutput = true; connectTimeout = 15000; readTimeout = 30000
+                    setRequestProperty("content-type", "application/json")
+                    setRequestProperty("x-api-key", prefs.apiKey)
+                    setRequestProperty("anthropic-version", "2023-06-01")
+                }
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = c.responseCode
+                val txt = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
+                c.disconnect()
+                when (code) {
+                    in 200..299 -> "✅ Chave funcionando com ${prefs.model}"
+                    401 -> "❌ Chave inválida"
+                    404 -> "❌ Modelo \"${prefs.model}\" não encontrado"
+                    else -> "❌ Erro $code: " + (try { JSONObject(txt).getJSONObject("error").getString("message") } catch (_: Exception) { txt.take(120) })
+                }
+            } catch (e: Exception) { "❌ Sem conexão: ${e.javaClass.simpleName}" }
+            runOnUiThread { statusKey.text = msg }
+        }.start()
+    }
+}

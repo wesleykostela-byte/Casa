@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis Agente</string>
+    <string name="acc_desc">Permite que o Jarvis veja a tela, toque, role e abra apps quando você pedir por voz. Ele só age depois de um comando seu (toque na bolha).</string>
+</resources>
