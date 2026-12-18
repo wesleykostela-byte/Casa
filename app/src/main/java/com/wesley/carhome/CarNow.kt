@@ -24,15 +24,19 @@ object CarNow {
     const val REVERSE_HOLD_MS = 2 * 60_000L
 
     /** A leitura mais nova que trouxe a marcha. */
-    fun lastGear(): CarState? = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).filter { it.gear != null }.maxByOrNull { it.gotAt }
+    fun lastGear(): CarState? = newestGear(listOfNotNull(CarLink.live, CarLink.quick, CarLink.full))
+
+    internal fun newestGear(states: List<CarState>): CarState? = states.filter { it.gear != null }.maxByOrNull { it.gotAt }
 
     /**
      * De ré agora: as janelas do Jarvis não podem cobrir a câmera.
      * v116 (auditoria USO2-04): a última marcha lida conta até uma leitura nova dizer outra. Antes só valia uma leitura de
      * até 3 s, e na partida (com as leituras atrasando) as janelas voltavam por instantes por cima da câmera de ré.
      */
-    fun reversing(now: Long = SystemClock.elapsedRealtime()): Boolean =
-        lastGear()?.let { it.gear == "R" && ageMs(it, now) <= REVERSE_HOLD_MS } ?: false
+    fun reversing(now: Long = SystemClock.elapsedRealtime()): Boolean = reversingIn(listOfNotNull(CarLink.live, CarLink.quick, CarLink.full), now)
+
+    internal fun reversingIn(states: List<CarState>, now: Long): Boolean =
+        newestGear(states)?.let { it.gear == "R" && ageMs(it, now) <= REVERSE_HOLD_MS } ?: false
 
     /**
      * Lê o carro agora (até [timeoutMs]) para uma decisão de segurança: a marcha e a velocidade de agora, não as de

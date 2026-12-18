@@ -74,21 +74,18 @@ class V116Test {
     /** USO2-04: a ré lida segura as janelas até outra marcha ser lida (antes, a leitura passando de 3 s as soltava). */
     @Test
     fun reSeguraAteOutraMarcha() {
-        CarLink.full = null
-        CarLink.quick = null
-        CarLink.live = CarState(JSONObject().put("ok", true).put("marcha", "R"))
-        val at = CarLink.live!!.gotAt
-        assertTrue(CarNow.reversing(at + 10_000L))
-        assertFalse(CarNow.reversing(at + 3 * 60_000L))
+        val re = CarState(JSONObject().put("ok", true).put("marcha", "R"))
+        val at = re.gotAt
+        assertTrue(CarNow.reversingIn(listOf(re), at + 10_000L))
+        assertFalse(CarNow.reversingIn(listOf(re), at + 3 * 60_000L))
         // uma leitura sem a marcha não solta a ré; uma com outra marcha, sim (o relógio do teste só anda com o sleep)
         android.os.SystemClock.sleep(1_000L)
-        CarLink.quick = CarState(JSONObject().put("ok", true).put("velocidade", 3))
-        assertTrue(CarNow.reversing(at + 10_000L))
+        val semMarcha = CarState(JSONObject().put("ok", true).put("velocidade", 3))
+        assertTrue(CarNow.reversingIn(listOf(semMarcha, re), at + 10_000L))
         android.os.SystemClock.sleep(1_000L)
-        CarLink.quick = CarState(JSONObject().put("ok", true).put("marcha", "D"))
-        assertFalse(CarNow.reversing(CarLink.quick!!.gotAt + 1_000L))
-        CarLink.live = null
-        CarLink.quick = null
+        val drive = CarState(JSONObject().put("ok", true).put("marcha", "D"))
+        assertFalse(CarNow.reversingIn(listOf(re, drive), drive.gotAt + 1_000L))
+        assertFalse(CarNow.reversingIn(emptyList(), at))
     }
 
     /** SEG2-01: a importação por arquivo também respeita o PIN (antes só o texto colado). */
