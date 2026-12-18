@@ -54,8 +54,9 @@ data class EstadoCarro(
     /** Onde o carro está, por nome ("Rua X, Cidade"), quando a central sabe. */
     val lugar: String? = null,
     /**
-     * A distância até a casa salva no carro, em metros (a casa em si não sai do carro; v106: com o carro em casa, a posição
-     * também não vai).
+     * A distância até a casa salva no carro, em metros. As coordenadas da casa não saem do carro; v106: com o carro em casa,
+     * a posição também não vai; v117 (segunda auditoria, CEL2-06): a distância vai arredondada (de 100 em 100 m até 1 km,
+     * depois de km em km), e em casa a rua também não vai.
      */
     val casaM: Int? = null,
     /** Carregando na tomada (desligado e a bateria subindo). */
@@ -90,6 +91,10 @@ data class EstadoCarro(
      * milissegundos a cada envio).
      */
     val acertoMs: Long = 0L,
+    // ---------- v117 (segunda auditoria, SEG2-03/04) ----------
+    /** Um aviso de segurança do carro (PIN do portão errado várias vezes, posição falsa): quando (relógio da central) e o quê. */
+    val segurancaEm: Long? = null,
+    val seguranca: String? = null,
 ) {
     /** Quanto o relógio da central está atrasado (positivo) ou adiantado (negativo) em relação ao servidor; 0 = sem saber. */
     val desvioMs: Long get() = servidorEm?.let { it - em }?.takeIf { kotlin.math.abs(it) >= DESVIO_MIN_MS } ?: 0L
@@ -103,7 +108,7 @@ data class EstadoCarro(
         if (d == 0L) return this
         return copy(
             em = em + d, desligadoEm = desligadoEm?.plus(d), localEm = localEm?.plus(d), portaoMudouEm = portaoMudouEm?.plus(d),
-            acertoMs = acertoMs + d,
+            segurancaEm = segurancaEm?.plus(d), acertoMs = acertoMs + d,
         )
     }
 
@@ -170,6 +175,7 @@ data class EstadoCarro(
         desligadoAprox?.let { o.put("desligado_aprox", it) }
         servidorEm?.let { o.put("srv", it) }
         portaoMudouEm?.let { o.put("portao_mudou", JSONObject().put("em", it).put("o_que", portaoMudou ?: "")) }
+        segurancaEm?.let { o.put("seguranca", JSONObject().put("em", it).put("texto", seguranca ?: "")) }
         return o
     }
 
@@ -305,6 +311,8 @@ data class EstadoCarro(
                 servidorEm = o.longOrNull("srv"),
                 portaoMudouEm = o.optJSONObject("portao_mudou")?.longOrNull("em"),
                 portaoMudou = o.optJSONObject("portao_mudou")?.optString("o_que")?.ifBlank { null },
+                segurancaEm = o.optJSONObject("seguranca")?.longOrNull("em"),
+                seguranca = o.optJSONObject("seguranca")?.optString("texto")?.ifBlank { null },
             )
         }
 

@@ -23,6 +23,20 @@ import com.wesley.nuvem.EstadoCarro
  * carro (janelas, portas, travas e os pneus desenhados no lugar deles), as últimas viagens, a economia e os detalhes.
  */
 class Tela(private val ctx: Context) {
+    /**
+     * v117 (segunda auditoria, CEL2-07): o botão Atualizar da tela do carro montada por último: o "Atualizando..." troca só
+     * o texto dele, sem montar a tela inteira de novo (o leitor de tela perdia o lugar a cada 20 s).
+     */
+    var botaoAtualizar: android.widget.Button? = null
+        private set
+
+    fun atualizando(sim: Boolean) {
+        botaoAtualizar?.apply {
+            text = if (sim) "Atualizando..." else "Atualizar"
+            isEnabled = !sim
+        }
+    }
+
     private val density = ctx.resources.displayMetrics.density
     fun dp(v: Float): Int = (v * density).toInt()
 
@@ -140,7 +154,10 @@ class Tela(private val ctx: Context) {
             })
         }
         head.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(button(if (atualizando) "Atualizando..." else "Atualizar", false, acoes.atualizar).apply { isEnabled = !atualizando })
+        head.addView(button(if (atualizando) "Atualizando..." else "Atualizar", false, acoes.atualizar).apply {
+            isEnabled = !atualizando
+            botaoAtualizar = this
+        })
         root.addView(head)
         if (erro != null) root.addView(label("Não consegui atualizar agora: $erro.", 14f, ambar).apply { setPadding(0, dp(8f), 0, 0) })
         for (c in cartoes) {
@@ -161,7 +178,8 @@ class Tela(private val ctx: Context) {
 
         // 1) o que importa e a energia
         val hero = card(null)
-        val r = Formato.resumo(e)
+        // v117 (segunda auditoria, CEL2-03): a mesma regra do widget: "ligado" de mais de 3 minutos atrás não é "Rodando"
+        val r = Formato.widgetResumo(e, now)
         hero.addView(label(r.texto, 21f, if (r.tom == Formato.Tom.NEUTRO) ink else cor(r.tom), medium))
         val rings = pair(
             Ring(ctx, e.bateria, ciano, line, "bateria", e.autonomiaEletrica?.let { "${Formato.num(it)} km" }, if (e.carregando == true) "carregando" else null, semibold, regular),
@@ -210,7 +228,8 @@ class Tela(private val ctx: Context) {
         val trips = viagens.take(6)
         if (trips.isNotEmpty() || e.viagemKm != null) {
             val v = card("Viagens")
-            Formato.viagem(e)?.let { v.addView(label((if (e.ligado == true) "Agora: " else "A última: ") + it, 16f).apply { setPadding(0, 0, 0, dp(6f)) }) }
+            val agora = e.ligado == true && now - e.em < 3 * 60_000L
+            Formato.viagem(e)?.let { v.addView(label((if (agora) "Agora: " else "A última: ") + it, 16f).apply { setPadding(0, 0, 0, dp(6f)) }) }
             for (t in trips) {
                 v.addView(LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
@@ -340,8 +359,13 @@ class Tela(private val ctx: Context) {
             p.textAlign = Paint.Align.CENTER
             p.typeface = big
             p.color = color
+            // v117 (segunda auditoria, CEL2-07): com a fonte bem grande, o número não passa da borda do anel (cabe no miolo)
+            val big = pct?.let { "$it%" } ?: "--"
             p.textSize = 32 * fs
-            c.drawText(pct?.let { "$it%" } ?: "--", cx, cy + 11 * fs, p)
+            val inner = 2 * (r - 10 * d) * 0.86f
+            val w = p.measureText(big)
+            if (w > inner) p.textSize *= inner / w
+            c.drawText(big, cx, cy + p.textSize * 0.34f, p)
             p.typeface = small
             p.color = muted
             p.textSize = 14 * fs

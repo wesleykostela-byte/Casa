@@ -263,9 +263,27 @@ porta-malas e capô, pneus, onde o carro está (com "Ver no mapa" e "Ir até o c
 ## Segurança
 
 - As chaves ficam guardadas só na multimídia. Quem estiver com o carro destravado consegue abrir o portão, igual a um controle remoto, e também falar com o Jarvis pelo seu WhatsApp.
-- O app não abre nenhuma porta de entrada: só faz chamadas para fora (Tuya e Anthropic) e usa o WhatsApp que já está na central.
+- O que fica aberto e com quem o app fala: o ajudante do carro escuta só dentro da própria central (127.0.0.1, com senha), e
+  para isso o ADB por rede da central (porta 5555) fica ligado. Para fora, o app fala com a Tuya (portão e luzes), a Anthropic
+  (Claude), o Firebase (o app do celular), a TomTom (trânsito), o GitHub (a voz, uma vez), o Open-Meteo (tempo) e o
+  OpenStreetMap (mapas e limites), e usa o WhatsApp que já está na central.
 - O serviço de acessibilidade só age quando você pede: aperta "Enviar" no WhatsApp, lê a lista de lugares do Waze e percebe os dois toques no mudo. Fora disso, ele ignora o que passa na tela.
 - Apague a mensagem com o texto de configuração depois de importar: ela tem as suas chaves.
+
+## Onde fica cada coisa no código
+
+| O quê | Onde |
+|---|---|
+| A conversa por voz (o que é comando, o Claude, as perguntas de sim ou não) | `Brain.kt`, `Conversa.kt`, `ClaudeClient.kt` |
+| A trava do portão (distância, casa salva, PIN, liberar de longe) | `Portao.kt` (e o comando e o sensor no `Brain.kt`) |
+| Portão pelo sinal de luz, chegando e saindo de casa | `FlashWatch.kt`, `FlashYes.kt`, `HomeWatch.kt`, `GateAuto.kt` |
+| A leitura do carro (o ajudante que fala com a BYD) | `CarHelper.kt`, `CarBus.kt`, `CarLink.kt`, `CarLive.kt`, `CarWatch.kt`, `CarNow.kt` |
+| A voz | `Voice.kt`, `LocalTts.kt`, `VozBaixar.kt` |
+| A janelinha por cima dos outros apps e a tela principal | `OverlayService.kt`, `MainActivity.kt`, `MainScreen.kt` |
+| A aba Estrada e o mapa | `EstradaView.kt`, `CenaEstrada.kt`, `MapaRuas.kt` |
+| As configurações (ajustes, chaves e estado) | `Config.kt`, `ConfigSegredos.kt`, `ConfigEstado.kt`, `SettingsActivity.kt` |
+| O app do celular e o que vai para a nuvem | `Celular.kt` (no carro), módulo `nuvem` (Firebase e o formato do estado), módulo `celular` |
+| O registro (o log que você manda para o Claude) | `Registro.kt`, `LogShare.kt` |
 
 ## Como compilar e testar
 
@@ -274,14 +292,17 @@ Tudo roda no GitHub Actions; não precisa de Android Studio.
 - **Verificar (sem publicar):** roda em qualquer branch que não seja a `main`. Compila o APK de release, roda os testes dos três
   módulos (o app do carro como Android 10, o da central, e como Android 14) e o lint dos três. Teste falhando deixa a verificação
   vermelha. As telas montadas nos testes aparecem no log em base64.
-- **Gerar APK:** roda na `main`. Testes primeiro (falhou, não publica), depois o APK de release do carro e do celular, a assinatura
-  e a release `vN` com os dois APKs e o SHA-256 de cada um nas notas.
+- **Gerar APK:** roda na `main`, em dois passos. "compilar" roda os testes (falhou, não publica) e monta os APKs de release do
+  carro e do celular, sem nenhum segredo; "publicar" assina com a chave nova (o único que recebe a senha dela) e cria a
+  release `vN` com os dois APKs e o SHA-256 de cada um nas notas.
 - **Número da versão:** `VERSAO` = número da execução do "Gerar APK" + o número em `versao-salto.txt` (o salto existe para a
   numeração continuar de onde parou quando o fluxo foi recriado). O celular usa o mesmo número do carro.
 - **Compilar em casa:** `./gradlew assembleRelease` (o Gradle Wrapper do repositório baixa o Gradle 8.9, conferindo o SHA-256).
+  O APK feito em casa sai só com a chave antiga: desde a versão 108 ele não instala por cima do publicado (só a release, assinada
+  com a chave nova por rotação, instala). Serve para testar num aparelho sem o Jarvis.
 - **Voz embutida:** `tools/baixar-voz.sh --so-biblioteca` baixa a biblioteca sherpa-onnx numa versão fixa, conferindo o SHA-256.
-  A voz em si não entra no APK: o fluxo "Voz embutida (release)" (`voz.yml`, num branch `voz-*`) monta um zip sempre igual e o
-  publica na release fixa `voz-pt-br-3`; o app usa a voz que já está no aparelho ou baixa esse zip uma vez, conferindo o
+  A voz em si não entra no APK: o fluxo "Voz embutida (release)" (`voz.yml`, pelo botão, só da `main`) monta um zip sempre igual
+  e o publica na release fixa `voz-pt-br-3`, só se o SHA-256 for o que os apps conferem (voz nova é release nova); o app usa a voz que já está no aparelho ou baixa esse zip uma vez, conferindo o
   SHA-256 que está no código (`VozBaixar.kt`).
 - **Lint:** as regras ficam em `lint.xml` e os avisos antigos em `lint-baseline.xml` de cada módulo. Um erro novo (como um
   vazamento de memória ou um objeto criado durante o desenho) deixa a verificação vermelha.

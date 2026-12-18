@@ -62,10 +62,16 @@ object CarLink {
     @Volatile var listener: ((CarState) -> Unit)? = null
 
     /**
+     * v117 (segunda auditoria, EST2-01): o comando do ar espera o pior caso (ligar o ar e acertar duas zonas, com cada passo
+     * confirmado, soma uns 14 s de espera pelo carro, mais a fila): 30 s; o resto, 20 s.
+     */
+    internal fun defaultTimeout(cmd: String): Int = if (cmd.trimStart().startsWith("ar ")) 30_000 else 20_000
+
+    /**
      * Faz um pedido ao carro ("ler", "resumo", "janelas 0 fechar", "ar temp 22"...; ver [CarBus.handle])
      * e devolve a resposta. Lança [CarException] com a frase do problema.
      */
-    fun request(ctx: Context, cmd: String, timeoutMs: Int = 20_000): JSONObject {
+    fun request(ctx: Context, cmd: String, timeoutMs: Int = defaultTimeout(cmd)): JSONObject {
         val app = ctx.applicationContext
         val token = Config(app).carToken()
         val version = versionCode(app)
@@ -213,7 +219,7 @@ object CarLink {
             s.soTimeout = timeoutMs
             // v106 (auditoria EST-02): o prazo vai junto: se o ajudante só chegar ao pedido depois de o app desistir, ele não
             // executa (antes o ar ou a janela mudavam do nada, depois de o Jarvis dizer "o carro demorou demais")
-            val ask = if (sameVersion) "$token $cmd ${CarHelper.DEADLINE}${System.currentTimeMillis() + timeoutMs}" else "$token $cmd"
+            val ask = if (sameVersion) "$token $cmd ${CarHelper.DEADLINE}${CarHelper.now() + timeoutMs}" else "$token $cmd"
             s.getOutputStream().write("$ask\n".toByteArray(Charsets.UTF_8))
             s.getOutputStream().flush()
             val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine() ?: return null

@@ -24,12 +24,18 @@ concurrency:
   group: gerar-apk
   cancel-in-progress: false
 
+# v117 (segunda auditoria, SEG2-02): dois passos separados. "compilar" roda os testes e o Gradle (plugins e bibliotecas de
+# terceiros) sem nenhum segredo e sem poder escrever no repositório; "publicar" só assina, escreve as notas e publica, e é o
+# único que recebe a senha da chave nova (antes ela ficava no mesmo passo dos testes, onde um plugin comprometido poderia
+# lê-la). A publicação só sai da main.
 jobs:
-  build:
+  compilar:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -48,7 +54,10 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-4.14.1-android-all-29-34
+          # v117 (segunda auditoria, COD2-07): a chave muda junto com as versões do build (antes era um texto fixo: com o
+          # Robolectric novo, o cache velho voltaria sempre e nunca seria regravado); o anterior serve de ponto de partida
+          key: robolectric-${{ hashFiles('**/build.gradle.kts') }}-android-all-29-34-35
+          restore-keys: robolectric-
 
       - name: Cache da voz embutida
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -64,9 +73,13 @@ jobs:
       # O número da versão: o número da compilação mais o salto do arquivo versao-salto.txt. A compilação 98 virou a
       # versão 100 (o Mark 100); daí em diante segue 101, 102...
       - name: Número da versão
+        id: versao
         run: |
           SALTO=$(tr -dc '0-9' < versao-salto.txt 2>/dev/null || true)
-          echo "VERSAO=$(( GITHUB_RUN_NUMBER + ${SALTO:-0} ))" >> "$GITHUB_ENV"
+          V=$(( GITHUB_RUN_NUMBER + ${SALTO:-0} ))
+          # o Gradle lê VERSAO (versionCode e versionName dos dois apps); o publicar recebe pela saída do passo
+          echo "VERSAO=$V" >> "$GITHUB_ENV"
+          echo "versao=$V" >> "$GITHUB_OUTPUT"
 
       # com teste falhando, a release não sai
       - name: Testes
@@ -80,6 +93,33 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk CasaNoCarro.apk
           # v101: o app do celular (Jarvis Celular)
           cp celular/build/outputs/apk/release/celular-release.apk JarvisCelular.apk
+
+      # os APKs ainda sem a chave nova: o passo "publicar" assina
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apks-sem-chave-nova
+          retention-days: 1
+          path: |
+            CasaNoCarro.apk
+            JarvisCelular.apk
+
+  publicar:
+    needs: compilar
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSAO: ${{ needs.compilar.outputs.versao }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: apks-sem-chave-nova
 
       # SEG-01: a chave nova (a senha dela é o segredo ASSINATURA_SENHA; a chave fica cifrada em tools/). v108: sem o segredo, a
       # publicação para (uma versão só com a chave antiga não instalaria por cima da 108)

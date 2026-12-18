@@ -315,7 +315,7 @@
             android:text="Responder sim com um sinal de luz alta (bom quando o sensor de estacionamento apita)" />
         <TextView
             style="@style/Label"
-            android:text="PIN para liberar o portão de longe (4 a 8 números). Ele é pedido no Liberar de longe da tela principal; sem PIN, não dá para liberar." />
+            android:text="PIN para liberar o portão de longe (6 a 8 números). Ele é pedido no Liberar de longe da tela principal; sem PIN, não dá para liberar." />
         <EditText
             android:id="@+id/etGatePin"
             style="@style/Field"

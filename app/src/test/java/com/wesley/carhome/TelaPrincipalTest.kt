@@ -185,7 +185,7 @@ class TelaPrincipalTest {
         val bmp = Bitmap.createBitmap(860, root.measuredHeight, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bmp))
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "8-previsao.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "8-previsao.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         // o texto que o Claude recebe da ferramenta previsao_do_tempo
         File(dir, "tempo-resumo.txt").writeText(Weather.summary(f, now))
     }
@@ -214,7 +214,7 @@ class TelaPrincipalTest {
         val bmp = Bitmap.createBitmap(860, root.measuredHeight, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bmp))
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "$name.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         File(dir, "$name.txt").writeText(s.summary())
     }
 
@@ -305,7 +305,7 @@ class TelaPrincipalTest {
             }
         }
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "12-portao.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "12-portao.png").use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     /** A janelinha do carro: motor ligado (com um pneu baixo), desligado e sem leitura. */
@@ -338,7 +338,7 @@ class TelaPrincipalTest {
             canvas.restore()
         }
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "15-janelinha-carro.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "15-janelinha-carro.png").use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     /**
@@ -384,7 +384,7 @@ class TelaPrincipalTest {
         paint.textAlign = android.graphics.Paint.Align.RIGHT
         canvas.drawText("tracejado: tamanho de antes", right, (1080 + oldH) / 2 + 26 * d, paint)
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "16-janelinha-na-tela.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "16-janelinha-na-tela.png").use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     // v77: o consumo real no meio da linha da velocidade (medindo = ainda sem 5 L)
@@ -435,7 +435,7 @@ class TelaPrincipalTest {
         check(probe.actionAt(w / 2, h / 2) == EstradaPopupView.NONE) { "meio" }
         check(probe.actionAt(w / 2, 30 * d) == EstradaPopupView.NONE) { "velocidade" }
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "28-popup-estrada.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "28-popup-estrada.png").use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     /**
@@ -484,7 +484,7 @@ class TelaPrincipalTest {
         paint.textAlign = android.graphics.Paint.Align.CENTER
         canvas.drawText("(janelinha do radar)", right - v.measuredWidth / 2f, radarTop + 50 * d, paint)
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "29-popup-na-tela.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "29-popup-na-tela.png").use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     /**
@@ -522,7 +522,7 @@ class TelaPrincipalTest {
         canvas.drawColor(activity.getColor(R.color.bg))
         content.draw(canvas)
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "11-configuracoes.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "11-configuracoes.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         File(dir, "11-configuracoes.txt").writeText(texts.filter { it.isNotBlank() }.joinToString("\n"))
         println("tela 11-configuracoes: ${w}x${content.measuredHeight}")
         controller.pause().stop().destroy()
@@ -766,7 +766,7 @@ class TelaPrincipalTest {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bmp))
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "$name.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("tela $name: ${w}x$h")
     }
 }

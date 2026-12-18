@@ -51,7 +51,6 @@ object Avisos {
 
     /** O que avisar agora (as chaves já avisadas ficam de fora). */
     internal fun check(e: EstadoCarro, now: Long, avisados: Set<String>): List<Aviso> {
-        if (now - e.em > OLD_MS) return emptyList()
         val out = ArrayList<Aviso>()
         // v109 (auditoria SEG-03): a casa, o raio ou o PIN do portão mudou no carro: o dono fica sabendo (se não foi ele, confere)
         val mudouEm = e.portaoMudouEm
@@ -59,10 +58,19 @@ object Avisos {
             val h = SimpleDateFormat("dd/MM 'às' HH:mm", Locale("pt", "BR")).format(Date(mudouEm))
             out += Aviso(
                 "portao-${mudouEm - e.acertoMs}",
-                "Mudança no portão do carro",
+                "Mudança nas Configurações do carro",
                 "No Jarvis do carro, mudaram ${e.portaoMudou ?: "a área do portão"} ($h). Se não foi você, confira as Configurações no carro.",
             )
         }
+        // v117 (segunda auditoria, SEG2-03/04): PIN do portão errado várias vezes, posição falsa no carro
+        val segEm = e.segurancaEm
+        if (segEm != null && segEm > 0L && now - segEm in 0 until PORTAO_AVISO_MS && !e.seguranca.isNullOrBlank()) {
+            val h = SimpleDateFormat("dd/MM 'às' HH:mm", Locale("pt", "BR")).format(Date(segEm))
+            out += Aviso("seg-${segEm - e.acertoMs}", "Segurança do carro", "No Jarvis do carro, ${e.seguranca} ($h). Se não foi você, confira o carro.")
+        }
+        // v117 (segunda auditoria, CEL2-02): as mudanças no portão e os avisos de segurança valem por 2 dias, mesmo com a
+        // leitura velha (o celular que só olha o carro 6 horas depois ainda avisa); o resto, só com a leitura de até 6 horas
+        if (now - e.em > OLD_MS) return out.filter { it.key !in avisados }
         if (e.ligado == false) {
             val off = e.desligadoEm ?: e.em
             val itens = abertos(e)

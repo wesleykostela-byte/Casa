@@ -9,3 +9,7 @@ app/libs/
 app/src/main/assets/voz/
 tmpvoz/
 .voz-tmp/
+
+# Python
+__pycache__/
+*.pyc

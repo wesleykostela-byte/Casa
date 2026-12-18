@@ -114,15 +114,23 @@ object Painel {
     /** v106: o painel do Jarvis pode ficar na tela? Ligado, em P e parado. */
     internal fun parkedForPanel(gear: String?, speed: Double?, on: Boolean?): Boolean = on != false && gear == "P" && (speed ?: 0.0) < 1.0
 
+    /**
+     * v117: por que o Jarvis não pode ficar no painel agora (null = pode: ligado, em P e parado, com leitura de até 2 s).
+     * A mesma regra para a janela aberta pelo Jarvis e para a tela levada pelo Electro.
+     */
+    internal fun whyNotNow(): String? {
+        val st = CarNow.fresh(2_000L)
+        return when {
+            st == null -> "a leitura do carro parou"
+            !parkedForPanel(st.gear, st.speed, st.on) -> "o carro saiu do P (${st.gear})"
+            else -> null
+        }
+    }
+
     /** v106: confere a cada atualização da janela; fora do P, sem leitura há mais de 2 s ou desligado, tira. Na linha da tela. */
     internal fun guard() {
         if (janela == null) return
-        val st = CarNow.fresh(2_000L)
-        val why = when {
-            st == null -> "a leitura do carro parou"
-            !parkedForPanel(st.gear, st.speed, st.on) -> "o carro saiu do P (${st.gear})"
-            else -> return
-        }
+        val why = whyNotNow() ?: return
         Registro.i(TAG, "$why: tirei a tela do painel (ela só fica parado em P)")
         close()
     }

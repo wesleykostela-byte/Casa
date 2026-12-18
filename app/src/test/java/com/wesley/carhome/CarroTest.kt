@@ -233,7 +233,7 @@ class CarroTest {
     fun portaoLiberadoDeLongeSoComPin() {
         Brain.reload(app)
         Brain.cfg.gateRemoteUntil = 0L
-        Brain.cfg.gatePinLockUntil = 0L
+        Brain.cfg.gatePinLockLeftMs = 0L
         // sem PIN cadastrado não libera
         assertFalse(Brain.cfg.hasGatePin())
         assertTrue(Brain.unlockRemoteGate("1234").startsWith("Cadastre um PIN"))
@@ -251,7 +251,7 @@ class CarroTest {
         assertEquals(0, Brain.remoteLeft())
         Brain.unlockRemoteGate("0000"); Brain.unlockRemoteGate("0000")
         assertTrue(Brain.unlockRemoteGate("0000").contains("bloqueado por 5 minutos"))
-        assertTrue(Brain.unlockRemoteGate("4321").startsWith("O liberar de longe está bloqueado"))
+        assertTrue(Brain.unlockRemoteGate("4321").startsWith("O PIN está bloqueado"))
         // o PIN não fica guardado como número
         val prefs = app.getSharedPreferences("carhome", android.content.Context.MODE_PRIVATE).all.values.joinToString()
         assertFalse(prefs.contains("4321"))
@@ -291,8 +291,10 @@ class CarroTest {
             assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
 
             // v106 (auditoria EST-02): o pedido que chega depois de o app desistir dele não mexe no carro
+            // (v117: o prazo é pelo relógio desde que a central ligou; no teste ele só anda com o sleep)
+            android.os.SystemClock.sleep(5_000L)
             val late = Socket("127.0.0.1", CarLink.PORT).use { s ->
-                s.getOutputStream().write("$token janelas 0,1,2,3 abrir ${CarHelper.DEADLINE}${System.currentTimeMillis() - 1000}\n".toByteArray())
+                s.getOutputStream().write("$token janelas 0,1,2,3 abrir ${CarHelper.DEADLINE}${CarHelper.now() - 1000}\n".toByteArray())
                 s.getOutputStream().flush()
                 BufferedReader(InputStreamReader(s.getInputStream())).readLine()
             }
@@ -300,7 +302,7 @@ class CarroTest {
             assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
             // dentro do prazo, vale
             val onTime = Socket("127.0.0.1", CarLink.PORT).use { s ->
-                s.getOutputStream().write("$token janelas 3 abrir ${CarHelper.DEADLINE}${System.currentTimeMillis() + 20_000}\n".toByteArray())
+                s.getOutputStream().write("$token janelas 3 abrir ${CarHelper.DEADLINE}${CarHelper.now() + 20_000}\n".toByteArray())
                 s.getOutputStream().flush()
                 BufferedReader(InputStreamReader(s.getInputStream())).readLine()
             }

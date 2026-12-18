@@ -35,23 +35,24 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-4.14.1-android-all-29-34
+          # v117 (segunda auditoria, COD2-07): a chave muda junto com as versões do build (antes era um texto fixo: com o
+          # Robolectric novo, o cache velho voltaria sempre e nunca seria regravado); o anterior serve de ponto de partida
+          key: robolectric-${{ hashFiles('**/build.gradle.kts') }}-android-all-29-34-35
+          restore-keys: robolectric-
 
       - name: Baixar biblioteca de voz
         run: bash tools/baixar-voz.sh --so-biblioteca
 
-      # v107 (auditoria COD-13): sem a linha de base de algum módulo, cria antes de compilar (o lint vital da release pararia
-      # o build) e mostra no log, em base64, para ela entrar no repositório
-      - name: Linha de base do lint (só se faltar)
+      # v107 (auditoria COD-13): as linhas de base do lint ficam no repositório. v117 (segunda auditoria, COD2-07): faltando
+      # alguma, a verificação para (antes criava uma na hora, que engolia todos os avisos daquele módulo, e o lint passava)
+      - name: Linha de base do lint
         run: |
-          if [ ! -f app/lint-baseline.xml ] || [ ! -f celular/lint-baseline.xml ] || [ ! -f nuvem/lint-baseline.xml ]; then
-            ./gradlew lintDebug --continue --no-daemon -Dlint.baselines.continue=true || true
-            for m in app celular nuvem; do
-              echo "===== BASE $m"
-              gzip -9c "$m/lint-baseline.xml" 2>/dev/null | base64 -w 76 || true
-              echo "===== FIM"
-            done
-          fi
+          for m in app celular nuvem; do
+            if [ ! -f "$m/lint-baseline.xml" ]; then
+              echo "Falta $m/lint-baseline.xml: gere com ./gradlew :$m:updateLintBaseline e ponha no repositório."
+              exit 1
+            fi
+          done
 
       # o APK de release, como o publicado (pega também o lint vital da release)
       - name: Compilar
@@ -94,6 +95,8 @@ jobs:
       # v107 (auditoria COD-13): o lint dos três módulos aparece no log (antes só o do carro), e um erro novo (fora da linha de
       # base de cada módulo) deixa a verificação vermelha
       - name: Lint
+        # v117 (auditoria COD2-07): roda mesmo com teste falhando (os dois resultados no mesmo log)
+        if: always()
         run: |
           set +e
           ./gradlew lintDebug --continue --no-daemon

@@ -82,7 +82,7 @@ class CelularTest {
         // a imagem em tamanho de tela de celular comum (1/3 dos pixels do xxhdpi = 1 dp por pixel)
         val small = Bitmap.createScaledBitmap(bmp, w / 3, h / 3, true)
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "$name.png").use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("tela $name: ${small.width}x${small.height}")
     }
 
@@ -139,7 +139,7 @@ class CelularTest {
             y += v.measuredHeight + gap
         }
         val out = Bitmap.createScaledBitmap(bmp, w * 2 / 3, h * 2 / 3, true)
-        File(File("build/telas").apply { mkdirs() }, "$name.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(File("build/telas").apply { mkdirs() }, "$name.png").use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("tela $name: ${out.width}x${out.height}")
     }
 
@@ -279,7 +279,7 @@ class CelularTest {
         // v109 (auditoria SEG-03): a casa ou o raio do portão mudou no carro: avisa uma vez
         val mudou = exemplo(now, true, pneuAlerta = false).copy(portaoMudouEm = now - 5 * 60_000L, portaoMudou = "a casa e o raio")
         val p = Avisos.check(mudou, now, emptySet()).single()
-        assertEquals("Mudança no portão do carro", p.titulo)
+        assertEquals("Mudança nas Configurações do carro", p.titulo)   // v117: também os números (SEG2-05)
         assertEquals("No Jarvis do carro, mudaram a casa e o raio (16/12 às 18:35). Se não foi você, confira as Configurações no carro.", p.texto)
         assertTrue(Avisos.check(mudou, now, setOf(p.key)).isEmpty())
         // mudança de mais de 2 dias: não avisa mais

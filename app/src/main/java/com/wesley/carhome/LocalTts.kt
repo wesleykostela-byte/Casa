@@ -440,6 +440,17 @@ object LocalTts {
     /** true enquanto está falando. */
     fun speaking(): Boolean = track != null
 
+    /**
+     * v117 (segunda auditoria, USO2-06): a voz já está no aparelho (copiada de um APK antigo ou baixada)? Sem ela a fala
+     * sairia muda; a tela avisa e mostra a resposta escrita enquanto a voz baixa.
+     */
+    fun installed(ctx: Context): Boolean = try {
+        val marker = File(File(ctx.filesDir, ASSET_DIR), ".versao")
+        (marker.exists() && marker.readText() == VERSION) || hasAssets(ctx)
+    } catch (e: Exception) {
+        false
+    }
+
     /** Interrompe o que estiver falando e descarta o que estava na fila. */
     fun stop() {
         epoch.incrementAndGet()

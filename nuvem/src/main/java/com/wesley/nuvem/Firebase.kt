@@ -115,10 +115,27 @@ class Firebase(
         return "$dbUrl/carros/${enc(uid)}/$part.json?auth=" + enc(token())
     }
 
+    /** v117: a internet funciona? (o endereço do login do Google resolve) */
+    private fun online(): Boolean = try {
+        java.net.InetAddress.getByName("identitytoolkit.googleapis.com")
+        true
+    } catch (e: Exception) {
+        false
+    }
+
     /** Grava [json] em carros/<uid>/<parte> (substitui o que estava). */
     fun put(part: String, json: JSONObject) {
         // v106: print=silent: o banco responde 204 sem devolver o mesmo JSON (metade do tráfego)
         db { Request.Builder().url(url(part) + "&print=silent").put(json.toString().toRequestBody(JSON)).build() }
+    }
+
+    /**
+     * v117 (segunda auditoria, CEL2-04): grava só os campos de [json] em carros/<uid>/<parte> e mantém os outros (PATCH).
+     * O estado curto do desligar vai assim: se a BYD fechar o app antes do completo, a autonomia, a economia e a revisão
+     * do último completo continuam no banco.
+     */
+    fun patch(part: String, json: JSONObject) {
+        db { Request.Builder().url(url(part) + "&print=silent").patch(json.toString().toRequestBody(JSON)).build() }
     }
 
     /**
@@ -183,7 +200,9 @@ class Firebase(
                     }
                 }
             } catch (e: java.net.UnknownHostException) {
-                throw Erro("o endereço do banco não existe: confira o endereço")
+                // v117 (segunda auditoria, CEL2-05): sem internet, o nome de qualquer endereço falha do mesmo jeito; só culpa o
+                // endereço do banco se o do login do Google resolver
+                throw Erro(if (online()) "o endereço do banco não existe: confira o endereço" else "sem internet agora")
             }
             if (!retry) break
         }

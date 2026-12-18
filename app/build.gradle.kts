@@ -62,7 +62,7 @@ android {
             all { it.maxHeapSize = "2g" }
         }
     }
-    // o lint só roda na compilação de verificação (branch); não trava a compilação
+    // o lint completo roda na verificação (branch) e um erro novo a reprova; na compilação de release, só o lint vital
     lint {
         // v107 (auditoria COD-13): regras em lint.xml (raiz), avisos antigos no lint-baseline.xml deste módulo
         lintConfig = rootProject.file("lint.xml")

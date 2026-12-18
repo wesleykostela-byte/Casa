@@ -121,6 +121,26 @@ object Celular {
         }
     }
 
+    /**
+     * v117 (segunda auditoria, CEL2-02): antes de desconectar, um último estado com o aviso "o Jarvis do carro foi
+     * desconectado do celular", para o dono saber (antes o celular só parava de receber, em silêncio). Faz rede: fora da
+     * linha da tela.
+     */
+    fun disconnectNotifying(ctx: Context) {
+        val app = ctx.applicationContext
+        val cfg = Config(app)
+        if (configured(cfg)) {
+            try {
+                cfg.noteSecurity("o Jarvis do carro foi desconectado do celular", send = false)
+                val off = if (CarNow.latest()?.on == false) cfg.fbOffAt.takeIf { it > 0L } else null
+                client(app)?.put(EstadoCarro.PATH, withServerTime(build(app, off)))
+            } catch (e: Exception) {
+                Registro.w("celular", "o último estado antes de desconectar não foi: ${e.javaClass.simpleName}")
+            }
+        }
+        disconnect(app)
+    }
+
     /** Desconecta (o carro para de mandar). */
     fun disconnect(ctx: Context) {
         val cfg = Config(ctx.applicationContext)
@@ -172,6 +192,16 @@ object Celular {
      * v109 (auditoria SEG-03): a casa, o raio ou o PIN do portão mudou no carro: manda já, para o celular avisar o dono (se
      * não foi ele, ele fica sabendo).
      */
+    /** v117 (auditoria CEL2-06): perto de casa, até esta distância, a posição e a rua não vão para a nuvem. */
+    const val NEAR_HOME_PRIVATE_M = 500
+
+    /** v117: a distância de casa que vai para a nuvem: 0 em casa (até 100 m), de 100 em 100 m até 1 km, depois de km em km. */
+    internal fun roundHomeM(m: Int): Int = when {
+        m <= 100 -> 0
+        m < 1_000 -> ((m + 99) / 100) * 100
+        else -> ((m + 500) / 1_000) * 1_000
+    }
+
     fun gateAreaChanged(ctx: Context) {
         val app = ctx.applicationContext
         val cfg = Config(app)
@@ -198,7 +228,8 @@ object Celular {
                 // v106 (auditoria CEL-03): no desligar, primeiro o essencial (desligado, janelas, portas, travas), já pronto,
                 // e só depois o resto (estatísticas, placar, revisão): a BYD fecha o app uns 2 s depois de desligar
                 if (why == "desligou") {
-                    try { f.put(EstadoCarro.PATH, withServerTime(build(app, offAt, light = true))) } catch (x: Exception) { }
+                    // v117 (auditoria CEL2-04): o curto com PATCH (só os campos do desligar), sem apagar o resto do último completo
+                    try { f.patch(EstadoCarro.PATH, withServerTime(build(app, offAt, light = true))) } catch (x: Exception) { }
                 }
                 val e = build(app, offAt)
                 f.put(EstadoCarro.PATH, withServerTime(e))
@@ -287,9 +318,13 @@ object Celular {
             }
         }
         val on = if (offAt != null) false else pick(reads) { it.on }
-        val casaM = if (home != null && fix != null) CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second).roundToInt() else null
+        val realM = if (home != null && fix != null) CarLocation.distanceM(fix.lat, fix.lon, home.first, home.second).roundToInt() else null
+        // v117 (segunda auditoria, CEL2-06): a distância arredondada (com três estados de lugares diferentes, os metros exatos
+        // davam a casa com poucos metros de erro); perto de casa (até 500 m), nem a posição nem a rua vão
+        val casaM = realM?.let { roundHomeM(it) }
+        val nearHome = realM != null && realM <= NEAR_HOME_PRIVATE_M
         // v106 (auditoria SEG-10): em casa, a posição não vai para a nuvem (o celular mostra "Em casa")
-        val showFix = fix?.takeIf { casaM == null || casaM > 100 }
+        val showFix = fix?.takeIf { !nearHome }
         return EstadoCarro(
             em = now,
             ligado = on,
@@ -320,7 +355,7 @@ object Celular {
             placarSemana = placar?.week?.takeIf { it.km >= 0.5 }?.saved?.let { Math.round(it * 100.0) / 100.0 },
             placarMes = placar?.month?.takeIf { it.km >= 0.5 }?.saved?.let { Math.round(it * 100.0) / 100.0 },
             versao = try { Abertura.markOf(app) } catch (e: Exception) { 0 },
-            lugar = here?.let { listOfNotNull(it.street, it.city).filter { s -> s.isNotBlank() }.joinToString(", ") }?.ifBlank { null },
+            lugar = here?.let { listOfNotNull(it.street.takeIf { !nearHome }, it.city).filter { s -> s.isNotBlank() }.joinToString(", ") }?.ifBlank { null },
             casaM = casaM,
             carregando = if (on == false && bat != null && cfg.fbOffBattery >= 0) bat > cfg.fbOffBattery + 1 else null,
             kmL = real?.overallKmL?.let { Math.round(it * 10.0) / 10.0 },
@@ -331,6 +366,8 @@ object Celular {
             desligadoAprox = if (on == false && cfg.fbOffApprox) true else null,
             portaoMudouEm = cfg.gateAreaChangedAt.takeIf { it > 0L },
             portaoMudou = cfg.gateAreaChangedText.ifBlank { null },
+            segurancaEm = cfg.securityNoteAt.takeIf { it > 0L },
+            seguranca = cfg.securityNote.ifBlank { null },
         )
     }
 }

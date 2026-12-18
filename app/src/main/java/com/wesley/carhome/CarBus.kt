@@ -85,14 +85,19 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     @Volatile var carThread: Handler? = null
 
     private fun <T> onCar(work: () -> T): T {
+        // v117 (segunda auditoria, EST2-01): o comando passou do prazo do app: o resto dele não é feito
+        val deadline = commandDeadline.get()
+        if (deadline > 0L && CarHelper.now() > deadline) throw IllegalStateException("o app já tinha desistido do comando")
         val h = carThread ?: return work()
         if (Looper.myLooper() == h.looper) return work()
         val result = java.util.concurrent.atomic.AtomicReference<Any?>()
         val error = java.util.concurrent.atomic.AtomicReference<Throwable?>()
         val done = java.util.concurrent.CountDownLatch(1)
+        // v117 (auditoria EST2-01): a espera estourou: a chamada desiste e não roda mais tarde na fila do carro
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
         val posted = h.post {
             try {
-                result.set(work())
+                if (!cancelled.get()) result.set(work())
             } catch (e: Throwable) {
                 error.set(e)
             } finally {
@@ -100,7 +105,10 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
             }
         }
         if (!posted) throw IllegalStateException("a linha do carro parou")
-        if (!done.await(CALL_WAIT_S, java.util.concurrent.TimeUnit.SECONDS)) throw IllegalStateException("o carro não respondeu em $CALL_WAIT_S s")
+        if (!done.await(CALL_WAIT_S, java.util.concurrent.TimeUnit.SECONDS)) {
+            cancelled.set(true)
+            throw IllegalStateException("o carro não respondeu em $CALL_WAIT_S s")
+        }
         error.get()?.let { throw it }
         @Suppress("UNCHECKED_CAST")
         return result.get() as T
@@ -764,6 +772,12 @@ class CarBus(private val ctx: Context, private val base: String = BASE) {
     }
 
     companion object {
+        /**
+         * v117 (segunda auditoria, EST2-01): o prazo do comando em andamento nesta linha (relógio desde que a central ligou;
+         * 0 = sem prazo). Só a linha dos comandos usa: as leituras do painel não têm prazo aqui.
+         */
+        val commandDeadline: ThreadLocal<Long> = ThreadLocal.withInitial { 0L }
+
         const val BASE = "android.hardware.bydauto."
 
         /** v109: quanto um comando espera por cada chamada ao carro (a linha do carro pode estar numa leitura longa). */

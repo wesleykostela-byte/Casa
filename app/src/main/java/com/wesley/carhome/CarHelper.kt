@@ -31,8 +31,15 @@ import java.util.concurrent.atomic.AtomicReference
 object CarHelper {
     private val LOGGED = setOf("janelas", "ar", "portamalas", "catalogo", "acc_catalogo")
 
-    /** v106 (auditoria EST-02): o prazo do app no fim do pedido ("@prazo=<ms>"); vencido, o pedido não é executado. */
-    const val DEADLINE = "@prazo="
+    /**
+     * v106 (auditoria EST-02): o prazo do app no fim do pedido; vencido, o pedido não é executado.
+     * v117 (segunda auditoria, EST2-04): pelo relógio desde que a central ligou ("@prazo_mono=<ms>"), o mesmo no app e no
+     * ajudante; era o relógio de parede, que pula nesta central (voltou uma hora em 12/12).
+     */
+    const val DEADLINE = "@prazo_mono="
+
+    /** O relógio do prazo (desde que a central ligou). */
+    fun now(): Long = android.os.SystemClock.elapsedRealtime()
 
     /** Tira o prazo do pedido; devolve as partes sem ele e o prazo (0 = sem prazo). */
     internal fun splitDeadline(parts: List<String>): Pair<List<String>, Long> {
@@ -159,7 +166,7 @@ object CarHelper {
                         JSONObject().put("ok", true)
                     }
                     // o app já desistiu deste pedido (ficou na fila atrás de um comando demorado): não executa
-                    deadline > 0L && System.currentTimeMillis() > deadline -> {
+                    deadline > 0L && now() > deadline -> {
                         log("${parts.getOrNull(1)}: o app já tinha desistido; não executei")
                         JSONObject().put("ok", false).put("erro", "vencido")
                     }
@@ -205,14 +212,19 @@ object CarHelper {
             commands.execute {
                 try {
                     val t0 = android.os.SystemClock.elapsedRealtime()
-                    val out = if (deadline > 0L && System.currentTimeMillis() > deadline) {
+                    val out = if (deadline > 0L && now() > deadline) {
                         log("$label: o app já tinha desistido; não executei")
                         JSONObject().put("ok", false).put("erro", "vencido")
                     } else {
                         try {
+                            // v117 (segunda auditoria, EST2-01): o prazo vale em cada chamada ao carro do comando (antes só
+                            // no começo: um comando longo seguia depois de o app desistir)
+                            CarBus.commandDeadline.set(deadline)
                             bus.handle(parts.drop(1))
                         } catch (e: Throwable) {
                             JSONObject().put("ok", false).put("erro", "falha").put("problema", CarBus.describe(e))
+                        } finally {
+                            CarBus.commandDeadline.set(0L)
                         }
                     }
                     val ms = android.os.SystemClock.elapsedRealtime() - t0

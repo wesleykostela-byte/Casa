@@ -67,9 +67,17 @@ var Config.gatePinFails: Int
     get() = s("gate_pin_fails").toIntOrNull() ?: 0
     set(v) = put("gate_pin_fails", v.toString())
 
-var Config.gatePinLockUntil: Long
-    get() = s("gate_pin_lock_until").toLongOrNull() ?: 0L
-    set(v) = put("gate_pin_lock_until", v.toString())
+/**
+ * v117 (segunda auditoria, SEG2-03): quanto falta do bloqueio por PIN errado e quando isso foi anotado, pelo relógio desde
+ * que a central ligou (mudar a data e a hora do carro não encurta). Era uma hora de parede ("bloqueado até").
+ */
+var Config.gatePinLockLeftMs: Long
+    get() = s("gate_pin_lock_left").toLongOrNull() ?: 0L
+    set(v) = put("gate_pin_lock_left", v.toString())
+
+var Config.gatePinLockMonoAt: Long
+    get() = s("gate_pin_lock_mono").toLongOrNull() ?: 0L
+    set(v) = put("gate_pin_lock_mono", v.toString())
 
 /** Diagnóstico: o que aconteceu com a última notificação do WhatsApp (só o nome do contato, nunca o texto). */
 var Config.lastJarvisEvent: String

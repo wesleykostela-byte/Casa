@@ -2,6 +2,32 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 117: os problemas baixos da segunda auditoria
+
+**O que você nota**
+- **PIN do portão mais forte:** o bloqueio por PIN errado cresce (5 min, 15 min, 1 h, 24 h), não zera até acertar e não encurta
+  mudando a hora do carro; o PIN novo tem de 6 a 8 números (o de 4 já cadastrado continua valendo); o celular é avisado.
+- **Os números do Jarvis do trabalho e do registro** só mudam com o PIN (também pelo texto e pelo arquivo), e o celular avisa.
+- **Trocar ou desconectar o celular** nas Configurações pede o PIN, e antes de desconectar o carro avisa o celular.
+- **Posição falsa** (app de "GPS falso") não vale para o portão nem para o vigia de casa, e o celular é avisado.
+- **"Pode fechar" depois de "Quer que eu feche?"** vai para o Claude (antes era despedida e o portão não fechava).
+- **Sem a voz baixada**, a tela avisa e mostra a resposta escrita (antes ficava mudo sem avisar).
+- **Levado ao painel de instrumentos pelo Electro**, o Jarvis segue a trava do P.
+- **Tela principal sem a casa salva:** os botões do portão ficam travados e o "Liberar de longe" aparece (a mesma regra da voz).
+- **Com o carro desligado**, a partida é vista em até 5 s mesmo sem o aviso do sistema; o comando do ar espera até 30 s.
+- **Celular:** a frase grande não diz "Rodando" com leitura velha; a tela não é refeita inteira a cada 20 s; sem internet o
+  erro diz "sem internet" (não "endereço errado"); entrar com a internet caindo no meio funciona; perto de casa (500 m) nem
+  a rua nem a posição vão para a nuvem, e a distância de casa vai arredondada; o desligar não apaga mais a autonomia e a
+  revisão no celular.
+
+**Por dentro**
+- No GitHub, a senha da chave nova fica num passo separado, que só assina e publica (os testes e o Gradle rodam sem ela); o
+  apksigner tem versão fixa; a publicação e a voz só saem da main, e a voz só se o SHA-256 for o que os apps conferem.
+- Os prazos entre o app e o ajudante usam o relógio desde que a central ligou, e o prazo vale em cada chamada do comando.
+- O registro não copia o texto das linhas para o logcat da central no APK de verdade.
+- A voz que não confere espera cada vez mais para baixar de novo (no máximo 3 downloads inteiros por dia).
+- As imagens dos testes de tela saem de uma versão do Android só; a linha de base do lint que faltar reprova a verificação.
+
 ## Versão 116: portão e direção (segunda auditoria)
 
 - **Portão pelo sinal de luz só chegando ou saindo de verdade (USO2-01):** chegando é a distância caindo agora (antes, passando

@@ -218,7 +218,8 @@ object CarLocation {
         // chegando ou saindo de casa: o vigia decide se pergunta algo sobre o portão
         appCtx?.let { c ->
             try {
-                HomeWatch.onLocation(c, l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 100f)
+                // v117 (auditoria SEG2-04): a posição falsa não faz o vigia achar que o carro chegou em casa
+                if (isMock(l)) noteMock(c) else HomeWatch.onLocation(c, l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 100f)
             } catch (e: Exception) { }
             // perto de casa, GPS a cada segundo; longe, a cada 5 s; em viagem, a cada 10 minutos ou a cada hora
             try {
@@ -616,7 +617,27 @@ object CarLocation {
      * posições do portão foram do GPS com 4 m.
      */
     internal fun gateGood(l: Location): Boolean =
-        l.hasAccuracy() && l.accuracy <= GATE_ACCURACY_M && l.provider != LocationManager.NETWORK_PROVIDER
+        l.hasAccuracy() && l.accuracy <= GATE_ACCURACY_M && l.provider != LocationManager.NETWORK_PROVIDER && !isMock(l)
+
+    /**
+     * v117 (segunda auditoria, SEG2-04): posição de um app de "GPS falso" (escolhido nas opções do desenvolvedor ou pelo
+     * ADB, que fica ligado por causa do ajudante). Não vale para o portão nem para o vigia de casa, e o celular é avisado.
+     */
+    internal fun isMock(l: Location): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 31) l.isMock else @Suppress("DEPRECATION") l.isFromMockProvider
+    } catch (e: Throwable) {
+        false
+    }
+
+    /** Quando a última posição falsa foi avisada (relógio desde que a central ligou): no máximo um aviso a cada 6 horas. */
+    @Volatile private var mockWarnedAt = 0L
+
+    private fun noteMock(c: Context) {
+        val now = SystemClock.elapsedRealtime()
+        if (mockWarnedAt != 0L && now - mockWarnedAt in 0 until 6 * 60 * 60_000L) return
+        mockWarnedAt = now
+        try { Config(c).noteSecurity("apareceu uma posição falsa (de um app de GPS falso); o portão não a usa") } catch (e: Exception) { }
+    }
 
     /** Velocidade do carro agora, pela leitura mais nova dos últimos 30 s (null = sem leitura). */
     private fun carSpeedNow(): Double? {

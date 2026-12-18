@@ -13,6 +13,22 @@ object Conversa {
             "nada(?:\\s+n[aã]o)?|deixa(?:\\s+pra\\s+l[aá])?|cancela(?:r)?|para|pare|chega)$"
     )
 
+    /**
+     * v117 (segunda auditoria, USO2-05): depois de uma resposta que perguntou de volta ("O portão está aberto. Quer que eu
+     * feche?"), só estas encerram. "Pode fechar", "fecha", "para", "deixa", "cancela" e "nada" vão para o Claude, que sabe
+     * o que foi perguntado (antes, "pode fechar" dizia "Até mais." e o portão não fechava).
+     */
+    private val GOODBYE_AFTER_QUESTION = Regex(
+        "^(?:(?:ok|tá|ta|beleza|certo)\\s+)?(?:tchau(?:\\s+tchau)?|at[eé]\\s+(?:mais|logo)|valeu|(?:muito\\s+)?obrigad[oa]|brigad[oa]|" +
+            "s[oó]\\s+isso|[eé]\\s+s[oó]\\s+isso|por\\s+enquanto\\s+[eé]\\s+s[oó])$"
+    )
+
+    /** v117: a despedida depois de uma resposta que perguntou de volta (veja [GOODBYE_AFTER_QUESTION]). */
+    fun goodbyeAfterQuestion(text: String): Boolean = GOODBYE_AFTER_QUESTION.matches(normalized(text))
+
+    /** v117: a despedida certa para o momento: [askedBack] = a última resposta terminou perguntando. */
+    fun goodbye(text: String, askedBack: Boolean): Boolean = if (askedBack) goodbyeAfterQuestion(text) else goodbye(text)
+
     /** v92: o verbo sozinho, que pode ser o começo de "fechar portão" (ou só a despedida). */
     private val BARE_CLOSE = Regex("^(?:fecha|fechar)$")
 

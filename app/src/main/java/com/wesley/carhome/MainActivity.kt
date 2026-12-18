@@ -208,6 +208,23 @@ class MainActivity : AppCompatActivity() {
         if (Painel.onSecondary(this)) {
             Registro.i("painel", "o Jarvis está na ${Painel.where(this)}: mostrando a tela do painel")
             setContentView(PainelView(this))
+            // v117 (segunda auditoria, USO2-07): levado ao painel pelo Electro, segue a mesma trava da janela do Jarvis:
+            // fora do P, sem leitura recente ou com o carro desligado, a tela sai do painel
+            handler.removeCallbacks(panelGuard)
+            handler.postDelayed(panelGuard, PANEL_GUARD_MS)
+        }
+    }
+
+    private val panelGuard = object : Runnable {
+        override fun run() {
+            if (isFinishing || !Painel.onSecondary(this@MainActivity)) return
+            val why = Painel.whyNotNow()
+            if (why != null) {
+                Registro.i("painel", "$why: tirei o Jarvis do painel (levado pelo Electro, ele só fica parado em P)")
+                finish()
+                return
+            }
+            handler.postDelayed(this, PANEL_GUARD_MS)
         }
     }
 
@@ -457,6 +474,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(panelGuard)
         try { weatherDialog?.dismiss() } catch (e: Exception) { }
         try { carDialog?.dismiss() } catch (e: Exception) { }
         JarvisListener.onReply = null
@@ -727,7 +745,12 @@ class MainActivity : AppCompatActivity() {
         if (far && left > 0) {
             // liberado de longe: os botões valem, e a linha diz até quando
             val until = Fmt.clock(Brain.cfg.gateRemoteUntil)
-            val prefix = if (line?.startsWith("Sem sinal de GPS") == true) "Sem sinal de GPS." else line?.substringBefore(" Abre e fecha").orEmpty()
+            val prefix = when {
+                line?.startsWith("Sem sinal de GPS") == true -> "Sem sinal de GPS."
+                line?.startsWith("Sem a casa salva") == true -> "Sem a casa salva."
+                line?.startsWith("Posição imprecisa") == true -> "Posição imprecisa."
+                else -> line?.substringBefore(" Abre e fecha").orEmpty()
+            }
             val unlocked = prefix + " Liberado de longe até $until (${if (left == 1) "1 comando" else "$left comandos"})."
             ui.showGate(info, unlocked.trim(), far = false, armed = armed)
         } else {
@@ -786,17 +809,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** "A 320 m de casa." e se está longe demais para acionar. Null quando a casa não está salva. */
+    /** A linha da distância de casa e se o portão está travado (v117: a regra é a do [Portao], a mesma da voz). */
     private fun homeLine(): Pair<String?, Boolean> {
         val cfg = Brain.cfg
-        val home = cfg.home() ?: return null to false
-        // v77: sem posição nova (até 2 min), só vale a guardada se o carro não andou desde então; sem nenhuma, trava (em
-        // 13/12, num estacionamento coberto a 700 km de casa, a tela liberava os botões e escondia o Liberar de longe)
-        // v85: só posição boa do GPS (a da rede não libera os botões do portão)
-        val fix = CarLocation.gateNow(this)
-            ?: return "Sem sinal de GPS: o portão fica travado até a posição voltar." to true
-        val d = CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon)
-        if (d <= cfg.homeRadius) return "A ${Fmt.shortDistance(d)} de casa." to false
-        return "A ${Fmt.shortDistance(d)} de casa. Abre e fecha só a até ${Fmt.shortDistance(cfg.homeRadius.toFloat())}." to true
+        // v77/v85: só posição boa do GPS, de até 2 min (ou a guardada com o carro parado desde ela)
+        return Portao.screenLine(cfg.home(), CarLocation.gateNow(this), cfg.homeRadius)
     }
 
     private fun refreshGate() {
@@ -952,8 +969,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** v117: a última resposta terminou perguntando (a despedida fica mais estrita na volta, veja [Conversa.goodbye]). */
+    private var lastAskedBack = false
+
     private fun listen(forWork: Boolean, continuation: Boolean = false) {
         continued = false
+        if (!continuation) lastAskedBack = false
         // v115: escuta nova (não a que continua depois de uma resposta) é outra conversa: o recado pendente acaba
         if (!continuation) Brain.forgetWorkAsk()
         voice.stop()
@@ -1014,7 +1035,7 @@ class MainActivity : AppCompatActivity() {
                 Registro.i("tela", "reconhecimento de voz: voltou sem texto")
                 Brain.forgetWorkAsk()
                 showExchange(null, "Não entendi. Toque no círculo para tentar de novo.", muted = true)
-            } else if (continued && !listenForWork && !Brain.hasQuestion() && Conversa.goodbye(text) && !Conversa.bareClose(text)) {
+            } else if (continued && !listenForWork && !Brain.hasQuestion() && Conversa.goodbye(text, lastAskedBack) && !Conversa.bareClose(text)) {
                 // v112 (auditoria COD-11): na conversa que continuou sozinha (a resposta perguntou de volta, ou o modo
                 // conversa), "tchau", "valeu" ou "pode fechar" encerram, como na janelinha (antes iam para o Claude)
                 Registro.i("tela", "despedida: \"$text\"")
@@ -1119,7 +1140,9 @@ class MainActivity : AppCompatActivity() {
             }
             thinking = false
             // v80: terminou com pergunta ("Qual você quer?"): volta a ouvir, mesmo sem o modo conversa
-            reopenAfter = !a.leftApp && (Brain.cfg.conversationMode || Brain.asksBack(a.text))
+            // v117 (auditoria USO2-05): a resposta perguntou de volta: "pode fechar" é resposta, não despedida
+            lastAskedBack = Brain.asksBack(a.text)
+            reopenAfter = !a.leftApp && (Brain.cfg.conversationMode || lastAskedBack)
             showExchange(s, a.screen, muted = false)
             feeder.finish()
             val st = stream
@@ -1175,6 +1198,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        /** v117: de quanto em quanto tempo a tela levada ao painel confere a trava do P. */
+        const val PANEL_GUARD_MS = 1_000L
         const val EXTRA_LISTEN = "ouvir"
         /**
          * v106 (auditoria SEG-09): a tela é aberta por qualquer app (é a do ícone); o "abrir já ouvindo" só vale com esta
