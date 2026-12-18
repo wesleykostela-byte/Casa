@@ -71,6 +71,7 @@ class ClaudeAgent(
             step++
             if (step == 1) ui.status("Pensando…")
             stripOldImages(messages)
+            dropThinking(messages)
 
             val resp = try { call(messages, step) } catch (e: ApiError) {
                 return (e.message ?: "Erro na API.") to true
@@ -285,6 +286,30 @@ class ClaudeAgent(
         val usage = json.optJSONObject("usage")
         JLog.i("API", "passo $step: HTTP $code em ${ms}ms stop=${json.optString("stop_reason")} tokens(in=${usage?.optInt("input_tokens")}, out=${usage?.optInt("output_tokens")})")
         return json
+    }
+
+    /**
+     * Tira os blocos de raciocínio (thinking) das respostas anteriores. Eles ficam "amarrados" ao histórico
+     * exato em que foram gerados; como trocamos as capturas antigas por texto (para economizar), a API
+     * recusaria o bloco (erro 400 "Invalid signature in thinking block"). Removê-los é aceito pela API.
+     */
+    private fun dropThinking(messages: JSONArray) {
+        for (i in 0 until messages.length()) {
+            val m = messages.getJSONObject(i)
+            if (m.getString("role") != "assistant") continue
+            val content = m.optJSONArray("content") ?: continue
+            val kept = JSONArray()
+            for (j in 0 until content.length()) {
+                val b = content.getJSONObject(j)
+                val t = b.optString("type")
+                if (t == "thinking" || t == "redacted_thinking") continue
+                kept.put(b)
+            }
+            if (kept.length() != content.length()) {
+                if (kept.length() == 0) kept.put(JSONObject().put("type", "text").put("text", "(ok)"))
+                m.put("content", kept)
+            }
+        }
     }
 
     /** Remove imagens antigas do histórico para economizar tokens (mantém só a mais recente). */
