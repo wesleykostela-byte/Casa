@@ -61,6 +61,12 @@
             android:taskAffinity=".starter"
             android:theme="@style/Theme.Invisible" />
 
+        <provider
+            android:name=".LogProvider"
+            android:authorities="com.wesley.jarvisagente.log"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service
             android:name=".MicService"
             android:exported="false"

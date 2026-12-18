@@ -37,6 +37,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        JLog.init(this)
         prefs = Prefs(this)
 
         val col = LinearLayout(this).apply {
@@ -116,6 +117,25 @@ class MainActivity : Activity() {
             svc.runCommand(t)
         })
 
+        col.addView(h("5. Log (para mandar ao Claude)"))
+        col.addView(p("Registra comandos, chamadas da API, erros de voz e falhas. A chave nunca aparece no log."))
+        val logView = TextView(this).apply {
+            textSize = 11f; typeface = Typeface.MONOSPACE
+            setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
+            setBackgroundColor(Color.rgb(20, 24, 32)); setTextColor(Color.rgb(200, 220, 230))
+            setTextIsSelectable(true)
+        }
+        fun showLog() { logView.text = JLog.export(this, 6000) }
+        col.addView(b("Ver final do log") { showLog() })
+        col.addView(b("Copiar log") {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Log Jarvis", JLog.export(this)))
+            Toast.makeText(this, "Log copiado. Cole na conversa com o Claude.", Toast.LENGTH_LONG).show()
+        })
+        col.addView(b("Compartilhar log (arquivo)") { shareLog() })
+        col.addView(b("Limpar log") { JLog.clear(); showLog() })
+        col.addView(logView)
+
         col.addView(h("Dicas"))
         col.addView(p("• Locais (sem internet): abrir app pelo nome, voltar, tela inicial, recentes, notificações, lanterna, volume, print, rolar, que horas são.\n• Pelo Claude: tudo o que envolve ler a tela, vários passos ou perguntas (\"pesquise no Maps restaurantes perto de mim\", \"qual prato você recomenda?\", \"mostre onde fica o NFC\").\n• Diga \"parar\" para interromper o que ele está fazendo; diga \"parar\" de novo, \"tchau\" ou toque na bolha para desligar a escuta.\n• Desliga sozinho depois de 5 minutos sem comandos."))
 
@@ -149,6 +169,25 @@ class MainActivity : Activity() {
         mark(key, if (key) "Chave configurada (${prefs.model})" else "Sem chave — só comandos locais", statusKey)
     }
 
+    private fun shareLog() {
+        try {
+            val f = java.io.File(cacheDir, "jarvis-log-envio.txt")
+            f.writeText(JLog.export(this, 200_000))
+            val uri = android.net.Uri.parse("content://${packageName}.log/jarvis-log.txt")
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Log Jarvis Agente")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(i, "Enviar log"))
+        } catch (e: Exception) {
+            JLog.e("LOG", "Falha ao compartilhar", e)
+            val i = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, JLog.export(this@MainActivity, 60_000)) }
+            startActivity(Intent.createChooser(i, "Enviar log"))
+        }
+    }
+
     private fun testKey() {
         statusKey.text = "Testando…"
         Thread {
@@ -169,9 +208,10 @@ class MainActivity : Activity() {
                     in 200..299 -> "✅ Chave funcionando com ${prefs.model}"
                     401 -> "❌ Chave inválida"
                     404 -> "❌ Modelo \"${prefs.model}\" não encontrado"
-                    else -> "❌ Erro $code: " + (try { JSONObject(txt).getJSONObject("error").getString("message") } catch (_: Exception) { txt.take(120) })
+                    else -> "❌ Erro $code: " + (try { JSONObject(txt).getJSONObject("error").getString("message") } catch (_: Exception) { txt.take(300) })
                 }
             } catch (e: Exception) { "❌ Sem conexão: ${e.javaClass.simpleName}" }
+            JLog.i("TESTE", "Testar chave: $msg")
             runOnUiThread { statusKey.text = msg }
         }.start()
     }

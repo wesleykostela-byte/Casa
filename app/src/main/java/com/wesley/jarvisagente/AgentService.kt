@@ -36,6 +36,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        JLog.init(this)
+        JLog.i("SERVICO", "Agente ativado")
         instance = this
         prefs = Prefs(this)
         speaker = Speaker(this)
@@ -86,6 +88,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     }
 
     fun onMicFailed(reason: String) = main.post {
+        JLog.e("VOZ", "Microfone não liberado: $reason")
         overlay.setState("idle")
         overlay.status("Não consegui ligar o microfone ($reason). Confira a permissão no app.", 6000)
     }
@@ -134,6 +137,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     override fun onIdleTimeout() { stopSession("Desliguei a escuta por inatividade.") }
 
     override fun onFatal(message: String) {
+        JLog.e("VOZ", "Escuta parou: $message")
         voice.stop(); MicService.stop(this)
         overlay.setState("idle")
         overlay.status(message, 7000)
@@ -143,6 +147,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     /** Também é chamado pela tela principal (botão "Executar"). */
     fun runCommand(text: String) {
+        JLog.i("COMANDO", "Ouvido: \"$text\"")
         current?.cancel(true)
         agent.cancelled.set(true)
         overlay.status("“$text”")
@@ -152,6 +157,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             try {
                 Thread.sleep(80)
                 val local = try { router.handle(text) } catch (_: Exception) { null }
+                if (local != null) JLog.i("LOCAL", "Resolvido no aparelho: ${local.first}")
                 val (answer, speak) = local ?: agent.run(text)
                 if (answer.isNotBlank()) {
                     overlay.status(answer, if (speak) 9000 else 3500)
@@ -159,6 +165,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
                 } else overlay.hideStatus()
             } catch (_: InterruptedException) {
             } catch (e: Exception) {
+                JLog.e("COMANDO", "Erro ao executar \"$text\"", e)
                 overlay.status("Erro: ${e.message}", 6000)
             } finally {
                 busy = false

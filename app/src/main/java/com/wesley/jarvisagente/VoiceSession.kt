@@ -148,6 +148,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
 
         override fun onError(error: Int) {
             listening = false
+            if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                JLog.e("VOZ", "Erro do reconhecedor: $error")
             if (!active || paused) return
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> restart(60)

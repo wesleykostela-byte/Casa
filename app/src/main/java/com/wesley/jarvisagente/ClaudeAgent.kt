@@ -41,7 +41,8 @@ class ClaudeAgent(
 
     fun run(command: String): Pair<String, Boolean> {
         cancelled.set(false)
-        if (prefs.apiKey.isBlank()) return "Configure a chave da API no app Jarvis Agente." to true
+        JLog.i("AGENTE", "Comando para o Claude: \"$command\" (modelo ${prefs.model})")
+        if (prefs.apiKey.isBlank()) { JLog.e("AGENTE", "Sem chave da API configurada"); return "Configure a chave da API no app Jarvis Agente." to true }
 
         if (System.currentTimeMillis() - lastAt > 10 * 60_000) recent.clear()
         lastAt = System.currentTimeMillis()
@@ -71,10 +72,11 @@ class ClaudeAgent(
             if (step == 1) ui.status("Pensando…")
             stripOldImages(messages)
 
-            val resp = try { call(messages) } catch (e: ApiError) {
+            val resp = try { call(messages, step) } catch (e: ApiError) {
                 return (e.message ?: "Erro na API.") to true
             } catch (e: Exception) {
-                return "Sem conexão com o Claude (${e.javaClass.simpleName})." to true
+                JLog.e("API", "Falha de conexão no passo $step", e)
+                return "Sem conexão com o Claude (${e.javaClass.simpleName}: ${e.message?.take(80)})." to true
             }
             if (cancelled.get()) return "Parei." to false
 
@@ -93,6 +95,7 @@ class ClaudeAgent(
                         val name = block.getString("name")
                         val input = block.optJSONObject("input") ?: JSONObject()
                         val (result, done) = execute(name, input, obs)
+                        JLog.i("ACAO", "passo $step: $name ${input.toString().take(300)} -> ${result.take(200)}")
                         if (done != null) { finalText = done; finalSpeak = input.optBoolean("speak", false) }
                         if (name !in PASSIVE_TOOLS) acted = true
                         toolResults.put(JSONObject()
@@ -127,6 +130,7 @@ class ClaudeAgent(
         }
 
         val answer = finalText ?: "Parei depois de $maxSteps passos. Me diga como continuar."
+        JLog.i("AGENTE", "Fim em $step passo(s): \"$answer\" (falar=$finalSpeak)")
         if (finalText == null) finalSpeak = true
         recent.addLast(command to answer)
         while (recent.size > 8) recent.removeFirst()
@@ -231,13 +235,25 @@ class ClaudeAgent(
 
     class ApiError(msg: String) : Exception(msg)
 
-    private fun call(messages: JSONArray): JSONObject {
+    private fun call(messages: JSONArray, step: Int): JSONObject {
         val body = JSONObject()
             .put("model", prefs.model)
             .put("max_tokens", 1500)
             .put("system", systemPrompt())
             .put("tools", TOOLS)
             .put("messages", messages)
+        val payload = body.toString()
+        var images = 0
+        for (i in 0 until messages.length()) {
+            val c = messages.getJSONObject(i).optJSONArray("content") ?: continue
+            for (j in 0 until c.length()) {
+                val b = c.getJSONObject(j)
+                if (b.optString("type") == "image") images++
+                b.optJSONArray("content")?.let { inner -> for (k in 0 until inner.length()) if (inner.getJSONObject(k).optString("type") == "image") images++ }
+            }
+        }
+        JLog.i("API", "passo $step: POST /v1/messages modelo=${prefs.model} mensagens=${messages.length()} imagens=$images tamanho=${payload.length / 1024}KB")
+        val t0 = System.currentTimeMillis()
         val conn = (URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15000
@@ -247,12 +263,15 @@ class ClaudeAgent(
             setRequestProperty("x-api-key", prefs.apiKey)
             setRequestProperty("anthropic-version", "2023-06-01")
         }
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        conn.outputStream.use { it.write(payload.toByteArray()) }
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val text = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+        val reqId = conn.getHeaderField("request-id")
         conn.disconnect()
+        val ms = System.currentTimeMillis() - t0
         if (code !in 200..299) {
+            JLog.e("API", "passo $step: HTTP $code em ${ms}ms | request-id=$reqId | resposta: ${text.take(2000)}")
             val msg = try { JSONObject(text).getJSONObject("error").getString("message") } catch (_: Exception) { text.take(200) }
             throw ApiError(when (code) {
                 401 -> "Chave da API inválida. Confira no app Jarvis Agente."
@@ -262,7 +281,10 @@ class ClaudeAgent(
                 else -> "Erro da API ($code): $msg"
             })
         }
-        return JSONObject(text)
+        val json = JSONObject(text)
+        val usage = json.optJSONObject("usage")
+        JLog.i("API", "passo $step: HTTP $code em ${ms}ms stop=${json.optString("stop_reason")} tokens(in=${usage?.optInt("input_tokens")}, out=${usage?.optInt("output_tokens")})")
+        return json
     }
 
     /** Remove imagens antigas do histórico para economizar tokens (mantém só a mais recente). */

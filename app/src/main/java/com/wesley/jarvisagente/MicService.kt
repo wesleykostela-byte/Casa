@@ -49,6 +49,7 @@ class MicService : Service() {
             running = true
             AgentService.instance?.onMicReady()
         } catch (e: Exception) {
+            JLog.e("VOZ", "startForeground(microfone) falhou", e)
             running = false
             AgentService.instance?.onMicFailed(e.javaClass.simpleName)
             stopSelf()

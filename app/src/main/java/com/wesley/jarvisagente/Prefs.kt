@@ -8,7 +8,7 @@ class Prefs(context: Context) {
 
     var apiKey: String
         get() = sp.getString("api_key", "") ?: ""
-        set(v) = sp.edit().putString("api_key", v.trim()).apply()
+        set(v) = sp.edit().putString("api_key", v.filterNot { it.isWhitespace() }).apply()
 
     var model: String
         get() = sp.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
