@@ -116,7 +116,10 @@ class CarroWidget : AppWidgetProvider() {
             val px = (ANEL_DP * d).toInt()
             val bat = anel(e?.bateria, ctx.getColor(R.color.ciano), ctx.getColor(R.color.contorno), px)
             val tan = anel(e?.tanque, ctx.getColor(R.color.text), ctx.getColor(R.color.contorno), px)
-            fun b(t: Tamanho) = build(ctx, t, e, now, conferido, atualizando, bat, tan)
+            // v118 (auditoria CEL-07, que ficou pela metade): o login foi recusado de vez (a conta saiu): o widget pede para
+            // entrar de novo, em vez de seguir mostrando o último estado como se estivesse tudo certo
+            val est = if (Conta.connected(ctx)) e else null
+            fun b(t: Tamanho) = build(ctx, t, est, now, conferido, atualizando, bat, tan)
             if (Build.VERSION.SDK_INT >= 31) {
                 return RemoteViews(
                     mapOf(
@@ -153,7 +156,8 @@ class CarroWidget : AppWidgetProvider() {
                 v.setOnClickPendingIntent(R.id.wAtualizar, PendingIntent.getBroadcast(ctx, 2, refresh, flags))
             }
             val muted = ctx.getColor(R.color.muted)
-            if (t == Tamanho.GRANDE || t == Tamanho.ALTO) {
+            // v118 (auditoria CEL-10, que ficou pela metade): o largo também mostra "atualizando" e "sem conexão agora"
+            if (t == Tamanho.GRANDE || t == Tamanho.ALTO || t == Tamanho.LARGO) {
                 v.setTextViewText(
                     R.id.wConferido,
                     // v106 (auditoria CEL-05): é a hora em que o celular conferiu o banco, não a da leitura do carro (essa está

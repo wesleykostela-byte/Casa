@@ -79,12 +79,21 @@ object Conta {
     fun fetch(ctx: Context): Pair<EstadoCarro?, List<EstadoCarro.Viagem>> {
         val f = client(ctx) ?: throw Firebase.Erro("falta entrar")
         val o = f.get(EstadoCarro.PATH)
-        val t = try { f.get(EstadoCarro.Viagem.PATH) } catch (e: Exception) { null }
-        val c = try { f.get(EstadoCarro.CONFIG_PATH) } catch (e: Exception) { null }
-        val p = prefs(ctx).edit()
+        // v118 (auditoria CEL-18, que ficou pela metade): as viagens e a configuração mudam pouco: as viagens a cada 5 minutos
+        // ou quando o carro acabou de desligar (a viagem fecha), a configuração a cada hora (antes as três a cada 20 s)
+        val now = System.currentTimeMillis()
+        val pr = prefs(ctx)
+        val wasOn = pr.getString("ultimo", null)?.let { try { JSONObject(it).optBoolean("ligado", false) } catch (e: Exception) { false } } ?: false
+        val justOff = wasOn && o?.optBoolean("ligado", true) == false
+        val needTrips = justOff || now - pr.getLong("viagens_lidas", 0L) !in 0 until 5 * 60_000L
+        val needConfig = now - pr.getLong("config_lida", 0L) !in 0 until 60 * 60_000L
+        val t = if (needTrips) try { f.get(EstadoCarro.Viagem.PATH) } catch (e: Exception) { null } else null
+        val c = if (needConfig) try { f.get(EstadoCarro.CONFIG_PATH) } catch (e: Exception) { null } else null
+        val p = pr.edit()
         c?.optString("tomtom")?.takeIf { it.isNotBlank() }?.let { p.putString("tomtom", it) }
+        if (c != null) p.putLong("config_lida", now)
         if (o != null) p.putString("ultimo", o.toString())
-        if (t != null) p.putString("viagens", t.toString())
+        if (t != null) p.putString("viagens", t.toString()).putLong("viagens_lidas", now)
         if (f.dbUrl != url(ctx)) p.putString("url", f.dbUrl)
         p.putLong("conferido", System.currentTimeMillis())
         p.apply()

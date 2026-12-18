@@ -31,7 +31,7 @@ fun Config.hasGatePin(): Boolean = s("gate_pin_hash").isNotBlank()
 fun Config.setGatePin(pin: String) {
     val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     put("gate_pin_salt", salt)
-    put("gate_pin_hash", pinHash(salt, pin))
+    put("gate_pin_hash", pinKdf(salt, pin, PIN_ITER))
     gatePinFails = 0
     noteGateAreaChange("o PIN")
 }
@@ -39,7 +39,28 @@ fun Config.setGatePin(pin: String) {
 fun Config.checkGatePin(pin: String): Boolean {
     val salt = s("gate_pin_salt")
     val stored = s("gate_pin_hash")
-    return stored.isNotBlank() && pinHash(salt, pin.trim()) == stored
+    if (stored.isBlank()) return false
+    val p = pin.trim()
+    if (stored.startsWith("pbkdf2:")) {
+        val iter = stored.split(':').getOrNull(1)?.toIntOrNull() ?: return false
+        return java.security.MessageDigest.isEqual(pinKdf(salt, p, iter).toByteArray(), stored.toByteArray())
+    }
+    // o formato antigo (até a v117, um SHA-256 só): confere e, se acertou, já guarda no novo
+    val ok = pinHash(salt, p) == stored
+    if (ok) put("gate_pin_hash", pinKdf(salt, p, PIN_ITER))
+    return ok
+}
+
+/**
+ * v118 (auditoria SEG-03, que ficou pela metade): o PIN guardado com PBKDF2 (120 mil voltas), não com um SHA-256 só. Com o
+ * arquivo das configurações na mão, testar todos os PINs de 6 números passa de segundos para horas.
+ */
+private const val PIN_ITER = 120_000
+
+private fun pinKdf(salt: String, pin: String, iter: Int): String {
+    val spec = javax.crypto.spec.PBEKeySpec(pin.toCharArray(), salt.toByteArray(), iter, 256)
+    val key = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    return "pbkdf2:$iter:" + key.joinToString("") { "%02x".format(it) }
 }
 
 private fun Config.pinHash(salt: String, pin: String): String =

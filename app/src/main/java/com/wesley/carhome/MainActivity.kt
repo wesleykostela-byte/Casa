@@ -517,8 +517,8 @@ class MainActivity : AppCompatActivity() {
         holdMusic(mode != OrbView.Mode.IDLE)
     }
 
-    private var musicHeld = false
-    private var musicFocus: android.media.AudioFocusRequest? = null
+    /** v118 (auditoria COD-11): a mesma da janelinha ([MusicHold]). */
+    private val music by lazy { MusicHold(this, "tela", "enquanto ouve e responde") }
 
     /**
      * A música do "ouvindo" até o fim da resposta, como na janelinha: com "pausar", ela para já quando você toca para falar
@@ -526,41 +526,7 @@ class MainActivity : AppCompatActivity() {
      * "baixar" e a voz como navegação, fica baixa (veja [MusicDip]). Volta quando o círculo fica parado.
      */
     private fun holdMusic(on: Boolean) {
-        if (on == musicHeld) return
-        val am = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
-        if (on) {
-            musicHeld = true
-            val snd = LocalTts.sound(this)
-            val duck = snd.focusGain == android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-            try {
-                val req = android.media.AudioFocusRequest.Builder(snd.focusGain)
-                    .setAudioAttributes(
-                        android.media.AudioAttributes.Builder()
-                            .setUsage(snd.usage)
-                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .setWillPauseWhenDucked(false)
-                    .setOnAudioFocusChangeListener { change -> Registro.i("tela", "som: a vez mudou ($change)") }
-                    .build()
-                val r = am.requestAudioFocus(req)
-                musicFocus = req
-                val dip = if (duck && snd.usage == android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE) MusicDip.start("tela") else null
-                Registro.i(
-                    "tela",
-                    "música ${if (duck) "abaixada" else "pausada"} enquanto ouve e responde; foco " +
-                        (if (r == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "concedido" else "negado ($r)") +
-                        (dip?.let { "; $it" } ?: ""),
-                )
-            } catch (e: Throwable) {
-                Falhas.anota("tela: pausar a música", e)
-            }
-        } else {
-            musicHeld = false
-            MusicDip.stop("tela")
-            musicFocus?.let { f -> try { am.abandonAudioFocusRequest(f) } catch (e: Throwable) { } }
-            musicFocus = null
-        }
+        if (on) music.hold() else music.release()
     }
 
     private fun orbHint(): String = when (orbMode) {
@@ -1136,6 +1102,11 @@ class MainActivity : AppCompatActivity() {
             }
             if (turn != myTurn) {
                 try { stream?.end() } catch (e: Exception) { }
+                // v118 (auditoria USO-10): cancelada, mas algo já tinha sido feito (o portão, por exemplo): a tela mostra o quê
+                if (a.acted && !isDestroyed) {
+                    Registro.i("tela", "a fala foi cancelada depois de uma ação: mostrando o que foi feito")
+                    showExchange(s, a.screen, muted = true)
+                }
                 return@launch
             }
             thinking = false

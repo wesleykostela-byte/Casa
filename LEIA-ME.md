@@ -17,8 +17,10 @@ Os botões grandes na tela continuam lá como reserva.
 ## O que mudou
 
 As versões 106 a 113 trouxeram as correções da auditoria completa dos dois apps (portão, câmera de ré, celular, privacidade,
-estabilidade, publicação e código), a chave nova de assinatura e atualizações bem menores (a voz saiu de dentro do APK). O que
-mudou em cada versão está no [HISTORICO.md](HISTORICO.md).
+estabilidade, publicação e código), a chave nova de assinatura e atualizações bem menores (a voz saiu de dentro do APK). A 114
+e a 115 trouxeram o recado por voz para o Jarvis da empresa, e as versões 116 a 118, as correções da segunda auditoria (o
+portão pelo sinal de luz só chegando ou saindo de verdade, o PIN mais forte, o celular mais certo e a publicação mais
+segura). O que mudou em cada versão está no [HISTORICO.md](HISTORICO.md).
 
 ## 1. O que você precisa ter
 

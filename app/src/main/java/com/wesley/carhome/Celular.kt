@@ -229,7 +229,11 @@ object Celular {
                 // e só depois o resto (estatísticas, placar, revisão): a BYD fecha o app uns 2 s depois de desligar
                 if (why == "desligou") {
                     // v117 (auditoria CEL2-04): o curto com PATCH (só os campos do desligar), sem apagar o resto do último completo
-                    try { f.patch(EstadoCarro.PATH, withServerTime(build(app, offAt, light = true))) } catch (x: Exception) { }
+                    try {
+                        f.patch(EstadoCarro.PATH, withServerTime(build(app, offAt, light = true)))
+                    } catch (x: Exception) {
+                        Registro.w("celular", "o estado curto do desligar não foi: ${x.javaClass.simpleName}")
+                    }
                 }
                 val e = build(app, offAt)
                 f.put(EstadoCarro.PATH, withServerTime(e))

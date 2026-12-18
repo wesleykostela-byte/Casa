@@ -321,9 +321,20 @@ object FlashWatch {
             Registro.i(TAG, "dois sinais de luz alta ${if (gear == "R") "de ré" else "sem saber a marcha"}: não abro o Jarvis (a câmera de ré fica livre)")
             return
         }
-        Registro.i(TAG, "dois sinais de luz alta: abrindo o Jarvis")
+        // v118 (auditoria USO-01, que ficou pela metade): andando (ou sem saber a velocidade), a janelinha de voz, como os dois
+        // toques no mudo, em vez da tela cheia por cima do Waze; parado, a tela cheia como antes
+        val speed = st?.speed
+        if (speed == null || speed > MOVING_KMH) {
+            Registro.i(TAG, "dois sinais de luz alta ${speed?.let { "a ${it.toInt()} km/h" } ?: "sem a velocidade"}: chamando a janelinha de voz")
+            Handler(Looper.getMainLooper()).post { OverlayService.start(app) }
+            return
+        }
+        Registro.i(TAG, "dois sinais de luz alta, parado: abrindo o Jarvis")
         Handler(Looper.getMainLooper()).post { openApp(app) }
     }
+
+    /** v118: acima disso, o carro está andando (os dois sinais chamam a janelinha, não a tela cheia). */
+    const val MOVING_KMH = 5.0
 
     /**
      * Abre o Jarvis em tela cheia, como um toque no ícone dele: se já estava aberto por trás de outro app, volta como

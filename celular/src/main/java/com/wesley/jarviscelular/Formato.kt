@@ -97,8 +97,11 @@ object Formato {
         if (e.travas.all { it == null }) return null
         if (!portasValem(e)) return Linha("Travas: sem leitura depois de desligar", Tom.NEUTRO)
         val d = e.destravadas
+        // v118 (auditoria CEL-01, que ficou pela metade): o que não veio não conta como travado
+        val semLeitura = (0 until 4).filter { e.travas.getOrNull(it) == null }
         return when {
-            d.isEmpty() -> Linha("Portas travadas", Tom.OK)
+            d.isEmpty() && semLeitura.isEmpty() -> Linha("Portas travadas", Tom.OK)
+            d.isEmpty() -> Linha("Travadas as lidas; sem leitura: " + joinPt(semLeitura.map { "a " + EstadoCarro.PORTA[it] }), Tom.NEUTRO)
             d.size == 4 -> Linha("Portas destravadas", Tom.ATENCAO)
             else -> Linha("Destravada: " + joinPt(d.map { "a " + EstadoCarro.PORTA[it] }), Tom.ATENCAO)
         }
@@ -108,6 +111,11 @@ object Formato {
     fun janelas(e: EstadoCarro): Linha? {
         if (e.janelas.all { it == null }) return null
         val open = e.janelasAbertas
+        // v118 (auditoria CEL-01): a janela sem leitura não conta como fechada
+        val semLeitura = (0 until 4).filter { e.janelas.getOrNull(it) == null }
+        if (open.isEmpty() && semLeitura.isNotEmpty()) {
+            return Linha("Fechadas as lidas; sem leitura: " + joinPt(semLeitura.map { "a " + EstadoCarro.JANELA[it] }), Tom.NEUTRO)
+        }
         if (open.isEmpty()) return Linha("Janelas fechadas", Tom.OK)
         val parts = open.map { "a " + EstadoCarro.JANELA[it] + " (${e.janelas[it]}%)" }
         return Linha((if (open.size > 1) "Abertas: " else "Aberta: ") + joinPt(parts), Tom.ATENCAO)
@@ -123,6 +131,10 @@ object Formato {
         }
         val open = e.portasAbertas.map { "porta " + EstadoCarro.PORTA[it] } +
             listOfNotNull(if (e.portaMalasAberto) "porta-malas" else null, if (e.capoAberto) "capô" else null)
+        // v118 (auditoria CEL-01): a porta, o porta-malas ou o capô sem leitura não contam como fechados
+        if (open.isEmpty() && (0 until 6).any { e.portas.getOrNull(it) == null }) {
+            return Linha("Fechados os lidos (faltou a leitura de alguma porta)", Tom.NEUTRO)
+        }
         return if (open.isEmpty()) Linha("Portas, porta-malas e capô fechados", Tom.OK)
         else Linha("Aberto: " + joinPt(open), Tom.ATENCAO)
     }

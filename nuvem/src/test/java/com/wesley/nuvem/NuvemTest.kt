@@ -65,6 +65,39 @@ class NuvemTest {
         assertTrue(r.path!!.startsWith("/db/carros/usuario-falso/estado.json?auth=token-1"))
     }
 
+    /** v118 (auditoria CEL-09 e CEL2-04): o estado curto do desligar vai com PATCH (mantém o resto do último completo). */
+    @Test
+    fun oPatchMandaSoOsCampos() {
+        server.enqueue(token())
+        server.enqueue(MockResponse().setResponseCode(204))
+        fb().patch("estado", JSONObject().put("ligado", false))
+        server.takeRequest()
+        val r = server.takeRequest()
+        assertEquals("PATCH", r.method)
+        assertTrue(r.path!!.contains("print=silent"))
+        assertEquals("""{"ligado":false}""", r.body.readUtf8())
+    }
+
+    /** v118 (auditoria CEL-09): o banco que não responde a tempo vira um erro com motivo (não trava o app). */
+    @Test
+    fun oBancoQueDemoraViraErro() {
+        server.enqueue(token())
+        server.enqueue(MockResponse().setBody("{}").setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS))
+        val lento = OkHttpClient.Builder().readTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+        val f = Firebase(lento, "meu-carro-1a2b3", "chave-falsa", Mem())
+        val base = server.url("/").toString().trimEnd('/')
+        f.loginBase = base
+        f.tokenBase = base
+        f.bancoDeTeste("$base/db")
+        val erro = try {
+            f.put("estado", JSONObject().put("em", 1))
+            null
+        } catch (e: java.io.IOException) {
+            e
+        }
+        assertTrue("esperava um erro de tempo", erro != null)
+    }
+
     @Test
     fun oTokenVencidoNoMeioRenovaETentaDeNovo() {
         server.enqueue(token("token-1"))

@@ -173,7 +173,8 @@ object CarWatch {
                 // carro ligado: tenta de novo logo e, na segunda falha seguida, reabre o ajudante (antes esperava um
                 // minuto e não reabria; em 12/12 a velocidade ficou presa em 84 km/h)
                 next = FAST_MS
-                if (++fails >= 2) CarLink.restart(app, "o vigia do carro ficou sem resposta (${e.message})")
+                // v118 (auditoria EST-02): não no meio de um comando (o ar, as janelas): a demora é dele
+                if (++fails >= 2 && !CarLink.commandRunning()) CarLink.restart(app, "o vigia do carro ficou sem resposta (${e.message})")
             } else {
                 next = SLOW_MS
             }
@@ -267,7 +268,7 @@ object CarWatch {
         if (!on) SaidaDeCasa.carOff()
         // v100: a abertura do Mark 100, só na partida de verdade (não no app reaberto com o carro ligado)
         if (Abertura.realStart(was, on, prevSeenOn, now)) {
-            try { Abertura.onCarStart(app, s) } catch (e: Exception) { }
+            try { Abertura.onCarStart(app, s) } catch (e: Exception) { Falhas.anota("abertura", e) }
         }
         // v100: o pneu perdendo pressão aos poucos, uns 40 s depois de ligar (depois da abertura e do alerta do carro)
         if (on && was != true) leakCheckAt = now + LEAK_DELAY_MS

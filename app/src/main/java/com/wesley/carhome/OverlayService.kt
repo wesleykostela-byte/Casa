@@ -69,7 +69,6 @@ class OverlayService : Service() {
     private var pendingCloseUntil = 0L
     /** Até quando ela insiste em ouvir a resposta de uma pergunta do app (o apito do sensor atrapalha). */
     private var questionUntil = 0L
-    private var focus: android.media.AudioFocusRequest? = null
     private val hide = Runnable { finish() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -401,7 +400,15 @@ class OverlayService : Service() {
             }
             main.post {
                 if (turn == myTurn) thinkingNow = false
-                if (turn != myTurn || !busy) return@post
+                if (turn != myTurn || !busy) {
+                    // v118 (auditoria USO-10, que ficou pela metade): cancelada (toque, fala por cima, janelinha fechada) depois
+                    // de uma ação: o aviso curto diz o que foi feito (antes ficava só "Tudo bem, parei." ou nada)
+                    if (answer.acted) {
+                        Registro.i("janelinha", "a fala foi cancelada depois de uma ação: aviso o que foi feito")
+                        notice(this@OverlayService, answer.text)
+                    }
+                    return@post
+                }
                 lastActivity = System.currentTimeMillis()
                 // v80: terminou com pergunta ("Qual você quer?"): ouve a resposta, mesmo sem o modo live
                 followUp = Brain.asksBack(answer.text)
@@ -540,46 +547,12 @@ class OverlayService : Service() {
      * com "baixar", a música continuava alta enquanto ouvia (a BYD só abaixa com som de navegação tocando:
      * agora toca um som de navegação mudo, veja [MusicDip]).
      */
-    private fun holdAudio() {
-        if (focus != null) return
-        try {
-            val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            val snd = LocalTts.sound(this)
-            val duck = snd.focusGain == android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-            val req = android.media.AudioFocusRequest.Builder(snd.focusGain)
-                .setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(snd.usage)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setWillPauseWhenDucked(false)
-                // se outro app (por exemplo o reconhecimento de voz) tomar o som, fica no registro
-                .setOnAudioFocusChangeListener { change -> Registro.i("janelinha", "som: a vez mudou ($change)") }
-                .build()
-            val r = am.requestAudioFocus(req)
-            focus = req
-            // com "baixar", a central só abaixa a música enquanto um som de navegação toca de verdade
-            val dip = when {
-                !duck -> null
-                snd.usage == android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE -> MusicDip.start("janelinha")
-                else -> "a voz não sai como navegação (Configurações > Voz), então a central não abaixa a música enquanto ouve"
-            }
-            Registro.i(
-                "janelinha",
-                "música ${if (duck) "abaixada" else "pausada"} enquanto a janelinha está aberta; foco " +
-                    (if (r == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "concedido" else "negado ($r)") +
-                    (dip?.let { "; $it" } ?: ""),
-            )
-        } catch (e: Throwable) { }
-    }
+    private fun holdAudio() = music.hold()
 
-    private fun releaseAudio() {
-        if (MusicDip.stop("janelinha")) Registro.i("janelinha", "som de navegação mudo parado: a música volta")
-        val f = focus ?: return
-        focus = null
-        try { (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).abandonAudioFocusRequest(f) } catch (e: Throwable) { }
-    }
+    private fun releaseAudio() = music.release()
+
+    /** v118 (auditoria COD-11): a mesma da tela principal ([MusicHold]). */
+    private val music by lazy { MusicHold(this, "janelinha", "enquanto a janelinha está aberta") }
 
     // ---------- a janelinha ----------
 
