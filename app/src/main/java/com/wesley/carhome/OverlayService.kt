@@ -129,6 +129,8 @@ class OverlayService : Service() {
             return START_NOT_STICKY
         }
         Config(this).lastWake = if (question != null) "às $time: janelinha mostrada para perguntar" else "às $time: janelinha mostrada, ouvindo"
+        // v115: conversa nova: um recado pedido na tela principal não pega a primeira fala daqui
+        Brain.forgetWorkAsk()
         busy = true
         lastActivity = System.currentTimeMillis()
         holdAudio()
@@ -159,6 +161,9 @@ class OverlayService : Service() {
 
     private fun finish() {
         if (busy) Registro.i("janelinha", "conversa encerrada")
+        // v115 (auditoria USO2-03): a conversa acabou (despedida, toque, silêncio, dois toques): o recado pendente para o
+        // Jarvis do trabalho acaba junto (antes valia por 60 s, e a fala da próxima conversa virava o recado)
+        Brain.forgetWorkAsk()
         busy = false
         pendingClose = null
         speakingNow = false

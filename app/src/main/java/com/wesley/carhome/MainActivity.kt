@@ -926,6 +926,8 @@ class MainActivity : AppCompatActivity() {
     // ---------- ouvir ----------
 
     private fun onOrbTap() {
+        // v115 (auditoria USO2-03): o toque encerra a conversa ou começa outra: o recado pendente não passa para ela
+        Brain.forgetWorkAsk()
         when {
             listening -> stopListening()
             thinking -> {
@@ -950,8 +952,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun listen(forWork: Boolean) {
+    private fun listen(forWork: Boolean, continuation: Boolean = false) {
         continued = false
+        // v115: escuta nova (não a que continua depois de uma resposta) é outra conversa: o recado pendente acaba
+        if (!continuation) Brain.forgetWorkAsk()
         voice.stop()
         speaking = false
         listenForWork = forWork
@@ -981,6 +985,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopListening() {
         listening = false
+        // v115: parar de ouvir (toque, saída da tela, resposta do Jarvis do trabalho chegando) encerra o recado pendente
+        Brain.forgetWorkAsk()
         recognizer?.cancel()
         if (orbMode == OrbView.Mode.LISTENING) setOrb(OrbView.Mode.IDLE)
     }
@@ -1006,11 +1012,13 @@ class MainActivity : AppCompatActivity() {
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
             if (text.isNullOrBlank()) {
                 Registro.i("tela", "reconhecimento de voz: voltou sem texto")
+                Brain.forgetWorkAsk()
                 showExchange(null, "Não entendi. Toque no círculo para tentar de novo.", muted = true)
             } else if (continued && !listenForWork && !Brain.hasQuestion() && Conversa.goodbye(text) && !Conversa.bareClose(text)) {
                 // v112 (auditoria COD-11): na conversa que continuou sozinha (a resposta perguntou de volta, ou o modo
                 // conversa), "tchau", "valeu" ou "pode fechar" encerram, como na janelinha (antes iam para o Claude)
                 Registro.i("tela", "despedida: \"$text\"")
+                Brain.forgetWorkAsk()
                 showExchange("Você disse: $text", "Até mais.", muted = false)
                 speak("Até mais.", reopen = false)
             } else {
@@ -1023,6 +1031,8 @@ class MainActivity : AppCompatActivity() {
         override fun onError(error: Int) {
             if (!listening) return   // fui eu que parei
             listening = false
+            // v115 (auditoria USO2-03): a escuta acabou sem fala: a conversa acabou, e o recado pendente junto
+            Brain.forgetWorkAsk()
             setOrb(OrbView.Mode.IDLE)
             Registro.i("tela", "reconhecimento de voz: ${OverlayService.errorName(error)}")
             val msg = when (error) {
@@ -1152,7 +1162,7 @@ class MainActivity : AppCompatActivity() {
         if (orbMode == OrbView.Mode.SPEAKING) setOrb(OrbView.Mode.IDLE)
         if (id == UTT_ANSWER && reopenAfter && resumed && !listening && voice.ready) {
             reopenAfter = false
-            listen(forWork = false)
+            listen(forWork = false, continuation = true)
             continued = listening
         }
     }

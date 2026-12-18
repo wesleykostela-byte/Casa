@@ -2,6 +2,17 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versões 114 e 115: o recado por voz para o Jarvis da empresa
+
+- **114:** "manda mensagem pro meu Jarvis da empresa", "do serviço" ou "mandar para o meu Jarvis" vão direto para o Jarvis do
+  trabalho, como o botão do menu (antes só "pro Jarvis do trabalho" ia direto). Sem o recado, o app pergunta o que mandar.
+  Na tela principal, a música pausa já no toque para falar.
+- **115 (segunda auditoria, USO2-03):** na 114, depois de "O que você quer mandar?", qualquer fala nos 60 s seguintes virava
+  recado, mesmo depois de a conversa acabar ("abre o portão" ia para o Jarvis do trabalho e o portão não mexia). Agora:
+  - o recado pendente acaba com a conversa (despedida, toque, silêncio, outra conversa) e vale no máximo 45 s;
+  - um comando do carro ou da casa (portão, luz, janela, ar, porta-malas, música, rota, protocolo) segue como comando;
+  - o recado é repetido antes de sair ("Vou mandar para o Jarvis do trabalho: ... Pode mandar?") e só vai com um sim.
+
 ## Versões 109 a 113: o que faltava da auditoria
 
 Pedido do Wesley em 17/12: "pode seguir conforme falou aí, e me avisa no final para atualizar uma única vez".

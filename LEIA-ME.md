@@ -93,6 +93,7 @@ O microfone só abre quando você chama: dois toques no mudo do volante ou o bot
 | "Me leva para o aeroporto" | Abre o Waze (ou Maps) com a rota |
 | "Jarvis, abre o portão" | É com o próprio carro (o app se chama Jarvis) |
 | "**Pergunta pro Jarvis** como estão as obras de hoje" / "**Manda pro Jarvis** ..." / "**Avisa o Jarvis** que ..." | Vai direto ao Jarvis do trabalho pelo WhatsApp |
+| "**Manda uma mensagem pro meu Jarvis da empresa**" (sem o recado) | Pergunta o que mandar, repete o recado ("Pode mandar?") e só manda com um sim |
 | "Me mostra as pizzarias aqui perto" | Abre o Waze com as pizzarias no mapa, fala as opções e pergunta qual; responda "a segunda" e ele toca nela e inicia a rota (experimental: depende de ler a tela do Waze) |
 | Qualquer outra pergunta | O Claude responde em voz alta |
 
