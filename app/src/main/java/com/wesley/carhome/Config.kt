@@ -144,10 +144,21 @@ class Config(ctx: Context) {
      * Configurações > Portão). Chamado quando o app começa.
      */
     fun migrateGateFlash() {
-        if (flag("v103_portao_sinal", false)) return
-        gateAskReverse = false
-        gateAskDrive = false
-        putFlag("v103_portao_sinal", true)
+        if (!flag("v103_portao_sinal", false)) {
+            gateAskReverse = false
+            gateAskDrive = false
+            putFlag("v103_portao_sinal", true)
+        }
+        // v119 (pedido do Wesley em 18/12: "perguntou se era pra abrir com voz e eu já tinha tirado isso"): com o portão
+        // nos dois sinais de luz, as perguntas de abrir por voz (chegando em casa e na ré) também saem, uma vez; dá para
+        // religar em Configurações > Portão
+        if (!flag("v119_sem_pergunta_abrir", false)) {
+            if (gateFlash) {
+                gateAskOnArrival = false
+                gateAskReverse = false
+            }
+            putFlag("v119_sem_pergunta_abrir", true)
+        }
     }
 
     /** Janelinha flutuante do carro (pneus e motor), por cima de qualquer tela com o carro ligado (veja [CarBubble]). */

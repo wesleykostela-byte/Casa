@@ -2,6 +2,16 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 119: o portão de volta à regra simples do sinal de luz
+
+Pedido do Wesley em 18/12: "2 toques na luz a menos de 200 metros de casa, ele abre o portão e fecha".
+- **Dois sinais de luz alta a até 200 m de casa acionam o portão, como o controle**, sem outra condição. As condições da 116
+  (chegando com a distância caindo, saindo só de ré ou parado em casa, até 15 km/h na frente, sem a velocidade nada) recusavam
+  os sinais em silêncio. Continua: precisa de posição boa do GPS, e não aperta de novo em 30 s (o portão ainda anda).
+- **Com uma pergunta no ar**, os dois sinais perto de casa acionam o portão e a pergunta sai (antes os sinais eram ignorados).
+- **As perguntas de abrir por voz (chegando em casa e na ré) saem**, uma vez; dá para religar em Configurações > Portão. O aviso
+  de portão aberto ao sair continua.
+
 ## Versão 118: o que tinha ficado pela metade
 
 - **Dois sinais de luz longe de casa, andando, chamam a janelinha de voz** (como os dois toques no mudo), não a tela cheia por
