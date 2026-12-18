@@ -252,6 +252,20 @@ class Config(ctx: Context) {
         try { appRef.get()?.let { Celular.gateAreaChanged(it) } } catch (e: Throwable) { }
     }
 
+    /**
+     * v117 (segunda auditoria, SEG2-03/04): um aviso de segurança para o celular (o PIN do portão errado várias vezes, uma
+     * posição falsa perto de casa). Vai no próximo estado, mandado já.
+     */
+    val securityNoteAt: Long get() = s("seg_aviso_em").toLongOrNull() ?: 0L
+    val securityNote: String get() = s("seg_aviso")
+
+    internal fun noteSecurity(text: String, now: Long = System.currentTimeMillis(), send: Boolean = true) {
+        putNow("seg_aviso", text)
+        putNow("seg_aviso_em", now.toString())
+        try { Registro.w("segurança", text) } catch (e: Throwable) { }
+        if (send) try { appRef.get()?.let { Celular.gateAreaChanged(it) } } catch (e: Throwable) { }
+    }
+
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
         get() = s("lights")
@@ -609,9 +623,18 @@ class Config(ctx: Context) {
                     }
                 }
                 "navegador" -> navApp = value
-                "jarvis_numero" -> jarvisNumber = value
+                "jarvis_numero" -> {
+                    // v117 (auditoria SEG2-05): com PIN, o número que recebe os recados só muda com o PIN, como a casa
+                    if (protectGateArea && value.filter { it.isDigit() } != jarvisNumber.filter { it.isDigit() }) { gateAreaSkipped += key; continue }
+                    if (value.filter { it.isDigit() } != jarvisNumber.filter { it.isDigit() }) noteGateAreaChange("o número do Jarvis do trabalho")
+                    jarvisNumber = value
+                }
                 "jarvis_nome" -> jarvisName = value
-                "registro_whatsapp" -> logNumber = value
+                "registro_whatsapp" -> {
+                    if (protectGateArea && value.filter { it.isDigit() } != logNumber.filter { it.isDigit() }) { gateAreaSkipped += key; continue }
+                    if (value.filter { it.isDigit() } != logNumber.filter { it.isDigit() }) noteGateAreaChange("o número que recebe o registro")
+                    logNumber = value
+                }
                 "registro_nome" -> logName = value
                 "whatsapp" -> whatsappApp = value
                 "luz" -> lightLines.add(value)

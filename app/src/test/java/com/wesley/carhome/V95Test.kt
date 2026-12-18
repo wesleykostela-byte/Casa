@@ -167,7 +167,7 @@ class V95Test {
         c.drawColor(app.getColor(R.color.bg))
         v.draw(c)
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "47-aba-estrada-carro-com-botao.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "47-aba-estrada-carro-com-botao.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         // "pelo mapa" é a plaquinha; o mapa das ruas não aparece no modo carro
         assertFalse(v.contentDescription.toString().contains(", mapa"))
     }

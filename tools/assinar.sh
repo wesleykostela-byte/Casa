@@ -24,7 +24,14 @@ fi
 ASSINATURA_SENHA=$(printf '%s' "$ASSINATURA_SENHA" | tr -d '[:space:]')
 export ASSINATURA_SENHA
 
-BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+# v117 (segunda auditoria, SEG2-02): o apksigner de uma versão fixa das build-tools (não "a mais nova que houver no
+# executor"); se ela sumir da imagem do GitHub, usa a mais nova e avisa no log
+SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+BT="$SDK/build-tools/${APKSIGNER_BUILD_TOOLS:-35.0.0}"
+if [ ! -x "$BT/apksigner" ]; then
+  echo "aviso: build-tools ${APKSIGNER_BUILD_TOOLS:-35.0.0} não está no executor; usando a mais nova"
+  BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+fi
 APKSIGNER="$BT/apksigner"
 echo "apksigner: $BT"
 DIR=$(mktemp -d)

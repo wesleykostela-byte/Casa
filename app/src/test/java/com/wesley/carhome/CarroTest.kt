@@ -233,7 +233,7 @@ class CarroTest {
     fun portaoLiberadoDeLongeSoComPin() {
         Brain.reload(app)
         Brain.cfg.gateRemoteUntil = 0L
-        Brain.cfg.gatePinLockUntil = 0L
+        Brain.cfg.gatePinLockLeftMs = 0L
         // sem PIN cadastrado não libera
         assertFalse(Brain.cfg.hasGatePin())
         assertTrue(Brain.unlockRemoteGate("1234").startsWith("Cadastre um PIN"))
@@ -251,7 +251,7 @@ class CarroTest {
         assertEquals(0, Brain.remoteLeft())
         Brain.unlockRemoteGate("0000"); Brain.unlockRemoteGate("0000")
         assertTrue(Brain.unlockRemoteGate("0000").contains("bloqueado por 5 minutos"))
-        assertTrue(Brain.unlockRemoteGate("4321").startsWith("O liberar de longe está bloqueado"))
+        assertTrue(Brain.unlockRemoteGate("4321").startsWith("O PIN está bloqueado"))
         // o PIN não fica guardado como número
         val prefs = app.getSharedPreferences("carhome", android.content.Context.MODE_PRIVATE).all.values.joinToString()
         assertFalse(prefs.contains("4321"))

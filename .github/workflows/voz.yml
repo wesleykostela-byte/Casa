@@ -4,10 +4,10 @@ name: Voz embutida (release)
 # "voz-pt-br-3", que nunca vira a "latest" (o link do APK continua o mesmo). O app usa a voz que já copiou no aparelho e só
 # baixa esta (uma vez, conferindo o SHA-256) se não tiver. O zip é montado sempre igual (datas e ordem fixas): o SHA-256 que
 # o app confere não muda se este fluxo rodar de novo. Roda pelo botão ou num branch "voz-*".
+# v117 (segunda auditoria, COD2-04): só pelo botão e só da main; e só publica se o zip montado for exatamente o que os apps
+# conferem (o SHA-256 escrito no VozBaixar.kt). Voz nova é release nova (voz-pt-br-4), nunca por cima desta.
 on:
   workflow_dispatch:
-  push:
-    branches: ["voz-*"]
 
 permissions:
   contents: read
@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   voz:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -44,6 +45,16 @@ jobs:
           sha256sum voz-pt-br-3.zip | tee voz-pt-br-3.zip.sha256
           echo "arquivos: $(wc -l < lista.txt)"
           unzip -l voz-pt-br-3.zip | tail -1
+
+      - name: Conferir com o que os apps esperam
+        run: |
+          set -e
+          ESPERADO=$(grep -oP 'const val SHA256 = "\K[0-9a-f]{64}' app/src/main/java/com/wesley/carhome/VozBaixar.kt)
+          FEITO=$(cut -d' ' -f1 voz-pt-br-3.zip.sha256)
+          if [ -z "$ESPERADO" ] || [ "$ESPERADO" != "$FEITO" ]; then
+            echo "O zip montado ($FEITO) não é o que os apps conferem ($ESPERADO). Voz nova é release nova (voz-pt-br-4): não publico por cima desta."
+            exit 1
+          fi
 
       - name: Publicar
         env:

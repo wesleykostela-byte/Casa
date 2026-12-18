@@ -74,7 +74,7 @@ class V94Test {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         v.draw(Canvas(bmp))
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "$name.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("tela $name: ${w}x$h")
         return v
     }

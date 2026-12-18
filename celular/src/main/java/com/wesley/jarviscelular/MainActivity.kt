@@ -125,7 +125,11 @@ class MainActivity : Activity() {
     }
 
     /** Mostra a tela certa (entrar ou o carro), sem perder a rolagem. */
+    /** v117: quando a tela foi montada por último (para refazer as horas relativas uma vez por minuto). */
+    private var renderedAt = 0L
+
     private fun render() {
+        renderedAt = System.currentTimeMillis()
         val y = scroll.scrollY
         scroll.removeAllViews()
         if (!Conta.connected(this)) {
@@ -149,6 +153,9 @@ class MainActivity : Activity() {
         render()
         val app = applicationContext
         io.execute {
+            // v117 (segunda auditoria, CEL2-08): o login deu certo, mas a primeira leitura falhou pela rede: entra mesmo
+            // assim, com o aviso na tela do carro, os avisos agendados e a atualização de 20 s (antes ficava sem nada disso)
+            var readProblem: String? = null
             val r = try {
                 val f = Conta.client(app) ?: throw Firebase.Erro("falta o endereço do banco ou a chave")
                 f.signIn(email, senha)
@@ -158,9 +165,15 @@ class MainActivity : Activity() {
                     trips = t
                     Conta.conferirRegras(app)
                 } catch (x: Firebase.Erro) {
-                    // o login deu certo, o banco não: sai do login para corrigir o endereço
-                    f.signOut()
-                    throw x
+                    if (x.motivo.startsWith("sem internet")) {
+                        readProblem = x.motivo
+                    } else {
+                        // o login deu certo, o banco não: sai do login para corrigir o endereço
+                        f.signOut()
+                        throw x
+                    }
+                } catch (x: Exception) {
+                    readProblem = "sem internet agora"
                 }
                 null
             } catch (e: Firebase.Erro) {
@@ -170,6 +183,7 @@ class MainActivity : Activity() {
             }
             main.post {
                 setupStatus = r?.let { "Não entrou: $it." }
+                if (r == null && readProblem != null) erro = "sem internet"
                 render()
                 if (r == null) {
                     startExtras()
@@ -186,8 +200,8 @@ class MainActivity : Activity() {
     private fun refresh() {
         if (!Conta.connected(this) || loading || io.isShutdown) return
         loading = true
-        // v106 (auditoria CEL-10): o botão mostra "Atualizando..." enquanto lê
-        render()
+        // v106 (auditoria CEL-10): o botão mostra "Atualizando..." enquanto lê; v117 (auditoria CEL2-07): só o botão muda
+        if (tela.botaoAtualizar != null) tela.atualizando(true) else render()
         val app = applicationContext
         if (io.isShutdown) return
         io.execute {
@@ -204,6 +218,7 @@ class MainActivity : Activity() {
             }
             main.post {
                 loading = false
+                val before = Triple(last, trips, erro)
                 got?.let { (e, t) ->
                     if (e != null) last = e
                     trips = t
@@ -211,7 +226,10 @@ class MainActivity : Activity() {
                 erro = problem
                 // o login venceu: volta para a tela de entrar
                 if (!Conta.connected(app)) setupStatus = problem?.let { "Entre de novo: $it." }
-                render()
+                // v117 (auditoria CEL2-07): nada mudou: só o botão volta (a tela não é montada de novo); as horas relativas
+                // ("lido há 3 min") são refeitas uma vez por minuto
+                val same = before == Triple(last, trips, erro) && System.currentTimeMillis() - renderedAt < 60_000L
+                if (Conta.connected(app) && same && tela.botaoAtualizar != null) tela.atualizando(false) else render()
                 CarroWidget.updateAll(app)
             }
         }

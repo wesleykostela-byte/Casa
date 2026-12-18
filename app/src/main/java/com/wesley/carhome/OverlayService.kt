@@ -61,6 +61,8 @@ class OverlayService : Service() {
     /** A última resposta terminou com pergunta: depois de falar, ouve a resposta (e insiste até [FOLLOW_UP_MS]). */
     private var followUp = false
     private var followUpUntil = 0L
+    /** v117: a última resposta desta conversa terminou perguntando (a despedida fica mais estrita, veja [Conversa.goodbye]). */
+    private var lastAskedBack = false
     private var retries = 0
     /** v92: o "fechar" ouvido sozinho, esperando o resto da frase ("portão"); null = nada esperando. */
     private var pendingClose: String? = null
@@ -164,6 +166,7 @@ class OverlayService : Service() {
         // v115 (auditoria USO2-03): a conversa acabou (despedida, toque, silêncio, dois toques): o recado pendente para o
         // Jarvis do trabalho acaba junto (antes valia por 60 s, e a fala da próxima conversa virava o recado)
         Brain.forgetWorkAsk()
+        lastAskedBack = false
         busy = false
         pendingClose = null
         speakingNow = false
@@ -235,7 +238,7 @@ class OverlayService : Service() {
             // v92: o "fechar" que ficou esperando o resto ("fechar" + pausa + "portão" chega em duas vezes): junta
             val start = pendingClose?.takeIf { System.currentTimeMillis() < pendingCloseUntil }
             pendingClose = null
-            if (start != null && isGoodbye(text)) {
+            if (start != null && Conversa.goodbye(text, lastAskedBack)) {
                 Registro.i("janelinha", "despedida: \"$start\" e depois \"$text\"")
                 if (Brain.hasQuestion()) Brain.cancelPending("despedida")
                 sayAndClose("Até mais.")
@@ -245,7 +248,9 @@ class OverlayService : Service() {
             if (start != null) Registro.i("janelinha", "juntou \"$start\" com \"$text\": \"$said\"")
             // v85: com uma pergunta do app no ar, "pode fechar", "fecha" ou "deixa" são a resposta, não despedida
             val answersQuestion = askingNow() && Brain.repliesToQuestion(said)
-            if (!answersQuestion && isGoodbye(said)) {
+            // v117 (auditoria USO2-05): depois de uma resposta que perguntou de volta, só "tchau", "valeu", "obrigado"...
+            // encerram; "pode fechar" vai para o Claude, que fez a pergunta
+            if (!answersQuestion && Conversa.goodbye(said, lastAskedBack)) {
                 // v92: "fechar" sozinho pode ser o começo de "fechar portão" (a pausa depois do verbo encerrou a vez, em
                 // 14/12 19:45): ouve mais uma vez antes de se despedir; com silêncio, aí sim encerra
                 if (start == null && bareClose(said)) {
@@ -358,7 +363,6 @@ class OverlayService : Service() {
      * A frase inteira é uma despedida? ("fecha o portão" não é; "fecha" sozinho, "valeu Jarvis" e "tchau" são.) v85: "fecha a
      * janela" é a janela do carro (vai para o Claude); a desta tela é "a janelinha".
      */
-    private fun isGoodbye(text: String): Boolean = goodbye(text)
 
     // ---------- pensar e falar (em fluxo) ----------
 
@@ -401,6 +405,7 @@ class OverlayService : Service() {
                 lastActivity = System.currentTimeMillis()
                 // v80: terminou com pergunta ("Qual você quer?"): ouve a resposta, mesmo sem o modo live
                 followUp = Brain.asksBack(answer.text)
+                lastAskedBack = followUp
                 closeAfterSpeech = !followUp && (answer.leftApp || !live)
                 show("Jarvis", answer.screen)
                 feeder.finish()

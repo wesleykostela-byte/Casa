@@ -19,11 +19,25 @@ object VozBaixar {
     const val SHA256 = "8aa0d20e4586cf6d87f5c41fad63946647340949099a457d6699a62d8a31ba65"
     const val BYTES = 67_327_248L
 
-    /** Entre uma tentativa que falhou e a próxima. */
+    /** Entre uma tentativa que falhou (pela rede) e a próxima. */
     private const val RETRY_MS = 2 * 60_000L
+
+    /**
+     * v117 (segunda auditoria, COD2-04): depois de um arquivo que veio inteiro e não conferiu (SHA-256), a espera cresce
+     * (2 min, 30 min, 6 h) e são no máximo 3 downloads completos por dia; antes eram 67 MB de novo a cada 2 minutos.
+     */
+    internal val BAD_WAIT_MS = longArrayOf(2 * 60_000L, 30 * 60_000L, 6 * 60 * 60_000L)
+    const val MAX_FULL_PER_DAY = 3
 
     @Volatile private var running = false
     @Volatile private var failedAt = -RETRY_MS
+    @Volatile private var waitMs = RETRY_MS
+    /** Arquivos inteiros que não conferiram seguidos, e os downloads completos do dia (relógio desde que a central ligou). */
+    @Volatile private var badInARow = 0
+    private val fullAt = ArrayDeque<Long>()
+
+    /** A espera depois de [bad] arquivos seguidos que não conferiram (0 = falha de rede: a espera curta). */
+    internal fun waitAfter(bad: Int): Long = if (bad <= 0) RETRY_MS else BAD_WAIT_MS[minOf(bad - 1, BAD_WAIT_MS.size - 1)]
 
     /** Baixado até agora (para a tela de Configurações: "baixando a voz, 12 de 67 MB"). */
     @Volatile var progress = 0L
@@ -53,7 +67,10 @@ object VozBaixar {
         }
         synchronized(this) {
             if (running) return
-            if (SystemClock.elapsedRealtime() - failedAt < RETRY_MS) return
+            val now = SystemClock.elapsedRealtime()
+            if (now - failedAt < waitMs) return
+            while (fullAt.isNotEmpty() && now - fullAt.first() > 24 * 60 * 60_000L) fullAt.removeFirst()
+            if (fullAt.size >= MAX_FULL_PER_DAY) return
             running = true
         }
         Thread({
@@ -62,7 +79,10 @@ object VozBaixar {
                 true
             } catch (e: Throwable) {
                 failedAt = SystemClock.elapsedRealtime()
-                Registro.w("voz", "não consegui baixar a voz: ${e.javaClass.simpleName}: ${e.message}; tento de novo depois")
+                val bad = e is BadFile
+                badInARow = if (bad) badInARow + 1 else 0
+                waitMs = waitAfter(badInARow)
+                Registro.w("voz", "não consegui baixar a voz: ${e.javaClass.simpleName}: ${e.message}; tento de novo daqui a ${waitMs / 60_000L} min")
                 false
             } finally {
                 running = false
@@ -78,10 +98,12 @@ object VozBaixar {
         Registro.i("voz", if (part.exists() && part.length() > 0L) "continuando o download da voz (${part.length() / 1_000_000} de ${BYTES / 1_000_000} MB)" else "baixando a voz (${BYTES / 1_000_000} MB, uma vez só)")
         if (!part.exists() || part.length() < BYTES) fetch(part)
         if (part.length() != BYTES) throw IOException("o arquivo da voz veio com ${part.length()} bytes (esperado $BYTES)")
+        synchronized(this) { fullAt.addLast(SystemClock.elapsedRealtime()) }
         if (!matches(part)) {
             part.delete()
-            throw IOException("o arquivo da voz não confere (SHA-256)")
+            throw BadFile("o arquivo da voz não confere (SHA-256)")
         }
+        badInARow = 0
         val tmp = File(app.filesDir, "voz-baixando")
         tmp.deleteRecursively()
         extract(part, tmp)
@@ -92,6 +114,9 @@ object VozBaixar {
         part.delete()
         Registro.i("voz", "voz baixada e pronta")
     }
+
+    /** v117: o arquivo veio inteiro e não conferiu (não é falha de rede: a próxima tentativa espera mais). */
+    private class BadFile(msg: String) : IOException(msg)
 
     /** Baixa o que falta, continuando de onde parou (Range). */
     private fun fetch(part: File) {

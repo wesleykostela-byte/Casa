@@ -82,7 +82,7 @@ class CelularTest {
         // a imagem em tamanho de tela de celular comum (1/3 dos pixels do xxhdpi = 1 dp por pixel)
         val small = Bitmap.createScaledBitmap(bmp, w / 3, h / 3, true)
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "$name.png").use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("tela $name: ${small.width}x${small.height}")
     }
 
@@ -139,7 +139,7 @@ class CelularTest {
             y += v.measuredHeight + gap
         }
         val out = Bitmap.createScaledBitmap(bmp, w * 2 / 3, h * 2 / 3, true)
-        File(File("build/telas").apply { mkdirs() }, "$name.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(File("build/telas").apply { mkdirs() }, "$name.png").use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("tela $name: ${out.width}x${out.height}")
     }
 

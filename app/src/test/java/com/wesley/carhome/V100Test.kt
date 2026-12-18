@@ -45,7 +45,7 @@ class V100Test {
 
     private fun salvar(bmp: Bitmap, name: String) {
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "$name.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("tela $name: ${bmp.width}x${bmp.height}")
     }
 

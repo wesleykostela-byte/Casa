@@ -443,7 +443,7 @@ class V96Test {
         c.drawColor(app.getColor(R.color.bg))
         v.draw(c)
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "$name.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("tela $name: ${w}x$h")
         return v
     }
@@ -510,7 +510,7 @@ class V96Test {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         v.draw(Canvas(bmp))
         val dir = File("build/telas").apply { mkdirs() }
-        File(dir, "52-painel-1280x480-320dpi.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Telas.out(dir, "52-painel-1280x480-320dpi.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         assertEquals(2f, app.resources.displayMetrics.density)
         assertEquals("Painel: 104 km/h, máxima 110, ACC 115, carro à frente: distância segura, marcha D", v.contentDescription)
     }

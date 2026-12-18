@@ -34,6 +34,23 @@ class Voice(
         if (Config(ctx).embeddedVoice) useEmbedded() else tryNext()
     }
 
+    /**
+     * v117 (auditoria USO2-06): a voz embutida ainda não está no aparelho (instalação nova, dados apagados, download
+     * falhando): a fala devolve "sem voz", para a tela avisar e mostrar a resposta escrita, e o download continua.
+     */
+    private fun embeddedReady(): Boolean {
+        if (LocalTts.installed(ctx)) return true
+        LocalTts.prepare(ctx)
+        info = "A voz do Jarvis ainda está sendo baixada (uma vez só). Enquanto isso, as respostas aparecem só escritas."
+        if (!warnedMute) {
+            warnedMute = true
+            Registro.w("voz", "a voz embutida ainda não está no aparelho: respondendo só por escrito até ela baixar")
+        }
+        return false
+    }
+
+    private var warnedMute = false
+
     private fun useEmbedded() {
         embedded = true
         ready = true
@@ -99,6 +116,7 @@ class Voice(
     /** Fala o texto. Devolve false se a central não tem voz (aí nada é falado). */
     fun speak(text: String, utteranceId: String, flush: Boolean): Boolean {
         if (embedded) {
+            if (!embeddedReady()) return false
             LocalTts.speak(ctx, text, flush) { main.post { if (!closed) onDone(utteranceId) } }
             return true
         }
@@ -117,6 +135,7 @@ class Voice(
     /** Abre uma fala em fluxo; `onDone(utteranceId)` é chamado quando terminar. Null se não houver voz. */
     fun stream(utteranceId: String, flush: Boolean): SpeechStream? {
         if (embedded) {
+            if (!embeddedReady()) return null
             val st = LocalTts.stream(ctx, flush) { main.post { if (!closed) onDone(utteranceId) } }
             return object : SpeechStream {
                 override fun add(text: String) = st.add(text)

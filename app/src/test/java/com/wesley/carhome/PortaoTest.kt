@@ -89,7 +89,7 @@ class PortaoTest {
         cfg.gateRemoteUntil = 0L
         repeat(2) { Portao.unlockRemoteGate(cfg, "0000") }
         assertTrue(Portao.unlockRemoteGate(cfg, "0000").contains("bloqueado por 5 minutos"))
-        assertTrue(Portao.unlockRemoteGate(cfg, "4321").startsWith("O liberar de longe está bloqueado"))
-        assertFalse(cfg.gatePinLockUntil <= System.currentTimeMillis())
+        assertTrue(Portao.unlockRemoteGate(cfg, "4321").startsWith("O PIN está bloqueado"))
+        assertTrue(Portao.pinLockLeftMs(cfg) > 0L)
     }
 }

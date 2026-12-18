@@ -183,10 +183,20 @@ class SettingsActivity : AppCompatActivity() {
         etFbEmail = findViewById(R.id.etFbEmail)
         etFbPassword = findViewById(R.id.etFbPassword)
         tvFbStatus = findViewById(R.id.tvFbStatus)
-        findViewById<Button>(R.id.btnFbConnect).setOnClickListener { connectPhone() }
+        // v117 (segunda auditoria, CEL2-02): com o carro conectado, trocar a conexão ou desconectar pede o PIN do portão (sem
+        // o celular, o dono não fica sabendo das mudanças no portão)
+        findViewById<Button>(R.id.btnFbConnect).setOnClickListener {
+            if (Celular.configured(cfg)) withGatePin("a conexão com o celular", onDenied = {}) { connectPhone() } else connectPhone()
+        }
         findViewById<Button>(R.id.btnFbDisconnect).setOnClickListener {
-            Celular.disconnect(this)
-            showFbStatus()
+            withGatePin("a conexão com o celular", onDenied = {}) {
+                tvFbStatus.text = "Desconectando (avisando o celular)..."
+                val app = applicationContext
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { Celular.disconnectNotifying(app) }
+                    showFbStatus()
+                }
+            }
         }
         // v100: a abertura do Mark 100 na hora, para ver sem ligar o carro
         findViewById<Button>(R.id.btnTestIntro).setOnClickListener {
@@ -293,7 +303,7 @@ class SettingsActivity : AppCompatActivity() {
                     (if (cfg.gateOpenValue.isNotBlank() || cfg.gateCloseValue.isNotBlank())
                         ", abrir = ${cfg.gateOpenValue.ifBlank { "-" }}, fechar = ${cfg.gateCloseValue.ifBlank { "-" }}" else "") +
                     "\nLeitura dos sensores: ${Brain.sensorDescription()}" +
-                    "\nCasa: " + (if (cfg.home() != null) "salva (abre e fecha a até ${cfg.homeRadius} m)" else "não salva (sem limite de distância)")
+                    "\nCasa: " + (if (cfg.home() != null) "salva (abre e fecha a até ${cfg.homeRadius} m)" else "não salva (o portão fica travado até ela ser salva)")
                 Brain.tuya?.forget(cfg.gateDeviceId)
                 Registro.i("configurações", "Ler o portão na Tuya:\n$out")
                 tvResult.text = out
@@ -710,8 +720,9 @@ class SettingsActivity : AppCompatActivity() {
     private fun savePin() {
         val pin = etGatePin.text.toString().trim()
         if (pin.isEmpty()) return
-        if (!pin.all { it.isDigit() } || pin.length !in 4..8) {
-            Toast.makeText(this, "O PIN precisa ter de 4 a 8 números. Ele não foi trocado.", Toast.LENGTH_LONG).show()
+        // v117 (auditoria SEG2-03): o PIN novo tem de 6 a 8 números (o de 4 já cadastrado continua valendo até ser trocado)
+        if (!pin.all { it.isDigit() } || pin.length !in Portao.PIN_MIN_DIGITS..8) {
+            Toast.makeText(this, "O PIN precisa ter de ${Portao.PIN_MIN_DIGITS} a 8 números. Ele não foi trocado.", Toast.LENGTH_LONG).show()
             return
         }
         withGatePin("o PIN", onDenied = { etGatePin.setText("") }) {
@@ -724,10 +735,43 @@ class SettingsActivity : AppCompatActivity() {
 
     /** O WhatsApp do registro vale na hora, mesmo sem tocar em Salvar. */
     private fun saveLogContact() {
-        val cfg = Config(this)
-        cfg.logNumber = etLogNumber.text.toString()
         cfg.logName = etLogName.text.toString()
         cfg.logPrivate = cbLogPrivate.isChecked
+        saveNumbers()
+    }
+
+    /**
+     * v117 (segunda auditoria, SEG2-05): os dois números que recebem mensagens do carro (os recados ao Jarvis do trabalho e
+     * o registro) mudam como a casa do portão: com PIN cadastrado, só com ele; e o celular é avisado da mudança.
+     */
+    private fun saveNumbers() {
+        val jNew = etJarvisNumber.text.toString()
+        val lNew = etLogNumber.text.toString()
+        val jChanged = jNew.filter { it.isDigit() } != cfg.jarvisNumber.filter { it.isDigit() }
+        val lChanged = lNew.filter { it.isDigit() } != cfg.logNumber.filter { it.isDigit() }
+        if (!jChanged && !lChanged) {
+            // só a formatação mudou
+            cfg.jarvisNumber = jNew
+            cfg.logNumber = lNew
+            return
+        }
+        val what = listOfNotNull(
+            "o número do Jarvis do trabalho".takeIf { jChanged },
+            "o número que recebe o registro".takeIf { lChanged },
+        ).joinToString(" e ")
+        withGatePin(what, onDenied = {
+            etJarvisNumber.setText(cfg.jarvisNumber)
+            etLogNumber.setText(cfg.logNumber)
+        }) {
+            if (jChanged) {
+                cfg.jarvisNumber = jNew
+                cfg.noteGateAreaChange("o número do Jarvis do trabalho")
+            }
+            if (lChanged) {
+                cfg.logNumber = lNew
+                cfg.noteGateAreaChange("o número que recebe o registro")
+            }
+        }
     }
 
     /** Mostra as últimas linhas do registro aqui mesmo. */
@@ -1057,9 +1101,9 @@ class SettingsActivity : AppCompatActivity() {
             apply()
             return
         }
-        val now = System.currentTimeMillis()
-        if (now < cfg.gatePinLockUntil) {
-            Toast.makeText(this, "PIN bloqueado por erros até ${Fmt.clock(cfg.gatePinLockUntil)}: $what não mudou.", Toast.LENGTH_LONG).show()
+        val lock = Portao.pinLockLeftMs(cfg)
+        if (lock > 0L) {
+            Toast.makeText(this, "PIN bloqueado por erros por mais ${Portao.waitText(lock)}: $what não mudou.", Toast.LENGTH_LONG).show()
             onDenied()
             return
         }
@@ -1074,20 +1118,13 @@ class SettingsActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("Confirmar") { _, _ ->
                 answered = true
-                if (cfg.checkGatePin(input.text.toString())) {
-                    cfg.gatePinFails = 0
+                // v117 (auditoria SEG2-03): a mesma conta de erros do liberar de longe ([Portao.checkPin])
+                val r = Portao.checkPin(cfg, input.text.toString(), "mudar $what")
+                if (r.ok) {
                     pinOkUntil = SystemClock.elapsedRealtime() + 5 * 60_000L
                     apply()
                 } else {
-                    val fails = cfg.gatePinFails + 1
-                    if (fails >= 3) {
-                        cfg.gatePinFails = 0
-                        cfg.gatePinLockUntil = System.currentTimeMillis() + Portao.REMOTE_MS
-                    } else {
-                        cfg.gatePinFails = fails
-                    }
-                    Registro.w("configurações", "PIN errado ao mudar $what: nada mudou")
-                    Toast.makeText(this, "PIN errado: $what não mudou.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "${r.say} ${what.replaceFirstChar { it.uppercase() }} não mudou.", Toast.LENGTH_LONG).show()
                     onDenied()
                 }
             }
@@ -1138,10 +1175,9 @@ class SettingsActivity : AppCompatActivity() {
         if (bubbleBefore != cfg.carBubble) CarBubble.apply(this)
         cfg.lightsText = etLights.text.toString()
         cfg.navApp = Config.NAV_APPS[spNav.selectedItemPosition.coerceAtLeast(0)].second
-        cfg.jarvisNumber = etJarvisNumber.text.toString()
         cfg.jarvisName = etJarvisName.text.toString()
-        cfg.logNumber = etLogNumber.text.toString()
         cfg.logName = etLogName.text.toString()
+        saveNumbers()
         cfg.readJarvis = cbReadJarvis.isChecked
         cfg.conversationMode = cbConversation.isChecked
         cfg.listenOnOpen = cbListenOnOpen.isChecked

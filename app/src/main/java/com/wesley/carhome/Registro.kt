@@ -60,7 +60,15 @@ object Registro {
     /** O fuso das horas do registro neste processo, ex.: "UTC-4". */
     fun zoneName(): String = ClockWatch.utc(baseZone.getOffset(baseWall))
 
+    /**
+     * v117 (segunda auditoria, SEG2-08): o APK de testes (debuggable) copia as linhas inteiras para o logcat da central; o de
+     * verdade copia só o nível e a etiqueta, sem o texto (falas, respostas e recados ficam só no arquivo do registro, que
+     * passa pela limpeza de dados pessoais ao ser enviado).
+     */
+    @Volatile private var fullLogcat = false
+
     fun init(ctx: Context) {
+        fullLogcat = try { (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 } catch (e: Throwable) { false }
         // antes de a central "desbloquear" o armazenamento não dá para gravar; tenta de novo depois
         if (dir == null) dir = try { ctx.applicationContext.filesDir } catch (e: Throwable) { null }
     }
@@ -73,7 +81,10 @@ object Registro {
     private fun add(level: Char, tag: String, msg: String) {
         val clean = redact(msg)
         try {
-            Log.println(if (level == 'E') Log.ERROR else if (level == 'W') Log.WARN else Log.INFO, "$TAG/$tag", clean.take(3000))
+            Log.println(
+                if (level == 'E') Log.ERROR else if (level == 'W') Log.WARN else Log.INFO, "$TAG/$tag",
+                if (fullLogcat) clean.take(3000) else "(o texto fica só no registro do Jarvis)",
+            )
         } catch (e: Throwable) { }
         val time = logTime()
         // v85: o relógio ou o fuso da central mudou desde a linha anterior: uma linha antes desta
