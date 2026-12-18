@@ -16,9 +16,9 @@ import java.util.concurrent.TimeUnit
 class Observation(
     val nodes: List<AccessibilityNodeInfo>,
     val text: String,
-    val imageBase64: String?,
-    val imageW: Int,
-    val imageH: Int,
+    var imageBase64: String?,
+    var imageW: Int,
+    var imageH: Int,
     val screenW: Int,
     val screenH: Int,
     val foregroundPackage: String?
@@ -54,6 +54,26 @@ class ScreenReader(private val service: AccessibilityService) {
         var iw = 0
         var ih = 0
         if (withImage) {
+            val img = captureImage()
+            b64 = img.first; iw = img.second; ih = img.third
+        }
+        return Observation(nodes, sb.toString(), b64, iw, ih, sw, sh, fgPkg)
+    }
+
+    /** Anexa uma captura a uma observação já feita (imagem sob demanda). */
+    fun attachImage(o: Observation): Observation {
+        if (o.imageBase64 != null) return o
+        val img = captureImage()
+        o.imageBase64 = img.first; o.imageW = img.second; o.imageH = img.third
+        return o
+    }
+
+    /** Captura a tela reduzida (lado maior 1280 px) em JPEG base64. */
+    fun captureImage(): Triple<String?, Int, Int> {
+        var b64: String? = null
+        var iw = 0
+        var ih = 0
+        run {
             val bmp = screenshot()
             if (bmp != null) {
                 val maxSide = 1280f
@@ -69,7 +89,7 @@ class ScreenReader(private val service: AccessibilityService) {
                 bmp.recycle()
             }
         }
-        return Observation(nodes, sb.toString(), b64, iw, ih, sw, sh, fgPkg)
+        return Triple(b64, iw, ih)
     }
 
     private fun realScreenSize(): Pair<Int, Int> {

@@ -77,12 +77,16 @@ class MainActivity : Activity() {
         }
         col.addView(p("Modelo (sonnet = equilíbrio; haiku = mais rápido e barato; opus = mais esperto):"))
         col.addView(modelField)
+        col.addView(p("Modelo rápido da triagem (responde perguntas gerais na hora; deixe vazio para desligar):"))
+        val fastField = EditText(this).apply { hint = "claude-haiku-5-5"; setText(prefs.fastModel); inputType = InputType.TYPE_CLASS_TEXT }
+        col.addView(fastField)
         val speakBox = CheckBox(this).apply { text = "Responder perguntas em voz alta"; isChecked = prefs.speak }
         val confirmBox = CheckBox(this).apply { text = "Confirmar por voz antes de enviar, postar, comprar ou apagar"; isChecked = prefs.confirmSensitive }
         col.addView(speakBox); col.addView(confirmBox)
         col.addView(b("Salvar") {
             prefs.apiKey = keyField.text.toString()
             prefs.model = modelField.text.toString()
+            prefs.fastModel = fastField.text.toString()
             prefs.speak = speakBox.isChecked
             prefs.confirmSensitive = confirmBox.isChecked
             Toast.makeText(this, "Salvo", Toast.LENGTH_SHORT).show()
@@ -94,6 +98,35 @@ class MainActivity : Activity() {
         })
 
         // 3. Permissões
+        col.addView(h("Voz em tempo real (opcional)"))
+        col.addView(p("Conversa natural com o Gemini Live: você fala e interrompe como numa ligação. O Gemini só cuida da voz; as ações no aparelho continuam com o Claude. Precisa de uma chave do Google AI Studio (aistudio.google.com → Get API key). Sem ela, o app usa a voz do próprio aparelho."))
+        val modeGroup = android.widget.RadioGroup(this)
+        val rbClassic = android.widget.RadioButton(this).apply { id = android.view.View.generateViewId(); text = "Voz do aparelho (padrão, sem custo extra)" }
+        val rbGemini = android.widget.RadioButton(this).apply { id = android.view.View.generateViewId(); text = "Voz em tempo real (Gemini Live)" }
+        modeGroup.addView(rbClassic); modeGroup.addView(rbGemini)
+        modeGroup.check(if (prefs.voiceMode == "gemini") rbGemini.id else rbClassic.id)
+        col.addView(modeGroup)
+        val gKey = EditText(this).apply {
+            hint = "chave do Gemini (AIza…)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            if (prefs.geminiKey.isNotEmpty()) setText(prefs.geminiKey)
+        }
+        val gModel = EditText(this).apply { hint = "modelo"; setText(prefs.geminiModel); inputType = InputType.TYPE_CLASS_TEXT }
+        col.addView(gKey); col.addView(p("Modelo do Gemini Live:")); col.addView(gModel)
+        val gStatus = p("")
+        col.addView(b("Salvar voz") {
+            prefs.voiceMode = if (modeGroup.checkedRadioButtonId == rbGemini.id) "gemini" else "classico"
+            prefs.geminiKey = gKey.text.toString(); prefs.geminiModel = gModel.text.toString()
+            Toast.makeText(this, "Salvo. Vale na próxima vez que ligar a escuta.", Toast.LENGTH_LONG).show()
+        })
+        col.addView(b("Testar Gemini") {
+            prefs.geminiKey = gKey.text.toString(); prefs.geminiModel = gModel.text.toString()
+            if (prefs.geminiKey.isBlank()) { gStatus.text = "Cole a chave do Gemini primeiro."; return@b }
+            gStatus.text = "Testando…"
+            Thread { val r = GeminiLive.test(prefs); runOnUiThread { gStatus.text = r } }.start()
+        })
+        col.addView(gStatus)
+
         col.addView(h("2. Microfone e notificação"))
         col.addView(p("A notificação \"Jarvis ouvindo\" aparece enquanto a escuta estiver ligada."))
         col.addView(b("Permitir microfone e notificação") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1) })

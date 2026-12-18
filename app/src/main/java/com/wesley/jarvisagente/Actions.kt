@@ -170,6 +170,25 @@ class Actions(private val service: AccessibilityService) {
         } catch (_: Exception) { false }
     }
 
+    fun openSettings(action: String): Boolean = try {
+        service.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    } catch (_: Exception) { false }
+
+    fun setAlarm(hour: Int, minute: Int): Boolean = try {
+        service.startActivity(Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+            .putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
+            .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
+            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    } catch (_: Exception) { false }
+
+    fun setTimer(seconds: Int): Boolean = try {
+        service.startActivity(Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+            .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, seconds)
+            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    } catch (_: Exception) { false }
+
     fun torch(on: Boolean): Boolean {
         return try {
             val cm = service.getSystemService(Context.CAMERA_SERVICE) as CameraManager

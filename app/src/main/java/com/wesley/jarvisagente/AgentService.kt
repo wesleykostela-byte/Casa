@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
  * Toque na bolha = liga/desliga a escuta. Cada frase vira um comando: primeiro tenta resolver
  * no aparelho; se não der, o Claude vê a tela e age.
  */
-class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callbacks {
+class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callbacks, GeminiLive.Callbacks {
 
     private lateinit var prefs: Prefs
     private lateinit var overlay: Overlay
@@ -26,6 +26,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     private lateinit var router: LocalRouter
     private lateinit var agent: ClaudeAgent
     private lateinit var voice: VoiceSession
+    private lateinit var live: GeminiLive
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -46,6 +47,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         router = LocalRouter(actions)
         agent = ClaudeAgent(prefs, reader, actions, this)
         voice = VoiceSession(this, this)
+        live = GeminiLive(this, prefs, this)
         overlay = Overlay(this, onTap = { onBubbleTap() }, onLongPress = { stopSession("Escuta desligada.") })
         overlay.show()
         overlay.status("Jarvis pronto. Toque na bolha para conversar.", 3500)
@@ -56,8 +58,9 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     override fun onDestroy() {
         instance = null
-        try { agent.cancelled.set(true) } catch (_: Exception) {}
+        try { agent.cancel() } catch (_: Exception) {}
         try { voice.stop() } catch (_: Exception) {}
+        try { live.stop() } catch (_: Exception) {}
         MicService.stop(this)
         try { overlay.hide() } catch (_: Exception) {}
         try { speaker.shutdown() } catch (_: Exception) {}
@@ -68,7 +71,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     // ---------- sessão de voz ----------
 
     private fun onBubbleTap() {
-        if (voice.active) { stopSession("Escuta desligada."); return }
+        if (voice.active || live.isActive) { stopSession("Escuta desligada."); return }
         speaker.stop()
         overlay.status("Ligando o microfone…")
         if (MicService.running) { onMicReady(); return }
@@ -81,10 +84,18 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     }
 
     /** Chamado pelo MicService quando o microfone foi liberado. */
+    private val realtime: Boolean get() = prefs.voiceMode == "gemini" && prefs.geminiKey.isNotBlank()
+
     fun onMicReady() = main.post {
-        voice.start()
+        if (realtime) {
+            JLog.i("VOZ", "Modo voz em tempo real (Gemini Live)")
+            live.start()
+            overlay.status("Conectando a voz em tempo real…", 4000)
+        } else {
+            voice.start()
+            overlay.status("Ouvindo… pode falar.", 2500)
+        }
         refreshBubble()
-        overlay.status("Ouvindo… pode falar.", 2500)
     }
 
     fun onMicFailed(reason: String) = main.post {
@@ -94,10 +105,11 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     }
 
     fun stopSession(msg: String) = main.post {
-        agent.cancelled.set(true)
+        agent.cancel()
         current?.cancel(true)
         speaker.stop()
         voice.stop()
+        live.stop(msg)
         MicService.stop(this)
         pendingAnswer?.countDown()
         overlay.clearHighlight()
@@ -109,7 +121,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     private fun refreshBubble() {
         overlay.setState(when {
             busy -> "working"
-            voice.active -> "listening"
+            voice.active || live.isActive -> "listening"
             else -> "idle"
         })
     }
@@ -126,7 +138,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             return
         }
         if (LocalRouter.isStop(text)) {
-            if (busy) { agent.cancelled.set(true); current?.cancel(true); speaker.stop(); overlay.status("Parei.", 2000); busy = false; refreshBubble() }
+            if (busy) { agent.cancel(); current?.cancel(true); speaker.stop(); overlay.status("Parei.", 2000); busy = false; refreshBubble() }
             else stopSession("Escuta desligada.")
             return
         }
@@ -149,7 +161,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     fun runCommand(text: String) {
         JLog.i("COMANDO", "Ouvido: \"$text\"")
         current?.cancel(true)
-        agent.cancelled.set(true)
+        agent.cancel()
         overlay.status("“$text”")
         current = worker.submit {
             busy = true
@@ -190,7 +202,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     override fun say(text: String, wait: Boolean) {
         overlay.status(text)
-        if (prefs.speak) speakBlocking(text)
+        if (prefs.speak && !live.isActive) speakBlocking(text)
     }
 
     override fun highlight(r: Rect, label: String?) { overlay.highlight(r, label) }
@@ -199,6 +211,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     override fun ask(question: String): String? {
         overlay.status(question)
+        // Na voz em tempo real, quem pergunta é o Gemini: devolve a pergunta para ele.
+        if (live.isActive) throw ClaudeAgent.NeedsUser(question)
         if (voice.active) {
             val latch = CountDownLatch(1)
             answerText = null
@@ -218,6 +232,43 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         latch.await(60, TimeUnit.SECONDS)
         Thread.sleep(250)
         return answer
+    }
+
+    // ---------- GeminiLive.Callbacks ----------
+
+    override fun runTask(request: String): Pair<String, Boolean> {
+        JLog.i("COMANDO", "Pedido do Gemini: \"$request\"")
+        overlay.status("“$request”")
+        main.post { busy = true; refreshBubble() }
+        try {
+            val local = try { router.handle(request) } catch (_: Exception) { null }
+            if (local != null) { JLog.i("LOCAL", "Resolvido no aparelho: ${local.first}"); agent.remember(request, local.first); return local }
+            return agent.run(request)
+        } finally {
+            main.post { busy = false; refreshBubble() }
+        }
+    }
+
+    override fun onUserText(text: String) { overlay.status("🎤 $text") }
+    override fun onAssistantText(text: String) { overlay.status("🤖 $text", 6000) }
+
+    override fun onState(state: String) {
+        main.post {
+            when (state) {
+                "agindo" -> overlay.setState("working")
+                "desligado" -> overlay.setState("idle")
+                else -> overlay.setState("listening")
+            }
+        }
+    }
+
+    override fun onEnd(reason: String) {
+        JLog.i("VOZ", "Voz em tempo real encerrada: $reason")
+        main.post {
+            MicService.stop(this)
+            overlay.setState("idle")
+            overlay.status(reason, 6000)
+        }
     }
 
     companion object {

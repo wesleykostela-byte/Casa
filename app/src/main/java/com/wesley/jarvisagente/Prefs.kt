@@ -14,6 +14,32 @@ class Prefs(context: Context) {
         get() = sp.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
         set(v) = sp.edit().putString("model", v.trim().ifEmpty { DEFAULT_MODEL }).apply()
 
+    /** Modelo rápido da triagem (vazio = desligado). */
+    var fastModel: String
+        get() = sp.getString("fast_model", DEFAULT_FAST) ?: DEFAULT_FAST
+        set(v) = sp.edit().putString("fast_model", v.trim()).apply()
+
+    /** classico | gemini | openai */
+    var voiceMode: String
+        get() = sp.getString("voice_mode", "classico") ?: "classico"
+        set(v) = sp.edit().putString("voice_mode", v).apply()
+
+    var geminiKey: String
+        get() = sp.getString("gemini_key", "") ?: ""
+        set(v) = sp.edit().putString("gemini_key", v.filterNot { it.isWhitespace() }).apply()
+
+    var geminiModel: String
+        get() = sp.getString("gemini_model", DEFAULT_GEMINI) ?: DEFAULT_GEMINI
+        set(v) = sp.edit().putString("gemini_model", v.trim().ifEmpty { DEFAULT_GEMINI }).apply()
+
+    var openaiKey: String
+        get() = sp.getString("openai_key", "") ?: ""
+        set(v) = sp.edit().putString("openai_key", v.filterNot { it.isWhitespace() }).apply()
+
+    var openaiModel: String
+        get() = sp.getString("openai_model", DEFAULT_OPENAI) ?: DEFAULT_OPENAI
+        set(v) = sp.edit().putString("openai_model", v.trim().ifEmpty { DEFAULT_OPENAI }).apply()
+
     var speak: Boolean
         get() = sp.getBoolean("speak", true)
         set(v) = sp.edit().putBoolean("speak", v).apply()
@@ -29,5 +55,8 @@ class Prefs(context: Context) {
 
     companion object {
         const val DEFAULT_MODEL = "claude-sonnet-5-5"
+        const val DEFAULT_FAST = "claude-haiku-5-5"
+        const val DEFAULT_GEMINI = "gemini-3.8-live"
+        const val DEFAULT_OPENAI = "gpt-realtime-2.1"
     }
 }
