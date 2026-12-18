@@ -154,6 +154,10 @@ class RestartJob : JobService() {
         // v106 (auditoria EST-01): com o app vivo e a última leitura dizendo "carro desligado", o agendamento não faz nada (o
         // vigia segue sozinho). Antes ele podia mexer no volante e até fechar e reabrir o app à força com o carro parado
         val s = CarNow.latest()
+        // v118 (auditoria EST-01, que ficou pela metade): a idade da leitura conta o tempo com a central dormindo; depois de
+        // 30 minutos dormindo, o agendamento voltava a religar o serviço com o carro desligado. Agora, com o serviço fixo
+        // vivo e a última leitura "desligado" (de qualquer idade), não faz nada: o vigia segue sozinho e vê a partida
+        if (s != null && s.on == false && KeepAliveService.alive) return false
         if (s != null && s.on == false && CarNow.ageMs(s) < 30 * 60_000L) return false
         KeepAlive.start(this, "agendamento")
         return false

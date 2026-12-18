@@ -29,7 +29,11 @@ object Brain {
     @Volatile var overlayMode = false
 
     /** `text` é o que é falado; `screen` é o que aparece na tela (pode ter lista, uma opção por linha). */
-    class Answer(val text: String, val leftApp: Boolean, val screen: String = text)
+    /**
+     * [acted]: v118 (auditoria USO-10, que ficou pela metade): nesta fala algo foi feito no mundo (portão, janelas, luzes).
+     * Se a conversa for cancelada (toque ou fala por cima), a tela ainda mostra o que foi feito.
+     */
+    class Answer(val text: String, val leftApp: Boolean, val screen: String = text, val acted: Boolean = false)
 
     /** Separa a resposta do modelo em FALA (curta, para ouvir) e TELA (detalhes, para ler). */
     fun splitAnswer(raw: String, leftApp: Boolean): Answer {
@@ -187,7 +191,8 @@ object Brain {
                 friendlyError(e)
             }
         }
-        return splitAnswer(reply, leftApp)
+        val a = splitAnswer(reply, leftApp)
+        return if (acted.isEmpty()) a else Answer(a.text, a.leftApp, a.screen, acted = true)
     }
 
     /** v106: sem notificação do Jarvis para responder, e o WhatsApp não pode abrir agora (carro andando). */

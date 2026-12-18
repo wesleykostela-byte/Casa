@@ -92,6 +92,17 @@
             android:text="Autonomia 838 km, em casa"
             android:textColor="@color/text"
             android:textSize="12sp" />
+
+        <!-- v118 (auditoria CEL-10): "atualizando", "sem conexão agora" ou a hora conferida, também no largo -->
+        <TextView
+            android:id="@+id/wConferido"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="conferido às 21:40"
+            android:textColor="@color/muted"
+            android:textSize="11sp" />
     </LinearLayout>
 
     <ImageView

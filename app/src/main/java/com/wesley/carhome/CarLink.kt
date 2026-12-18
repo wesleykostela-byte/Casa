@@ -76,7 +76,9 @@ object CarLink {
         val token = Config(app).carToken()
         val version = versionCode(app)
         // demorou duas vezes seguidas: em vez de esperar de novo, reabre o ajudante (se já puder; ver restartAllowed)
-        val reopen = slow >= 2 && restartAllowed()
+        // v118 (auditoria EST-02, que ficou pela metade): com um comando em andamento (o ar, as janelas), a demora é dele:
+        // reabrir o ajudante no meio cortaria o comando
+        val reopen = slow >= 2 && restartAllowed() && !commandRunning()
         if (!reopen) {
             val first = send(token, cmd, timeoutMs)
             noteVersion(first, version)

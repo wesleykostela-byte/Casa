@@ -71,7 +71,10 @@ class BootReceiver : BroadcastReceiver() {
             if (reason == "app atualizado") InicioAutomatico.afterUpdate(context)
             // e, se ficou pendente (carro andando na hora), tenta de novo uns 40 s depois da partida, parado
             if (reason == CAR_ON) InicioAutomatico.afterCarStart(context)
-        } catch (e: Throwable) { }
+        } catch (e: Throwable) {
+            // v118 (auditoria EST-06, que ficou pela metade): o aviso de carro ligado falhou: fica anotado
+            try { Falhas.anota("aviso do sistema", e) } catch (x: Throwable) { }
+        }
         }
 
         const val CAR_ON = "carro ligado"
