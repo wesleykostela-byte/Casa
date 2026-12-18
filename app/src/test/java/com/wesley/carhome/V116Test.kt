@@ -4,8 +4,6 @@ import android.app.Application
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,26 +32,6 @@ class V116Test {
         }
     }
 
-    @Test
-    fun portaoPeloSinalNaHoraCerta() {
-        // chegando devagar, ainda longe do portão: vale
-        assertNull(GateFlash.context(25.0, "D", 150f, approaching = true, stillAtHome = false))
-        // "chegando" bem na frente do portão a 25 km/h é passar em frente de casa
-        assertEquals("passando em frente de casa a 25 km/h", GateFlash.context(25.0, "D", 40f, approaching = true, stillAtHome = false))
-        // chegando bem na frente, devagar: vale
-        assertNull(GateFlash.context(12.0, "D", 40f, approaching = true, stillAtHome = false))
-        // parado esperando o portão, ou saindo de casa há pouco: vale
-        assertNull(GateFlash.context(0.0, "D", 30f, approaching = false, stillAtHome = true))
-        assertNull(GateFlash.context(25.0, "D", 180f, approaching = false, stillAtHome = true))
-        // de ré, mesmo sem a velocidade: vale
-        assertNull(GateFlash.context(null, "R", 20f, approaching = false, stillAtHome = false))
-        // passando em frente sem ter parado em casa: não vale (o "ligado há 5 minutos" saiu)
-        assertNotNull(GateFlash.context(20.0, "D", 50f, approaching = false, stillAtHome = false))
-        // sem a velocidade, em D: não vale
-        assertEquals("sem a velocidade do carro", GateFlash.context(null, "D", 30f, approaching = true, stillAtHome = true))
-    }
-
-    /** USO2-02: um comando do portão por outro caminho há menos de 30 s conta como portão andando. */
     @Test
     fun outroParLogoDepoisDeUmComando() {
         assertFalse(GateFlash.quiet(busy = false, doneAt = 0L, now = 100_000L, commandAgoMs = 5_000L))

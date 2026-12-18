@@ -4,8 +4,6 @@ import android.app.Application
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,24 +16,6 @@ import org.robolectric.annotation.Config as RoboConfig
 @RoboConfig(sdk = [29, 34], application = Application::class)
 class V106Test {
     private val app: Application get() = RuntimeEnvironment.getApplication()
-
-    @Test
-    fun portaoPeloSinalSoNoMomentoCerto() {
-        // chegando devagar: vale
-        assertNull(GateFlash.context(20.0, "D", 120f, approaching = true, stillAtHome = false))
-        // saindo de ré: vale
-        assertNull(GateFlash.context(4.0, "R", 30f, approaching = false, stillAtHome = true))
-        // logo depois de sair de casa (parado em casa há pouco, ainda em D devagar): vale
-        assertNull(GateFlash.context(12.0, "D", 170f, approaching = false, stillAtHome = true))
-        // passando rápido pela rua de casa, piscando para alguém: não vale
-        assertEquals("a 50 km/h", GateFlash.context(50.0, "D", 150f, approaching = true, stillAtHome = false))
-        // passando devagar sem estar chegando nem saindo: não vale
-        assertNotNull(GateFlash.context(20.0, "D", 150f, approaching = false, stillAtHome = false))
-        // sem a velocidade: não vale (v116: nem bem na frente do portão; de ré, sim)
-        assertNotNull(GateFlash.context(null, null, 120f, approaching = true, stillAtHome = false))
-        assertNotNull(GateFlash.context(null, null, 40f, approaching = false, stillAtHome = false))
-        assertNull(GateFlash.context(null, "R", 40f, approaching = false, stillAtHome = false))
-    }
 
     @Test
     fun umComandoPorVezESemRepetirLogoDepois() {

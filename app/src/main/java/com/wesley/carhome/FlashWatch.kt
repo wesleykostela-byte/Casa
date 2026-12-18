@@ -128,6 +128,9 @@ internal class FlashDetector(private val read: () -> Int?) {
  * - um bipe na hora em que os sinais são aceitos; outro par com o comando em andamento ou até 30 s depois não aperta de
  *   novo (o portão ainda anda).
  *
+ * v119 (pedido do Wesley em 18/12): as condições de USO2-01 abaixo saíram. Fica: dois sinais a até 200 m de casa, com
+ * posição boa do GPS, acionam o portão como o controle; e não aperta de novo em 30 s (USO2-02).
+ *
  * v116 (segunda auditoria, USO2-01 e USO2-02):
  * - chegando é a distância caindo agora ([HomeWatch.approachingIn]), e bem na frente do portão (até 60 m) só até 15 km/h:
  *   passar em frente de casa, devagar, piscando para outro motorista, não aciona;
@@ -140,12 +143,9 @@ object GateFlash {
     const val RADIUS_M = 200f
     /** A posição usada pode ter até 2 minutos (parado em casa o GPS às vezes demora). */
     private const val FIX_MS = 2 * 60_000L
-    /** Mais rápido que isso, os sinais não são para o portão. */
+    /** Mais rápido que isso, um sinal de luz não vale como "sim" a uma pergunta ([FlashYes]). */
     const val MAX_KMH = 30.0
-    /** Bem na frente do portão (v116: aí, chegando, só até [FRONT_MAX_KMH]). */
-    const val FRONT_M = 60f
-    /** v116: bem na frente do portão, mais rápido que isso é passar em frente de casa, não chegar. */
-    const val FRONT_MAX_KMH = 15.0
+
     /** Depois de um comando, outro par de sinais não aciona de novo por este tempo (o portão ainda anda). */
     const val QUIET_MS = 30_000L
     private const val TAG = "sinal de luz"
@@ -155,22 +155,6 @@ object GateFlash {
     /** Os sinais valem para o portão? (ligado, casa salva, a posição recente e a até 200 m) */
     internal fun near(enabled: Boolean, distanceM: Float?, fixAgeMs: Long?): Boolean =
         enabled && distanceM != null && fixAgeMs != null && fixAgeMs <= FIX_MS && distanceM <= RADIUS_M
-
-    /**
-     * v106: o momento combina com mexer no portão? Null = combina; senão, o motivo (para o registro).
-     * v116 (auditoria USO2-01): de ré, parado em casa há pouco ([stillAtHome]: esperando o portão ou saindo) ou chegando de
-     * verdade ([approaching]: a distância caindo agora), sempre até 30 km/h; chegando bem na frente do portão, só até
-     * 15 km/h. Sem a velocidade, só de ré.
-     */
-    internal fun context(speedKmh: Double?, gear: String?, distanceM: Float, approaching: Boolean, stillAtHome: Boolean): String? {
-        if (speedKmh == null && gear != "R") return "sem a velocidade do carro"
-        val kmh = speedKmh ?: 0.0
-        if (kmh > MAX_KMH) return "a ${kmh.roundToInt()} km/h"
-        if (gear == "R" || stillAtHome) return null
-        if (!approaching) return "passando perto de casa, sem estar chegando nem saindo"
-        if (distanceM <= FRONT_M && kmh > FRONT_MAX_KMH) return "passando em frente de casa a ${kmh.roundToInt()} km/h"
-        return null
-    }
 
     /**
      * Pode acionar agora, pelo tempo? (nenhum comando em andamento e nenhum nos últimos 30 s)
@@ -216,11 +200,11 @@ object GateFlash {
             Handler(Looper.getMainLooper()).post { OverlayService.notice(app, "O portão acabou de ser acionado, então não apertei de novo.") }
             return true
         }
-        val why = context(st?.speed, st?.gear, dist, HomeWatch.approaching(), HomeWatch.stillAtHomeWithin())
-        if (why != null) {
-            Registro.i(TAG, "dois sinais a ${dist.roundToInt()} m de casa, mas $why: o portão não é acionado")
-            return true
-        }
+        if (Brain.hasQuestion()) Brain.cancelPending("dois sinais de luz alta: o portão foi pelo sinal")
+        // v119 (pedido do Wesley em 18/12): a regra é só esta: dois sinais a até 200 m de casa acionam o portão, como o
+        // controle (abre se está fechado, fecha se está aberto). As condições da v116 (chegando com a distância caindo,
+        // saindo só de ré ou parado em casa há 2 minutos, até 15 km/h na frente, sem a velocidade nada) recusavam os sinais
+        // dele em silêncio
         busy = true
         try {
             beep()
@@ -301,15 +285,20 @@ object FlashWatch {
     }
 
     private fun fire(app: Context) {
-        // um sinal que respondeu "sim" a uma pergunta não abre o Jarvis
-        if (Brain.hasQuestion() || FlashYes.answeredWithin(8_000L)) {
-            Registro.i(TAG, "dois sinais de luz alta logo depois de responder uma pergunta: não abro o Jarvis")
+        // um sinal que acabou de responder "sim" a uma pergunta (e já mandou o portão) não aperta de novo
+        if (FlashYes.answeredWithin(8_000L)) {
+            Registro.i(TAG, "dois sinais de luz alta logo depois de responder uma pergunta: não faço mais nada")
             return
         }
         // v106: a marcha e a velocidade de agora, lidas na hora (a leitura guardada pode ter segundos)
         val st = CarNow.readNow(app)
-        // v103: perto de casa (até 200 m), os dois sinais são o controle do portão
+        // v103: perto de casa (até 200 m), os dois sinais são o controle do portão.
+        // v119: mesmo com uma pergunta no ar (antes ela engolia os sinais: o portão não mexia e a pergunta ficava falando)
         if (GateFlash.handle(app, st)) return
+        if (Brain.hasQuestion()) {
+            Registro.i(TAG, "dois sinais de luz alta com uma pergunta no ar: não abro o Jarvis")
+            return
+        }
         if (!Config(app).flashOpens) return
         if (KeepAlive.screenVisible) {
             Registro.i(TAG, "dois sinais de luz alta: o Jarvis já está na tela")
