@@ -113,6 +113,17 @@ object Brain {
     private fun answerInner(text: String, onText: ((String) -> Unit)?, stop: () -> Boolean, work: java.util.concurrent.atomic.AtomicBoolean): Answer {
         // resposta a uma pergunta do próprio app ("quer que eu abra o portão?"): sim ou não resolvemos aqui
         confirmAnswer(text)?.let { return it }
+        // v114: depois de "manda uma mensagem pro Jarvis do trabalho" sem o recado, a fala seguinte é o recado
+        val askedAt = workAskedAt
+        workAskedAt = 0L
+        if (askedAt > 0L && android.os.SystemClock.elapsedRealtime() - askedAt < WORK_ASK_MS) {
+            val m = text.trim()
+            if (CANCEL_WORK.containsMatchIn(m) || Conversa.goodbye(m)) return Answer("Tudo bem, não mandei nada.", false)
+            if (m.length >= 2) {
+                val result = try { doSendJarvis(m.replaceFirstChar { it.uppercase() }) } catch (e: Exception) { "Erro: ${e.message}" }
+                return Answer(result, true)
+            }
+        }
         // "próxima música", "volta a música", "pausa a música": direto, sem esperar o Claude
         Musica.parse(text)?.let { action -> return Answer(Musica.run(ctx, action), false) }
         // v87: "marca carro na frente" com a captura do ACC rodando: uma linha no arquivo dela, sem o Claude
@@ -123,10 +134,15 @@ object Brain {
         Protocolo.parse(text)?.let { p -> return Answer(Protocolo.run(ctx, p.tipo, p.destino), p.tipo != Protocolo.Tipo.CIDADE) }
         // "manda / pergunta / avisa pro Jarvis ..." vai direto para o WhatsApp, sem passar pelo Claude.
         // ("Jarvis, abre o portão" é com o próprio carro: o app também se chama Jarvis.)
-        val fwd = FORWARD.find(text)
-        if (fwd != null) {
-            val message = forwardText(fwd.groupValues[1], text.substring(fwd.range.last + 1))
-            if (message.length >= 2) {
+        // v114: também "pro meu Jarvis", "Jarvis da empresa" e "do serviço" (antes só "pro Jarvis (do trabalho)": em 17/12 o
+        // "manda mensagem para o meu Jarvis da empresa" foi para o Claude e não saiu)
+        when (val message = workMessage(text)) {
+            null -> {}
+            "" -> {
+                workAskedAt = android.os.SystemClock.elapsedRealtime()
+                return Answer("O que você quer mandar para o Jarvis do trabalho?", false)
+            }
+            else -> {
                 val result = try { doSendJarvis(message) } catch (e: Exception) { "Erro: ${e.message}" }
                 return Answer(result, true)
             }
@@ -194,9 +210,25 @@ object Brain {
     fun asksBack(text: String): Boolean = text.trim().trimEnd('"', '\'', '”', '’', ')', ']', '*', ' ').endsWith("?")
 
     /** O recado como o Jarvis do trabalho deve receber: sem "dizendo"/"que" e, se for pergunta, com "?". */
+    /**
+     * v114: o recado para o Jarvis do trabalho que está na fala: null (não é um pedido para ele), "" (é, mas sem o recado:
+     * "manda uma mensagem pro meu Jarvis da empresa") ou o recado.
+     */
+    internal fun workMessage(text: String): String? {
+        val fwd = FORWARD.find(text) ?: return null
+        val message = forwardText(fwd.groupValues[1], text.substring(fwd.range.last + 1))
+        return if (message.length >= 2) message else ""
+    }
+
+    /** v114: quando o app perguntou "o que você quer mandar?" (0 = não perguntou). */
+    @Volatile private var workAskedAt = 0L
+    private const val WORK_ASK_MS = 60_000L
+    private val CANCEL_WORK = Regex("(?i)^\\W*(?:j[aá]rvis[\\s,]+)?(?:cancela|cancelar|deixa|deixa pra l[aá]|esquece|esquecer|nada|n[aã]o|n[aã]o precisa)\\W*$")
+
     private fun forwardText(verb: String, rest: String): String {
         var m = rest.trim().trimStart(',', ':', '-').trim()
-        m = m.replace(Regex("^(dizendo|falando|que)\\s+", RegexOption.IGNORE_CASE), "")
+        // v114: "dizendo que ..." sai inteiro (antes ficava "Que ...")
+        m = m.replace(Regex("^(?:(?:dizendo|falando)(?:\\s+que)?|que)\\s+", RegexOption.IGNORE_CASE), "")
         if (verb.lowercase().startsWith("pergunt")) {
             m = m.replace(Regex("^se\\s+", RegexOption.IGNORE_CASE), "")
             if (m.isNotEmpty() && !m.endsWith("?")) m = m.trimEnd('.', '!') + "?"
@@ -1559,7 +1591,8 @@ object Brain {
             ))
             .put(tool(
                 "enviar_ao_jarvis",
-                "Envia uma mensagem de WhatsApp para o Jarvis do trabalho (o assistente do usuário no servidor da empresa). " +
+                "Envia uma mensagem de WhatsApp para o Jarvis do trabalho (o assistente do usuário no servidor da empresa; ele também " +
+                    "o chama de \"meu Jarvis da empresa\" ou \"do serviço\"). " +
                     "A resposta chega depois e o carro a lê sozinho; você não a recebe.",
                 JSONObject()
                     .put("mensagem", JSONObject().put("type", "string")
@@ -1735,7 +1768,7 @@ object Brain {
         }
         val fixed = """
             Você é o Jarvis, o assistente de voz na central multimídia do carro do usuário (um BYD King), e fala português do Brasil. Quando ele começa a frase com "Jarvis", está falando com você.
-            Ele também tem o Jarvis do trabalho, outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
+            Ele também tem o Jarvis do trabalho (que ele chama também de "meu Jarvis da empresa" ou "do serviço"), outro assistente, no servidor da empresa, que só é alcançado por WhatsApp com a ferramenta enviar_ao_jarvis.
             O usuário está dirigindo e não toca na tela: responda em no máximo três frases curtas, sem markdown, listas ou emojis, porque a resposta será lida em voz alta.
             Com as ferramentas você pode: $abilities.
             Só acione o portão quando o usuário pedir isso claramente: use abrir_portao para abrir e fechar_portao para fechar. Se a ferramenta disser que o portão já está aberto ou fechado, repita isso; se o usuário insistir (ex.: "não, está fechado, abre"), use a ferramenta de novo, porque na segunda vez ela confia nele e aciona. O portão só é acionado com o carro perto de casa: se a ferramenta disser que não acionou por causa da distância ou da localização, repita o motivo. Liberar o portão de longe (2 comandos em 5 minutos) é só pela tela, com o PIN: se pedirem por voz, diga para tocar em Liberar de longe, embaixo dos botões do portão. Para música (próxima, anterior, pausar, tocar), use controlar_musica. Para saber se o portão está aberto ou fechado (ex.: "o portão fechou?"), use estado_do_portao; não acione o portão para isso. Para tempo, temperatura, chuva ou previsão, use previsao_do_tempo (não pesquise na internet) e responda só o que foi perguntado, em uma ou duas frases.
@@ -1766,9 +1799,11 @@ object Brain {
      */
     private val FORWARD = Regex(
         "^\\s*(?:(?:ei|ok|olá|oi)\\s+)?(?:j[aá]rvis[\\s,.:;!?-]+)?" +
-            "(manda|mande|envia|envie|pergunta|pergunte|avisa|avise|fala|fale|diz|diga|repassa|repasse)\\s+" +
-            "(?:(?:uma\\s+)?mensagem\\s+)?(?:pro|pra|para\\s+o|para|ao|o)\\s+" +
-            "(?:j[aá]rvis|j[aá]rvi|jarves|djarvis)(?:\\s+do\\s+trabalho)?\\b[\\s,.:;!?-]*(?:que\\s+)?",
+            "(manda|mande|mandar|envia|envie|enviar|pergunta|pergunte|perguntar|avisa|avise|avisar|fala|fale|falar|diz|diga|" +
+            "dizer|repassa|repasse|repassar)\\s+" +
+            "(?:(?:uma\\s+)?mensagem\\s+)?(?:pro|pra|para\\s+o|para|ao|o)\\s+(?:meu\\s+)?" +
+            "(?:j[aá]rvis|j[aá]rvi|jarves|djarvis)" +
+            "(?:\\s+d[oa]\\s+(?:trabalho|empresa|servi[çc]o))?\\b[\\s,.:;!?-]*(?:que\\s+)?",
         RegexOption.IGNORE_CASE,
     )
 }

@@ -500,23 +500,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var musicHeld = false
+    private var musicFocus: android.media.AudioFocusRequest? = null
 
     /**
-     * Com "Baixar a música" e a voz como navegação, a música fica baixa do "ouvindo" até o fim da resposta, como na
-     * janelinha (veja [MusicDip]). Com "pausar", nada muda aqui: a própria fala pausa a música.
+     * A música do "ouvindo" até o fim da resposta, como na janelinha: com "pausar", ela para já quando você toca para falar
+     * (v114: antes só parava quando o Jarvis começava a responder, e o microfone ouvia a música junto com você); com
+     * "baixar" e a voz como navegação, fica baixa (veja [MusicDip]). Volta quando o círculo fica parado.
      */
     private fun holdMusic(on: Boolean) {
         if (on == musicHeld) return
+        val am = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
         if (on) {
-            val snd = LocalTts.sound(this)
-            if (snd.focusGain != android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK ||
-                snd.usage != android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
-            ) return
             musicHeld = true
-            Registro.i("tela", "música: " + MusicDip.start("tela"))
+            val snd = LocalTts.sound(this)
+            val duck = snd.focusGain == android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            try {
+                val req = android.media.AudioFocusRequest.Builder(snd.focusGain)
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(snd.usage)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener { change -> Registro.i("tela", "som: a vez mudou ($change)") }
+                    .build()
+                val r = am.requestAudioFocus(req)
+                musicFocus = req
+                val dip = if (duck && snd.usage == android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE) MusicDip.start("tela") else null
+                Registro.i(
+                    "tela",
+                    "música ${if (duck) "abaixada" else "pausada"} enquanto ouve e responde; foco " +
+                        (if (r == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "concedido" else "negado ($r)") +
+                        (dip?.let { "; $it" } ?: ""),
+                )
+            } catch (e: Throwable) {
+                Falhas.anota("tela: pausar a música", e)
+            }
         } else {
             musicHeld = false
             MusicDip.stop("tela")
+            musicFocus?.let { f -> try { am.abandonAudioFocusRequest(f) } catch (e: Throwable) { } }
+            musicFocus = null
         }
     }
 
