@@ -3,6 +3,8 @@
 Agente de voz que vê a tela e controla o celular/tablet (S24 Ultra, Tab S12 Ultra).
 Híbrido: comandos simples resolvidos no aparelho; o resto vai para o Claude (API Anthropic).
 
-- Bolha flutuante: toque = falar, toque longo = parar.
+- Toque na bolha: escuta contínua (comandos em sequência, sem tocar de novo).
+- Ações em silêncio; perguntas respondidas em voz.
+- "parar" interrompe; "parar" de novo, "tchau" ou toque na bolha desliga a escuta.
 - Chave da API digitada no app (não fica no código).
-- O APK é gerado pelo GitHub Actions (.github/workflows/android-apk.yml) e publicado em Releases.
+- APK gerado pelo GitHub Actions e publicado em Releases (sem virar a "latest" do app do carro).

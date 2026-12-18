@@ -53,7 +53,7 @@ class MainActivity : Activity() {
         col.addView(TextView(this).apply {
             text = "Jarvis Agente"; textSize = 26f; setTypeface(typeface, Typeface.BOLD)
         })
-        col.addView(p("Toque na bolha flutuante e fale. Comandos simples rodam no aparelho; o resto vai para o Claude, que vê a tela e age por você. Toque longo na bolha para parar."))
+        col.addView(p("Toque uma vez na bolha: o Jarvis fica ouvindo direto e você vai falando os comandos, um atrás do outro. Ações são feitas em silêncio; perguntas ele responde em voz. Para desligar a escuta: toque de novo na bolha ou diga \"parar\"."))
 
         // 1. Status
         col.addView(h("Situação"))
@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         }
         col.addView(p("Modelo (sonnet = equilíbrio; haiku = mais rápido e barato; opus = mais esperto):"))
         col.addView(modelField)
-        val speakBox = CheckBox(this).apply { text = "Falar as respostas em voz alta"; isChecked = prefs.speak }
+        val speakBox = CheckBox(this).apply { text = "Responder perguntas em voz alta"; isChecked = prefs.speak }
         val confirmBox = CheckBox(this).apply { text = "Confirmar por voz antes de enviar, postar, comprar ou apagar"; isChecked = prefs.confirmSensitive }
         col.addView(speakBox); col.addView(confirmBox)
         col.addView(b("Salvar") {
@@ -93,8 +93,9 @@ class MainActivity : Activity() {
         })
 
         // 3. Permissões
-        col.addView(h("2. Microfone"))
-        col.addView(b("Permitir microfone") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) })
+        col.addView(h("2. Microfone e notificação"))
+        col.addView(p("A notificação \"Jarvis ouvindo\" aparece enquanto a escuta estiver ligada."))
+        col.addView(b("Permitir microfone e notificação") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1) })
 
         col.addView(h("3. Ativar o agente (Acessibilidade)"))
         col.addView(p("Em Acessibilidade → Apps instalados → Jarvis Agente → ativar.\n\nSe aparecer \"Configuração restrita\": volte, abra Informações do app (botão abaixo) → menu ⋮ no canto → \"Permitir configurações restritas\", e tente de novo."))
@@ -116,7 +117,7 @@ class MainActivity : Activity() {
         })
 
         col.addView(h("Dicas"))
-        col.addView(p("• Locais (sem internet): abrir app pelo nome, voltar, tela inicial, recentes, notificações, lanterna, volume, print, rolar, que horas são.\n• Pelo Claude: tudo o que envolve ler a tela, vários passos ou perguntas (\"pesquise no Maps restaurantes perto de mim\", \"qual prato você recomenda?\", \"mostre onde fica o NFC\").\n• Diga \"para\" ou toque longo na bolha para interromper."))
+        col.addView(p("• Locais (sem internet): abrir app pelo nome, voltar, tela inicial, recentes, notificações, lanterna, volume, print, rolar, que horas são.\n• Pelo Claude: tudo o que envolve ler a tela, vários passos ou perguntas (\"pesquise no Maps restaurantes perto de mim\", \"qual prato você recomenda?\", \"mostre onde fica o NFC\").\n• Diga \"parar\" para interromper o que ele está fazendo; diga \"parar\" de novo, \"tchau\" ou toque na bolha para desligar a escuta.\n• Desliga sozinho depois de 5 minutos sem comandos."))
 
         setContentView(ScrollView(this).apply {
             addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

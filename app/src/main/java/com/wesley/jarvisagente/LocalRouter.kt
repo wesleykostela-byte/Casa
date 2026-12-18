@@ -11,8 +11,13 @@ import java.util.Locale
  */
 class LocalRouter(private val actions: Actions) {
 
-    /** Resultado: texto curto para falar/mostrar. null = não é comando local. */
-    fun handle(raw: String): String? {
+    /** Resultado: (texto curto, falar?). null = não é comando local. Ações ficam caladas; perguntas são faladas. */
+    fun handle(raw: String): Pair<String, Boolean>? = handleText(raw)?.let { (t, speak) -> t to speak }
+
+    private fun silent(t: String) = t to false
+    private fun spoken(t: String) = t to true
+
+    private fun handleText(raw: String): Pair<String, Boolean>? {
         val t = Actions.normalize(raw)
             .replace("^(jarvis|ei jarvis|ok jarvis|por favor)\\s+".toRegex(), "")
             .replace("\\s+(por favor|pra mim|para mim)$".toRegex(), "")
@@ -20,24 +25,24 @@ class LocalRouter(private val actions: Actions) {
         if (t.isEmpty()) return null
 
         when {
-            t.matches("(volta|voltar|volte)( (uma tela|pra tras|para tras))?".toRegex()) -> { actions.back(); return "Voltando." }
-            t.matches("(vai |ir |va )?(para |pra )?(a )?(tela inicial|inicio|home)".toRegex()) -> { actions.home(); return "Tela inicial." }
-            t.matches("(mostra |mostre |abre |abra )?(os )?(apps )?recentes".toRegex()) -> { actions.recents(); return "Apps recentes." }
-            t.matches("(mostra |mostre |abre |abra )?(as )?notificacoes".toRegex()) -> { actions.notifications(); return "Notificações." }
-            t.matches("(mostra |mostre |abre |abra )?(o )?(painel|configuracoes) rapid[oa]s?".toRegex()) -> { actions.quickSettings(); return "Painel rápido." }
+            t.matches("(volta|voltar|volte)( (uma tela|pra tras|para tras))?".toRegex()) -> { actions.back(); return silent("Voltando.") }
+            t.matches("(vai |ir |va )?(para |pra )?(a )?(tela inicial|inicio|home)".toRegex()) -> { actions.home(); return silent("Tela inicial.") }
+            t.matches("(mostra |mostre |abre |abra )?(os )?(apps )?recentes".toRegex()) -> { actions.recents(); return silent("Apps recentes.") }
+            t.matches("(mostra |mostre |abre |abra )?(as )?notificacoes".toRegex()) -> { actions.notifications(); return silent("Notificações.") }
+            t.matches("(mostra |mostre |abre |abra )?(o )?(painel|configuracoes) rapid[oa]s?".toRegex()) -> { actions.quickSettings(); return silent("Painel rápido.") }
             t.matches("(liga|ligar|acende|acender|acenda|ligue) (a )?lanterna".toRegex()) ->
-                return if (actions.torch(true)) "Lanterna ligada." else "Não consegui ligar a lanterna."
+                return silent(if (actions.torch(true)) "Lanterna ligada." else "Não consegui ligar a lanterna.")
             t.matches("(desliga|desligar|apaga|apagar|apague|desligue) (a )?lanterna".toRegex()) ->
-                return if (actions.torch(false)) "Lanterna desligada." else "Não consegui desligar a lanterna."
-            t.matches("(aumenta|aumentar|aumente|sobe|subir|suba) (o )?(volume|som)".toRegex()) -> { actions.volume(true); return "Volume aumentado." }
-            t.matches("(diminui|diminuir|diminua|abaixa|abaixar|abaixe|baixa) (o )?(volume|som)".toRegex()) -> { actions.volume(false); return "Volume reduzido." }
-            t.matches("(tira|tirar|tire|faz|faca) (um |uma )?(print|captura( de tela)?)".toRegex()) -> { actions.takeScreenshotToGallery(); return "Print salvo." }
-            t.matches("(rola|rolar|role|desce|descer|desca)( (a tela|mais))?( para baixo| pra baixo)?".toRegex()) && !t.contains("cima") -> { actions.swipe("down"); return "" }
-            t.matches("(rola|rolar|role|sobe|subir|suba)( (a tela|mais))? (para|pra) cima".toRegex()) -> { actions.swipe("up"); return "" }
+                return silent(if (actions.torch(false)) "Lanterna desligada." else "Não consegui desligar a lanterna.")
+            t.matches("(aumenta|aumentar|aumente|sobe|subir|suba) (o )?(volume|som)".toRegex()) -> { actions.volume(true); return silent("Volume aumentado.") }
+            t.matches("(diminui|diminuir|diminua|abaixa|abaixar|abaixe|baixa) (o )?(volume|som)".toRegex()) -> { actions.volume(false); return silent("Volume reduzido.") }
+            t.matches("(tira|tirar|tire|faz|faca) (um |uma )?(print|captura( de tela)?)".toRegex()) -> { actions.takeScreenshotToGallery(); return silent("Print salvo.") }
+            t.matches("(rola|rolar|role|desce|descer|desca)( (a tela|mais))?( para baixo| pra baixo)?".toRegex()) && !t.contains("cima") -> { actions.swipe("down"); return silent("") }
+            t.matches("(rola|rolar|role|sobe|subir|suba)( (a tela|mais))? (para|pra) cima".toRegex()) -> { actions.swipe("up"); return silent("") }
             t.matches("que horas? (sao|e)( agora)?".toRegex()) ->
-                return "Agora são " + SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date()) + "."
+                return spoken("Agora são " + SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date()) + ".")
             t.matches("(que|qual) (e a )?versao do android( e esta| e essa| e essa aqui)?".toRegex()) ->
-                return "Android ${Build.VERSION.RELEASE}, no ${Build.MANUFACTURER} ${Build.MODEL}."
+                return spoken("Android ${Build.VERSION.RELEASE}, no ${Build.MANUFACTURER} ${Build.MODEL}.")
         }
 
         // "abre o WhatsApp" → só resolve aqui se o nome bater com um app instalado.
@@ -48,7 +53,7 @@ class LocalRouter(private val actions: Actions) {
             if (!name.contains(" e ") && name.split(' ').size <= 3) {
                 val app = actions.findApp(name, strict = true)
                 if (app != null) {
-                    return if (actions.launch(app)) "Abrindo ${app.label}." else "Não consegui abrir ${app.label}."
+                    return silent(if (actions.launch(app)) "Abrindo ${app.label}." else "Não consegui abrir ${app.label}.")
                 }
             }
         }
@@ -58,6 +63,10 @@ class LocalRouter(private val actions: Actions) {
     companion object {
         /** Palavras que param o agente. */
         fun isStop(raw: String): Boolean =
-            Actions.normalize(raw).matches("(para|pare|parar|cancela|cancelar|chega|stop)( tudo)?".toRegex())
+            Actions.normalize(raw).matches("(jarvis )?(para|pare|parar|cancela|cancelar|chega|stop)( tudo)?".toRegex())
+
+        /** Frases que desligam a escuta contínua. */
+        fun isEndSession(raw: String): Boolean =
+            Actions.normalize(raw).matches("(tchau|ate mais|ate logo|desliga|desligar|encerra|encerrar|pode parar de ouvir|para de ouvir|parar de ouvir|obrigado jarvis|valeu jarvis)( jarvis)?".toRegex())
     }
 }
