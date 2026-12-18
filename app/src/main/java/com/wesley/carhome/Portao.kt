@@ -172,7 +172,7 @@ object Portao {
      * jeito, e o bloqueio era sempre de 5 minutos, pelo relógio da central, que dá para adiantar). [what] vai para o
      * registro. A cada bloqueio, o celular é avisado.
      */
-    fun checkPin(cfg: Config, pin: String, what: String, nowMono: Long = android.os.SystemClock.elapsedRealtime()): PinCheck {
+    internal fun checkPin(cfg: Config, pin: String, what: String, nowMono: Long = android.os.SystemClock.elapsedRealtime()): PinCheck {
         val lock = pinLockLeftMs(cfg, nowMono)
         if (lock > 0L) return PinCheck(false, "O PIN está bloqueado por causa de erros. Tente de novo daqui a ${waitText(lock)}.")
         if (cfg.checkGatePin(pin)) {
