@@ -2,6 +2,15 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 120: o registro de 18/12
+
+- **Abre, entra e fecha:** depois de acionar o portão, outro par de sinais espera 10 s (eram 30 s). No registro das 13:23, o
+  "fecha" 24 s depois de abrir foi recusado.
+- **O pedido do resumo ao Jarvis do trabalho guardado para a parada em P fica gravado:** o app atualizado no caminho (07:13)
+  recomeçou e esqueceu o pedido, e na parada em P (07:18) nada foi pedido.
+- **Resposta do Jarvis do trabalho ignorada por vir sem o número:** o registro agora diz que identificação a notificação trouxe
+  (o telefone de outra conversa, só o "@lid" novo do WhatsApp ou nada), sem os números, para descobrir o motivo.
+
 ## Versão 119: o portão de volta à regra simples do sinal de luz
 
 Pedido do Wesley em 18/12: "2 toques na luz a menos de 200 metros de casa, ele abre o portão e fecha".

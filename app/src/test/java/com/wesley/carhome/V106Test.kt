@@ -20,7 +20,7 @@ class V106Test {
     @Test
     fun umComandoPorVezESemRepetirLogoDepois() {
         assertFalse(GateFlash.quiet(busy = true, doneAt = 0L, now = 100_000L))
-        assertFalse(GateFlash.quiet(busy = false, doneAt = 90_000L, now = 100_000L))
+        assertFalse(GateFlash.quiet(busy = false, doneAt = 95_000L, now = 100_000L))   // v120: a espera é de 10 s
         assertTrue(GateFlash.quiet(busy = false, doneAt = 60_000L, now = 100_000L))
         assertTrue(GateFlash.quiet(busy = false, doneAt = 0L, now = 100_000L))
     }

@@ -129,7 +129,7 @@ internal class FlashDetector(private val read: () -> Int?) {
  *   novo (o portão ainda anda).
  *
  * v119 (pedido do Wesley em 18/12): as condições de USO2-01 abaixo saíram. Fica: dois sinais a até 200 m de casa, com
- * posição boa do GPS, acionam o portão como o controle; e não aperta de novo em 30 s (USO2-02).
+ * posição boa do GPS, acionam o portão como o controle; e não aperta de novo em 10 s (USO2-02; v120: eram 30 s).
  *
  * v116 (segunda auditoria, USO2-01 e USO2-02):
  * - chegando é a distância caindo agora ([HomeWatch.approachingIn]), e bem na frente do portão (até 60 m) só até 15 km/h:
@@ -146,8 +146,13 @@ object GateFlash {
     /** Mais rápido que isso, um sinal de luz não vale como "sim" a uma pergunta ([FlashYes]). */
     const val MAX_KMH = 30.0
 
-    /** Depois de um comando, outro par de sinais não aciona de novo por este tempo (o portão ainda anda). */
-    const val QUIET_MS = 30_000L
+    /**
+     * Depois de acionar, outro par de sinais não aperta de novo por este tempo (dois pares seguidos do mesmo sinal, ou o
+     * "sim" de uma pergunta e os dois sinais juntos).
+     * v120 (registro de 18/12, 13:23): eram 30 s, e o "fecha" do Wesley 24 s depois de abrir (já dentro de casa) foi
+     * recusado; 10 s seguram os repetidos e deixam o abre, entra e fecha funcionar, como no controle.
+     */
+    const val QUIET_MS = 10_000L
     private const val TAG = "sinal de luz"
     @Volatile private var busy = false
     @Volatile private var doneAt = 0L

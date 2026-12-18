@@ -94,8 +94,11 @@ class JarvisListener : NotificationListenerService() {
             // v85: uma conversa com o nome do Jarvis no título, mas sem o número dele: fica anotado (sem o título), para
             // dar para ver se as respostas do Jarvis do trabalho pararam de ser lidas por causa disso
             if (title.contains(name, ignoreCase = true)) {
-                cfg.lastJarvisEvent = stamp() + " conversa com \"$name\" no nome, mas sem o número do Jarvis: ignorada"
-                Registro.w("whatsapp", "notificação de uma conversa com \"$name\" no nome, mas sem o número do Jarvis do trabalho: ignorada (se for ele, confira o número em Configurações)")
+                // v120 (registro de 17/12, 17:05: a resposta do Jarvis não foi lida): diz que tipo de identificação a
+                // notificação trouxe (sem os números), para saber se o WhatsApp deixou de mandar o telefone
+                val kind = idKind(listOf(sbn.tag, sbn.key, n.shortcutId))
+                cfg.lastJarvisEvent = stamp() + " conversa com \"$name\" no nome, mas sem o número do Jarvis ($kind): ignorada"
+                Registro.w("whatsapp", "notificação de uma conversa com \"$name\" no nome, mas sem o número do Jarvis do trabalho ($kind): ignorada (se for ele, confira o número em Configurações)")
             } else {
                 cfg.lastJarvisEvent = stamp() + " notificação de outra conversa ignorada (não é o contato do Jarvis)"
             }
@@ -168,6 +171,19 @@ class JarvisListener : NotificationListenerService() {
          * contagem de mensagens.
          * "Jarvis Equipe" ou um grupo "Jarvis: Fulano" não são mais o Jarvis.
          */
+        /**
+         * v120: que identificação a notificação trouxe, sem os números: o telefone de outra conversa, só um identificador
+         * sem telefone (o "@lid" novo do WhatsApp) ou nada.
+         */
+        internal fun idKind(ids: List<String?>): String {
+            val all = ids.filterNotNull().joinToString(" ")
+            return when {
+                Regex("\\d{8,}@s\\.whatsapp\\.net").containsMatchIn(all) -> "com o telefone de outra conversa"
+                all.contains("@lid") -> "só com um identificador sem telefone, o @lid do WhatsApp"
+                else -> "sem identificação da conversa"
+            }
+        }
+
         internal fun matchesJarvis(title: String, ids: List<String?>, name: String, number: String, group: Boolean = false): Boolean {
             if (group) return false
             val digits = number.filter { it.isDigit() }.takeLast(8)
