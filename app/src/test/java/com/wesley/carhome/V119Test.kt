@@ -46,6 +46,14 @@ class V119Test {
         assertEquals("sem identificação da conversa", JarvisListener.idKind(listOf(null, "0|com.whatsapp.w4b|1")))
     }
 
+    /** v120: o pedido do resumo guardado para a parada em P fica gravado (o app recomeçar não o apaga mais). */
+    @Test
+    fun pedidoDaSaidaSobreviveAoAppRecomecar() {
+        Config(app).put("saida_jarvis_pendente", SaidaDeCasa.today(System.currentTimeMillis()))
+        SaidaDeCasa.onParked(app)
+        assertEquals("", Config(app).s("saida_jarvis_pendente"))
+    }
+
     /** As perguntas de abrir por voz saem uma vez; religadas em Configurações, continuam ligadas. */
     @Test
     fun perguntasDeAbrirSaemUmaVez() {

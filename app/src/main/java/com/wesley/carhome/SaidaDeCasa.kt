@@ -39,14 +39,22 @@ object SaidaDeCasa {
 
     @Volatile private var running = false
 
-    /** v106: o dia em que o pedido do resumo ao Jarvis do trabalho ficou para a primeira parada em P (vazio = nenhum). */
-    @Volatile private var pendingJarvisDay = ""
+    /**
+     * v106: o dia em que o pedido do resumo ao Jarvis do trabalho ficou para a primeira parada em P (vazio = nenhum).
+     * v120 (registro de 18/12): gravado nas configurações, não só na memória. O app atualizado no caminho (07:13) recomeçou
+     * e esqueceu o pedido: na parada em P (07:18) nada foi pedido.
+     */
+    private fun pendingDay(app: Context): String = Config(app).s(PENDING_KEY)
+
+    private fun setPendingDay(app: Context, day: String) = Config(app).putNow(PENDING_KEY, day)
+
+    private const val PENDING_KEY = "saida_jarvis_pendente"
 
     /** v106: o carro acabou de parar em P: manda o pedido do resumo que ficou esperando (só no mesmo dia). */
     fun onParked(app: Context) {
-        val day = pendingJarvisDay
+        val day = pendingDay(app)
         if (day.isEmpty()) return
-        pendingJarvisDay = ""
+        setPendingDay(app, "")
         if (day != today(System.currentTimeMillis())) return
         Thread({
             try {
@@ -241,7 +249,7 @@ object SaidaDeCasa {
             val moving = if (speed == null) !test else speed > 5.0
             val r = try { Brain.doSendJarvis(cfg.departJarvisText, notifyOnly = moving) } catch (e: Exception) { "não consegui: ${e.message}" }
             if (r == Brain.NO_REPLY_YET) {
-                pendingJarvisDay = today(now)
+                setPendingDay(app, today(now))
                 Registro.i(TAG, "Jarvis do trabalho: o carro está andando e não há notificação para responder; peço quando parar em P")
             } else {
                 asked = r.startsWith("Mensagem enviada") || r.contains("aperto o enviar")
