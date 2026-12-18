@@ -2,6 +2,25 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 118: o que tinha ficado pela metade
+
+- **Dois sinais de luz longe de casa, andando, chamam a janelinha de voz** (como os dois toques no mudo), não a tela cheia por
+  cima do Waze; parado, a tela cheia como antes (USO-01).
+- **Cancelou depois de uma ação** (o portão, por exemplo): a tela ou o aviso curto dizem o que foi feito (USO-10).
+- **PIN do portão guardado com PBKDF2** (120 mil voltas); o PIN já cadastrado vale e é trocado para o formato novo no primeiro
+  acerto (SEG-03).
+- **Celular:** o cartão "O carro" não conta como travado ou fechado o que não veio; o widget pede para entrar quando a conta
+  saiu, e o largo também mostra "atualizando" e "sem conexão"; as viagens e a configuração são lidas a cada 5 minutos e a cada
+  hora, não a cada 20 s (CEL-01, CEL-07, CEL-10, CEL-18).
+- **Por dentro:** o vigia e o próprio CarLink não reabrem o ajudante no meio de um comando (EST-02); o agendamento não mexe em
+  nada com o serviço vivo e o carro desligado (EST-01); mais falhas anotadas no registro (EST-06); a música enquanto o Jarvis
+  ouve num lugar só para a tela e a janelinha (COD-11); as listas do mapa juntadas fora da linha da tela (EST-05); testes do
+  PATCH, do banco lento, dos avisos que não repetem e do PIN novo.
+- **Ficaram de fora, de propósito:** o trânsito da TomTom continua só na memória (regra da TomTom, EST-11); o mapa de limites
+  sem assinatura própria (a conferência viria do mesmo lugar que o arquivo, SEG-05); e as reorganizações grandes do código
+  (o portão fora do Brain, as cores e datas num lugar só, COD-10, COD-12 e COD-18), que ficam para depois do registro do carro
+  e da terceira auditoria, para não mexer no portão sem necessidade.
+
 ## Versão 117: os problemas baixos da segunda auditoria
 
 **O que você nota**

@@ -336,10 +336,10 @@ object MapaRuas {
         val ck = "${p[0]},${p[1]},$h,$versao,${now / 60_000L},$nota"
         val prev = ultimaVista
         if (prev != null && ck == ultimaChave) return prev
-        val vias = m.values.flatMap { it.itens }
-        val tr = transitos.values.filter { now - it.em < TRANSITO_VELHO_MS }.flatMap { it.itens }
         // a primeira vista é montada na hora (a tela não fica sem mapa); as seguintes, na linha do mapa
         if (prev == null) {
+            val vias = m.values.flatMap { it.itens }
+            val tr = transitos.values.filter { now - it.em < TRANSITO_VELHO_MS }.flatMap { it.itens }
             val v = montarVista(p[0], p[1], h, vias, tr, nota)
             ultimaVista = v
             ultimaChave = ck
@@ -347,11 +347,15 @@ object MapaRuas {
         }
         // v110 (auditoria EST-05): com a posição nova (1 a 2 s andando), a vista nova é montada na linha do mapa e a tela
         // segue com a anterior até ela ficar pronta (antes era montada na linha da tela, a cada leitura do painel)
+        // v118 (auditoria EST-05, que ficou pela metade): as listas de vias e de trânsito também são juntadas lá, e só quando
+        // uma vista nova vai mesmo ser montada (antes eram juntadas na linha da tela a cada chamada)
         if (!montando) {
             montando = true
             try {
                 execVista.execute {
                     try {
+                        val vias = m.values.flatMap { it.itens }
+                        val tr = transitos.values.filter { now - it.em < TRANSITO_VELHO_MS }.flatMap { it.itens }
                         val v = montarVista(p[0], p[1], h, vias, tr, nota)
                         ultimaVista = v
                         ultimaChave = ck
