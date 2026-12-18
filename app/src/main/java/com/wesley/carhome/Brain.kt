@@ -111,18 +111,20 @@ object Brain {
     private val ADDRESS_HINT = Regex("(?i)endere[çc]o|\\brua\\b|\\bavenida\\b|\\bav\\b|\\btravessa\\b|\\brodovia\\b|\\bestrada\\b|\\bquadra\\b|\\blote\\b|\\bn[úu]mero\\b|\\d{2,}")
 
     private fun answerInner(text: String, onText: ((String) -> Unit)?, stop: () -> Boolean, work: java.util.concurrent.atomic.AtomicBoolean): Answer {
-        // resposta a uma pergunta do próprio app ("quer que eu abra o portão?"): sim ou não resolvemos aqui
-        confirmAnswer(text)?.let { return it }
-        // v114: depois de "manda uma mensagem pro Jarvis do trabalho" sem o recado, a fala seguinte é o recado
+        // v114: depois de "manda uma mensagem pro Jarvis do trabalho" sem o recado, a fala seguinte é o recado.
+        // v115 (auditoria USO2-03): lido e zerado antes de tudo (antes, a resposta a uma pergunta do portão o deixava armado)
         val askedAt = workAskedAt
         workAskedAt = 0L
+        // resposta a uma pergunta do próprio app ("quer que eu abra o portão?"): sim ou não resolvemos aqui
+        confirmAnswer(text)?.let { return it }
         if (askedAt > 0L && android.os.SystemClock.elapsedRealtime() - askedAt < WORK_ASK_MS) {
             val m = text.trim()
             if (CANCEL_WORK.containsMatchIn(m) || Conversa.goodbye(m)) return Answer("Tudo bem, não mandei nada.", false)
-            if (m.length >= 2) {
-                val result = try { doSendJarvis(m.replaceFirstChar { it.uppercase() }) } catch (e: Exception) { "Erro: ${e.message}" }
-                return Answer(result, true)
-            }
+            // v115: um comando ("abre o portão", "liga o ar", "pausa a música") não vira recado: segue como comando. E o
+            // recado é repetido antes de sair ("Vou mandar ...: ... Pode mandar?"): só vai com um sim (o microfone pode
+            // ter pegado o rádio ou o passageiro)
+            if (m.length >= 2 && !looksLikeCommand(m)) return confirmWork(m.replaceFirstChar { it.uppercase() })
+            Registro.i("whatsapp", "recado para o Jarvis do trabalho: a resposta parece um comando; segue como pedido normal")
         }
         // "próxima música", "volta a música", "pausa a música": direto, sem esperar o Claude
         Musica.parse(text)?.let { action -> return Answer(Musica.run(ctx, action), false) }
@@ -222,7 +224,54 @@ object Brain {
 
     /** v114: quando o app perguntou "o que você quer mandar?" (0 = não perguntou). */
     @Volatile private var workAskedAt = 0L
-    private const val WORK_ASK_MS = 60_000L
+
+    /**
+     * v115 (auditoria USO2-03): o recado pendente vale só para a resposta da mesma conversa (as telas chamam
+     * [forgetWorkAsk] quando ela acaba); o tempo é só uma segunda trava (eram 60 s, e valia até para a conversa seguinte).
+     */
+    private const val WORK_ASK_MS = 45_000L
+
+    /** v115: o começo da pergunta que repete o recado antes de mandar (a resposta a ela é sim ou não, como no portão). */
+    const val WORK_CONFIRM = "Vou mandar para o Jarvis do trabalho:"
+
+    /**
+     * v115: a conversa acabou (despedida, toque, silêncio, outra conversa começou): a próxima fala volta a ser um pedido
+     * normal, e a pergunta "Pode mandar?" de um recado ainda não confirmado cai junto.
+     */
+    fun forgetWorkAsk() {
+        if (workAskedAt != 0L) Registro.i("whatsapp", "recado para o Jarvis do trabalho: a conversa acabou sem o recado")
+        workAskedAt = 0L
+        val p = pending
+        if (p != null && !p.done.get() && p.question.startsWith(WORK_CONFIRM)) cancelPending("conversa encerrada")
+    }
+
+    /** v115: repete o recado e espera o sim: "Vou mandar para o Jarvis do trabalho: A reunião mudou. Pode mandar?" */
+    private fun confirmWork(message: String): Answer {
+        val shown = message.trimEnd(' ', '.', '!').let { if (it.endsWith("?")) it else "$it." }
+        val question = "$WORK_CONFIRM $shown Pode mandar?"
+        Registro.i("whatsapp", "recado para o Jarvis do trabalho: perguntei se pode mandar")
+        askConfirm(question, close = false, leftApp = true) {
+            try { doSendJarvis(message) } catch (e: Exception) { "Erro: ${e.message}" }
+        }
+        return Answer(question, false)
+    }
+
+    /**
+     * v115: a fala é um comando do próprio carro ou da casa (portão, luz, janela, ar, porta-malas, música, rota,
+     * protocolo)? Aí não é o recado. Só verbo + aparelho: "abre uma OS para a equipe" e "avisa que o portão da
+     * subestação quebrou" continuam sendo recados.
+     */
+    internal fun looksLikeCommand(text: String): Boolean =
+        LOCAL_COMMAND.containsMatchIn(text) || Musica.parse(text) != null || Protocolo.parse(text) != null
+
+    private val LOCAL_COMMAND = Regex(
+        "(?i)^\\W*(?:j[aá]rvis[\\s,]*)?(?:por favor[\\s,]+)?(?:" +
+            "(?:abr[ae]|abrir|fech[ae]|fechar|aciona|acionar|liga|ligar|desliga|desligar|acende|acender|apaga|apagar|sobe|subir|" +
+            "desce|descer|abaixa|abaixar|levanta|levantar|para|pausa|pausar|toca|tocar)\\s+" +
+            "(?:(?:o|a|os|as|meu|minha|todas as|todos os|tudo)\\s+)?" +
+            "(?:port[aã]o|garagem|luz|luzes|l[aâ]mpadas?|ar\\b|ar.condicionado|janelas?|vidros?|porta.?malas|teto|som|r[aá]dio|m[uú]sica|spotify)" +
+            "|(?:me leva|leva.me|navega|navegar|tra[çc]a a rota|rota)\\s+(?:para|pra|pro|at[eé])\\b)",
+    )
     private val CANCEL_WORK = Regex("(?i)^\\W*(?:j[aá]rvis[\\s,]+)?(?:cancela|cancelar|deixa|deixa pra l[aá]|esquece|esquecer|nada|n[aã]o|n[aã]o precisa)\\W*$")
 
     private fun forwardText(verb: String, rest: String): String {
@@ -1238,7 +1287,12 @@ object Brain {
 
     // ---------- perguntas do próprio app (sim ou não) ----------
 
-    private class Pending(val id: Long, val question: String, val at: Long, val close: Boolean, val onNo: (() -> Unit)?, val action: () -> String) {
+    private class Pending(
+        val id: Long, val question: String, val at: Long, val close: Boolean, val onNo: (() -> Unit)?,
+        /** v115: a ação pode abrir outro app (o recado abre o WhatsApp): a tela não volta a ouvir por cima dele. */
+        val leftApp: Boolean,
+        val action: () -> String,
+    ) {
         /** Respondida (por voz ou sinal de luz) ou cancelada: a ação nunca roda duas vezes. */
         val done = java.util.concurrent.atomic.AtomicBoolean(false)
     }
@@ -1259,8 +1313,10 @@ object Brain {
      * ([flash]); as outras (posto no caminho, rota do trabalho, janelas ao desligar) são feitas andando ou sem relação
      * com o portão, e ligar a luz alta para enxergar respondia "sim" sem querer.
      */
-    fun askConfirm(question: String, close: Boolean, onNo: (() -> Unit)? = null, flash: Boolean = false, action: () -> String) {
-        val p = Pending(pendingSeq.incrementAndGet(), question, System.currentTimeMillis(), close, onNo, action)
+    fun askConfirm(
+        question: String, close: Boolean, onNo: (() -> Unit)? = null, flash: Boolean = false, leftApp: Boolean = false, action: () -> String,
+    ) {
+        val p = Pending(pendingSeq.incrementAndGet(), question, System.currentTimeMillis(), close, onNo, leftApp, action)
         pending?.done?.set(true)
         flashable?.done?.set(true)
         pending = p
@@ -1300,8 +1356,13 @@ object Brain {
     fun repliesToQuestion(text: String): Boolean {
         val p = pending ?: return false
         if (!voicePending()) return false
-        return classifyReply(text, p.close, objectsFor(p.question)) != Reply.OTHER
+        return replyTo(p, text) != Reply.OTHER
     }
+
+    /** v115: a pergunta do recado tem as palavras dela ("pode mandar", "manda", "não manda"); as outras, as do assunto. */
+    private fun replyTo(p: Pending, text: String): Reply =
+        if (p.question.startsWith(WORK_CONFIRM)) classifyReply(text, false, MESSAGE_WORDS, SEND_VERBS, OPEN_VERBS + CLOSE_VERBS)
+        else classifyReply(text, p.close, objectsFor(p.question))
 
     /**
      * v85: desiste da pergunta pendente (despedida com a pergunta no ar): nem a voz nem o sinal de luz alta acionam
@@ -1315,7 +1376,7 @@ object Brain {
         f?.done?.set(true)
         pending = null
         flashable = null
-        if (q != null) Registro.i("pergunta", "\"$q\" -> deixada de lado ($why)")
+        if (q != null) Registro.i("pergunta", "\"${forLog(q)}\" -> deixada de lado ($why)")
     }
 
     /** Número da pergunta que ainda espera um sinal de luz (0 = nenhuma). */
@@ -1328,7 +1389,7 @@ object Brain {
         if (!f.done.compareAndSet(false, true)) return
         if (pending === f) pending = null
         flashable = null
-        Registro.i("pergunta", "\"${f.question}\" -> sim (sinal de luz alta)")
+        Registro.i("pergunta", "\"${forLog(f.question)}\" -> sim (sinal de luz alta)")
         val text = try { f.action() } catch (e: Exception) { "Não consegui: ${e.message}" }
         Registro.i("resposta", "\"$text\"")
         android.os.Handler(android.os.Looper.getMainLooper()).post { OverlayService.say(app, text) }
@@ -1338,11 +1399,11 @@ object Brain {
         val p = pending ?: return null
         pending = null
         if (p.done.get() || System.currentTimeMillis() - p.at !in 0..90_000L) return null
-        return when (classifyReply(text, p.close, objectsFor(p.question))) {
+        return when (replyTo(p, text)) {
             Reply.NO -> {
                 if (!p.done.compareAndSet(false, true)) return null
                 if (flashable === p) flashable = null
-                Registro.i("pergunta", "\"${p.question}\" -> não (\"${forLog(text)}\")")
+                Registro.i("pergunta", "\"${forLog(p.question)}\" -> não (\"${forLog(text)}\")")
                 parte("resposta não") { p.onNo?.invoke() }
                 Answer("Tudo bem.", false)
             }
@@ -1350,11 +1411,11 @@ object Brain {
                 // o sinal de luz pode ter respondido no mesmo instante: a ação nunca roda duas vezes
                 if (!p.done.compareAndSet(false, true)) return null
                 if (flashable === p) flashable = null
-                Registro.i("pergunta", "\"${p.question}\" -> sim (\"${forLog(text)}\")")
-                Answer(p.action(), false)
+                Registro.i("pergunta", "\"${forLog(p.question)}\" -> sim (\"${forLog(text)}\")")
+                Answer(p.action(), p.leftApp)
             }
             Reply.OTHER -> {
-                Registro.i("pergunta", "\"${p.question}\" -> a fala não era sim nem não; segue como pedido normal")
+                Registro.i("pergunta", "\"${forLog(p.question)}\" -> a fala não era sim nem não; segue como pedido normal")
                 null
             }
         }
@@ -1369,11 +1430,15 @@ object Brain {
      * do portão no ar, "abre o Spotify", "pode tocar uma música" ou "vai pra casa da minha mãe" acionavam o portão.
      * O verbo contrário ("abre" na pergunta de fechar) e qualquer palavra fora disso seguem o caminho normal.
      */
-    internal fun classifyReply(text: String, close: Boolean, objects: Set<String> = GATE_WORDS): Reply {
+    internal fun classifyReply(
+        text: String,
+        close: Boolean,
+        objects: Set<String> = GATE_WORDS,
+        verbs: Set<String> = if (close) CLOSE_VERBS else OPEN_VERBS,
+        opposite: Set<String> = if (close) OPEN_VERBS else CLOSE_VERBS,
+    ): Reply {
         val words = plainWords(text)
         if (words.isEmpty() || words.size > 9) return Reply.OTHER
-        val verbs = if (close) CLOSE_VERBS else OPEN_VERBS
-        val opposite = if (close) OPEN_VERBS else CLOSE_VERBS
         if (words.any { it in opposite }) return Reply.OTHER
         if (words.any { it in NEGATIVE }) {
             // "não, pode abrir" e "não, sim" ficam para o caminho normal (dá para entender dos dois jeitos)
@@ -1420,6 +1485,11 @@ object Brain {
         "ta", "bom", "por", "enquanto", "quero", "e", "isso", "aberto", "aberta", "fechado", "fechada", "como", "esta",
         "ja", "eu", "que", "comigo", "depois", "hoje", "ainda", "cara", "senhor", "obg", "claro", "de", "jeito", "abro", "fecho",
     )
+    /** v115: a resposta a "Pode mandar?" (o recado para o Jarvis do trabalho). */
+    internal val MESSAGE_WORDS = setOf(
+        "o", "a", "ele", "ela", "isso", "assim", "mensagem", "recado", "pergunta", "pro", "pra", "para", "do", "da", "trabalho", "empresa",
+    )
+    internal val SEND_VERBS = setOf("manda", "mande", "mandar", "mandando", "envia", "envie", "enviar", "enviando")
     internal val GATE_WORDS = setOf("o", "a", "os", "as", "ele", "ela", "portao", "portoes", "garagem", "de", "da", "do", "casa")
     internal val WINDOW_WORDS = setOf("o", "a", "os", "as", "ela", "elas", "janela", "janelas", "vidro", "vidros", "do", "da", "carro", "todas", "tudo")
     internal val ROUTE_WORDS = setOf(
