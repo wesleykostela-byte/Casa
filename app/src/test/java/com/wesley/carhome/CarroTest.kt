@@ -291,8 +291,10 @@ class CarroTest {
             assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
 
             // v106 (auditoria EST-02): o pedido que chega depois de o app desistir dele não mexe no carro
+            // (v117: o prazo é pelo relógio desde que a central ligou; no teste ele só anda com o sleep)
+            android.os.SystemClock.sleep(5_000L)
             val late = Socket("127.0.0.1", CarLink.PORT).use { s ->
-                s.getOutputStream().write("$token janelas 0,1,2,3 abrir ${CarHelper.DEADLINE}${System.currentTimeMillis() - 1000}\n".toByteArray())
+                s.getOutputStream().write("$token janelas 0,1,2,3 abrir ${CarHelper.DEADLINE}${CarHelper.now() - 1000}\n".toByteArray())
                 s.getOutputStream().flush()
                 BufferedReader(InputStreamReader(s.getInputStream())).readLine()
             }
@@ -300,7 +302,7 @@ class CarroTest {
             assertEquals(listOf(0, 0, 0, 0), FakeCar.windows.toList())
             // dentro do prazo, vale
             val onTime = Socket("127.0.0.1", CarLink.PORT).use { s ->
-                s.getOutputStream().write("$token janelas 3 abrir ${CarHelper.DEADLINE}${System.currentTimeMillis() + 20_000}\n".toByteArray())
+                s.getOutputStream().write("$token janelas 3 abrir ${CarHelper.DEADLINE}${CarHelper.now() + 20_000}\n".toByteArray())
                 s.getOutputStream().flush()
                 BufferedReader(InputStreamReader(s.getInputStream())).readLine()
             }

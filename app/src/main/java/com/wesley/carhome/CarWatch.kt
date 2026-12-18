@@ -18,6 +18,11 @@ object CarWatch {
     private const val SLOW_MS = 60_000L
     /** v106: o ritmo com o carro desligado há mais de 2 minutos. */
     private const val OFF_MS = 15_000L
+
+    /** v117 (auditoria EST2-02): desligado há mais de 2 minutos: entre as leituras de 15 s, só a leve a cada 5 s. */
+    @Volatile private var offQuiet = false
+    /** Quando foi a última leitura normal (relógio desde que a central ligou). */
+    @Volatile private var lastOffTickAt = 0L
     @Volatile private var offSince = 0L
     private const val WARN_GAP_MS = 5 * 60_000L
 
@@ -99,6 +104,19 @@ object CarWatch {
             } else {
                 // pelo relógio desde que a central ligou: o horário do carro pode pular (em 12/12 voltou uma hora)
                 val now = android.os.SystemClock.elapsedRealtime()
+                // v117 (segunda auditoria, EST2-02): desligado há mais de 2 minutos, a leitura completa sai a cada 15 s, mas a
+                // cada 5 s vai só o "painel" (leve), para ver a partida sem esperar 15 s quando o aviso do sistema não vem
+                // (com a central já acordada, por exemplo depois de carregar)
+                if (offQuiet && now - lastOffTickAt < OFF_MS) {
+                    val p = try { CarState(CarLink.request(app, "painel", 3_000)) } catch (e: Exception) { null }
+                    if (p?.on != true) {
+                        try { CarLive.poke(app) } catch (e: Exception) { }
+                        schedule(FAST_MS)
+                        return
+                    }
+                    Registro.i("carro", "partida vista pela leitura leve (o aviso do sistema não veio)")
+                }
+                lastOffTickAt = now
                 // lendo a luz alta (sinal de luz = sim): a leitura completa, mais demorada, espera
                 val full = now - lastFullAt >= SLOW_MS && !FlashYes.active
                 val r = CarLink.request(app, if (full) "ler" else "resumo", 15_000)
@@ -141,9 +159,11 @@ object CarWatch {
                 // de 5 s; a partida chega pelo aviso do sistema ([BootReceiver] chama [checkNow]) e a leitura volta ao normal
                 if (s.on == false) {
                     if (offSince == 0L) offSince = now
-                    if (now - offSince >= 2 * 60_000L && next == FAST_MS && !Brain.hasQuestion()) next = OFF_MS
+                    // v117: em vez de dormir 15 s, a próxima é a leve de 5 s (veja [offQuiet])
+                    offQuiet = now - offSince >= 2 * 60_000L && next == FAST_MS && !Brain.hasQuestion()
                 } else {
                     offSince = 0L
+                    offQuiet = false
                 }
             }
         } catch (e: Exception) {

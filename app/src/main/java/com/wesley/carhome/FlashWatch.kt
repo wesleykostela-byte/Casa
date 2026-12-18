@@ -60,8 +60,10 @@ internal class FlashDetector(private val read: () -> Int?) {
      * Espera até [ms] por um sinal duplo novo (o app já viu [since]); devolve o total visto e se a luz alta pôde
      * ser lida. Com [since] menor que o total, volta na hora (o app ainda não sabia).
      */
+    // v117 (segunda auditoria, EST2-04): o fim da espera, o "continuar lendo" e a hora dos sinais pelo relógio desde que a
+    // central ligou (o relógio de parede desta central pula, e um pulo encurtava ou esticava a espera)
     fun await(ms: Long, since: Long): Pair<Long, Boolean> {
-        val end = System.currentTimeMillis() + ms
+        val end = android.os.SystemClock.elapsedRealtime() + ms
         lock.lock()
         try {
             // continua lendo até 2 minutos depois da última espera (o app volta a perguntar na hora)
@@ -71,7 +73,7 @@ internal class FlashDetector(private val read: () -> Int?) {
                 thread = Thread({ loop() }, "farol").apply { isDaemon = true }.also { it.start() }
             }
             while (events <= since && !unreadable) {
-                val left = end - System.currentTimeMillis()
+                val left = end - android.os.SystemClock.elapsedRealtime()
                 if (left <= 0) break
                 changed.await(left, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
@@ -94,7 +96,7 @@ internal class FlashDetector(private val read: () -> Int?) {
     private fun loop() {
         var misses = 0
         try {
-            while (System.currentTimeMillis() < keepUntil) {
+            while (android.os.SystemClock.elapsedRealtime() < keepUntil) {
                 val v = try { read() } catch (e: Throwable) { null }
                 if (v == null) {
                     // uns 6 s sem conseguir ler: avisa quem espera e para
@@ -104,7 +106,7 @@ internal class FlashDetector(private val read: () -> Int?) {
                     }
                 } else {
                     misses = 0
-                    if (pattern.feed(v, System.currentTimeMillis())) signal { events++ }
+                    if (pattern.feed(v, android.os.SystemClock.elapsedRealtime())) signal { events++ }
                 }
                 Thread.sleep(120)
             }
