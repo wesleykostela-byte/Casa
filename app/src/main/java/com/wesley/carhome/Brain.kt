@@ -340,6 +340,7 @@ object Brain {
         val t = tuya ?: return "O portão não está configurado: preencha a Tuya em Configurações."
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
+        var close = false
         try {
             val p = t.profile(id)
             val state = try { t.readState(id) } catch (e: Exception) { emptyMap() }
@@ -354,7 +355,7 @@ object Brain {
             val fcf = state["${trigger}_fcf"] as? Boolean
             val pos = manualPos(fca) ?: gatePos(fca, fcf)
             // aberto ou no meio: o toque deve fechar; fechado ou sem saber: abrir (só para o histórico)
-            val close = pos == Pos.OPEN || pos == Pos.MIDDLE
+            close = pos == Pos.OPEN || pos == Pos.MIDDLE
             Registro.i("portão", "controle no sinal de luz: aperto o botão $trigger (fca=$fca fcf=$fcf)")
             press(t, id, trigger, state)
             markCommand(close)
@@ -365,6 +366,9 @@ object Brain {
             if (msg.contains("offline", true) || msg.contains("2001")) return "O módulo do portão está desconectado da internet."
             if (commandSent && e is java.io.InterruptedIOException) {
                 Registro.w("portão", "mandei o comando do sinal de luz, mas a Tuya não respondeu a tempo")
+                // v116 (auditoria USO2-02): pode ter acionado: conta como comando, como no doGate (as perguntas da chegada
+                // e da saída, a voz e outro par de sinais sabem que o portão acabou de ser mexido)
+                markCommand(close)
                 return "Mandei o comando, mas a Tuya não confirmou. Confira o portão."
             }
             if (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException) {

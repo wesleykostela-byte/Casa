@@ -235,7 +235,10 @@ object SaidaDeCasa {
         if (cfg.departJarvis && cfg.jarvisNumber.isNotBlank()) {
             // v106 (auditoria): com o carro andando, só pelo "Responder" da notificação (sem trocar a tela para o WhatsApp no
             // trajeto); sem ele, o pedido fica para a primeira parada em P
-            val moving = (CarNow.fresh(6_000L)?.speed ?: 0.0) > 5.0
+            // v116 (auditoria USO2-04): sem leitura do carro, conta como andando (antes contava como parado e podia abrir o
+            // WhatsApp no trajeto); o teste das Configurações, pedido na tela, continua como antes
+            val speed = CarNow.fresh(6_000L)?.speed ?: CarNow.readNow(app)?.speed
+            val moving = if (speed == null) !test else speed > 5.0
             val r = try { Brain.doSendJarvis(cfg.departJarvisText, notifyOnly = moving) } catch (e: Exception) { "não consegui: ${e.message}" }
             if (r == Brain.NO_REPLY_YET) {
                 pendingJarvisDay = today(now)

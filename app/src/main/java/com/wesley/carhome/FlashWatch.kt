@@ -125,6 +125,14 @@ internal class FlashDetector(private val read: () -> Int?) {
  *   60 m): passar na rua piscando para alguém não aciona;
  * - um bipe na hora em que os sinais são aceitos; outro par com o comando em andamento ou até 30 s depois não aperta de
  *   novo (o portão ainda anda).
+ *
+ * v116 (segunda auditoria, USO2-01 e USO2-02):
+ * - chegando é a distância caindo agora ([HomeWatch.approachingIn]), e bem na frente do portão (até 60 m) só até 15 km/h:
+ *   passar em frente de casa, devagar, piscando para outro motorista, não aciona;
+ * - saindo é de ré ou parado em casa há até 2 minutos ([HomeWatch.stillAtHomeWithin]); o "ligado há até 5 minutos"
+ *   saiu (valia passando em frente de casa e recomeçava com o app reaberto);
+ * - sem a velocidade do carro, só de ré;
+ * - qualquer comando do portão nos últimos 30 s (voz, tela, pergunta) conta como portão andando: não aperta de novo.
  */
 object GateFlash {
     const val RADIUS_M = 200f
@@ -132,8 +140,10 @@ object GateFlash {
     private const val FIX_MS = 2 * 60_000L
     /** Mais rápido que isso, os sinais não são para o portão. */
     const val MAX_KMH = 30.0
-    /** Bem na frente do portão: vale sem saber se está chegando ou saindo. */
+    /** Bem na frente do portão (v116: aí, chegando, só até [FRONT_MAX_KMH]). */
     const val FRONT_M = 60f
+    /** v116: bem na frente do portão, mais rápido que isso é passar em frente de casa, não chegar. */
+    const val FRONT_MAX_KMH = 15.0
     /** Depois de um comando, outro par de sinais não aciona de novo por este tempo (o portão ainda anda). */
     const val QUIET_MS = 30_000L
     private const val TAG = "sinal de luz"
@@ -145,21 +155,28 @@ object GateFlash {
         enabled && distanceM != null && fixAgeMs != null && fixAgeMs <= FIX_MS && distanceM <= RADIUS_M
 
     /**
-     * v106: o momento combina com mexer no portão? Null = combina; senão, o motivo (para o registro). Devagar (sem saber a
-     * velocidade, só bem na frente) e chegando, saindo ou bem na frente.
+     * v106: o momento combina com mexer no portão? Null = combina; senão, o motivo (para o registro).
+     * v116 (auditoria USO2-01): de ré, parado em casa há pouco ([stillAtHome]: esperando o portão ou saindo) ou chegando de
+     * verdade ([approaching]: a distância caindo agora), sempre até 30 km/h; chegando bem na frente do portão, só até
+     * 15 km/h. Sem a velocidade, só de ré.
      */
-    internal fun context(speedKmh: Double?, gear: String?, distanceM: Float, approaching: Boolean, atHome: Boolean, onForMs: Long?): String? {
-        if (speedKmh == null) {
-            if (distanceM > FRONT_M) return "sem a velocidade do carro"
-        } else if (speedKmh > MAX_KMH) {
-            return "a ${speedKmh.roundToInt()} km/h"
-        }
-        val ok = gear == "R" || atHome || approaching || distanceM <= FRONT_M || (onForMs != null && onForMs <= 5 * 60_000L)
-        return if (ok) null else "passando perto de casa, sem estar chegando nem saindo"
+    internal fun context(speedKmh: Double?, gear: String?, distanceM: Float, approaching: Boolean, stillAtHome: Boolean): String? {
+        if (speedKmh == null && gear != "R") return "sem a velocidade do carro"
+        val kmh = speedKmh ?: 0.0
+        if (kmh > MAX_KMH) return "a ${kmh.roundToInt()} km/h"
+        if (gear == "R" || stillAtHome) return null
+        if (!approaching) return "passando perto de casa, sem estar chegando nem saindo"
+        if (distanceM <= FRONT_M && kmh > FRONT_MAX_KMH) return "passando em frente de casa a ${kmh.roundToInt()} km/h"
+        return null
     }
 
-    /** Pode acionar agora, pelo tempo? (nenhum comando em andamento e nenhum nos últimos 30 s) */
-    internal fun quiet(busy: Boolean, doneAt: Long, now: Long): Boolean = !busy && !KeepAlive.recentWithin(doneAt, now, QUIET_MS)
+    /**
+     * Pode acionar agora, pelo tempo? (nenhum comando em andamento e nenhum nos últimos 30 s)
+     * v116 (auditoria USO2-02): [commandAgoMs] = há quanto tempo foi o último comando do portão por qualquer caminho (voz,
+     * tela, pergunta); null = nenhum.
+     */
+    internal fun quiet(busy: Boolean, doneAt: Long, now: Long, commandAgoMs: Long? = null): Boolean =
+        !busy && !KeepAlive.recentWithin(doneAt, now, QUIET_MS) && (commandAgoMs == null || commandAgoMs !in 0 until QUIET_MS)
 
     /**
      * Os dois sinais acabaram de acontecer: perto de casa trata do portão (aciona, ou explica por que não) e devolve true;
@@ -190,7 +207,14 @@ object GateFlash {
             Registro.i(TAG, "dois sinais de novo com o portão ainda andando: não aciono de novo")
             return true
         }
-        val why = context(st?.speed, st?.gear, dist, HomeWatch.approaching(), HomeWatch.atHome(), CarNow.onForMs())
+        // v116 (auditoria USO2-02): o portão foi acionado há pouco por outro caminho (o "sim" da pergunta, a tela, a voz)
+        val ago = Brain.lastCommandAt.takeIf { it > 0L }?.let { System.currentTimeMillis() - it }
+        if (!quiet(false, 0L, now, ago)) {
+            Registro.i(TAG, "dois sinais ${(ago ?: 0L) / 1000} s depois de um comando do portão: não aperto de novo (ele ainda anda)")
+            Handler(Looper.getMainLooper()).post { OverlayService.notice(app, "O portão acabou de ser acionado, então não apertei de novo.") }
+            return true
+        }
+        val why = context(st?.speed, st?.gear, dist, HomeWatch.approaching(), HomeWatch.stillAtHomeWithin())
         if (why != null) {
             Registro.i(TAG, "dois sinais a ${dist.roundToInt()} m de casa, mas $why: o portão não é acionado")
             return true

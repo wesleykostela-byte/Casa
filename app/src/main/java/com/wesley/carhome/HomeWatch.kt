@@ -3,6 +3,7 @@ package com.wesley.carhome
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import kotlin.math.roundToInt
 
 /**
@@ -23,6 +24,11 @@ object HomeWatch {
     private const val MIN_GAP_MS = 3 * 60_000L
     /** v106: depois de um comando do portão (sinal de luz, botão, voz), as perguntas esperam o portão terminar. */
     const val AFTER_COMMAND_MS = 3 * 60_000L
+    /** v116 (auditoria USO2-01): "parado em casa" é até 3 km/h (ou em P) a até 60 m da casa salva. */
+    const val STILL_KMH = 3.0
+    const val STILL_M = 60f
+    /** v116: saindo de casa = parado em casa há até 2 minutos. */
+    const val LEAVE_MS = 2 * 60_000L
 
     enum class Event { NONE, ARRIVING, LEAVING }
 
@@ -56,16 +62,43 @@ object HomeWatch {
     private val recent = ArrayDeque<Pair<Long, Float>>()
 
     /**
-     * Chegando agora? Alguma distância de 5 a 60 s atrás era pelo menos 15 m maior que a de agora. Sem casa salva ou sem
-     * posições, false.
+     * Chegando agora? Sem casa salva ou sem posições, false.
+     * v116 (auditoria USO2-01): a distância caindo agora: as posições de 4 a 12 s antes da mais nova estavam todas pelo
+     * menos 6 m mais longe, e nenhuma dos últimos 12 s estava mais perto que a de agora (5 m de folga para o GPS). Antes
+     * bastava alguma de 5 a 60 s atrás estar 15 m mais longe: passando em frente de casa, continuava "chegando" depois de
+     * passar, em todo o raio de 200 m. (Perto de casa o GPS vem a cada segundo.)
      */
     fun approaching(now: Long = System.currentTimeMillis()): Boolean = synchronized(recent) { approachingIn(recent.toList(), now) }
 
     internal fun approachingIn(list: List<Pair<Long, Float>>, now: Long): Boolean {
         val cur = list.lastOrNull() ?: return false
         if (now - cur.first > 15_000L) return false
-        return list.any { (t, d) -> now - t in 5_000L..60_000L && d >= cur.second + 15f }
+        val before = list.filter { (t, _) -> cur.first - t in 4_000L..12_000L }
+        if (before.isEmpty() || before.any { (_, d) -> d < cur.second + 6f }) return false
+        return list.none { (t, d) -> cur.first - t in 0L..12_000L && d < cur.second - 5f }
     }
+
+    /** v116: a última vez que o carro estava parado em casa (relógio desde que a central ligou; 0 = nunca). */
+    @Volatile private var stillAtHomeAt = 0L
+
+    /**
+     * v116 (auditoria USO2-01): cada leitura do carro passa por aqui (no vigia do carro): parado (em P ou até 3 km/h) a até
+     * 60 m de casa marca a hora. É o que diz "saindo de casa" para o portão pelo sinal de luz: passar em frente sem parar
+     * não marca.
+     */
+    fun onCarReading(ctx: Context, gear: String?, speedKmh: Double?) {
+        if (!stillNow(gear, speedKmh)) return
+        val c = cfg ?: Config(ctx.applicationContext).also { cfg = it }
+        val home = c.home() ?: return
+        val fix = CarLocation.gateNow(ctx) ?: return
+        if (CarLocation.distanceM(home.first, home.second, fix.lat, fix.lon) <= STILL_M) stillAtHomeAt = SystemClock.elapsedRealtime()
+    }
+
+    internal fun stillNow(gear: String?, speedKmh: Double?): Boolean = gear == "P" || (speedKmh != null && speedKmh <= STILL_KMH)
+
+    /** Parado em casa há até [ms]: esperando o portão abrir, ou saindo há pouco. */
+    fun stillAtHomeWithin(ms: Long = LEAVE_MS, now: Long = SystemClock.elapsedRealtime()): Boolean =
+        stillAtHomeAt > 0L && now - stillAtHomeAt in 0..ms
 
     /** O vigia acha que o carro está em casa (chegou a até 100 m e ainda não saiu a mais de 150 m com GPS bom). */
     fun atHome(): Boolean = watch.wasHome
@@ -103,8 +136,18 @@ object HomeWatch {
         if (checking || now - last in 0 until MIN_GAP_MS) return
         // v106: um comando acabou de ser mandado (o sinal de luz, por exemplo): o sensor ainda não sabe para onde o portão
         // foi, e um "sim" agora apertaria de novo (reabrindo o que acabou de fechar)
-        if (now - Brain.lastCommandAt in 0 until AFTER_COMMAND_MS) {
-            Registro.i("casa", "${if (arriving) "chegando" else "saindo"}: o portão foi acionado há pouco; não pergunto")
+        val sinceCommand = now - Brain.lastCommandAt
+        if (sinceCommand in 0 until AFTER_COMMAND_MS) {
+            if (arriving) {
+                Registro.i("casa", "chegando: o portão foi acionado há pouco; não pergunto")
+                return
+            }
+            // v116 (auditoria USO2-01): saindo, o aviso não é descartado (era justo depois de o portão ser acionado que ele
+            // fazia falta): o sensor é conferido de novo quando o portão já deve ter parado, se o carro não voltou
+            val wait = AFTER_COMMAND_MS - sinceCommand + 2_000L
+            Registro.i("casa", "saindo: o portão foi acionado há pouco; confiro o sensor de novo em ${wait / 1000} s")
+            val app = ctx.applicationContext
+            Handler(Looper.getMainLooper()).postDelayed({ if (!atHome()) check(app, arriving = false, d) }, wait)
             return
         }
         checking = true
