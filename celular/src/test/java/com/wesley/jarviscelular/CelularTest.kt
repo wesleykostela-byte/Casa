@@ -279,7 +279,7 @@ class CelularTest {
         // v109 (auditoria SEG-03): a casa ou o raio do portão mudou no carro: avisa uma vez
         val mudou = exemplo(now, true, pneuAlerta = false).copy(portaoMudouEm = now - 5 * 60_000L, portaoMudou = "a casa e o raio")
         val p = Avisos.check(mudou, now, emptySet()).single()
-        assertEquals("Mudança no portão do carro", p.titulo)
+        assertEquals("Mudança nas Configurações do carro", p.titulo)   // v117: também os números (SEG2-05)
         assertEquals("No Jarvis do carro, mudaram a casa e o raio (16/12 às 18:35). Se não foi você, confira as Configurações no carro.", p.texto)
         assertTrue(Avisos.check(mudou, now, setOf(p.key)).isEmpty())
         // mudança de mais de 2 dias: não avisa mais
