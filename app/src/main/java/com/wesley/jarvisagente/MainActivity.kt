@@ -77,6 +77,13 @@ class MainActivity : Activity() {
         }
         col.addView(p("Modelo (sonnet = equilíbrio; haiku = mais rápido e barato; opus = mais esperto):"))
         col.addView(modelField)
+        col.addView(p("Esforço do modelo: low = responde mais rápido (recomendado para comandos de voz); medium/high = pensa mais em tarefas difíceis."))
+        val effortGroup = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.HORIZONTAL }
+        val effortButtons = listOf("low", "medium", "high").associateWith { e ->
+            android.widget.RadioButton(this).apply { id = android.view.View.generateViewId(); text = e }.also { effortGroup.addView(it) }
+        }
+        effortButtons[prefs.effort]?.let { effortGroup.check(it.id) }
+        col.addView(effortGroup)
         col.addView(p("Modelo rápido da triagem (responde perguntas gerais na hora; deixe vazio para desligar):"))
         val fastField = EditText(this).apply { hint = "claude-haiku-5-5"; setText(prefs.fastModel); inputType = InputType.TYPE_CLASS_TEXT }
         col.addView(fastField)
@@ -87,6 +94,7 @@ class MainActivity : Activity() {
             prefs.apiKey = keyField.text.toString()
             prefs.model = modelField.text.toString()
             prefs.fastModel = fastField.text.toString()
+            effortButtons.entries.firstOrNull { it.value.id == effortGroup.checkedRadioButtonId }?.let { prefs.effort = it.key }
             prefs.speak = speakBox.isChecked
             prefs.confirmSensitive = confirmBox.isChecked
             Toast.makeText(this, "Salvo", Toast.LENGTH_SHORT).show()

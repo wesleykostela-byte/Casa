@@ -304,6 +304,7 @@ class ClaudeAgent(
             .put("model", prefs.model)
             .put("max_tokens", 1500)
             .put("stream", true)
+            .apply { if (prefs.effort in setOf("low", "medium", "high")) put("output_config", JSONObject().put("effort", prefs.effort)) }
             .put("system", systemPrompt())
             .put("tools", TOOLS)
             .put("messages", messages)
@@ -317,7 +318,7 @@ class ClaudeAgent(
                 b.optJSONArray("content")?.let { inner -> for (k in 0 until inner.length()) if (inner.getJSONObject(k).optString("type") == "image") images++ }
             }
         }
-        JLog.i("API", "passo $step: POST stream modelo=${prefs.model} mensagens=${messages.length()} imagens=$images tamanho=${payload.length / 1024}KB")
+        JLog.i("API", "passo $step: POST stream modelo=${prefs.model} esforço=${prefs.effort} mensagens=${messages.length()} imagens=$images tamanho=${payload.length / 1024}KB")
         val t0 = System.currentTimeMillis()
         val conn = (URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -454,6 +455,7 @@ Você faz a TRIAGEM das frases ouvidas pelo microfone de um assistente que contr
         val body = JSONObject()
             .put("model", prefs.fastModel)
             .put("max_tokens", 250)
+            .put("output_config", JSONObject().put("effort", "low"))
             .put("system", sys)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", ctx.toString())))
         val conn = (URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection).apply {

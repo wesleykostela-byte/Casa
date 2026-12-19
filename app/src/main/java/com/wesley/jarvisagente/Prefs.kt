@@ -40,6 +40,11 @@ class Prefs(context: Context) {
         get() = sp.getString("openai_model", DEFAULT_OPENAI) ?: DEFAULT_OPENAI
         set(v) = sp.edit().putString("openai_model", v.trim().ifEmpty { DEFAULT_OPENAI }).apply()
 
+    /** Esforço do modelo (output_config.effort): low = mais rápido; medium/high = pensa mais. Vazio = padrão do modelo. */
+    var effort: String
+        get() = sp.getString("effort", "low") ?: "low"
+        set(v) = sp.edit().putString("effort", v.trim().lowercase()).apply()
+
     var speak: Boolean
         get() = sp.getBoolean("speak", true)
         set(v) = sp.edit().putBoolean("speak", v).apply()
