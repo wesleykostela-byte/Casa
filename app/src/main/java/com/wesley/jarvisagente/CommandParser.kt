@@ -40,6 +40,26 @@ sealed class Cmd {
     data class Camera(val selfie: Boolean, val shoot: Boolean) : Cmd()
     data class Zoom(val zoomIn: Boolean) : Cmd()
     object Again : Cmd()
+    // --- v1.0.12 ---
+    /** Rótulos numerados sobre os itens tocáveis ("numbers"), grade numerada ("grid") ou esconder ("hide"). */
+    data class Marks(val mode: String) : Cmd()
+    /** Um número falado: escolhe o item/quadro com esse rótulo. explicit = disse "número 7"/"item 7". */
+    data class Number(val n: Int, val explicit: Boolean, val long: Boolean = false) : Cmd()
+    /** Atalhos do usuário: "quando eu disser X, faz Y" / "esquece o atalho X" / "quais são meus atalhos". */
+    data class MacroSet(val trigger: String, val body: String) : Cmd()
+    data class MacroDel(val trigger: String) : Cmd()
+    object MacroList : Cmd()
+    /** Repete um comando simples n vezes ("volta duas vezes", "desce desce desce"). */
+    data class Repeat(val cmd: Cmd, val times: Int) : Cmd()
+    /** "mais", "mais um pouco", "continua": repete a última rolagem/ajuste; "continua" sem contexto = play. */
+    data class More(val word: String) : Cmd()
+    object Undo : Cmd()
+    object Help : Cmd()
+    object History : Cmd()
+    data class Dictation(val on: Boolean) : Cmd()
+    /** Apelidos: "salva o apelido esposa para o contato Maria Souza". kind: contato | app | "" */
+    data class AliasSet(val nick: String, val target: String, val kind: String) : Cmd()
+    data class AliasDel(val nick: String) : Cmd()
 }
 
 object CommandParser {
@@ -143,6 +163,7 @@ object CommandParser {
     )
 
     private fun isNumWord(t: String) = t in NUMW || t == "mil" || t == "milhao" || t == "milhoes"
+    fun isNumberWord(t: String) = t.isNotEmpty() && (t.all(Char::isDigit) || isNumWord(t) || t == "e")
 
     /** "vinte e cinco" → 25, "1 mil" → 1000, "45" → 45. */
     fun wordsToNumber(tokens: List<String>): Double? {
@@ -435,8 +456,29 @@ object CommandParser {
         // ---- repetir ----
         m("""(?:faz|faca|fazer)?\s*(?:de novo|denovo|novamente|outra vez|mais uma vez)(?:\s+(?:isso|o ultimo comando))?|repete|repita|repetir(?:\s+(?:isso|o ultimo comando|o comando))?|again""")?.let { return Cmd.Again }
 
+        // ---- atalhos do usuário (v1.0.12) ----
+        macro(c)?.let { return it }
+        alias(c)?.let { return it }
+
+        // ---- controle: desfazer, ajuda, histórico, ditado, repetição, "mais" (v1.0.12) ----
+        m("""(?:desfaz|desfazer|desfaca|desfaça)(?:\s+(?:isso|o\s+ultimo(?:\s+comando)?|a\s+ultima(?:\s+acao)?|o\s+que\s+(?:voce|vc)\s+fez))?|nao\s+era\s+isso|volta\s+o\s+que\s+(?:voce|vc)\s+fez""")?.let { return Cmd.Undo }
+        m("""ajuda|socorro\s+jarvis|comandos|(?:o\s+)?que\s+(?:eu\s+)?posso\s+(?:falar|dizer|pedir)|(?:o\s+)?que\s+(?:voce|vc)\s+(?:sabe|consegue)\s+fazer|quais\s+(?:sao\s+)?(?:os\s+)?(?:seus\s+)?comandos|(?:mostra|lista|me\s+mostra)\s+(?:os\s+|a\s+lista\s+de\s+)?comandos""")?.let { return Cmd.Help }
+        m("""(?:mostra\s+o\s+)?historico(?:\s+de\s+comandos)?|(?:o\s+)?que\s+(?:voce|vc)\s+(?:fez|acabou\s+de\s+fazer)|(?:quais\s+foram\s+)?(?:os\s+)?ultimos\s+comandos""")?.let { return Cmd.History }
+        m("""(?:(?:entra|entrar|liga|ligar|ativa|ativar|abre|abrir)\s+(?:o\s+)?)?modo\s+(?:de\s+)?ditado|(?:comeca|comecar|inicia|iniciar|liga|ativa)\s+(?:a\s+ditar|o\s+ditado|ditado)|vou\s+ditar|(?:quero\s+)?ditar\s+(?:um\s+texto|uma\s+mensagem)""")?.let { return Cmd.Dictation(true) }
+        m("""fim\s+d[oe]\s+ditado|(?:para|pare|parar|encerra|encerrar|termina|terminar|sai|sair|desliga|desligar)\s+(?:de\s+ditar|o\s+ditado|do\s+ditado|do\s+modo\s+(?:de\s+)?ditado|o\s+modo\s+(?:de\s+)?ditado|ditado)|terminei\s+de\s+ditar""")?.let { return Cmd.Dictation(false) }
+        repeatCmd(s)?.let { return it }
+        m("""(?:so\s+)?mais(?:\s+(?:um\s+)?(?:pouco|pouquinho|pouco\s+mais))?(?:\s+ainda)?|continua(?:r)?(?:\s+(?:rolando|descendo|subindo))?|mais\s+um\s+pouquinho""")?.let { return Cmd.More(if (s.startsWith("continua")) "continua" else "mais") }
+        m("""(?:mais\s+quadrados|grade\s+mais\s+fina|quadrados\s+menores|mais\s+fina)""")?.let { return Cmd.Marks("finer") }
+        m("""(?:menos\s+quadrados|grade\s+mais\s+grossa|quadrados\s+maiores)""")?.let { return Cmd.Marks("coarser") }
+
+        // ---- números e grade na tela (v1.0.12) ----
+        m("""(?:(?:mostra|mostre|mostrar|exibe|exibir|coloca|colocar|liga|ligar|ativa|ativar|bota|poe)\s+)?(?:os\s+)?(?:numeros|rotulos|numeracao)(?:\s+(?:na\s+tela|da\s+tela|dos\s+botoes|dos\s+itens))?|(?:numera|numerar|enumera|enumerar)(?:\s+(?:a\s+tela|os\s+botoes|os\s+itens|tudo))?""")?.let { return Cmd.Marks("numbers") }
+        m("""(?:(?:mostra|mostre|mostrar|exibe|exibir|coloca|colocar|liga|ligar|ativa|ativar|bota|poe)\s+)?(?:a\s+)?(?:grade|grelha|quadriculado|malha)(?:\s+(?:na\s+tela|da\s+tela|de\s+numeros))?""")?.let { return Cmd.Marks("grid") }
+        m("""(?:esconde|esconder|esconda|tira|tirar|tire|remove|remover|some\s+com|sumir\s+com|fecha|fechar|desliga|desligar|oculta|ocultar|limpa|limpar)\s+(?:os\s+|a\s+)?(?:numeros|rotulos|numeracao|grade|grelha|quadriculado|malha)|sem\s+numeros|sem\s+grade""")?.let { return Cmd.Marks("hide") }
+        bareNumber(s)?.let { return it }
+
         // ---- calculadora (antes de tudo que tem número) ----
-        if (Regex("""^(?:quanto|qual|calcula|calcule|calcular|faz a conta|faca a conta|conta|raiz|o dobro|o triplo|a metade|\d)""").containsMatchIn(s)) {
+        if (Regex("""^(?:quanto|qual|calcula|calcule|calcular|faz a conta|faca a conta|conta|raiz|o dobro|o triplo|a metade|\d)""").containsMatchIn(s) || isNumWord(s.substringBefore(' '))) {
             calc(c.raw)?.let { return it }
         }
 
@@ -465,7 +507,7 @@ object CommandParser {
         m("""(?:(?:toca|tocar|toque|coloca|colocar|bota|ir|vai|va)\s+(?:para\s+|pra\s+|pro\s+)?(?:a\s+|o\s+)?)?(?:proxima|proximo|pula|pular|pule|avanca|avancar|passa|passar)(?:\s+(?:a|essa|esta))?\s+(?:musica|faixa|cancao)""")?.let { return Cmd.Media("next") }
         m("""(?:musica|faixa)\s+anterior|(?:volta|voltar|volte)(?:\s+(?:a|pra|para a))?\s+(?:musica|faixa)(?:\s+anterior)?""")?.let { return Cmd.Media("previous") }
         m("""(?:pausa|pausar|pause|para|parar|pare)\s+(?:a\s+|o\s+)?(?:musica|video|som|audio|reproducao|podcast)|pausa|pausar|pause""")?.let { return Cmd.Media("pause") }
-        m("""(?:continua|continuar|continue|retoma|retomar|despausa|despausar|play|da\s+play|dar\s+play|solta)(?:\s+(?:a|o))?(?:\s+(?:musica|video|audio|som|podcast))?|(?:toca|tocar|toque)(?:\s+(?:a|uma))?\s+musica""")?.let { return Cmd.Media("play") }
+        m("""(?:continua|continuar|continue)\s+(?:a\s+|o\s+)?(?:musica|video|audio|som|podcast|tocando)|(?:retoma|retomar|despausa|despausar|play|da\s+play|dar\s+play|solta)(?:\s+(?:a|o))?(?:\s+(?:musica|video|audio|som|podcast))?|(?:toca|tocar|toque)(?:\s+(?:a|uma))?\s+musica""")?.let { return Cmd.Media("play") }
 
         // ---- próxima / anterior (fotos, vídeos) ----
         m("""(?:passa|passar|passe)\s+(?:a|as|o|os)?\s*(?:foto|fotos|imagem|imagens|slide|slides)(?:\s+.*)?""")?.let { return Cmd.Next(true, "photo") }
@@ -491,7 +533,7 @@ object CommandParser {
         m("""(?:desmuta|desmutar|tira\s+(?:do|o)\s+mudo|volta\s+o\s+som|liga\s+o\s+som|ativa\s+o\s+som|religa\s+o\s+som)""")?.let { return Cmd.Volume("unmute") }
 
         // ---- voltar (depois de "volta a música", "volta o app anterior") ----
-        m("""(?:volta|voltar|volte|retorna|retornar|retorne|bota|vota)(?:\s+(?:mais|uma|um|pra|para|a|o|tras|tela|pagina|anterior|vez|de|novo))*""")?.let { return Cmd.Global("back") }
+        m("""(?:volta|voltar|volte|retorna|retornar|retorne|bota|vota)(?:\s+(?:mais|uma|um|pra|para|a|o|tras|atras|tela|pagina|anterior|vez|de|novo))*""")?.let { return Cmd.Global("back") }
 
         // ---- rolagem ----
         m("""(?:rola|rolar|role|vai|va|ir|desce|descer|desca|leva|joga)(?:\s+(?:ate|pro|pra|para|ao|a|o))*\s+(?:final|fim|fundo)(?:\s+(?:da|de)\s+(?:pagina|tela|lista|conversa|chat|site))?""")?.let { return Cmd.Scroll("down", toEnd = true) }
@@ -504,7 +546,7 @@ object CommandParser {
         scrollDir(s)?.let { return Cmd.Scroll(it) }
 
         // ---- modo de toque ----
-        m("""(?:(?:coloca|coloque|poe|bota|deixa|ativa|ative|liga|muda)(?:\s+(?:o\s+)?(?:celular|telefone|tablet))?(?:\s+(?:no|em|o|pra|para))?\s+)?(?:modo\s+)?(?:silencioso|silencio)""")?.let { return Cmd.Ringer("silent") }
+        m("""(?:(?:coloca|coloque|poe|bota|deixa|ativa|ative|liga|muda)(?:\s+(?:o\s+)?(?:celular|telefone|tablet))?(?:\s+(?:no|em|o|pra|para))?\s+)?(?:modo\s+(?:silencioso|silencio)|silencioso)|(?:coloca|coloque|poe|bota|deixa|ativa|ative|liga|muda)(?:\s+(?:o\s+)?(?:celular|telefone|tablet))?(?:\s+(?:no|em|o|pra|para))?\s+silencio""")?.let { return Cmd.Ringer("silent") }
         m("""(?:(?:coloca|coloque|poe|bota|deixa|ativa|ative|liga|muda)(?:\s+(?:o\s+)?(?:celular|telefone|tablet))?(?:\s+(?:no|em|o|pra|para))?\s+)?(?:modo\s+)?(?:vibrar|vibracao|vibratorio|vibra|so\s+vibrar)""")?.let { return Cmd.Ringer("vibrate") }
         m("""(?:(?:coloca|coloque|poe|bota|deixa|volta)(?:\s+(?:o\s+)?(?:celular|telefone|tablet))?(?:\s+(?:no|em|o|pra|para))?\s+)?modo\s+(?:normal|com\s+som|toque)|(?:tira|tirar|desativa|sai|sair)\s+(?:do|o)\s+(?:modo\s+)?(?:silencioso|silencio|vibrar|vibracao)""")?.let { return Cmd.Ringer("normal") }
 
@@ -674,6 +716,162 @@ object CommandParser {
         return null
     }
 
+    // ---------------- repetição e apelidos ----------------
+
+    /** Comandos que fazem sentido repetir. */
+    fun repeatable(c: Cmd?): Boolean = when (c) {
+        is Cmd.Global -> c.action == "back"
+        is Cmd.Scroll -> !c.toEnd
+        is Cmd.Next -> true
+        is Cmd.Media -> c.action == "next" || c.action == "previous"
+        is Cmd.Volume -> c.mode == "up" || c.mode == "down"
+        is Cmd.Brightness -> c.mode == "up" || c.mode == "down"
+        is Cmd.Zoom -> true
+        else -> false
+    }
+
+    private val TIMES = Regex("""^(.+?)\s+(?:mais\s+)?(\d{1,2}|uma|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+vez(?:es)?$""")
+
+    private fun repeatCmd(s: String): Cmd? {
+        val t = s.replace(Regex("""\s+"""), " ").trim()
+        TIMES.matchEntire(t)?.let { m ->
+            val n = parseNumber(m.groupValues[2]) ?: return@let
+            val base = parse(m.groupValues[1])
+            if (n in 1..10 && repeatable(base)) return if (n == 1) base else Cmd.Repeat(base!!, n)
+        }
+        val toks = t.split(' ')
+        if (toks.size in 2..6) {
+            // "volta volta volta", "desce desce", "proxima proxima"
+            if (toks.all { it == toks[0] }) parse(toks[0])?.takeIf { repeatable(it) }?.let { return Cmd.Repeat(it, toks.size) }
+            // "volta mais uma tela volta" etc. não; mas "pra baixo pra baixo"
+            if (toks.size % 2 == 0) {
+                val half = toks.size / 2
+                val a = toks.subList(0, half).joinToString(" ")
+                if (a == toks.subList(half, toks.size).joinToString(" ")) parse(a)?.takeIf { repeatable(it) }?.let { return Cmd.Repeat(it, 2) }
+            }
+        }
+        return null
+    }
+
+    private val ALIAS_DEF = Regex("""^(?:salva|salve|salvar|cria|crie|criar|define|defina|adiciona|adicione|guarda|guarde|coloca|coloque)\s+(?:o\s+|um\s+)?apelido\s+(.+?)\s+(?:para|pra|pro|no|na)\s+(?:o\s+|a\s+)?(?:(contato|app|aplicativo)\s+)?(.+)$""")
+    private val ALIAS_DEF2 = Regex("""^(?:o\s+|a\s+)?(?:apelido|nome)\s+(.+?)\s+(?:e|significa|quer\s+dizer)\s+(?:o\s+|a\s+)?(?:(contato|app|aplicativo)\s+)?(.+)$""")
+    private val ALIAS_DEL = Regex("""^(?:esquece|esqueca|apaga|apague|remove|remova|exclui|exclua|tira)\s+o\s+apelido\s+(.+)$""")
+
+    private fun alias(c: Core): Cmd? {
+        val s = c.s
+        ALIAS_DEL.find(s)?.let { m -> return Cmd.AliasDel(c.raw.substring(m.groups[1]!!.range.first).trim()) }
+        (ALIAS_DEF.find(s) ?: ALIAS_DEF2.find(s))?.let { m ->
+            val nick = c.raw.substring(m.groups[1]!!.range.first, m.groups[1]!!.range.last + 1).trim()
+            val target = c.raw.substring(m.groups[3]!!.range.first).trim()
+            val kind = when (m.groupValues[2]) { "contato" -> "contato"; "app", "aplicativo" -> "app"; else -> "" }
+            if (nick.isNotEmpty() && target.isNotEmpty() && nick.split(' ').size <= 4) return Cmd.AliasSet(nick, target, kind)
+        }
+        return null
+    }
+
+    // ---------------- atalhos do usuário ----------------
+
+    private val MACRO_HEAD = Regex("""^(?:(?:cria|crie|criar|faz|faca|fazer)\s+(?:um\s+)?atalho\s+)?(?:quando|sempre\s+que|toda\s+vez\s+que|se)\s+eu\s+(?:disser|dizer|falar|mandar|pedir)\s+""")
+    private val MACRO_SEP = Regex("""^(?:(?:voce|vc)\s+)?(?:faz|faca|fazer|executa|execute|executar|entao|e\s+pra|e\s+para|quero\s+que\s+(?:voce\s+)?|e\s+so|isso\s+significa|significa|quer\s+dizer)\s+""")
+
+    /** Chave de comparação de um gatilho (sem "jarvis", "por favor", acentos e pontuação). */
+    fun key(input: String): String = core(input)?.let { norm(it.raw) } ?: norm(input)
+
+    private fun macro(c: Core): Cmd? {
+        val s = c.s
+        Regex("""^(?:esquece|esqueca|esquecer|apaga|apague|apagar|remove|remova|remover|exclui|exclua|excluir|deleta|tira)\s+(?:o\s+)?atalho\s+(?:do\s+|da\s+|de\s+)?(.+)$""").find(s)?.let { m ->
+            return Cmd.MacroDel(c.raw.substring(m.groups[1]!!.range.first).trim().trim('"', '“', '”'))
+        }
+        if (Regex("""^(?:quais\s+(?:sao\s+)?|lista\s+|listar\s+|mostra\s+|mostre\s+|me\s+diz\s+|fala\s+)(?:os\s+|meus\s+|os\s+meus\s+)?atalhos(?:\s+(?:que\s+)?(?:eu\s+)?(?:tenho|criei|salvos))?$""").matches(s)) return Cmd.MacroList
+        val head = MACRO_HEAD.find(s) ?: return null
+        val restStart = head.range.last + 1
+        // 1) separador explícito no texto original: vírgula, dois-pontos ou aspas
+        Regex("""^\s*["“]?([^,:"”]{1,60}?)["”]?\s*[,:]\s*(.+)$""").find(c.raw.substring(restStart))?.let { m ->
+            val trig = m.groupValues[1].trim(); var body = m.groupValues[2].trim()
+            body = body.replace(Regex("""^(?:(?:você|voce|vc)\s+)?(?:faz|faça|faca|fazer|executa|execute)\s+""", RegexOption.IGNORE_CASE), "")
+            if (trig.isNotEmpty() && body.isNotEmpty()) return Cmd.MacroSet(trig, body)
+        }
+        // 2) sem pontuação (reconhecedor de voz): procura a divisão em que o resto é um comando
+        val toks = Regex("""\S+""").findAll(s.substring(restStart)).map { it.range.first + restStart }.toList()
+        for (k in 1 until toks.size.coerceAtMost(9)) {
+            val trig = c.raw.substring(restStart, toks[k]).trim()
+            var bodyS = s.substring(toks[k])
+            var bodyStart = toks[k]
+            MACRO_SEP.find(bodyS)?.let { sep -> bodyStart += sep.range.last + 1; bodyS = s.substring(bodyStart) }
+            val body = c.raw.substring(bodyStart).trim()
+            if (body.isEmpty()) continue
+            val explicitSep = bodyStart != toks[k]
+            val isCmd = parse(body)?.let { it !is Cmd.Again && it !is Cmd.MacroSet } == true || parseSequence(body) != null
+            if (isCmd || explicitSep) return Cmd.MacroSet(trig, body)
+        }
+        return null
+    }
+
+    private val NUM_LEAD = Regex("""^(?:(toca|toque|tocar|clica|clique|clicar|aperta|aperte|apertar|seleciona|selecione|selecionar|escolhe|escolha|escolher|abre|abra|abrir|vai|va|segura|segure|segurar)\s+)?(?:(?:no|na|o|a|em|pro|pra)\s+)?(?:(numero|item|quadro|quadrado|quadradinho|celula|opcao|rotulo)\s+)?(.+)$""")
+
+    /** "7", "o sete", "número 12", "toca no número 3" → Cmd.Number. Só o número, sem mais nada. */
+    private fun bareNumber(s: String): Cmd.Number? {
+        val m = NUM_LEAD.find(s.replace(Regex("""\s+"""), " ").trim()) ?: return null
+        val verb = m.groupValues[1]
+        val noun = m.groupValues[2]
+        if (verb.isNotEmpty() && noun.isEmpty()) return null           // "toca no 7" continua sendo toque pelo nome "7"
+        val toks = m.groupValues[3].split(' ').filter { it.isNotBlank() }
+        if (toks.isEmpty() || toks.size > 4) return null
+        if (!toks.all { it.all(Char::isDigit) || isNumWord(it) || it == "e" }) return null
+        if (toks.first() == "e" || toks.last() == "e") return null
+        val v = wordsToNumber(toks) ?: return null
+        if (v != Math.floor(v) || v < 1 || v > 999) return null
+        return Cmd.Number(v.toInt(), explicit = noun.isNotEmpty(), long = verb.startsWith("segur"))
+    }
+
+    // ---------------- vários comandos numa frase (v1.0.12) ----------------
+
+    private val CONNECTOR = Regex("""\s+(?:e\s+depois|e\s+em\s+seguida|e\s+entao|e\s+ai|e\s+tambem|depois|em\s+seguida|e)\s+""")
+    private val CARRY_TAP = Regex("""^(?:em|no|na|nos|nas)\s+(.+)$""")
+
+    /** Comandos "fechados": não carregam texto livre, então é seguro cortar a frase depois deles. */
+    private fun closed(c: Cmd): Boolean = when (c) {
+        is Cmd.Global, is Cmd.Scroll, is Cmd.Next, is Cmd.Media, is Cmd.Volume, is Cmd.Ringer, is Cmd.Brightness,
+        is Cmd.Rotation, is Cmd.Torch, is Cmd.Toggle, is Cmd.ShowAlarms, is Cmd.OpenApp, is Cmd.OpenUrl, is Cmd.Settings,
+        is Cmd.Camera, is Cmd.Zoom, is Cmd.Field, is Cmd.Tap, is Cmd.Marks, is Cmd.Undo -> true
+        is Cmd.Repeat -> closed(c.cmd)
+        is Cmd.Timer -> c.label == "Jarvis"
+        is Cmd.Alarm -> c.label == null
+        else -> false
+    }
+
+    /**
+     * "abre o youtube e pesquisa gatos", "volta e abre o whatsapp", "toca em Wi-Fi e depois em Avançado":
+     * devolve os comandos em ordem (com o trecho original de cada um) quando TODAS as partes são comandos locais.
+     * Só corta depois de um comando fechado; a última parte pode ser qualquer comando. null = não é sequência.
+     */
+    fun parseSequence(input: String): List<Pair<String, Cmd>>? {
+        val c = core(input) ?: return null
+        val conns = CONNECTOR.findAll(c.s).toList()
+        if (conns.isEmpty() || conns.size > 6) return null
+        fun one(text: String, prev: Cmd?): Cmd? {
+            parse(text)?.let { return if (it is Cmd.Again) null else it }
+            if (prev is Cmd.Tap) CARRY_TAP.find(norm(text))?.let {
+                val raw = text.trim().replace(Regex("""^\S+\s+"""), "")
+                if (raw.isNotBlank() && raw.split(' ').size <= 6 && !ORDINAL.containsMatchIn(norm(raw))) return Cmd.Tap(raw, prev.long)
+            }
+            return null
+        }
+        fun rec(from: Int, prev: Cmd?, depth: Int): List<Pair<String, Cmd>>? {
+            if (depth < 4) for (k in conns) {
+                if (k.range.first <= from) continue
+                val leftRaw = c.raw.substring(from, k.range.first).trim()
+                val left = one(leftRaw, prev) ?: continue
+                if (!closed(left)) continue
+                val tail = rec(k.range.last + 1, left, depth + 1) ?: continue
+                return listOf(leftRaw to left) + tail
+            }
+            val rest = c.raw.substring(from).trim()
+            return one(rest, prev)?.let { listOf(rest to it) }
+        }
+        return rec(0, null, 0)?.takeIf { it.size >= 2 }
+    }
+
     /** Frases só de rolagem ("rola pra baixo", "desce mais um pouco", "pra cima"). */
     private fun scrollDir(s: String): String? {
         val t = s.replace(Regex("""\s+"""), " ").trim()
@@ -714,6 +912,15 @@ ROLAGEM E GESTOS
 • desce até Configurações avançadas (rola procurando o item)
 • próxima / anterior (foto, vídeo, slide) • passa as fotos • dá zoom / tira o zoom
 
+NÚMEROS NA TELA (para tocar em qualquer coisa sem dizer o nome)
+• mostra os números → aparece um número em cada item → diga só "sete" (ou "segura o número 7")
+• mostra a grade → quadros numerados sobre a tela toda (mapas, fotos, jogos) → "quadro 23"
+• esconde os números / esconde a grade
+
+VÁRIOS COMANDOS NUMA FRASE
+• volta e abre o WhatsApp • abre o YouTube e pesquisa gatos • liga o Bluetooth e abre o Spotify
+• toca em Conexões e depois em Wi‑Fi • volume 30 e brilho 50
+
 TOCAR E DIGITAR (procura o item pelo nome na tela, sem chamar a IA)
 • toca em Enviar / clica em Configurações / seleciona Wi‑Fi • segura a mensagem
 • mostra onde fica o NFC / onde está o botão de pagar
@@ -747,6 +954,20 @@ CONTATOS (pede confirmação)
 
 CÂMERA
 • abre a câmera / câmera frontal • tira uma foto / tira uma selfie
+
+REPETIR, DESFAZER, AJUDA
+• volta duas vezes / desce 3 vezes / volta volta volta • mais / mais um pouco (repete a última rolagem ou ajuste)
+• desfaz (volume, brilho, Wi‑Fi, lanterna, texto digitado, rolagem…) • ajuda • o que você fez? (histórico)
+
+DITADO
+• modo ditado → tudo que você falar é escrito no campo; diga "vírgula", "ponto", "interrogação", "nova linha";
+  "apaga a última palavra", "apaga tudo", "envia" (manda e sai) • fim do ditado
+
+APELIDOS
+• salva o apelido esposa para o contato Maria Souza → "liga pra esposa" • apelido banco é o app Itaú → "abre o banco"
+
+ATALHOS SEUS
+• quando eu disser bom dia, abre o Spotify e volume 30 • quais são meus atalhos • esquece o atalho bom dia
 
 REPETIR E PARAR
 • de novo / repete • parar (interrompe) • tchau (desliga a escuta)

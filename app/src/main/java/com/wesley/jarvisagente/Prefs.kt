@@ -58,6 +58,32 @@ class Prefs(context: Context) {
         get() = sp.getInt("max_steps", 20)
         set(v) = sp.edit().putInt("max_steps", v.coerceIn(3, 50)).apply()
 
+    /** Atalhos do usuário: frase-gatilho (normalizada) → comando(s). Guardado como JSON. */
+    var macros: Map<String, String>
+        get() = try {
+            val o = org.json.JSONObject(sp.getString("macros", "{}") ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it) }
+        } catch (_: Exception) { emptyMap() }
+        set(v) = sp.edit().putString("macros", org.json.JSONObject(v).toString()).apply()
+
+    /** Apelidos: apelido normalizado → "contato|Nome" ou "app|Nome do app". */
+    var aliases: Map<String, String>
+        get() = try {
+            val o = org.json.JSONObject(sp.getString("aliases", "{}") ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it) }
+        } catch (_: Exception) { emptyMap() }
+        set(v) = sp.edit().putString("aliases", org.json.JSONObject(v).toString()).apply()
+
+    /** Palavra "Jarvis" antes do comando: nunca | auto (só com música tocando) | sempre. */
+    var wakeMode: String
+        get() = sp.getString("wake_mode", "nunca") ?: "nunca"
+        set(v) = sp.edit().putString("wake_mode", v).apply()
+
+    /** Sons curtos de confirmação (feito / esperando confirmação). */
+    var sounds: Boolean
+        get() = sp.getBoolean("sounds", false)
+        set(v) = sp.edit().putBoolean("sounds", v).apply()
+
     companion object {
         const val DEFAULT_MODEL = "claude-sonnet-5-5"
         const val DEFAULT_FAST = "claude-haiku-5-5"

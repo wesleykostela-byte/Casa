@@ -21,9 +21,20 @@ class LocalRouter(
     private val actions: Actions,
     private val prefs: Prefs,
     private val ui: ClaudeAgent.Ui,
+    private val marksUi: MarksUi,
     private val hideOverlay: () -> Unit
 ) {
+    /** Onde os rótulos numerados e a grade são desenhados (o Overlay). */
+    interface MarksUi {
+        fun showMarks(list: List<Pair<Int, Rect>>, grid: Boolean)
+        fun clearMarks()
+    }
+
     private val device = Device(svc)
+
+    /** Quando uma sequência para no meio, o que falta (com o que já foi feito) vai para o Claude. */
+    @Volatile private var leftover: String? = null
+    fun takeLeftover(): String? { val l = leftover; leftover = null; return l }
 
     // ---------- perguntas pendentes (confirmação ou escolha) ----------
 
@@ -67,13 +78,180 @@ class LocalRouter(
                 if (System.currentTimeMillis() < p.expires) p.onAnswer(raw)?.let { return it }
             }
         }
-        val cmd = CommandParser.parse(raw) ?: return null
+        leftover = null
         val t0 = System.currentTimeMillis()
+        val cmd = CommandParser.parse(raw)
+        if (cmd == null) {
+            if (!fromAgent) CommandParser.parseSequence(raw)?.let { return runSequence(it, t0) }
+            clearMarks()
+            return null
+        }
+        if (!usesMarks(cmd)) clearMarks()
+        val r = run1(cmd, fromAgent)
+        JLog.i("LOCAL", "${describe(cmd)} → ${if (r == null) "vai para o Claude" else "ok"} (${System.currentTimeMillis() - t0}ms)")
+        if (r == null) clearMarks()
+        return r
+    }
+
+    private fun run1(cmd: Cmd, fromAgent: Boolean): Pair<String, Boolean>? {
+        val undoPrep = try { prepareUndo(cmd) } catch (_: Exception) { null }
         val r = try { exec(cmd, fromAgent) } catch (e: SecurityException) {
             JLog.e("LOCAL", "Sem permissão para ${cmd.javaClass.simpleName}", e); null
         }
-        JLog.i("LOCAL", "$cmd → ${if (r == null) "vai para o Claude" else "ok"} (${System.currentTimeMillis() - t0}ms)")
+        if (r != null) {
+            val now = System.currentTimeMillis()
+            when {
+                cmd is Cmd.Repeat -> { lastRepeat = cmd.cmd; lastRepeatAt = now }
+                CommandParser.repeatable(cmd) -> { lastRepeat = cmd; lastRepeatAt = now }
+                cmd is Cmd.More -> lastRepeatAt = now
+            }
+            if (undoPrep != null) { undoStack.addLast(undoPrep); while (undoStack.size > 20) undoStack.removeFirst() }
+        }
         return r
+    }
+
+    // ---------- repetir, "mais", desfazer ----------
+
+    @Volatile private var lastRepeat: Cmd? = null
+    @Volatile private var lastRepeatAt = 0L
+
+    private fun repeat(c: Cmd, n: Int, fromAgent: Boolean): Pair<String, Boolean>? {
+        val gap = when (c) { is Cmd.Global -> 380L; is Cmd.Scroll, is Cmd.Next -> 260L; else -> 120L }
+        val times = n.coerceIn(1, 10)
+        for (i in 0 until times) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            exec(c, fromAgent) ?: return if (i == 0) null else done
+            if (i < times - 1) Thread.sleep(gap)
+        }
+        return done
+    }
+
+    private fun more(word: String, fromAgent: Boolean): Pair<String, Boolean>? {
+        val last = lastRepeat
+        if (last != null && System.currentTimeMillis() - lastRepeatAt < 20_000) return exec(last, fromAgent)
+        if (word == "continua" && !device.musicActive) return media("play")
+        return null
+    }
+
+    private class UndoEntry(val label: String, val at: Long, val action: () -> Unit)
+    private val undoStack = ArrayDeque<UndoEntry>()
+
+    private fun undoOf(label: String, action: () -> Unit) = UndoEntry(label, System.currentTimeMillis(), action)
+
+    /** Captura o estado ANTES do comando e devolve como desfazê-lo (null = não dá ou não precisa). */
+    private fun prepareUndo(cmd: Cmd): UndoEntry? {
+        val am = svc.getSystemService(android.media.AudioManager::class.java)
+        val music = android.media.AudioManager.STREAM_MUSIC
+        return when (cmd) {
+            is Cmd.Volume -> { val v = am.getStreamVolume(music); val muted = am.isStreamMute(music)
+                undoOf("volume") {
+                    if (am.isStreamMute(music) != muted) am.adjustStreamVolume(music, if (muted) android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE, 0)
+                    am.setStreamVolume(music, v, android.media.AudioManager.FLAG_SHOW_UI)
+                } }
+            is Cmd.Brightness -> if (!device.canWriteSettings) null else {
+                val cr = svc.contentResolver
+                val mode = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
+                val v = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128)
+                undoOf("brilho") {
+                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, v)
+                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)
+                } }
+            is Cmd.Ringer -> { val m = am.ringerMode; undoOf("modo de toque") { try { am.ringerMode = m } catch (_: SecurityException) {} } }
+            is Cmd.Rotation -> if (!device.canWriteSettings) null else {
+                val v = Settings.System.getInt(svc.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1)
+                undoOf("rotação") { Settings.System.putInt(svc.contentResolver, Settings.System.ACCELEROMETER_ROTATION, v) } }
+            is Cmd.Torch -> undoOf("lanterna") { actions.torch(!cmd.on) }
+            is Cmd.Toggle -> undoOf(NICE[cmd.what] ?: cmd.what) { toggle(cmd.what, !cmd.on) }
+            is Cmd.Type, is Cmd.Field -> {
+                if (cmd is Cmd.Field && cmd.action !in setOf("paste", "clear")) null
+                else focusedEditable()?.let { f -> val before = currentText(f)
+                    undoOf("texto") { if (f.refresh()) setText(f, before) } }
+            }
+            is Cmd.Scroll -> { val back = when (cmd.dir) { "down" -> "up"; "up" -> "down"; "left" -> "right"; else -> "left" }
+                undoOf("rolagem") { scroll(back, cmd.toEnd) } }
+            is Cmd.Next -> undoOf("troca") { next(!cmd.forward, cmd.kind) }
+            is Cmd.Media -> when (cmd.action) {
+                "next" -> undoOf("música") { media("previous") }
+                "previous" -> undoOf("música") { media("next") }
+                "pause" -> undoOf("pausa") { media("play") }
+                "play" -> undoOf("play") { media("pause") }
+                else -> null
+            }
+            is Cmd.Zoom -> undoOf("zoom") { actions.pinch(!cmd.zoomIn) }
+            is Cmd.Repeat -> prepareUndo(cmd.cmd)?.let { inner ->
+                val stateful = cmd.cmd is Cmd.Volume || cmd.cmd is Cmd.Brightness
+                undoOf(inner.label) { repeat(if (stateful) 1 else cmd.times) { inner.action(); Thread.sleep(250) } } }
+            is Cmd.OpenApp, is Cmd.Tap, is Cmd.Number, is Cmd.Settings, is Cmd.OpenUrl, is Cmd.Navigate, is Cmd.MapSearch,
+            is Cmd.WebSearch, is Cmd.Camera, is Cmd.ShowAlarms -> undoOf("voltei uma tela") { actions.back() }
+            is Cmd.Global -> when (cmd.action) {
+                "notifications", "quick_settings" -> undoOf("painel") { dismissShade() }
+                "home", "recents" -> undoOf("app anterior") { actions.recents(); Thread.sleep(400); actions.recents() }
+                "prev_app" -> undoOf("app anterior") { actions.recents(); Thread.sleep(400); actions.recents() }
+                else -> null
+            }
+            is Cmd.MacroSet -> { val k = CommandParser.key(cmd.trigger); val old = prefs.macros[k]
+                undoOf("atalho") { val m = prefs.macros.toMutableMap(); if (old == null) m.remove(k) else m[k] = old; prefs.macros = m } }
+            is Cmd.AliasSet -> { val k = aliasKey(cmd.nick); val old = prefs.aliases[k]
+                undoOf("apelido") { val m = prefs.aliases.toMutableMap(); if (old == null) m.remove(k) else m[k] = old; prefs.aliases = m } }
+            else -> null
+        }
+    }
+
+    private fun undo(): Pair<String, Boolean> {
+        val e = undoStack.removeLastOrNull() ?: return "Não tenho nada para desfazer." to true
+        if (System.currentTimeMillis() - e.at > 3 * 60_000) { undoStack.clear(); return "O último comando foi há muito tempo; não desfiz." to true }
+        e.action()
+        return "Desfeito: ${e.label}." to false
+    }
+
+    /** Para o log: o tipo do comando, sem o texto ditado nem nomes de contato. */
+    private fun describe(cmd: Cmd): String = when (cmd) {
+        is Cmd.Type -> "Type(${cmd.text.length} letras, submit=${cmd.submit})"
+        is Cmd.Message -> "Message(${cmd.text.length} letras)"
+        is Cmd.Call -> "Call"
+        else -> cmd.toString().take(80)
+    }
+
+    /** Vários comandos locais numa frase: executa em ordem, esperando a tela assentar entre um e outro. */
+    private fun runSequence(steps: List<Pair<String, Cmd>>, t0: Long): Pair<String, Boolean>? {
+        JLog.i("LOCAL", "Sequência: " + steps.joinToString(" → ") { describe(it.second) })
+        clearMarks()
+        var last = done
+        for ((i, st) in steps.withIndex()) {
+            val cmd = st.second
+            val before = foregroundPkg()
+            val r = run1(cmd, false)
+            if (r == null) {
+                if (i > 0) leftover = "(Já feito agora: " + steps.take(i).joinToString("; ") { it.first } + ".) Falta fazer: " +
+                        steps.drop(i).joinToString(" e depois ") { it.first }
+                JLog.i("LOCAL", "Sequência parou no passo ${i + 1}; o resto vai para o Claude")
+                return null
+            }
+            if (r.first.isNotBlank()) last = r
+            if (pending != null) return r                      // pediu confirmação: para aqui
+            if (i < steps.size - 1) settle(cmd, before)
+        }
+        JLog.i("LOCAL", "Sequência ok (${System.currentTimeMillis() - t0}ms)")
+        return last
+    }
+
+    /** Espera a tela trocar/assentar depois de uma ação, antes do próximo comando da sequência. */
+    private fun settle(cmd: Cmd, beforePkg: String?) {
+        val launches = cmd is Cmd.OpenApp || cmd is Cmd.OpenUrl || cmd is Cmd.Settings || cmd is Cmd.Camera ||
+                (cmd is Cmd.Global && cmd.action in setOf("home", "recents", "prev_app"))
+        val max = if (launches) 3000L else 1000L
+        val t0 = System.currentTimeMillis()
+        Thread.sleep(if (launches) 400 else if (cmd is Cmd.Tap || cmd is Cmd.Global) 450 else 200)
+        var lastSig = Int.MIN_VALUE; var stable = 0
+        while (System.currentTimeMillis() - t0 < max) {
+            val root = svc.rootInActiveWindow
+            val pkg = root?.packageName?.toString()
+            if (launches && cmd !is Cmd.Global && pkg == beforePkg && System.currentTimeMillis() - t0 < 1500) { Thread.sleep(120); continue }
+            val sig = if (root == null) -1 else (pkg.hashCode() * 31 + root.childCount) * 31 + root.windowId
+            if (sig == lastSig) { if (++stable >= 2) break } else { stable = 0; lastSig = sig }
+            Thread.sleep(120)
+        }
     }
 
     private fun exec(cmd: Cmd, fromAgent: Boolean): Pair<String, Boolean>? = when (cmd) {
@@ -112,6 +290,164 @@ class LocalRouter(
         is Cmd.Phone -> if (fromAgent) null else phone(cmd.action == "answer")
         is Cmd.Camera -> camera(cmd.selfie, cmd.shoot)
         is Cmd.Zoom -> if (actions.pinch(cmd.zoomIn)) ("" to false) else null
+        is Cmd.Marks -> when (cmd.mode) {
+            "numbers" -> showNumbers()
+            "grid" -> { gridLevel = 0; showGrid() }
+            "finer" -> { gridLevel = (gridLevel + 1).coerceAtMost(3); showGrid() }
+            "coarser" -> { gridLevel = (gridLevel - 1).coerceAtLeast(-1); showGrid() }
+            else -> { clearMarks(); done }
+        }
+        is Cmd.Number -> number(cmd.n, cmd.explicit, cmd.long)
+        is Cmd.MacroSet -> if (fromAgent) null else macroSet(cmd.trigger, cmd.body)
+        is Cmd.MacroDel -> if (fromAgent) null else macroDel(cmd.trigger)
+        is Cmd.MacroList -> macroList()
+        is Cmd.Repeat -> repeat(cmd.cmd, cmd.times, fromAgent)
+        is Cmd.More -> more(cmd.word, fromAgent)
+        is Cmd.Undo -> undo()
+        is Cmd.Help -> HELP_SHORT to true
+        is Cmd.History -> History.speakable(svc) to true
+        is Cmd.Dictation -> if (fromAgent) null else if (cmd.on) dictationStart() else { dictating = false; "Ditado encerrado." to false }
+        is Cmd.AliasSet -> if (fromAgent) null else aliasSet(cmd.nick, cmd.target, cmd.kind)
+        is Cmd.AliasDel -> if (fromAgent) null else aliasDel(cmd.nick)
+    }
+
+    // ---------- apelidos ----------
+
+    private fun aliasKey(nick: String): String = CommandParser.key(nick)
+        .replace(Regex("""^(?:(?:pra|para|pro|a|o|minha|meu|minhas|meus)\s+)+"""), "").trim()
+
+    private fun aliasFor(name: String, kind: String): String? {
+        val v = prefs.aliases[aliasKey(name)] ?: return null
+        val k = v.substringBefore('|'); val target = v.substringAfter('|')
+        return if (k == kind) target else null
+    }
+
+    private fun aliasSet(nick: String, target: String, kind: String): Pair<String, Boolean> {
+        val k = aliasKey(nick)
+        if (k.isEmpty() || k.length > 40) return "Não entendi o apelido." to true
+        if (CommandParser.parse(nick)?.let { it !is Cmd.Number } == true) return "“$nick” já é um comando. Escolha outro apelido." to true
+        val app = if (kind != "contato") actions.findApp(target, strict = kind != "app") else null
+        val value: String; val msg: String
+        if (app != null && kind != "contato") {
+            value = "app|${app.label}"; msg = "Pronto: “$nick” abre o ${app.label}."
+        } else if (kind == "app") {
+            return "Não achei o app “$target”." to true
+        } else {
+            val list = device.findContacts(target)
+            when {
+                list == null -> { value = "contato|$target"; msg = "Guardei: “$nick” é $target. (Sem permissão de contatos, confiro na hora de ligar.)" }
+                list.isEmpty() -> return "Não achei “$target” nos seus contatos." to true
+                else -> { value = "contato|${list[0].name}"; msg = "Pronto: “$nick” é ${list[0].name}." }
+            }
+        }
+        val m = prefs.aliases.toMutableMap(); m[k] = value; prefs.aliases = m
+        JLog.i("APELIDO", "Salvo (${m.size} no total)")
+        return msg to true
+    }
+
+    private fun aliasDel(nick: String): Pair<String, Boolean> {
+        val m = prefs.aliases.toMutableMap()
+        if (m.remove(aliasKey(nick)) == null) return "Não achei o apelido “$nick”." to true
+        prefs.aliases = m
+        return "Apaguei o apelido “$nick”." to true
+    }
+
+    // ---------- ditado ----------
+
+    /** Ligado pelo comando "modo ditado": cada frase ouvida vira texto no campo (o AgentService desvia para dictate()). */
+    @Volatile var dictating = false
+    /** O AgentService desliga quando a voz é a do Gemini (ele reescreve a fala). */
+    @Volatile var dictationAllowed = true
+    private val dictUndo = ArrayDeque<String>()
+
+    fun hasPending(): Boolean = pending?.let { System.currentTimeMillis() < it.expires } ?: false
+
+    private fun dictationStart(): Pair<String, Boolean> {
+        if (!dictationAllowed) return "O ditado funciona com a voz do aparelho (modo clássico)." to true
+        val f = focusedEditable() ?: return "Toque no campo onde quer escrever e diga de novo “modo ditado”." to true
+        if (f.isPassword) return "Não faço ditado em campo de senha." to true
+        dictUndo.clear(); dictating = true
+        return "Ditado ligado. Pode falar; diga “fim do ditado” para sair." to true
+    }
+
+    private fun currentText(f: AccessibilityNodeInfo): String =
+        if (Build.VERSION.SDK_INT >= 26 && f.isShowingHintText) "" else f.text?.toString().orEmpty()
+
+    private fun setText(f: AccessibilityNodeInfo, text: String, cursor: Int = -1): Boolean {
+        val ok = f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        })
+        if (ok && cursor in 0..text.length && cursor != text.length) {
+            f.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
+            })
+        }
+        return ok
+    }
+
+    /** Uma frase no modo ditado. Devolve (mensagem, falar). Sai do ditado quando for o caso. */
+    fun dictate(spoken: String): Pair<String, Boolean> {
+        val f = focusedEditable()
+        if (f == null) { dictating = false; return "Perdi o campo de texto; saí do ditado." to true }
+        if (f.isPassword) { dictating = false; return "Campo de senha: saí do ditado." to true }
+        val cur = currentText(f)
+        fun keep(new: String, cursor: Int = -1) { dictUndo.addLast(cur); while (dictUndo.size > 30) dictUndo.removeFirst(); setText(f, new, cursor) }
+        when (Dictation.edit(spoken)) {
+            Dictation.Edit.Exit -> { dictating = false; return "Ditado encerrado." to false }
+            Dictation.Edit.Send -> {
+                val send = { dictating = false; if (pressSend()) "Enviado." to false else "Não achei o botão de enviar; o texto ficou no campo." to true }
+                if (!prefs.confirmSensitive) return send()
+                val preview = cur.trim().let { if (it.length > 60) it.take(57) + "…" else it }
+                return confirm("Envio “$preview”?") { send() }
+            }
+            Dictation.Edit.DeleteWord -> keep(Dictation.deleteLastWord(cur))
+            Dictation.Edit.DeleteSentence -> keep(Dictation.deleteLastSentence(cur))
+            Dictation.Edit.DeleteAll -> keep("")
+            Dictation.Edit.Undo -> dictUndo.removeLastOrNull()?.let { setText(f, it) } ?: return "Nada para desfazer no ditado." to true
+            null -> {
+                val piece = Dictation.transform(spoken)
+                if (piece.isBlank()) return done
+                val (txt, cursor) = Dictation.insert(cur, f.textSelectionStart, f.textSelectionEnd, piece)
+                keep(txt, cursor)
+            }
+        }
+        return done
+    }
+
+    // ---------- atalhos do usuário ----------
+
+    /** Se a frase é um atalho salvo, devolve o comando que ele representa. */
+    fun expandMacro(raw: String): String? = prefs.macros[CommandParser.key(raw)]
+
+    private fun macroSet(trigger: String, body: String): Pair<String, Boolean> {
+        val k = CommandParser.key(trigger)
+        if (k.isEmpty() || k.length > 60) return "Não entendi a frase do atalho." to true
+        if (CommandParser.parse(trigger)?.let { it !is Cmd.Number } == true || LocalRouter.isStop(trigger) || LocalRouter.isEndSession(trigger))
+            return "“$trigger” já é um comando do Jarvis. Escolha outra frase." to true
+        val m = prefs.macros.toMutableMap()
+        val existed = m.containsKey(k)
+        m[k] = body.trim()
+        if (m.size > 60) return "Já são 60 atalhos; apague algum antes." to true
+        prefs.macros = m
+        JLog.i("ATALHO", (if (existed) "Atualizado" else "Criado") + " (${m.size} no total)")
+        return "Pronto: quando você disser “$trigger”, eu faço “${body.take(80)}”." to true
+    }
+
+    private fun macroDel(trigger: String): Pair<String, Boolean> {
+        val m = prefs.macros.toMutableMap()
+        val k = CommandParser.key(trigger)
+        val hit = m.keys.firstOrNull { it == k } ?: m.keys.maxByOrNull { CommandParser.matchScore(k, it) }?.takeIf { CommandParser.matchScore(k, it) >= 78 }
+            ?: return "Não achei o atalho “$trigger”." to true
+        m.remove(hit); prefs.macros = m
+        return "Apaguei o atalho “$hit”." to true
+    }
+
+    private fun macroList(): Pair<String, Boolean> {
+        val m = prefs.macros
+        if (m.isEmpty()) return "Você ainda não tem atalhos. Diga, por exemplo: quando eu disser bom dia, abre o Spotify." to true
+        return ("Seus atalhos: " + m.entries.take(8).joinToString("; ") { "“${it.key}”: ${it.value.take(40)}" } +
+                (if (m.size > 8) "; e mais ${m.size - 8}." else ".")) to true
     }
 
     private val done = "" to false
@@ -127,7 +463,7 @@ class LocalRouter(
             "close_shade" -> actions.global(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
             "quick_settings" -> actions.quickSettings()
             "lock" -> actions.global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
-            "screenshot" -> { hideOverlay(); Thread.sleep(250); actions.takeScreenshotToGallery() }
+            "screenshot" -> { clearMarks(); hideOverlay(); Thread.sleep(250); actions.takeScreenshotToGallery() }
             "split" -> actions.global(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
             "power" -> actions.global(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
             "prev_app" -> { actions.recents(); Thread.sleep(400); actions.recents() }
@@ -299,7 +635,8 @@ class LocalRouter(
 
     // ---------- apps, buscas e configurações ----------
 
-    private fun openApp(name: String): Pair<String, Boolean>? {
+    private fun openApp(said: String): Pair<String, Boolean>? {
+        val name = aliasFor(said, "app") ?: said
         actions.findApp(name, strict = true)?.let { if (actions.launch(it)) return done }
         // Algo na tela com esse nome ("abre a conversa da Maria", "abre o anúncio de 64,99")
         pick(find(name))?.takeIf { it.score >= 75 }?.let { return doTap(it, false) }
@@ -360,6 +697,11 @@ class LocalRouter(
     // ---------- tocar, destacar, digitar ----------
 
     private fun tap(target: String, long: Boolean, fromAgent: Boolean): Pair<String, Boolean>? {
+        if (marksOn()) {
+            val n = CommandParser.cleanTarget(target).let { t -> if (t.split(' ').all { w -> w.all(Char::isDigit) }) t.replace(" ", "").toIntOrNull() else CommandParser.parseNumber(t).takeIf { _ -> t.split(' ').all { w -> CommandParser.isNumberWord(w) } } }
+            if (n != null) return number(n, explicit = true, long = long)
+            clearMarks()
+        }
         val h = pick(find(target)) ?: return null
         if (!fromAgent && prefs.confirmSensitive && SENSITIVE.containsMatchIn(CommandParser.norm(h.label))) {
             return confirm("Confirma tocar em “${h.label.take(40)}”?") {
@@ -384,9 +726,16 @@ class LocalRouter(
 
     private fun type(text: String, submit: Boolean, append: Boolean): Pair<String, Boolean>? {
         val f = focusedEditable() ?: return null
-        val cur = if (Build.VERSION.SDK_INT >= 26 && f.isShowingHintText) "" else f.text?.toString().orEmpty()
-        val value = if (append && cur.isNotBlank()) cur.trimEnd() + " " + text else text
-        actions.typeText(f, value, false)
+        if (f.isPassword) return "Não digito em campo de senha; essa parte é com você." to true
+        val cur = currentText(f)
+        if (cur.isEmpty()) actions.typeText(f, text, false)
+        else {
+            // escreve onde está o cursor (ou no fim), sem apagar o que já estava no campo
+            val start = if (append) cur.length else f.textSelectionStart
+            val end = if (append) cur.length else f.textSelectionEnd
+            val (txt, cursor) = Dictation.insert(cur, start, end, text)
+            setText(f, txt, cursor)
+        }
         if (submit) { Thread.sleep(250); if (!pressSend()) enter(f) }
         return done
     }
@@ -429,7 +778,8 @@ class LocalRouter(
 
     // ---------- contatos ----------
 
-    private fun call(who: String): Pair<String, Boolean>? {
+    private fun call(whoSaid: String): Pair<String, Boolean>? {
+        val who = aliasFor(whoSaid, "contato") ?: whoSaid
         val list = device.findContacts(who) ?: return null // sem permissão de contatos: o Claude usa o app Telefone
         if (list.isEmpty()) return "Não achei “$who” nos seus contatos." to true
         if (list.map { it.name }.distinct().size > 1) {
@@ -448,7 +798,7 @@ class LocalRouter(
         var t = text.trim().replace(Regex("""^que\s+""", RegexOption.IGNORE_CASE), "").trim()
         if (t.isEmpty() || Regex("""^se\s""").containsMatchIn(CommandParser.norm(t))) return null // pergunta indireta: o Claude reescreve
         t = t.replaceFirstChar { it.uppercase() }
-        val list = device.findContacts(who) ?: return null
+        val list = device.findContacts(aliasFor(who, "contato") ?: who) ?: return null
         if (list.isEmpty()) return null // o Claude procura dentro do WhatsApp
         if (list.map { it.name }.distinct().size > 1) {
             val opts = list.take(4)
@@ -485,6 +835,108 @@ class LocalRouter(
         }
         return null // o Claude olha a câmera e aperta o botão
     }
+
+    // ---------- rótulos numerados e grade ----------
+
+    private class Mark(val n: Int, val node: AccessibilityNodeInfo?, val rect: Rect)
+    @Volatile private var marks: List<Mark> = emptyList()
+    @Volatile private var marksUntil = 0L
+
+    private fun marksOn() = marks.isNotEmpty() && System.currentTimeMillis() < marksUntil
+    private fun usesMarks(cmd: Cmd) = cmd is Cmd.Number || cmd is Cmd.Marks || cmd is Cmd.Tap
+
+    fun clearMarks() {
+        if (marks.isEmpty()) return
+        marks = emptyList()
+        marksUi.clearMarks()
+    }
+
+    private fun setMarks(list: List<Mark>, grid: Boolean) {
+        marks = list
+        marksUntil = System.currentTimeMillis() + 60_000
+        marksUi.showMarks(list.map { it.n to it.rect }, grid)
+    }
+
+    /** Um número em cada item tocável visível (como o Voice Access): depois é só dizer o número. */
+    private fun showNumbers(): Pair<String, Boolean> {
+        val scr = screen()
+        val dens = svc.resources.displayMetrics.density
+        val minSide = (14 * dens).toInt()
+        val maxArea = scr.width().toLong() * scr.height() * 6 / 10
+        val covers = windowCovers()
+        val found = ArrayList<Pair<AccessibilityNodeInfo, Rect>>()
+        walkAll { n, layer ->
+            if (!n.isEnabled || !(n.isClickable || n.isCheckable || n.isEditable || n.isLongClickable)) return@walkAll
+            val r = Rect(); n.getBoundsInScreen(r)
+            if (!r.intersect(scr)) return@walkAll
+            if (r.width() < minSide || r.height() < minSide) return@walkAll
+            if (r.width().toLong() * r.height() > maxArea) return@walkAll
+            if (covers.any { it.first > layer && it.second.contains(r.centerX(), r.centerY()) }) return@walkAll   // tapado por outra janela
+            if (found.any { same(it.second, r) }) return@walkAll
+            found.add(n to r)
+        }
+        if (found.isEmpty()) return "Não achei itens tocáveis nesta tela. Tente “mostra a grade”." to true
+        val row = (28 * dens).toInt().coerceAtLeast(1)
+        val sorted = found.sortedWith(compareBy<Pair<AccessibilityNodeInfo, Rect>> { it.second.top / row }.thenBy { it.second.left }).take(150)
+        setMarks(sorted.mapIndexed { i, (n, r) -> Mark(i + 1, n, r) }, grid = false)
+        return "Diga o número." to false
+    }
+
+    private fun same(a: Rect, b: Rect): Boolean {
+        val i = Rect(a)
+        if (!i.intersect(b)) return false
+        val inter = i.width().toLong() * i.height()
+        val union = a.width().toLong() * a.height() + b.width().toLong() * b.height() - inter
+        return union > 0 && inter * 100 / union >= 85
+    }
+
+    @Volatile private var gridLevel = 0
+
+    /** Grade numerada sobre a tela toda, para o que não tem item de acessibilidade (mapa, foto, jogo). */
+    private fun showGrid(): Pair<String, Boolean> {
+        val scr = screen()
+        val dens = svc.resources.displayMetrics.density
+        val cells = 140.0 * Math.pow(2.0, gridLevel.toDouble())
+        val cell = maxOf((if (gridLevel > 0) 36 else 64) * dens, Math.sqrt(scr.width().toDouble() * scr.height() / cells).toFloat())
+        val cols = Math.max(2, Math.round(scr.width() / cell))
+        val rows = Math.max(2, Math.round(scr.height() / cell))
+        val cw = scr.width().toFloat() / cols; val ch = scr.height().toFloat() / rows
+        val list = ArrayList<Mark>(cols * rows)
+        var n = 1
+        for (y in 0 until rows) for (x in 0 until cols) {
+            list.add(Mark(n++, null, Rect((scr.left + x * cw).toInt(), (scr.top + y * ch).toInt(), (scr.left + (x + 1) * cw).toInt(), (scr.top + (y + 1) * ch).toInt())))
+        }
+        setMarks(list, grid = true)
+        return "Diga o número do quadro." to false
+    }
+
+    private fun number(n: Int, explicit: Boolean, long: Boolean): Pair<String, Boolean>? {
+        if (marksOn()) {
+            val mk = marks.firstOrNull { it.n == n } ?: return "Não tem o número $n na tela." to true
+            clearMarks()
+            val x = mk.rect.exactCenterX(); val y = mk.rect.exactCenterY()
+            ui.clearHighlight(); ui.tapPulse(x, y)
+            val node = mk.node?.takeIf { try { it.refresh() && it.isVisibleToUser } catch (_: Exception) { false } }
+            when {
+                node != null && long -> actions.longPressNode(node)
+                node != null -> actions.tapNode(node)
+                long -> actions.gesture(x, y, x, y, 800)
+                else -> actions.tapXY(x, y)
+            }
+            return done
+        }
+        clearMarks()
+        if (!explicit) return null   // número solto sem rótulos na tela: o Claude decide pelo contexto
+        return pick(find(n.toString()))?.takeIf { it.score >= 100 }?.let { doTap(it, long) }
+    }
+
+    /** Janelas com conteúdo (para saber o que está por cima do quê). */
+    private fun windowCovers(): List<Pair<Int, Rect>> = try {
+        svc.windows.filter { w ->
+            w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                    (w.root?.let { it.packageName?.toString() != svc.packageName && it.childCount > 0 } ?: false)
+        }.map { w -> val r = Rect(); w.getBoundsInScreen(r); w.layer to r }
+    } catch (_: Exception) { emptyList() }
 
     // ---------- busca na árvore de acessibilidade ----------
 
@@ -558,9 +1010,10 @@ class LocalRouter(
     private fun focusedEditable(): AccessibilityNodeInfo? {
         val root = svc.rootInActiveWindow ?: return null
         root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }?.let { return it }
-        var found: AccessibilityNodeInfo? = null
-        walkAll { n, _ -> if (found == null && n.isEditable && n.packageName?.toString() == root.packageName?.toString()) found = n }
-        return found
+        // sem foco: só serve se houver um único campo editável na tela (senão poderia escrever no lugar errado)
+        val all = ArrayList<AccessibilityNodeInfo>()
+        walkAll { n, _ -> if (n.isEditable && n.packageName?.toString() == root.packageName?.toString()) all.add(n) }
+        return all.singleOrNull()
     }
 
     private fun searchField(): AccessibilityNodeInfo? {
@@ -626,6 +1079,10 @@ class LocalRouter(
             Actions.normalize(raw).matches("(tchau|ate mais|ate logo|desliga|desligar|encerra|encerrar|pode parar de ouvir|para de ouvir|parar de ouvir|obrigado jarvis|valeu jarvis)( jarvis)?".toRegex())
 
         fun isAgain(raw: String): Boolean = CommandParser.parse(raw) is Cmd.Again
+
+        const val HELP_SHORT = "Faço na hora: voltar, rolar, tocar em itens pelo nome, abrir apps, volume, brilho, Wi-Fi, alarmes e contas. " +
+                "Para tocar em qualquer coisa, diga “mostra os números” e depois o número. Também crio atalhos: “quando eu disser bom dia, abre o Spotify”. " +
+                "A lista completa está no app, em Ver lista de comandos."
 
         private val SENSITIVE = Regex("""\b(?:comprar|compra|pagar|pagamento|finalizar|confirmar pedido|assinar|excluir|apagar|deletar|remover|transferir|pix|desinstalar|redefinir|formatar|sair da conta|bloquear|denunciar)\b""")
 

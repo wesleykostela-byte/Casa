@@ -172,6 +172,19 @@ class Overlay(private val ctx: Context, private val onTap: () -> Unit, private v
 
     fun tapPulse(x: Float, y: Float) = main.post { highlight?.pulse(x, y) }
 
+    // ---------- rótulos numerados / grade ----------
+
+    private val hideMarks = Runnable { highlight?.marks(emptyList(), false) }
+
+    /** Desenha um número em cada retângulo (itens tocáveis) ou a grade numerada. Some sozinho depois de ms. */
+    fun showMarks(list: List<Pair<Int, Rect>>, grid: Boolean, ms: Long = 60_000) = main.post {
+        main.removeCallbacks(hideMarks)
+        highlight?.marks(list, grid)
+        if (list.isNotEmpty()) main.postDelayed(hideMarks, ms)
+    }
+
+    fun clearMarks() = main.post { main.removeCallbacks(hideMarks); highlight?.marks(emptyList(), false) }
+
     // ---------- views ----------
 
     private inner class BubbleView(c: Context) : View(c) {
@@ -236,6 +249,52 @@ class Overlay(private val ctx: Context, private val onTap: () -> Unit, private v
 
         fun clear() { rect = null; label = null; invalidate() }
 
+        private var marks: List<Pair<Int, RectF>> = emptyList()
+        private var grid = false
+        private val markBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 235, 59) }
+        private val markEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1f); color = Color.argb(200, 0, 0, 0) }
+        private val markTx = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = dp(13f); isFakeBoldText = true; textAlign = Paint.Align.CENTER }
+        private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1f); color = Color.argb(150, 255, 235, 59) }
+        private val gridDark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(2.5f); color = Color.argb(110, 0, 0, 0) }
+        private val gridLight = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1f); color = Color.argb(220, 255, 255, 255) }
+
+        fun marks(list: List<Pair<Int, Rect>>, g: Boolean) {
+            val loc = IntArray(2); getLocationOnScreen(loc)
+            marks = list.map { (n, r) -> n to RectF((r.left - loc[0]).toFloat(), (r.top - loc[1]).toFloat(), (r.right - loc[0]).toFloat(), (r.bottom - loc[1]).toFloat()) }
+            grid = g
+            invalidate()
+        }
+
+        private fun drawMarks(canvas: Canvas) {
+            if (marks.isEmpty()) return
+            val h = dp(19f); val pad = dp(5f); val rad = dp(5f)
+            val used = ArrayList<RectF>(marks.size)
+            for ((n, r) in marks) {
+                val t = n.toString()
+                val w = markTx.measureText(t) + 2 * pad
+                if (grid) {
+                    canvas.drawRect(r, gridDark); canvas.drawRect(r, gridLight)
+                    val b = RectF(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2)
+                    canvas.drawRoundRect(b, rad, rad, markBg); canvas.drawRoundRect(b, rad, rad, markEdge)
+                    canvas.drawText(t, b.centerX(), b.bottom - h * 0.28f, markTx)
+                    continue
+                }
+                canvas.drawRoundRect(r, dp(6f), dp(6f), boxPaint)
+                // tenta cantos diferentes para os números não ficarem um em cima do outro
+                val spots = listOf(r.left to r.top, r.right - w to r.top, r.left to r.bottom - h, r.right - w to r.bottom - h, r.centerX() - w / 2 to r.centerY() - h / 2)
+                var b: RectF? = null
+                for ((x, y) in spots) {
+                    val cx = x.coerceIn(0f, (width - w).coerceAtLeast(0f)); val cy = y.coerceIn(0f, (height - h).coerceAtLeast(0f))
+                    val c = RectF(cx, cy, cx + w, cy + h)
+                    if (used.none { RectF.intersects(it, c) }) { b = c; break }
+                }
+                val box = b ?: RectF(r.left, r.top, r.left + w, r.top + h)
+                used.add(box)
+                canvas.drawRoundRect(box, rad, rad, markBg); canvas.drawRoundRect(box, rad, rad, markEdge)
+                canvas.drawText(t, box.centerX(), box.bottom - h * 0.28f, markTx)
+            }
+        }
+
         fun pulse(x: Float, y: Float) {
             val loc = IntArray(2); getLocationOnScreen(loc)
             pulseX = x - loc[0]; pulseY = y - loc[1]
@@ -243,6 +302,7 @@ class Overlay(private val ctx: Context, private val onTap: () -> Unit, private v
         }
 
         override fun onDraw(canvas: Canvas) {
+            drawMarks(canvas)
             rect?.let { r ->
                 val rad = dp(14f)
                 canvas.drawRoundRect(r, rad, rad, glow)

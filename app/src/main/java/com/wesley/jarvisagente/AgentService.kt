@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
  * Toque na bolha = liga/desliga a escuta. Cada frase vira um comando: primeiro tenta resolver
  * no aparelho; se não der, o Claude vê a tela e age.
  */
-class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callbacks, GeminiLive.Callbacks {
+class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callbacks, GeminiLive.Callbacks, LocalRouter.MarksUi {
 
     private lateinit var prefs: Prefs
     private lateinit var overlay: Overlay
@@ -35,6 +35,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     @Volatile private var pendingAnswer: CountDownLatch? = null
     @Volatile private var answerText: String? = null
     @Volatile private var lastCommand: String? = null
+    @Volatile private var lastWasMacro = false
+    private lateinit var earcons: Earcons
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -45,12 +47,13 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         speaker = Speaker(this)
         reader = ScreenReader(this)
         actions = Actions(this)
-        router = LocalRouter(this, actions, prefs, this) { overlay.hideStatus(); overlay.clearHighlight() }
+        router = LocalRouter(this, actions, prefs, this, this) { overlay.hideStatus(); overlay.clearHighlight(); overlay.clearMarks() }
         agent = ClaudeAgent(prefs, reader, actions, this)
         agent.quick = { router.handle(it, fromAgent = true) }
         voice = VoiceSession(this, this)
         live = GeminiLive(this, prefs, this)
         overlay = Overlay(this, onTap = { onBubbleTap() }, onLongPress = { openTextInput() })
+        earcons = Earcons(this)
         overlay.show()
         overlay.status("Jarvis pronto. Toque na bolha para conversar.", 3500)
     }
@@ -66,6 +69,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         MicService.stop(this)
         try { overlay.hide() } catch (_: Exception) {}
         try { speaker.shutdown() } catch (_: Exception) {}
+        try { earcons.release() } catch (_: Exception) {}
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -73,6 +77,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     // ---------- sessão de voz ----------
 
     private fun onBubbleTap() {
+        // 1º toque durante uma tarefa só interrompe a tarefa; a escuta continua ligada.
+        if (busy || pendingAnswer != null) { cancelCurrent("Parei."); return }
         if (voice.active || live.isActive) { stopSession("Escuta desligada."); return }
         speaker.stop()
         overlay.status("Ligando o microfone…")
@@ -97,7 +103,14 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     /** "de novo" → repete o último comando. Guarda o comando atual (menos respostas sim/não). */
     private fun resolveAgain(text: String): String? {
+        lastWasMacro = false
         if (LocalRouter.isAgain(text)) return lastCommand
+        router.expandMacro(text)?.let { body ->
+            JLog.i("ATALHO", "Atalho reconhecido")
+            lastCommand = body
+            lastWasMacro = true
+            return body
+        }
         if (CommandParser.answer(text) == null) lastCommand = text
         return text
     }
@@ -106,6 +119,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     private val realtime: Boolean get() = prefs.voiceMode == "gemini" && prefs.geminiKey.isNotBlank()
 
     fun onMicReady() = main.post {
+        router.dictationAllowed = !realtime
         if (realtime) {
             JLog.i("VOZ", "Modo voz em tempo real (Gemini Live)")
             live.start()
@@ -123,7 +137,22 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         overlay.status("Não consegui ligar o microfone ($reason). Confira a permissão no app.", 6000)
     }
 
+    /** Interrompe só o que está sendo feito (tarefa, pergunta, fala), sem desligar a escuta. Thread principal. */
+    private fun cancelCurrent(msg: String) {
+        agent.cancel()
+        current?.cancel(true)
+        speaker.stop()
+        pendingAnswer?.countDown()
+        router.clearPending(); router.clearMarks()
+        overlay.clearHighlight()
+        busy = false
+        refreshBubble()
+        overlay.status(msg, 1500)
+        JLog.i("COMANDO", "Interrompido pelo usuário")
+    }
+
     fun stopSession(msg: String) = main.post {
+        router.clearMarks(); router.dictating = false
         agent.cancel()
         current?.cancel(true)
         speaker.stop()
@@ -158,12 +187,39 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         }
         if (LocalRouter.isStop(text)) {
             router.clearPending()
-            if (busy) { agent.cancel(); current?.cancel(true); speaker.stop(); overlay.status("Parei.", 2000); busy = false; refreshBubble() }
-            else stopSession("Escuta desligada.")
+            when {
+                busy -> cancelCurrent("Parei.")
+                router.dictating -> { router.dictating = false; overlay.status("Ditado encerrado.", 2000) }
+                else -> {
+                    speaker.stop(); router.clearMarks(); overlay.clearHighlight()
+                    overlay.status("Nada em andamento. Para desligar a escuta, diga “tchau” ou toque na bolha.", 3000)
+                }
+            }
             return
         }
         if (LocalRouter.isEndSession(text)) { stopSession("Até mais."); return }
-        runCommand(text)
+        var cmd = text
+        if (needWake() && !router.hasPending() && !router.dictating) {
+            cmd = stripWake(text) ?: run {
+                JLog.i("VOZ", "Ignorado: frase sem “Jarvis” (${text.length} letras)")
+                overlay.status("🎵 Diga “Jarvis” antes do comando.", 1500)
+                return
+            }
+        }
+        runCommand(cmd)
+    }
+
+    /** Exigir a palavra "Jarvis"? (configuração: nunca / com música tocando / sempre) */
+    private fun needWake(): Boolean = when (prefs.wakeMode) {
+        "sempre" -> true
+        "auto" -> try { (getSystemService(android.media.AudioManager::class.java)).isMusicActive } catch (_: Exception) { false }
+        else -> false
+    }
+
+    /** "Jarvis, volta" → "volta"; null se a frase não começa com o nome (aceita grafias comuns do reconhecedor). */
+    private fun stripWake(text: String): String? {
+        val m = WAKE.find(CommandParser.soft(text)) ?: return null
+        return text.substring(m.range.last + 1).trim().trimStart(',', '.', ' ').ifBlank { null }
     }
 
     override fun onIdleTimeout() { stopSession("Desliguei a escuta por inatividade.") }
@@ -178,7 +234,26 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     // ---------- execução ----------
 
     /** Também é chamado pela tela principal (botão "Executar"). */
+    /** Modo ditado: cada frase vira texto no campo focado, em ordem (sem cancelar a anterior). */
+    private fun runDictation(heard: String) {
+        JLog.i("DITADO", "Frase com ${heard.length} letras")
+        current = worker.submit {
+            try {
+                val (msg, speak) = router.dictate(heard)
+                if (msg.isNotBlank()) {
+                    overlay.status(msg, if (speak) 6000 else 2500)
+                    if (speak && prefs.speak && !live.isActive) speakBlocking(msg)
+                } else overlay.status("✍️ " + heard.take(80), 2500)
+                if (prefs.sounds && router.hasPending()) earcons.ask()
+            } catch (_: InterruptedException) {
+            } catch (e: Exception) {
+                JLog.e("DITADO", "Falha no ditado", e)
+            } finally { voice.touch() }
+        }
+    }
+
     fun runCommand(heard: String, typed: Boolean = false) {
+        if (!typed && router.dictating && !router.hasPending()) { runDictation(heard); return }
         JLog.i("COMANDO", (if (typed) "Digitado" else "Ouvido") + ": \"$heard\"")
         val text = resolveAgain(heard) ?: run { overlay.status("Não tenho comando para repetir.", 2500); return }
         if (text != heard) JLog.i("COMANDO", "Repetindo: \"$text\"")
@@ -190,9 +265,14 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             main.post { refreshBubble() }
             try {
                 Thread.sleep(if (typed) 300 else 80)
-                val local = try { router.handle(text) } catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
+                val t0 = System.currentTimeMillis()
+                val viaMacro = lastWasMacro
+                val local = try { router.handle(text) } catch (e: InterruptedException) { throw e }
+                    catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
                 if (local != null) agent.remember(text, local.first.ifBlank { "feito" })
-                val (answer, speak) = local ?: agent.run(text)
+                val (answer, speak) = local ?: agent.run(router.takeLeftover() ?: text)
+                History.add(this, heard, if (viaMacro) "atalho" else if (local != null) "local" else "claude", answer, System.currentTimeMillis() - t0)
+                if (prefs.sounds) { if (router.hasPending()) earcons.ask() else if (local != null && !speak) earcons.ok() }
                 if (answer.isNotBlank()) {
                     overlay.status(answer, if (speak) 9000 else 3500)
                     if (speak && prefs.speak && !live.isActive) speakBlocking(answer)
@@ -227,6 +307,9 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         if (prefs.speak && !live.isActive) speakBlocking(text)
     }
 
+    override fun showMarks(list: List<Pair<Int, Rect>>, grid: Boolean) { overlay.showMarks(list, grid) }
+    override fun clearMarks() { overlay.clearMarks() }
+
     override fun highlight(r: Rect, label: String?) { overlay.highlight(r, label) }
     override fun clearHighlight() { overlay.clearHighlight() }
     override fun tapPulse(x: Float, y: Float) { overlay.tapPulse(x, y) }
@@ -260,13 +343,26 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     override fun runTask(request: String): Pair<String, Boolean> {
         JLog.i("COMANDO", "Pedido do Gemini: \"$request\"")
+        if (LocalRouter.isStop(request)) {
+            agent.cancel(); router.clearPending(); router.clearMarks()
+            main.post { overlay.clearHighlight() }
+            return "Parei." to false
+        }
         val text = resolveAgain(request) ?: return "Não tenho comando para repetir." to true
+        val t0 = System.currentTimeMillis()
         overlay.status("“$text”")
         main.post { busy = true; refreshBubble() }
         try {
-            val local = try { router.handle(text) } catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
-            if (local != null) { agent.remember(text, local.first.ifBlank { "feito" }); return local }
-            return agent.run(text)
+            val local = try { router.handle(text) } catch (e: InterruptedException) { return "" to false }
+                catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
+            if (local != null) {
+                agent.remember(text, local.first.ifBlank { "feito" })
+                History.add(this, request, "local", local.first, System.currentTimeMillis() - t0)
+                return local
+            }
+            val r = agent.run(router.takeLeftover() ?: text)
+            History.add(this, request, "claude", r.first, System.currentTimeMillis() - t0)
+            return r
         } finally {
             main.post { busy = false; refreshBubble() }
         }
@@ -300,6 +396,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     }
 
     companion object {
+        private val WAKE = Regex("""^\s*(?:(?:ei|oi|ok|ola|e ai|fala)\s+)?(?:jarvis|jarbas|jarves|jervis|djarvis|jarvys|javis|jarvi|jarvas|jarvisse)\b""")
         @Volatile var instance: AgentService? = null
             private set
     }
