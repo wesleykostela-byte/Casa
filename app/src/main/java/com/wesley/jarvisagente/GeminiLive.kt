@@ -115,7 +115,7 @@ class GeminiLive(
         stopAudio()
         if (!active) return
         // Se recusou o campo de idioma, tenta de novo sem ele.
-        if (!everReady && !noLanguage && (reason.contains("languageCode", true) || reason.contains("speech_config", true) || reason.contains("speechConfig", true))) {
+        if (!everReady && !noLanguage && (reason.contains("languageCode", true) || reason.contains("language_code", true) || reason.contains("transcription", true) || reason.contains("speech_config", true) || reason.contains("speechConfig", true))) {
             JLog.i("GEMINI", "Idioma recusado pelo modelo; conectando sem ele")
             noLanguage = true
             reconnect(); return
@@ -203,6 +203,7 @@ class GeminiLive(
     @Volatile private var lastUserSpeechAt = 0L
     @Volatile private var noLanguage = false
     @Volatile private var lastJobStartAt = 0L
+    @Volatile private var lastIgnoredKey = ""
 
     /** Uma chamada de ferramenta em fila ou em execução. */
     private class Job(val id: String, val name: String, val key: String) {
@@ -239,7 +240,8 @@ class GeminiLive(
             // Repetido = mesmo pedido já feito (ou em andamento) e o usuário não falou nada novo desde então.
             val inProgress = jobs.any { it.key == key }
             if ((inProgress || (key == lastReq && lastResult != null)) && lastUserSpeechAt <= maxOf(lastReqAt, lastJobStartAt)) {
-                JLog.i("GEMINI", "Pedido repetido ignorado: \"$pedido\"")
+                if (key != lastIgnoredKey) JLog.i("GEMINI", "Pedido repetido ignorado: \"$pedido\" (repetições seguintes não aparecem no log)")
+                lastIgnoredKey = key
                 sendToolResponse(id, name, JSONObject()
                     .put("resultado", if (inProgress) "JÁ ESTÁ SENDO FEITO. Não chame de novo." else "JÁ FEITO. Não chame a ferramenta de novo; espere o usuário pedir outra coisa.")
                     .put("falar", false))
@@ -256,6 +258,7 @@ class GeminiLive(
             val job = Job(id, name, key)
             jobs.add(job)
             lastJobStartAt = System.currentTimeMillis()
+            lastIgnoredKey = ""
             job.future = taskExec.submit {
                 if (job.superseded) return@submit
                 job.running = true
@@ -387,7 +390,10 @@ class GeminiLive(
             })
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
                 .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", fn)))
-                .put("inputAudioTranscription", JSONObject())
+                .put("inputAudioTranscription", JSONObject().apply {
+                // Dica de idioma para a transcrição (sem ela, trechos saem em espanhol/italiano).
+                if (withLanguage) put("languageCodes", JSONArray().put("pt-BR"))
+            })
                 .put("outputAudioTranscription", JSONObject()))
         }
 
@@ -402,7 +408,7 @@ class GeminiLive(
                     if (text.contains("setupComplete")) { result = "✅ Gemini Live funcionando (${prefs.geminiModel})"; latch.countDown() }
                 }
                 override fun onClosed(code: Int, reason: String) {
-                    result = if (reason.contains("languageCode", true) || reason.contains("speech", true))
+                    result = if (reason.contains("languageCode", true) || reason.contains("language_code", true) || reason.contains("transcription", true) || reason.contains("speech", true))
                         "⚠️ Gemini funciona, mas sem o ajuste de idioma (o app conecta sem ele): ${reason.take(120)}"
                     else "❌ Gemini recusou ($code): ${reason.take(200)}"
                     latch.countDown()
