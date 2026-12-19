@@ -249,6 +249,11 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         }
     }
 
+    override fun cancelTask() {
+        JLog.i("AGENTE", "Cancelado: o usuário fez outro pedido")
+        agent.cancel()
+    }
+
     override fun onUserText(text: String) { overlay.status("🎤 $text") }
     override fun onAssistantText(text: String) { overlay.status("🤖 $text", 6000) }
 

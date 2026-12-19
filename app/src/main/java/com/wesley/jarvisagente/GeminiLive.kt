@@ -32,6 +32,8 @@ class GeminiLive(
     interface Callbacks {
         /** Executa o pedido no celular (bloqueia) e devolve (resultado, falar?). */
         fun runTask(request: String): Pair<String, Boolean>
+        /** Interrompe a tarefa em andamento (o usuário pediu outra coisa). */
+        fun cancelTask()
         fun onUserText(text: String)
         fun onAssistantText(text: String)
         fun onState(state: String)       // conectando | ouvindo | falando | agindo | desligado
@@ -96,7 +98,12 @@ class GeminiLive(
             }
             m.has("serverContent") -> handleContent(m.getJSONObject("serverContent"))
             m.has("toolCall") -> handleToolCall(m.getJSONObject("toolCall"))
-            m.has("toolCallCancellation") -> JLog.i("GEMINI", "Chamada de ferramenta cancelada pelo usuário")
+            m.has("toolCallCancellation") -> {
+                val ids = m.getJSONObject("toolCallCancellation").optJSONArray("ids")
+                JLog.i("GEMINI", "Chamada de ferramenta cancelada pelo Gemini: $ids")
+                val set = HashSet<String>(); if (ids != null) for (i in 0 until ids.length()) set.add(ids.optString(i))
+                cancelCalls { it.id in set }
+            }
             m.has("goAway") -> { JLog.i("GEMINI", "Servidor vai encerrar a sessão: ${m.optJSONObject("goAway")}") }
             m.has("error") -> JLog.e("GEMINI", "Erro: ${text.take(500)}")
         }
@@ -153,8 +160,11 @@ class GeminiLive(
             lastUserSpeechAt = System.currentTimeMillis()
             userLine.append(it); cb.onUserText(userLine.toString().trim())
         }
-        sc.optJSONObject("outputTranscription")?.optString("text")?.let { clean(it) }?.takeIf { it.isNotBlank() }?.let {
-            botLine.append(it); cb.onAssistantText(botLine.toString().trim())
+        sc.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let {
+            // As marcações ("<!--no speech-->") às vezes chegam picadas: limpa a linha inteira.
+            botLine.append(it)
+            val shown = clean(botLine.toString()).trim()
+            if (shown.isNotEmpty() && !shown.startsWith("<")) cb.onAssistantText(shown)
         }
         if (sc.optBoolean("interrupted")) {
             // Você começou a falar: corta a fala do Jarvis na hora.
@@ -175,7 +185,7 @@ class GeminiLive(
         }
         if (sc.optBoolean("turnComplete")) {
             if (userLine.isNotBlank()) JLog.i("GEMINI", "Você: ${userLine.toString().trim()}")
-            if (botLine.isNotBlank() && botLine.toString().trim().isNotEmpty()) JLog.i("GEMINI", "Jarvis: ${botLine.toString().trim()}")
+            clean(botLine.toString()).trim().takeIf { it.isNotEmpty() }?.let { JLog.i("GEMINI", "Jarvis: $it") }
             userLine.clear(); botLine.clear()
             cb.onState("ouvindo")
         }
@@ -192,6 +202,25 @@ class GeminiLive(
     /** Última vez que o usuário falou algo (transcrição de entrada). Repetição sem fala nova = loop do modelo. */
     @Volatile private var lastUserSpeechAt = 0L
     @Volatile private var noLanguage = false
+    @Volatile private var lastJobStartAt = 0L
+
+    /** Uma chamada de ferramenta em fila ou em execução. */
+    private class Job(val id: String, val name: String, val key: String) {
+        @Volatile var future: java.util.concurrent.Future<*>? = null
+        @Volatile var superseded = false
+        @Volatile var running = false
+    }
+    private val jobs = java.util.concurrent.CopyOnWriteArrayList<Job>()
+
+    /** Cancela chamadas (em fila ou rodando). Não responde ao Gemini por elas. */
+    private fun cancelCalls(match: (Job) -> Boolean) {
+        for (j in jobs) if (match(j)) {
+            j.superseded = true
+            if (j.running) cb.cancelTask()
+            j.future?.cancel(true)
+            jobs.remove(j)
+        }
+    }
 
     private fun handleToolCall(tc: JSONObject) {
         val calls = tc.optJSONArray("functionCalls") ?: return
@@ -205,21 +234,37 @@ class GeminiLive(
                 Thread { Thread.sleep(400); stop("Até mais.") }.start()
                 continue
             }
-            cb.onState("agindo")
             val pedido = args.optString("pedido")
-            taskExec.execute {
-                val key = Actions.normalize(pedido)
-                // Repetido = mesmo pedido e o usuário não falou nada novo desde a última execução.
-                val dup = key == lastReq && lastUserSpeechAt <= lastReqAt
-                val (result, speak) = if (dup && lastResult != null) {
-                    JLog.i("GEMINI", "Pedido repetido ignorado: \"$pedido\"")
-                    "JÁ FEITO. Não chame a ferramenta de novo; espere o usuário pedir outra coisa." to false
-                } else {
-                    val r = try { cb.runTask(pedido) } catch (e: Exception) { ("Erro: ${e.message}") to true }
-                    lastReq = key; lastReqAt = System.currentTimeMillis(); lastResult = r
-                    r
-                }
-                sendToolResponse(id, name, JSONObject().put("resultado", result).put("falar", speak))
+            val key = Actions.normalize(pedido)
+            // Repetido = mesmo pedido já feito (ou em andamento) e o usuário não falou nada novo desde então.
+            val inProgress = jobs.any { it.key == key }
+            if ((inProgress || (key == lastReq && lastResult != null)) && lastUserSpeechAt <= maxOf(lastReqAt, lastJobStartAt)) {
+                JLog.i("GEMINI", "Pedido repetido ignorado: \"$pedido\"")
+                sendToolResponse(id, name, JSONObject()
+                    .put("resultado", if (inProgress) "JÁ ESTÁ SENDO FEITO. Não chame de novo." else "JÁ FEITO. Não chame a ferramenta de novo; espere o usuário pedir outra coisa.")
+                    .put("falar", false))
+                continue
+            }
+            // Pedido novo: o que estava em andamento ou na fila fica velho. Cancela e avisa o Gemini.
+            for (old in jobs) {
+                JLog.i("GEMINI", "Interrompendo pedido anterior por um novo: \"${old.key}\"")
+                sendToolResponse(old.id, old.name, JSONObject().put("resultado", "INTERROMPIDO: o usuário fez um novo pedido.").put("falar", false))
+            }
+            cancelCalls { true }
+
+            cb.onState("agindo")
+            val job = Job(id, name, key)
+            jobs.add(job)
+            lastJobStartAt = System.currentTimeMillis()
+            job.future = taskExec.submit {
+                if (job.superseded) return@submit
+                job.running = true
+                val r = try { cb.runTask(pedido) } catch (e: Exception) { ("Erro: ${e.message}") to true }
+                job.running = false
+                jobs.remove(job)
+                if (job.superseded || Thread.currentThread().isInterrupted) return@submit
+                lastReq = key; lastReqAt = System.currentTimeMillis(); lastResult = r
+                sendToolResponse(id, name, JSONObject().put("resultado", r.first).put("falar", r.second))
                 cb.onState("ouvindo")
             }
         }
