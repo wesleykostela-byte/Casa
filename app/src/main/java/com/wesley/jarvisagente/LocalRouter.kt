@@ -503,7 +503,7 @@ class LocalRouter(
         if (f == null) { dictating = false; return "Perdi o campo de texto; saí do ditado." to true }
         if (f.isPassword) { dictating = false; return "Campo de senha: saí do ditado." to true }
         val cur = currentText(f)
-        fun keep(new: String, cursor: Int = -1) { dictUndo.addLast(cur); while (dictUndo.size > 30) dictUndo.removeFirst(); setText(f, new, cursor) }
+        fun keep(new: String, cursor: Int = -1) { lastTypedAt = System.currentTimeMillis(); dictUndo.addLast(cur); while (dictUndo.size > 30) dictUndo.removeFirst(); setText(f, new, cursor) }
         when (Dictation.edit(spoken)) {
             Dictation.Edit.Exit -> { dictating = false; return "Ditado encerrado." to false }
             Dictation.Edit.Send -> {
@@ -534,7 +534,7 @@ class LocalRouter(
     private fun macroSet(trigger: String, body: String): Pair<String, Boolean> {
         val k = CommandParser.key(trigger)
         if (k.isEmpty() || k.length > 60) return "Não entendi a frase do atalho." to true
-        if (CommandParser.parse(trigger)?.let { it !is Cmd.Number } == true || LocalRouter.isStop(trigger) || LocalRouter.isEndSession(trigger))
+        if (CommandParser.reservedTrigger(trigger) != null)
             return "“$trigger” já é um comando do Jarvis. Escolha outra frase." to true
         val m = prefs.macros.toMutableMap()
         val existed = m.containsKey(k)
@@ -579,6 +579,12 @@ class LocalRouter(
             "power" -> actions.global(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
             "prev_app" -> prevApp()
             "close_all" -> return closeAll()
+            "hide_keyboard" -> svc.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } && actions.back()
+            "clear_notifications" -> {
+                actions.notifications(); Thread.sleep(700)
+                val h = listOf("limpar tudo", "limpar", "apagar tudo", "clear all").firstNotNullOfOrNull { t -> pick(find(t))?.takeIf { it.score >= 88 } }
+                if (h != null) { actions.tapNode(h.node); true } else { dismissShade(); false }
+            }
             else -> false
         }
         return if (ok) done else null
@@ -643,13 +649,20 @@ class LocalRouter(
         return done
     }
 
+    /** Volume atual da mídia em % (0–100). */
+    private fun volNow(): Int = try {
+        val am = svc.getSystemService(android.media.AudioManager::class.java)
+        val s = android.media.AudioManager.STREAM_MUSIC
+        Math.round(am.getStreamVolume(s) * 100f / am.getStreamMaxVolume(s).coerceAtLeast(1))
+    } catch (_: Exception) { 50 }
+
     private fun volume(mode: String, value: Int): Pair<String, Boolean> {
         val am = svc.getSystemService(android.media.AudioManager::class.java)
         val s = android.media.AudioManager.STREAM_MUSIC
         val antes = try { am.getStreamVolume(s) } catch (_: Exception) { -1 }
         when (mode) {
-            "up" -> device.volumeStep(true)
-            "down" -> device.volumeStep(false)
+            "up" -> if (value > 0) device.volumePercent((volNow() + value).coerceIn(0, 100)) else device.volumeStep(true)
+            "down" -> if (value > 0) device.volumePercent((volNow() - value).coerceIn(0, 100)) else device.volumeStep(false)
             "max" -> device.volumePercent(100)
             "min" -> device.volumePercent(7)
             "mute" -> device.mute(true)
@@ -862,6 +875,8 @@ class LocalRouter(
             "notifications" -> "android.settings.NOTIFICATION_SETTINGS"
             "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
             "security" -> Settings.ACTION_SECURITY_SETTINGS
+            "network" -> Settings.ACTION_WIRELESS_SETTINGS
+            "about" -> Settings.ACTION_DEVICE_INFO_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
         return if (actions.openSettings(action) || actions.openSettings(Settings.ACTION_SETTINGS)) done else null
@@ -922,7 +937,11 @@ class LocalRouter(
         return "Está aqui." to true
     }
 
+    /** Hora da última digitação/ditado/colagem feita pelo Jarvis (para "envia" sozinho). */
+    @Volatile private var lastTypedAt = 0L
+
     private fun type(text: String, submit: Boolean, append: Boolean): Pair<String, Boolean>? {
+        lastTypedAt = System.currentTimeMillis()
         val f = focusedEditable() ?: return null
         if (f.isPassword) return "Não digito em campo de senha; essa parte é com você." to true
         val cur = currentText(f)
@@ -939,7 +958,14 @@ class LocalRouter(
     }
 
     private fun field(a: String): Pair<String, Boolean>? {
-        if (a == "send") return if (pressSend()) done else null
+        if (a == "send") {
+            // "envia"/"manda" sozinho só manda direto se você acabou de escrever; senão o rascunho pode ser velho: pergunta.
+            if (System.currentTimeMillis() - lastTypedAt < 60_000 || !prefs.confirmSensitive) return if (pressSend()) done else null
+            val draft = focusedEditable()?.let { currentText(it).trim() }.orEmpty()
+            if (draft.isEmpty()) return if (pressSend()) done else null
+            val preview = if (draft.length > 60) draft.take(57) + "…" else draft
+            return confirm("Envio o que está escrito: “$preview”?") { if (pressSend()) "Enviado." to false else "Não achei o botão de enviar." to true }
+        }
         val f = focusedEditable() ?: return null
         val len = f.text?.length ?: 0
         val ok = when (a) {
@@ -1436,8 +1462,7 @@ class LocalRouter(
 
     companion object {
         /** Palavras que param o agente. */
-        fun isStop(raw: String): Boolean =
-            Actions.normalize(raw).matches("(jarvis )?(para|pare|parar|cancela|cancelar|chega|stop)( tudo)?".toRegex())
+        fun isStop(raw: String): Boolean = CommandParser.isStop(raw)
 
         /** Frases que desligam a escuta contínua. */
         fun isEndSession(raw: String): Boolean =
@@ -1473,7 +1498,8 @@ class LocalRouter(
             "data" to listOf("Dados móveis", "Dados"),
             "saver" to listOf("Economia de energia", "Economia de bateria"),
             "dnd" to listOf("Não perturbe", "Não perturbar"),
-            "dark" to listOf("Modo escuro", "Tema escuro", "Modo noturno")
+            "dark" to listOf("Modo escuro", "Tema escuro", "Modo noturno"),
+            "hotspot" to listOf("Roteador Wi-Fi", "Hotspot móvel", "Hotspot", "Ancoragem")
         )
     }
 }
