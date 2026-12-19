@@ -146,7 +146,7 @@ class GeminiLive(
         sc.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
             userLine.append(it); cb.onUserText(userLine.toString().trim())
         }
-        sc.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
+        sc.optJSONObject("outputTranscription")?.optString("text")?.let { clean(it) }?.takeIf { it.isNotBlank() }?.let {
             botLine.append(it); cb.onAssistantText(botLine.toString().trim())
         }
         if (sc.optBoolean("interrupted")) {
@@ -168,11 +168,20 @@ class GeminiLive(
         }
         if (sc.optBoolean("turnComplete")) {
             if (userLine.isNotBlank()) JLog.i("GEMINI", "Você: ${userLine.toString().trim()}")
-            if (botLine.isNotBlank()) JLog.i("GEMINI", "Jarvis: ${botLine.toString().trim()}")
+            if (botLine.isNotBlank() && botLine.toString().trim().isNotEmpty()) JLog.i("GEMINI", "Jarvis: ${botLine.toString().trim()}")
             userLine.clear(); botLine.clear()
             cb.onState("ouvindo")
         }
     }
+
+    /** Tira marcações internas que o modelo às vezes transcreve ("<no speech>", "{pause}", espaços invisíveis). */
+    private fun clean(t: String): String =
+        t.replace(Regex("<[^>]*>|\\{[^}]*\\}|[\\u200B-\\u200D\\uFEFF]"), "")
+
+    // Proteção contra pedido duplicado (o modelo às vezes chama a mesma ferramenta 2x seguidas).
+    private var lastReq = ""
+    private var lastReqAt = 0L
+    private var lastResult: Pair<String, Boolean>? = null
 
     private fun handleToolCall(tc: JSONObject) {
         val calls = tc.optJSONArray("functionCalls") ?: return
@@ -187,8 +196,18 @@ class GeminiLive(
                 continue
             }
             cb.onState("agindo")
+            val pedido = args.optString("pedido")
             taskExec.execute {
-                val (result, speak) = try { cb.runTask(args.optString("pedido")) } catch (e: Exception) { ("Erro: ${e.message}") to true }
+                val key = Actions.normalize(pedido)
+                val dup = key == lastReq && System.currentTimeMillis() - lastReqAt < 4000
+                val (result, speak) = if (dup && lastResult != null) {
+                    JLog.i("GEMINI", "Pedido repetido ignorado: \"$pedido\"")
+                    lastResult!!
+                } else {
+                    val r = try { cb.runTask(pedido) } catch (e: Exception) { ("Erro: ${e.message}") to true }
+                    lastReq = key; lastReqAt = System.currentTimeMillis(); lastResult = r
+                    r
+                }
                 sendToolResponse(id, name, JSONObject().put("resultado", result).put("falar", speak))
                 cb.onState("ouvindo")
             }

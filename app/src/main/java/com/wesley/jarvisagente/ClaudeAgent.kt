@@ -292,6 +292,7 @@ class ClaudeAgent(
         var finalSpeak = false
         var acted = false
         var wantImage = false
+        var failed = false
     }
 
     /**
@@ -392,7 +393,13 @@ class ClaudeAgent(
                                     if (!gatePassed) { gatePassed = true; gate?.invoke() }
                                     if (firstToolAt == 0L) firstToolAt = System.currentTimeMillis() - t0
                                     if (out.finalText == null && !cancelled.get()) {
-                                        val (result, done) = execute(name, input, obs)
+                                        var (result, done) = execute(name, input, obs)
+                                        // Uma ação desta resposta falhou: não aceita o "pronto" escrito às cegas.
+                                        if (done != null && out.failed) {
+                                            done = null
+                                            result = "NÃO concluído: uma ação anterior desta resposta falhou (veja o resultado dela). Tente outro caminho."
+                                        }
+                                        if (done == null && name != "finish" && FAIL.containsMatchIn(result)) out.failed = true
                                         JLog.i("ACAO", "passo $step: $name ${input.toString().take(300)} -> ${result.take(200)}")
                                         if (done != null) { out.finalText = done; out.finalSpeak = input.optBoolean("speak", false) }
                                         if (name !in PASSIVE_TOOLS) out.acted = true
@@ -566,6 +573,8 @@ $confirm- Se travar (tela não muda, elemento some), tente outro caminho uma vez
         private const val SPARSE = 12
         /** Tempo máximo esperando a triagem antes da 1ª ação. */
         private const val TRIAGE_WAIT_MS = 2200L
+        /** Resultados de ferramenta que indicam falha. */
+        private val FAIL = "^(Falhou|Falha|Não consegui|Nenhum app|Elemento .*não existe|Elemento não existe|Campo não existe|App \".*\" não encontrado|Erro ao executar|Ação desconhecida|Ferramenta desconhecida)".toRegex()
         private val PASSIVE_TOOLS = setOf("say", "ask_user", "finish", "highlight", "wait", "look")
 
         /** Palavras que indicam que o pedido depende de ver a imagem da tela já no 1º passo. */
