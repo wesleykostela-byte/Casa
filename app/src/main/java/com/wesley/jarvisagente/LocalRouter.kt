@@ -38,32 +38,60 @@ class LocalRouter(
 
     // ---------- perguntas pendentes (confirmação ou escolha) ----------
 
-    private class Pending(val question: String, val expires: Long, val onAnswer: (String) -> Pair<String, Boolean>?)
+    private class Pending(val question: String, val asked: Long, var expires: Long, val onAnswer: (Pending, String) -> Pair<String, Boolean>?)
     @Volatile private var pending: Pending? = null
 
     fun clearPending() { pending = null }
 
-    private fun confirm(question: String, action: () -> Pair<String, Boolean>): Pair<String, Boolean> {
-        pending = Pending(question, System.currentTimeMillis() + 60_000) { ans ->
-            when (CommandParser.answer(ans)) {
-                true -> action()
-                false -> "Tudo bem, não fiz." to true
-                null -> null
+    /**
+     * [A6b] Modo Gemini: o "sim" chega reescrito pelo modelo de voz. O AgentService liga isto à transcrição da VOZ DO
+     * USUÁRIO (GuardGate.voiceOk). kind = "sim" | "sim-estrito" | "escolha". null = voz clássica (a resposta já é a fala dele).
+     */
+    @Volatile var voiceCheck: ((askedAt: Long, kind: String) -> Boolean)? = null
+
+    private fun keep(p: Pending) { p.expires = System.currentTimeMillis() + CONFIRM_TTL_MS; pending = p }
+
+    /**
+     * [A6b] Confirmação amarrada ao que foi perguntado:
+     *  - strict (pagar, apagar, conta): só "sim/pode/confirmo"; "ok/isso/beleza" fazem o app pedir "diga sim ou não";
+     *  - stillValid confere, na hora de agir, se a tela ainda é a da pergunta;
+     *  - vale 30 s (antes 60 s); só a PRÓXIMA frase responde (outra frase cancela, como antes).
+     */
+    private fun confirm(question: String, strict: Boolean = false, stillValid: () -> Boolean = { true },
+                        action: () -> Pair<String, Boolean>): Pair<String, Boolean> {
+        val now = System.currentTimeMillis()
+        pending = Pending(question, now, now + CONFIRM_TTL_MS) { p, ans ->
+            when (Guard.reply(ans, strict)) {
+                Guard.Reply.YES -> when {
+                    voiceCheck?.invoke(p.asked, if (strict) "sim-estrito" else "sim") == false -> { keep(p); "Não ouvi você confirmar. $question" to true }
+                    !stillValid() -> "A tela mudou depois da pergunta, então não fiz. Peça de novo." to true
+                    else -> action()
+                }
+                Guard.Reply.NO -> "Tudo bem, não fiz." to true
+                Guard.Reply.SOFT -> { keep(p); "Diga “sim” para confirmar ou “não” para cancelar." to true }
+                Guard.Reply.OTHER -> null
             }
         }
         return question to true
     }
 
+    /**
+     * [A6b] Escolha só por ordinal ancorado ("o segundo", "opção 2") ou por nome que combine com UM item.
+     * Antes, qualquer frase com "segund"/"primeir"/"quart" escolhia (e ligava): "espera um segundo" → 2º contato.
+     */
     private fun <T> choose(question: String, options: List<T>, label: (T) -> String, then: (T) -> Pair<String, Boolean>): Pair<String, Boolean> {
-        pending = Pending(question, System.currentTimeMillis() + 60_000) cb@{ ans ->
-            if (CommandParser.answer(ans) == false) return@cb "Tudo bem, cancelei." to true
-            val n = CommandParser.norm(ans)
-            val ord = listOf("primeir", "segund", "terceir", "quart").indexOfFirst { n.contains(it) }
-            val pick = if (ord in options.indices) options[ord] else {
+        val now = System.currentTimeMillis()
+        pending = Pending(question, now, now + CONFIRM_TTL_MS) cb@{ p, ans ->
+            if (Guard.reply(ans) == Guard.Reply.NO) return@cb "Tudo bem, cancelei." to true
+            val pick = Guard.ordinal(ans, options.size)?.let { options[it] } ?: Guard.pickByName(ans, options, label)
+            if (pick == null) {
+                // Nome que serve para mais de um ("Maria"): pergunta de novo em vez de escolher o primeiro.
                 val t = CommandParser.cleanTarget(ans)
-                options.map { it to CommandParser.matchScore(t, label(it)) }.filter { it.second >= 60 }.maxByOrNull { it.second }?.first
+                if (t.isNotEmpty() && options.count { CommandParser.matchScore(t, label(it)) >= 78 } > 1) { keep(p); return@cb question to true }
+                return@cb null
             }
-            pick?.let(then)
+            if (voiceCheck?.invoke(p.asked, "escolha") == false) { keep(p); return@cb "Não ouvi sua escolha. $question" to true }
+            then(pick)
         }
         return question to true
     }
@@ -75,11 +103,12 @@ class LocalRouter(
         if (!fromAgent) {
             pending?.let { p ->
                 pending = null
-                if (System.currentTimeMillis() < p.expires) p.onAnswer(raw)?.let { return it }
+                if (System.currentTimeMillis() < p.expires) p.onAnswer(p, raw)?.let { return it }
             }
         }
         leftover = null
         val t0 = System.currentTimeMillis()
+        if (!fromAgent && marksOn()) ordinal(raw)?.let { n -> return number(n, explicit = true, long = false) }
         val cmd = CommandParser.parse(raw)
         if (cmd == null) {
             if (!fromAgent) CommandParser.parseSequence(raw)?.let { return runSequence(it, t0) }
@@ -97,6 +126,11 @@ class LocalRouter(
         val undoPrep = try { prepareUndo(cmd) } catch (_: Exception) { null }
         val r = try { exec(cmd, fromAgent) } catch (e: SecurityException) {
             JLog.e("LOCAL", "Sem permissão para ${cmd.javaClass.simpleName}", e); null
+        } catch (e: Guard.Blocked) {
+            // Recusa do app (campo de senha, número de cartão): responde aqui; devolver null mandaria o segredo ditado para a nuvem.
+            if (fromAgent) throw e
+            JLog.i("LOCAL", "${cmd.javaClass.simpleName} → recusado pelo app")
+            (e.message ?: "Não posso fazer isso.") to true
         }
         if (r != null) {
             val now = System.currentTimeMillis()
@@ -210,6 +244,7 @@ class LocalRouter(
         is Cmd.Type -> "Type(${cmd.text.length} letras, submit=${cmd.submit})"
         is Cmd.Message -> "Message(${cmd.text.length} letras)"
         is Cmd.Call -> "Call"
+        is Cmd.MacroSet -> "MacroSet(${cmd.trigger.length}/${cmd.body.length} letras)"
         else -> cmd.toString().take(80)
     }
 
@@ -275,7 +310,7 @@ class LocalRouter(
             ("Alarme para %02d:%02d%s.".format(cmd.hour, cmd.minute, cmd.label?.let { " ($it)" } ?: "") to false) else null
         is Cmd.Timer -> if (actions.setTimer(cmd.seconds, cmd.label)) ("Timer de ${duration(cmd.seconds)}." to false) else null
         is Cmd.ShowAlarms -> if (actions.openSettings(AlarmClock.ACTION_SHOW_ALARMS)) ("" to false) else null
-        is Cmd.OpenApp -> openApp(cmd.name)
+        is Cmd.OpenApp -> openApp(cmd.name, fromAgent)
         is Cmd.OpenUrl -> if (actions.openUri(cmd.url)) ("" to false) else null
         is Cmd.Navigate -> if (actions.openUri("google.navigation:q=" + Uri.encode(cmd.dest))) ("Rota para ${cmd.dest}." to false) else null
         is Cmd.MapSearch -> if (actions.openUri("geo:0,0?q=" + Uri.encode(cmd.q))) ("" to false) else null
@@ -297,7 +332,7 @@ class LocalRouter(
             "coarser" -> { gridLevel = (gridLevel - 1).coerceAtLeast(-1); showGrid() }
             else -> { clearMarks(); done }
         }
-        is Cmd.Number -> number(cmd.n, cmd.explicit, cmd.long)
+        is Cmd.Number -> if (fromAgent) null else number(cmd.n, cmd.explicit, cmd.long)   // [A6b] números da tela: só o usuário
         is Cmd.MacroSet -> if (fromAgent) null else macroSet(cmd.trigger, cmd.body)
         is Cmd.MacroDel -> if (fromAgent) null else macroDel(cmd.trigger)
         is Cmd.MacroList -> macroList()
@@ -533,6 +568,9 @@ class LocalRouter(
     }
 
     private fun volume(mode: String, value: Int): Pair<String, Boolean> {
+        val am = svc.getSystemService(android.media.AudioManager::class.java)
+        val s = android.media.AudioManager.STREAM_MUSIC
+        val antes = try { am.getStreamVolume(s) } catch (_: Exception) { -1 }
         when (mode) {
             "up" -> device.volumeStep(true)
             "down" -> device.volumeStep(false)
@@ -541,6 +579,21 @@ class LocalRouter(
             "mute" -> device.mute(true)
             "unmute" -> device.mute(false)
             else -> device.volumePercent(value)
+        }
+        // Android 17 ("background audio hardening"): sem atividade visível nem serviço em primeiro plano a mudança de
+        // volume é ignorada EM SILÊNCIO. Confere e não mente.
+        if (android.os.Build.VERSION.SDK_INT >= 37 && !MicService.running && antes >= 0 && mode != "mute" && mode != "unmute") {
+            Thread.sleep(150)
+            val max = am.getStreamMaxVolume(s)
+            val alvo = when (mode) {
+                "up" -> minOf(max, antes + 1); "down" -> maxOf(0, antes - 1)
+                "max" -> max; "min" -> Math.round(0.07f * max)
+                else -> Math.round(value.coerceIn(0, 100) / 100f * max)
+            }
+            if (alvo != antes && am.getStreamVolume(s) == antes) {
+                JLog.i("LOCAL", "Volume ignorado pelo sistema (Android 17 sem escuta ligada)")
+                return "O Android não deixou mudar o volume com a escuta desligada. Toque na bolha e repita." to true
+            }
         }
         return (if (mode == "set") "Volume em $value%." else "") to false
     }
@@ -635,11 +688,12 @@ class LocalRouter(
 
     // ---------- apps, buscas e configurações ----------
 
-    private fun openApp(said: String): Pair<String, Boolean>? {
+    private fun openApp(said: String, fromAgent: Boolean): Pair<String, Boolean>? {
         val name = aliasFor(said, "app") ?: said
         actions.findApp(name, strict = true)?.let { if (actions.launch(it)) return done }
-        // Algo na tela com esse nome ("abre a conversa da Maria", "abre o anúncio de 64,99")
-        pick(find(name))?.takeIf { it.score >= 75 }?.let { return doTap(it, false) }
+        // Algo na tela com esse nome ("abre a conversa da Maria", "abre o anúncio de 64,99"):
+        // passa por tap(), então "abre o Pagar" pede confirmação como "toca em Pagar".
+        if (pick(find(name))?.takeIf { it.score >= 75 } != null) tap(name, false, fromAgent)?.let { return it }
         if (name.trim().split(' ').size <= 2) actions.findApp(name, strict = false)?.let { if (actions.launch(it)) return done }
         return null
     }
@@ -697,18 +751,40 @@ class LocalRouter(
     // ---------- tocar, destacar, digitar ----------
 
     private fun tap(target: String, long: Boolean, fromAgent: Boolean): Pair<String, Boolean>? {
-        if (marksOn()) {
+        if (marksOn() && !fromAgent) {   // [A6b] números da tela: só o usuário
             val n = CommandParser.cleanTarget(target).let { t -> if (t.split(' ').all { w -> w.all(Char::isDigit) }) t.replace(" ", "").toIntOrNull() else CommandParser.parseNumber(t).takeIf { _ -> t.split(' ').all { w -> CommandParser.isNumberWord(w) } } }
             if (n != null) return number(n, explicit = true, long = long)
             clearMarks()
         }
-        val h = pick(find(target)) ?: return null
-        if (!fromAgent && prefs.confirmSensitive && SENSITIVE.containsMatchIn(CommandParser.norm(h.label))) {
-            return confirm("Confirma tocar em “${h.label.take(40)}”?") {
-                pick(find(target))?.let { doTap(it, long) } ?: ("Não achei mais “$target” na tela." to true)
+        val hits = find(target)
+        val h = pick(hits) ?: return if (fromAgent) null else askWhich(hits)
+        // [A6b] Lista única de rótulos (Guard). Pedido do modelo (quick) é conferido antes pelo GuardGate.
+        if (!fromAgent && prefs.confirmSensitive) Guard.sensitive(listOf(h.label), agent = false)?.let { hit ->
+            val pkg = foregroundPkg()
+            val asked = CommandParser.norm(h.label)
+            return confirm("Confirma tocar em “${h.label.take(40)}”?", strict = Guard.isStrict(hit.cat), stillValid = { foregroundPkg() == pkg }) {
+                pick(find(target))?.takeIf { CommandParser.norm(it.label) == asked }?.let { doTap(it, long) }
+                    ?: ("Não achei mais “${h.label.take(40)}” na tela." to true)
             }
         }
         return doTap(h, long)
+    }
+
+    /** Vários itens com o mesmo nome: numera só eles e pergunta qual (depois é só dizer o número ou "o segundo"). */
+    private fun askWhich(hits: List<Hit>): Pair<String, Boolean>? {
+        val top = hits.firstOrNull()?.score ?: return null
+        if (top < 75) return null
+        val cands = ArrayList<Hit>()
+        for (h in hits) {
+            if (h.score < top) break
+            if (cands.none { Rect.intersects(it.rect, h.rect) }) cands.add(h)
+            if (cands.size == 9) break
+        }
+        if (cands.size < 2) return null
+        val row = (28 * svc.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        val sorted = cands.sortedWith(compareBy<Hit> { it.rect.top / row }.thenBy { it.rect.left })
+        setMarks(sorted.mapIndexed { i, h -> Mark(i + 1, h.node, h.rect) }, grid = false)
+        return "Achei ${sorted.size}. Qual deles? Diga o número." to true
     }
 
     private fun doTap(h: Hit, long: Boolean): Pair<String, Boolean> {
@@ -816,7 +892,8 @@ class LocalRouter(
             if (ok) "Enviado para ${c.name}." to false
             else "Abri a conversa com ${c.name} e a mensagem pronta, mas não achei o botão de enviar." to true
         }
-        return if (ask) confirm("Mando “$text” para ${c.name}?") { send() } else send()
+        // [A6b] Se o usuário saiu do WhatsApp antes de responder, o "sim" não aperta o Enviar de outra tela.
+        return if (ask) confirm("Mando “$text” para ${c.name}?", stillValid = { foregroundPkg() in WHATSAPP }) { send() } else send()
     }
 
     private fun phone(answer: Boolean): Pair<String, Boolean>? {
@@ -844,6 +921,17 @@ class LocalRouter(
 
     private fun marksOn() = marks.isNotEmpty() && System.currentTimeMillis() < marksUntil
     private fun usesMarks(cmd: Cmd) = cmd is Cmd.Number || cmd is Cmd.Marks || cmd is Cmd.Tap
+
+    /** "o segundo", "a terceira", "o último" → número do rótulo (só quando há rótulos na tela). */
+    private fun ordinal(raw: String): Int? {
+        val t = CommandParser.norm(raw).replace(Regex("""^(?:jarvis\s+)?(?:(?:toca|toque|clica|clique|escolhe|escolha|seleciona|abre)\s+)?(?:(?:no|na|o|a|em)\s+)?"""), "")
+        val m = Regex("""^(primeir|segund|terceir|quart|quint|sext|setim|sétim|oitav|non|ultim)[oa]s?(?:\s+(?:opcao|item|da\s+lista|de\s+cima))?$""").matchEntire(t) ?: return null
+        return when (m.groupValues[1]) {
+            "primeir" -> 1; "segund" -> 2; "terceir" -> 3; "quart" -> 4; "quint" -> 5; "sext" -> 6
+            "setim", "sétim" -> 7; "oitav" -> 8; "non" -> 9
+            else -> marks.maxOfOrNull { it.n }
+        }
+    }
 
     fun clearMarks() {
         if (marks.isEmpty()) return
@@ -1084,7 +1172,9 @@ class LocalRouter(
                 "Para tocar em qualquer coisa, diga “mostra os números” e depois o número. Também crio atalhos: “quando eu disser bom dia, abre o Spotify”. " +
                 "A lista completa está no app, em Ver lista de comandos."
 
-        private val SENSITIVE = Regex("""\b(?:comprar|compra|pagar|pagamento|finalizar|confirmar pedido|assinar|excluir|apagar|deletar|remover|transferir|pix|desinstalar|redefinir|formatar|sair da conta|bloquear|denunciar)\b""")
+        /** [A6b] Prazo para responder a uma confirmação ou escolha (antes 60 s). A lista de rótulos sensíveis está no Guard. */
+        private const val CONFIRM_TTL_MS = 30_000L
+        private val WHATSAPP = setOf("com.whatsapp", "com.whatsapp.w4b")
 
         private val SEND_IDS = listOf("com.whatsapp:id/send", "com.whatsapp.w4b:id/send",
             "com.google.android.apps.messaging:id/send_message_button_icon", "com.samsung.android.messaging:id/send_button")

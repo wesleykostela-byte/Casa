@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Os tipos de evento ficam assinados mesmo com onAccessibilityEvent vazio: são eles que invalidam o cache de nós
+     do serviço (sem typeWindowContentChanged a árvore lida pode vir velha). NÃO marcar isAccessibilityTool: o Jarvis
+     não é ferramenta para deficiência e a marca o deixaria ver/agir em telas marcadas como sensíveis.
+     settingsActivity: botão "Configurações" na página do Jarvis em Acessibilidade abre a tela do app. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
@@ -7,4 +11,5 @@
     android:canPerformGestures="true"
     android:canTakeScreenshot="true"
     android:notificationTimeout="200"
+    android:settingsActivity="com.wesley.jarvisagente.MainActivity"
     android:description="@string/acc_desc" />

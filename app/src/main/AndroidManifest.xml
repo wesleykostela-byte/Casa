@@ -16,6 +16,14 @@
     <uses-permission
         android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Vibração curta de confirmação (Earcons); sem ela Vibrator.vibrate lança SecurityException. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Botão "Liberar bateria": abre o pedido do sistema para tirar o Jarvis da otimização de bateria (One UI). -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="BatteryLife" />
+    <!-- Diagnóstico: saber se a Proteção Avançada (Android 16+) está ligada. Permissão normal; ignorada em versões antigas. -->
+    <uses-permission android:name="android.permission.QUERY_ADVANCED_PROTECTION_MODE" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -50,22 +58,34 @@
         <package android:name="com.whatsapp.w4b" />
     </queries>
 
+    <!-- enableOnBackInvokedCallback: voltar preditivo (animação de prévia; no Android 16 também nos 3 botões).
+         Seguro: nenhuma atividade sobrescreve onBackPressed nem trata KEYCODE_BACK. -->
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        tools:targetApi="33">
 
+        <!-- configChanges: girar o tablet não recria a tela (não perde o que foi digitado nem o diagnóstico).
+             Tema sem ActionBar + insets tratados no código (edge-to-edge do Android 15+). -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:theme="@style/Theme.Main"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
+        <!-- configChanges: sem isto, girar o aparelho recria a tela, o onPause entrega "cancelado" e a caixa
+             "Digite um comando"/a pergunta some (e no Android 17 o teclado não volta sozinho). -->
         <activity
             android:name=".ListenActivity"
             android:exported="false"
@@ -73,6 +93,7 @@
             android:taskAffinity=".listen"
             android:launchMode="singleInstance"
             android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:theme="@style/Theme.Listen" />
 
         <!-- Atalho para ligar/desligar a escuta: ícone "Jarvis Ouvir", tecla lateral (abrir app) ou assistente padrão. -->
@@ -82,6 +103,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=".assist"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:theme="@style/Theme.Invisible">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
@@ -105,12 +127,15 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- configChanges: girar no meio segundo em que ela existe recriava a atividade e chamava
+             startForegroundService duas vezes (onMicReady em dobro; no modo Gemini, dois WebSockets). -->
         <activity
             android:name=".SessionStarterActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=".starter"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:theme="@style/Theme.Invisible" />
 
         <provider

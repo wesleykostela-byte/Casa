@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: em alguns fabricantes allowBackup="false" desliga o backup na nuvem, mas NÃO a transferência
+     entre aparelhos (ex.: Smart Switch). O log e o histórico (comandos, telas) não vão junto. As chaves de API vão
+     cifradas pelo SecretBox e não abrem no aparelho novo (o app pede para digitar de novo); configurações e atalhos vão. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="jarvis-log.txt" />
+        <exclude domain="file" path="historico.jsonl" />
+    </device-transfer>
+</data-extraction-rules>

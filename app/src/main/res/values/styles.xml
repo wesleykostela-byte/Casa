@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Tela principal: sem ActionBar (o título é desenhado no conteúdo); a MainActivity trata os insets
+         (barras, recorte da câmera e teclado) porque no Android 15+ com targetSdk 35 a janela é de borda a borda. -->
+    <style name="Theme.Main" parent="@android:style/Theme.DeviceDefault.NoActionBar" />
     <style name="Theme.Listen" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

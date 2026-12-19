@@ -2,13 +2,62 @@ package com.wesley.jarvisagente
 
 import android.content.Context
 
-/** Configurações guardadas só no aparelho (armazenamento privado do app). */
+/**
+ * Configurações guardadas só no aparelho (armazenamento privado do app).
+ * [A6b] As chaves de API ficam cifradas (SecretBox: AES/GCM com chave-mestra no Android Keystore). Quem já tinha a chave
+ * salva em texto puro é migrado sozinho na primeira leitura; nada muda para o usuário. Se o arquivo for copiado para
+ * outro aparelho (Smart Switch), a chave não abre lá e o app pede para digitar de novo.
+ */
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("jarvis_agente", Context.MODE_PRIVATE)
 
+    /** Lê um segredo. Decifra uma vez por processo (fica em memória) para não custar tempo a cada chamada da API. */
+    private fun secret(name: String): String {
+        cache[name]?.let { return it }
+        synchronized(cache) {
+            cache[name]?.let { return it }
+            val enc = sp.getString(name + ENC, null)
+            if (enc != null) {
+                if (System.currentTimeMillis() < (retryAt[name] ?: 0L)) return ""
+                return try {
+                    SecretBox.open(enc).also { cache[name] = it; JLog.knownSecret(it) }
+                } catch (e: Exception) {
+                    // Chave-mestra indisponível (outro aparelho, Keystore zerado) ou falha passageira: não apaga nada,
+                    // age como "sem chave" e tenta de novo em 30 s; se o usuário digitar de novo, regrava.
+                    retryAt[name] = System.currentTimeMillis() + 30_000
+                    JLog.e("PREFS", "Não consegui abrir a chave guardada ($name): ${e.javaClass.simpleName}. Digite-a de novo no app.")
+                    ""
+                }
+            }
+            val legacy = sp.getString(name, "") ?: ""
+            if (legacy.isNotEmpty()) putSecret(name, legacy)     // migração transparente do texto puro
+            else cache[name] = ""
+            return legacy
+        }
+    }
+
+    private fun putSecret(name: String, value: String) {
+        val v = value.filterNot { it.isWhitespace() }
+        synchronized(cache) {
+            val ed = sp.edit()
+            if (v.isEmpty()) ed.remove(name).remove(name + ENC)
+            else try {
+                ed.putString(name + ENC, SecretBox.seal(v)).remove(name)
+            } catch (e: Exception) {
+                // Keystore indisponível neste aparelho: guarda como antes (armazenamento privado) e avisa no log.
+                JLog.e("PREFS", "Keystore indisponível (${e.javaClass.simpleName}); chave guardada sem cifra.")
+                ed.putString(name, v).remove(name + ENC)
+            }
+            ed.apply()
+            cache[name] = v
+            retryAt.remove(name)
+            JLog.knownSecret(v)
+        }
+    }
+
     var apiKey: String
-        get() = sp.getString("api_key", "") ?: ""
-        set(v) = sp.edit().putString("api_key", v.filterNot { it.isWhitespace() }).apply()
+        get() = secret("api_key")
+        set(v) = putSecret("api_key", v)
 
     var model: String
         get() = sp.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
@@ -25,16 +74,16 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString("voice_mode", v).apply()
 
     var geminiKey: String
-        get() = sp.getString("gemini_key", "") ?: ""
-        set(v) = sp.edit().putString("gemini_key", v.filterNot { it.isWhitespace() }).apply()
+        get() = secret("gemini_key")
+        set(v) = putSecret("gemini_key", v)
 
     var geminiModel: String
         get() = sp.getString("gemini_model", DEFAULT_GEMINI) ?: DEFAULT_GEMINI
         set(v) = sp.edit().putString("gemini_model", v.trim().ifEmpty { DEFAULT_GEMINI }).apply()
 
     var openaiKey: String
-        get() = sp.getString("openai_key", "") ?: ""
-        set(v) = sp.edit().putString("openai_key", v.filterNot { it.isWhitespace() }).apply()
+        get() = secret("openai_key")
+        set(v) = putSecret("openai_key", v)
 
     var openaiModel: String
         get() = sp.getString("openai_model", DEFAULT_OPENAI) ?: DEFAULT_OPENAI
@@ -84,7 +133,24 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("sounds", false)
         set(v) = sp.edit().putBoolean("sounds", v).apply()
 
+    // ---------- [A6b] privacidade ----------
+
+    /** Não ler (nem mandar para a nuvem) e não agir em apps de banco, carteira, autenticador e cofre de senhas. */
+    var protectApps: Boolean
+        get() = sp.getBoolean("protect_apps", true)
+        set(v) = sp.edit().putBoolean("protect_apps", v).apply()
+
+    /** Modo Gemini: respostas do Claude que seriam faladas (tiradas da tela) saem pela voz do aparelho e NÃO voltam ao Google. */
+    var privateAnswers: Boolean
+        get() = sp.getBoolean("private_answers", true)
+        set(v) = sp.edit().putBoolean("private_answers", v).apply()
+
     companion object {
+        private const val ENC = "_enc"
+        /** Chaves já decifradas neste processo (vale para todas as instâncias de Prefs). */
+        private val cache = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val retryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
         const val DEFAULT_MODEL = "claude-sonnet-5-5"
         const val DEFAULT_FAST = "claude-haiku-5-5"
         const val DEFAULT_GEMINI = "gemini-3.8-live"

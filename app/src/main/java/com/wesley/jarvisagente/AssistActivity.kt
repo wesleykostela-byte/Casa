@@ -12,10 +12,18 @@ import android.widget.Toast
 class AssistActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        JLog.init(this)   // o atalho pode ser o primeiro a subir o processo: registra falhas desde já
         val svc = AgentService.instance
         if (svc == null) {
-            Toast.makeText(this, "Ative o Jarvis Agente em Acessibilidade primeiro.", Toast.LENGTH_LONG).show()
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val ligado = try { Diagnostico.accessibilityEnabled(this) } catch (_: Throwable) { false }
+            JLog.i("ATALHO", "Jarvis Ouvir sem agente rodando (acessibilidade ligada nas Configurações: $ligado)")
+            Toast.makeText(this,
+                if (ligado) "O Jarvis está ligado na Acessibilidade, mas não está rodando. Desligue e ligue de novo lá."
+                else "Ative o Jarvis Agente em Acessibilidade primeiro.",
+                Toast.LENGTH_LONG).show()
+            try {
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
         } else {
             svc.toggleFromAssist()
         }

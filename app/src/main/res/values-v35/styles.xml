@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 15+ (API 35): rede de segurança para a ListenActivity (caixa "Digite um comando"), que não trata
+         os insets: sem isto o teclado cobre a caixa e a barra de 3 botões cobre o botão Enviar.
+         windowOptOutEdgeToEdgeEnforcement só vale com targetSdk 35; ao subir para 36 a ListenActivity precisa
+         tratar os insets no código (patch em PATCHES.md). Este arquivo substitui o Theme.Listen inteiro no API 35+,
+         por isso repete todos os itens de values/styles.xml. -->
+    <style name="Theme.Listen" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.25</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>
