@@ -206,7 +206,16 @@ class MainActivity : Activity() {
         val confirmBox = CheckBox(this).apply { text = "Confirmar por voz antes de enviar, postar, comprar ou apagar"; isChecked = prefs.confirmSensitive }
         // [A6b] Privacidade: apps de banco/senhas ficam fora do alcance do agente (não lê, não captura, não toca).
         val protectBox = CheckBox(this).apply { text = "Proteger apps de banco, carteira, autenticador e senhas (o Claude não lê nem mexe neles)"; isChecked = prefs.protectApps }
-        col.addView(speakBox); col.addView(confirmBox); col.addView(protectBox)
+        val soundsBox = CheckBox(this).apply { text = "Som curto de confirmação (feito / esperando seu sim)"; isChecked = prefs.sounds }
+        col.addView(speakBox); col.addView(confirmBox); col.addView(protectBox); col.addView(soundsBox)
+        col.addView(p("Dizer “Jarvis” antes do comando (evita que música, TV ou conversa virem comando):"))
+        val wakeGroup = android.widget.RadioGroup(this)
+        val wakeOpts = linkedMapOf("nunca" to "Não precisa (como no vídeo)", "auto" to "Só quando tiver música tocando", "sempre" to "Sempre")
+        val wakeButtons = wakeOpts.mapValues { (k, label) ->
+            android.widget.RadioButton(this).apply { id = android.view.View.generateViewId(); text = label }.also { wakeGroup.addView(it) }
+        }
+        wakeButtons[prefs.wakeMode]?.let { wakeGroup.check(it.id) }
+        col.addView(wakeGroup)
         fun salvarIa() {
             val mudouChave = keyField.text.toString().filterNot { it.isWhitespace() } != prefs.apiKey
             prefs.apiKey = keyField.text.toString()
@@ -216,6 +225,8 @@ class MainActivity : Activity() {
             prefs.speak = speakBox.isChecked
             prefs.confirmSensitive = confirmBox.isChecked
             prefs.protectApps = protectBox.isChecked
+            prefs.sounds = soundsBox.isChecked
+            wakeButtons.entries.firstOrNull { it.value.id == wakeGroup.checkedRadioButtonId }?.let { prefs.wakeMode = it.key }
             if (mudouChave) getSharedPreferences(SETUP, Context.MODE_PRIVATE).edit().remove("key_test").apply()
         }
         statusKey = p("")
@@ -265,6 +276,10 @@ class MainActivity : Activity() {
                 "Para apagar por voz: \"esquece o atalho bom dia\"."))
         macrosBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(macrosBox)
+        col.addView(p("Apelidos (por voz): \"salva o apelido esposa para o contato Maria Souza\" → \"liga pra esposa\"; " +
+                "\"apelido banco é o app Itaú\" → \"abre o banco\". Para apagar: \"esquece o apelido esposa\"."))
+        val aliasView = p(prefs.aliases.entries.joinToString("\n") { "• ${it.key} → ${it.value.substringAfter('|')}" }.ifBlank { "(nenhum apelido ainda)" })
+        col.addView(aliasView)
 
         // ---------- histórico ----------
         col.addView(h("Histórico"))
