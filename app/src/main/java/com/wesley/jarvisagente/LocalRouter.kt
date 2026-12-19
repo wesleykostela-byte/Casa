@@ -137,6 +137,10 @@ class LocalRouter(private val actions: Actions) {
 
     private fun isScroll(t: String, dir: String): Boolean {
         if (t.split(' ').size > 7) return false
+        // Só é "rolar" se a frase não tiver mais nada além de palavras de rolagem (evita engolir "vai lá embaixo e copia o log").
+        val filler = setOf("rola","rolar","role","desce","descer","desca","sobe","subir","suba","fala","vai","joga","passa","arrasta","puxa",
+            "para","pra","baixo","embaixo","cima","mais","um","pouco","a","o","tela","pagina","la","ai","agora","so","bem","de","novo","isso","lista")
+        if (t.split(' ').any { it !in filler }) return false
         val verb = "^(rola|rolar|role|desce|descer|desca|sobe|subir|suba|fala|vai|joga|passa|arrasta|puxa)\\b".toRegex()
         if (!verb.containsMatchIn(t)) return false
         if (dir == "baixo") return t.contains("baixo") || (t.matches("^(desce|descer|desca)( a tela| mais| mais um pouco| um pouco)?$".toRegex()))

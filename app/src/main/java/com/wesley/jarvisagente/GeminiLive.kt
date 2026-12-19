@@ -82,7 +82,7 @@ class GeminiLive(
 
     override fun onOpen() {
         JLog.i("GEMINI", "Conectado; enviando setup (modelo ${prefs.geminiModel})")
-        ws?.sendText(setupMessage(prefs).toString())
+        ws?.sendText(setupMessage(prefs, !noLanguage).toString())
     }
 
     override fun onText(text: String) {
@@ -107,6 +107,12 @@ class GeminiLive(
         ready = false
         stopAudio()
         if (!active) return
+        // Se recusou o campo de idioma, tenta de novo sem ele.
+        if (!everReady && !noLanguage && (reason.contains("languageCode", true) || reason.contains("speech_config", true) || reason.contains("speechConfig", true))) {
+            JLog.i("GEMINI", "Idioma recusado pelo modelo; conectando sem ele")
+            noLanguage = true
+            reconnect(); return
+        }
         // Fechou logo no início = configuração recusada (modelo/chave/cota). Não fica tentando.
         if (code != 1000 && reason.isNotBlank() && reconnects == 0 && !everReady) {
             active = false
@@ -144,6 +150,7 @@ class GeminiLive(
 
     private fun handleContent(sc: JSONObject) {
         sc.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
+            lastUserSpeechAt = System.currentTimeMillis()
             userLine.append(it); cb.onUserText(userLine.toString().trim())
         }
         sc.optJSONObject("outputTranscription")?.optString("text")?.let { clean(it) }?.takeIf { it.isNotBlank() }?.let {
@@ -182,6 +189,9 @@ class GeminiLive(
     private var lastReq = ""
     private var lastReqAt = 0L
     private var lastResult: Pair<String, Boolean>? = null
+    /** Última vez que o usuário falou algo (transcrição de entrada). Repetição sem fala nova = loop do modelo. */
+    @Volatile private var lastUserSpeechAt = 0L
+    @Volatile private var noLanguage = false
 
     private fun handleToolCall(tc: JSONObject) {
         val calls = tc.optJSONArray("functionCalls") ?: return
@@ -199,10 +209,11 @@ class GeminiLive(
             val pedido = args.optString("pedido")
             taskExec.execute {
                 val key = Actions.normalize(pedido)
-                val dup = key == lastReq && System.currentTimeMillis() - lastReqAt < 4000
+                // Repetido = mesmo pedido e o usuário não falou nada novo desde a última execução.
+                val dup = key == lastReq && lastUserSpeechAt <= lastReqAt
                 val (result, speak) = if (dup && lastResult != null) {
                     JLog.i("GEMINI", "Pedido repetido ignorado: \"$pedido\"")
-                    lastResult!!
+                    "JÁ FEITO. Não chame a ferramenta de novo; espere o usuário pedir outra coisa." to false
                 } else {
                     val r = try { cb.runTask(pedido) } catch (e: Exception) { ("Erro: ${e.message}") to true }
                     lastReq = key; lastReqAt = System.currentTimeMillis(); lastResult = r
@@ -297,7 +308,7 @@ class GeminiLive(
     }
 
     companion object {
-        fun setupMessage(prefs: Prefs): JSONObject {
+        fun setupMessage(prefs: Prefs, withLanguage: Boolean = true): JSONObject {
             val fn = JSONArray()
                 .put(JSONObject()
                     .put("name", "usar_celular")
@@ -320,11 +331,15 @@ class GeminiLive(
     - Quando voltar com falar=true, diga o "resultado" com naturalidade. Se o resultado for uma pergunta (ex.: confirmar envio), faça a pergunta e, quando ele responder, chame usar_celular de novo com a resposta dele.
     - Perguntas de conhecimento geral você mesmo responde, em no máximo 2 frases.
     - Se ele se despedir ou pedir para parar de ouvir, chame encerrar_conversa.
-    - Ignore conversas dele com outras pessoas que claramente não são para você.
+    - Chame usar_celular UMA ÚNICA vez por pedido falado. Nunca repita a mesma chamada sem um pedido novo do usuário, mesmo que o resultado pareça curto.
+- Ignore conversas dele com outras pessoas que claramente não são para você.
+- O usuário fala português do Brasil; interprete tudo como português.
     """.trimIndent()
             return JSONObject().put("setup", JSONObject()
                 .put("model", "models/" + prefs.geminiModel.removePrefix("models/"))
-                .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")))
+                .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")).apply {
+                if (withLanguage) put("speechConfig", JSONObject().put("languageCode", "pt-BR"))
+            })
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
                 .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", fn)))
                 .put("inputAudioTranscription", JSONObject())
@@ -341,7 +356,12 @@ class GeminiLive(
                 override fun onText(text: String) {
                     if (text.contains("setupComplete")) { result = "✅ Gemini Live funcionando (${prefs.geminiModel})"; latch.countDown() }
                 }
-                override fun onClosed(code: Int, reason: String) { result = "❌ Gemini recusou ($code): ${reason.take(200)}"; latch.countDown() }
+                override fun onClosed(code: Int, reason: String) {
+                    result = if (reason.contains("languageCode", true) || reason.contains("speech", true))
+                        "⚠️ Gemini funciona, mas sem o ajuste de idioma (o app conecta sem ele): ${reason.take(120)}"
+                    else "❌ Gemini recusou ($code): ${reason.take(200)}"
+                    latch.countDown()
+                }
                 override fun onFailure(e: Exception) { result = "❌ Falha: ${e.message?.take(200)}"; latch.countDown() }
             }
             val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
