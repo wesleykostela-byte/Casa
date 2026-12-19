@@ -21,14 +21,30 @@ class Observation(
     var imageH: Int,
     val screenW: Int,
     val screenH: Int,
-    val foregroundPackage: String?
+    val foregroundPackage: String?,
+    /** [A6b] Há app protegido (banco, carteira, senhas) na tela: nada dele foi lido e não se manda captura. */
+    val protectedApp: Boolean = false
 ) {
     fun node(id: Int): AccessibilityNodeInfo? = nodes.getOrNull(id)
     /** Fator para converter coordenadas da imagem para pixels reais da tela. */
     val scale: Float get() = if (imageW > 0) screenW.toFloat() / imageW else 1f
 }
 
-class ScreenReader(private val service: AccessibilityService) {
+class ScreenReader(private val service: AccessibilityService, private val protect: () -> Boolean = { true }) {
+
+    /** Recebe o texto de cada observação (o GuardGate usa para conferir links que levam dados da tela). */
+    @Volatile var onObserve: ((String) -> Unit)? = null
+
+    /**
+     * Esconde por um instante as camadas do próprio Jarvis (pílula, bolha, destaque) durante a captura, para o modelo
+     * ver o app e não a pílula "Pensando…" por cima da barra do app. O Overlay implementa; opcional.
+     */
+    interface CaptureGuard {
+        fun beforeCapture()
+        fun afterCapture()
+    }
+
+    @Volatile var captureGuard: CaptureGuard? = null
 
     private val shotExecutor = Executors.newSingleThreadExecutor()
     private var lastShotAt = 0L
@@ -38,11 +54,26 @@ class ScreenReader(private val service: AccessibilityService) {
         val nodes = ArrayList<AccessibilityNodeInfo>()
         val sb = StringBuilder()
         var fgPkg: String? = null
+        var protectedApp = false
 
         val roots = collectRoots()
-        for ((root, label) in roots) {
+        val apps = roots.count { it.second == "app" }
+        for ((root, label, bounds) in roots) {
             if (fgPkg == null && label == "app") fgPkg = root.packageName?.toString()
-            sb.append("== janela: ").append(label).append(" (").append(root.packageName).append(") ==\n")
+            sb.append("== janela: ").append(label).append(" (").append(root.packageName).append(")")
+            // Tela dividida / janela flutuante: diz onde fica cada app.
+            if (apps > 1 && label == "app" && bounds != null)
+                sb.append(" área (").append(bounds.left).append(',').append(bounds.top).append(")-(")
+                    .append(bounds.right).append(',').append(bounds.bottom).append(')')
+            sb.append(" ==\n")
+            // Bancos, carteiras, autenticadores e cofres de senha: nada dessa janela sai do aparelho.
+            if (protect() && Guard.isProtectedApp(root.packageName?.toString())) {
+                protectedApp = true
+                sb.append("(").append(Guard.PROTECTED_NOTE).append(". Diga ao usuário para fazer essa parte ele mesmo.)\n")
+                continue
+            }
+            // Teclado: teclas e sugestões (área de transferência, senhas sugeridas) não vão para a nuvem.
+            if (label == "teclado") { sb.append("(teclado aberto; teclas não listadas)\n"); continue }
             walk(root, 0, nodes, sb)
             if (nodes.size >= MAX_NODES) {
                 sb.append("... (lista cortada)\n"); break
@@ -53,16 +84,18 @@ class ScreenReader(private val service: AccessibilityService) {
         var b64: String? = null
         var iw = 0
         var ih = 0
-        if (withImage) {
+        if (withImage && !protectedApp) {
             val img = captureImage()
             b64 = img.first; iw = img.second; ih = img.third
         }
-        return Observation(nodes, sb.toString(), b64, iw, ih, sw, sh, fgPkg)
+        val text = sb.toString()
+        try { onObserve?.invoke(text) } catch (_: Exception) { }
+        return Observation(nodes, text, b64, iw, ih, sw, sh, fgPkg, protectedApp)
     }
 
     /** Anexa uma captura a uma observação já feita (imagem sob demanda). */
     fun attachImage(o: Observation): Observation {
-        if (o.imageBase64 != null) return o
+        if (o.imageBase64 != null || o.protectedApp) return o   // [A6b] sem captura com app protegido na tela
         val img = captureImage()
         o.imageBase64 = img.first; o.imageW = img.second; o.imageH = img.third
         return o
@@ -73,9 +106,9 @@ class ScreenReader(private val service: AccessibilityService) {
         var b64: String? = null
         var iw = 0
         var ih = 0
-        run {
-            val bmp = screenshot()
-            if (bmp != null) {
+        val bmp = screenshot()
+        if (bmp != null) {
+            try {
                 val maxSide = 1280f
                 val s = minOf(1f, maxSide / maxOf(bmp.width, bmp.height))
                 val scaled = if (s < 1f) Bitmap.createScaledBitmap(
@@ -86,6 +119,7 @@ class ScreenReader(private val service: AccessibilityService) {
                 scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
                 b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                 if (scaled !== bmp) scaled.recycle()
+            } finally {
                 bmp.recycle()
             }
         }
@@ -98,8 +132,8 @@ class ScreenReader(private val service: AccessibilityService) {
         return b.width() to b.height()
     }
 
-    private fun collectRoots(): List<Pair<AccessibilityNodeInfo, String>> {
-        val result = ArrayList<Pair<AccessibilityNodeInfo, String>>()
+    private fun collectRoots(): List<Triple<AccessibilityNodeInfo, String, Rect?>> {
+        val result = ArrayList<Triple<AccessibilityNodeInfo, String, Rect?>>()
         val own = service.packageName
         try {
             val ws = service.windows.sortedByDescending { it.layer }
@@ -113,11 +147,12 @@ class ScreenReader(private val service: AccessibilityService) {
                     AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> continue
                     else -> "outra"
                 }
-                result.add(root to label)
+                val r = Rect(); w.getBoundsInScreen(r)
+                result.add(Triple(root, label, r))
             }
         } catch (_: Exception) { }
         if (result.isEmpty()) {
-            service.rootInActiveWindow?.let { result.add(it to "app") }
+            service.rootInActiveWindow?.let { result.add(Triple(it, "app", null)) }
         }
         // Coloca a janela do app primeiro, depois teclado/sistema.
         return result.sortedBy { if (it.second == "app") 0 else 1 }
@@ -127,7 +162,10 @@ class ScreenReader(private val service: AccessibilityService) {
         if (out.size >= MAX_NODES || depth > 40) return
         if (!n.isVisibleToUser) return
         val r = Rect(); n.getBoundsInScreen(r)
-        val text = n.text?.toString()?.trim().orEmpty()
+        // Campo de senha: o texto nunca sai do aparelho (o Android ainda pode expor o último caractere digitado).
+        // Conteúdo de campo de senha/código/cartão não vai para a nuvem (nem com o "olhinho" ligado).
+        val secret = n.isPassword || NodeGuard.isSecretField(n)
+        val text = if (secret) (if (n.text.isNullOrEmpty()) "" else "‹oculto›") else n.text?.toString()?.trim().orEmpty()
         val desc = n.contentDescription?.toString()?.trim().orEmpty()
         val hint = n.hintText?.toString()?.trim().orEmpty()
         val interesting = text.isNotEmpty() || desc.isNotEmpty() || n.isClickable ||
@@ -144,6 +182,8 @@ class ScreenReader(private val service: AccessibilityService) {
             if (n.isClickable) flags.add("clicável")
             if (n.isLongClickable) flags.add("toque-longo")
             if (n.isEditable) flags.add("editável")
+            if (secret) flags.add("senha: não digitar")
+            if (n.isPassword) flags.add("senha")
             if (n.isScrollable) flags.add("rolável")
             if (n.isCheckable) flags.add(if (n.isChecked) "marcado" else "desmarcado")
             if (n.isSelected) flags.add("selecionado")
@@ -166,29 +206,43 @@ class ScreenReader(private val service: AccessibilityService) {
         return if (one.length > 120) one.take(117) + "..." else one
     }
 
-    /** Captura de tela pelo serviço de acessibilidade (Android 11+), sem MediaProjection. */
+    /**
+     * Captura de tela pelo serviço de acessibilidade (Android 11+), sem MediaProjection.
+     * Interrupção (comando novo, "para") NÃO é engolida: propaga InterruptedException.
+     */
     private fun screenshot(): Bitmap? {
         val wait = 400 - (System.currentTimeMillis() - lastShotAt)
-        if (wait > 0) Thread.sleep(wait)
+        if (wait > 0) Thread.sleep(wait)   // o sistema recusa capturas seguidas (intervalo mínimo ~1/3 s)
         val latch = CountDownLatch(1)
         var bmp: Bitmap? = null
+        val guard = captureGuard
         try {
-            service.takeScreenshot(Display.DEFAULT_DISPLAY, shotExecutor,
-                object : AccessibilityService.TakeScreenshotCallback {
-                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                        try {
-                            val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
-                            bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
-                            hw?.recycle()
-                            result.hardwareBuffer.close()
-                        } catch (_: Exception) { }
-                        latch.countDown()
-                    }
-                    override fun onFailure(errorCode: Int) { latch.countDown() }
-                })
+            guard?.beforeCapture()
+            try {
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, shotExecutor,
+                    object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                            val hb = result.hardwareBuffer
+                            try {
+                                val hw = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
+                                bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                                hw?.recycle()
+                            } catch (_: Exception) {
+                            } finally {
+                                try { hb.close() } catch (_: Exception) { }   // dezenas de MB no tablet: não esperar o GC
+                                latch.countDown()
+                            }
+                        }
+                        override fun onFailure(errorCode: Int) { latch.countDown() }
+                    })
+            } catch (e: Exception) {
+                latch.countDown()
+            }
             latch.await(3, TimeUnit.SECONDS)
-        } catch (_: Exception) { }
-        lastShotAt = System.currentTimeMillis()
+        } finally {
+            guard?.afterCapture()
+            lastShotAt = System.currentTimeMillis()
+        }
         return bmp
     }
 

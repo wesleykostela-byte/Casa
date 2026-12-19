@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -32,6 +34,8 @@ class ListenActivity : Activity() {
 
     private var recognizer: SpeechRecognizer? = null
     private var delivered = false
+    private var cancelAt = 0L          // cancelamento nosso: o ERROR_CLIENT que vem depois não é erro de verdade
+    private var busyRetries = 0
     private lateinit var title: TextView
     private lateinit var heard: TextView
     private lateinit var input: EditText
@@ -77,7 +81,10 @@ class ListenActivity : Activity() {
                 } else false
             }
             setOnTouchListener { _, e ->
-                if (e.action == MotionEvent.ACTION_DOWN) recognizer?.cancel()
+                if (e.action == MotionEvent.ACTION_DOWN && recognizer != null) {
+                    cancelAt = SystemClock.elapsedRealtime(); recognizer?.cancel()
+                    title.text = "Digite e toque em Enviar"
+                }
                 false
             }
         }
@@ -124,10 +131,20 @@ class ListenActivity : Activity() {
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { title.text = "Entendendo…" }
             override fun onError(error: Int) {
+                if (delivered) return
+                if (error == SpeechRecognizer.ERROR_CLIENT && SystemClock.elapsedRealtime() - cancelAt < 800) return
+                // Reconhecedor ainda ocupado (ex.: a escuta contínua acabou de soltar o microfone): tenta de novo sozinho.
+                if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && busyRetries < 2) {
+                    busyRetries++; title.postDelayed({ if (!delivered) startListening() }, 350L * busyRetries); return
+                }
                 title.text = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Não ouvi nada. Toque em 🎤 ou digite."
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Sem internet para a voz. Digite o comando."
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS ->
+                        "Sem internet para a voz. Digite o comando."
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Sem permissão de microfone."
+                    SpeechRecognizer.ERROR_AUDIO -> "O microfone está ocupado (ligação ou outro app). Digite o comando."
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                        "Português indisponível no reconhecimento de voz agora. Digite o comando."
                     else -> "Erro na voz ($error). Toque em 🎤 ou digite."
                 }
             }
@@ -144,9 +161,13 @@ class ListenActivity : Activity() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            // Respostas curtas de confirmação: o reconhecedor prefere estas palavras (API 33+).
+            if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,
+                arrayListOf("sim", "não", "cancela", "pode mandar", "Jarvis"))
         }
         heard.text = ""
         r.startListening(i)
@@ -155,6 +176,7 @@ class ListenActivity : Activity() {
     private fun deliver(text: String?) {
         if (delivered) return
         delivered = true
+        cancelAt = SystemClock.elapsedRealtime()
         recognizer?.cancel()
         val cb = callback
         callback = null

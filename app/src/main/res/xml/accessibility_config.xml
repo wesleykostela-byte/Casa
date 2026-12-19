@@ -4,12 +4,12 @@
      não é ferramenta para deficiência e a marca o deixaria ver/agir em telas marcadas como sensíveis.
      settingsActivity: botão "Configurações" na página do Jarvis em Acessibilidade abre a tela do app. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:canTakeScreenshot="true"
-    android:notificationTimeout="200"
+    android:notificationTimeout="100"
     android:settingsActivity="com.wesley.jarvisagente.MainActivity"
     android:description="@string/acc_desc" />

@@ -74,11 +74,25 @@ class Device(private val ctx: Context) {
         "Preciso do acesso ao Não perturbe. No app Jarvis, toque em Permissões extras."
     }
 
+    /**
+     * Liga/desliga o Não perturbe. false = não deu por aqui (o LocalRouter tenta pelo painel rápido).
+     * Android 15+ com targetSdk 35: a doc de setInterruptionFilter diz que o app NÃO muda mais o filtro global;
+     * a chamada liga/desliga só um AutomaticZenRule do próprio app. Então, ao desligar, confere se o Não perturbe
+     * (do usuário ou de outro modo) continua ativo e, nesse caso, devolve false em vez de dizer que desligou.
+     */
     fun dnd(on: Boolean): Boolean {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (!nm.isNotificationPolicyAccessGranted) return false
         nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
-        return true
+        if (Build.VERSION.SDK_INT < 35) return true
+        val want = { f: Int -> if (on) f != NotificationManager.INTERRUPTION_FILTER_ALL else f == NotificationManager.INTERRUPTION_FILTER_ALL }
+        val end = SystemClock.uptimeMillis() + 400
+        while (true) {
+            val f = try { nm.currentInterruptionFilter } catch (_: Exception) { NotificationManager.INTERRUPTION_FILTER_UNKNOWN }
+            if (f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN && want(f)) return true
+            if (SystemClock.uptimeMillis() >= end) return false
+            Thread.sleep(80)
+        }
     }
 
     // ---------- tela ----------
@@ -87,6 +101,10 @@ class Device(private val ctx: Context) {
 
     private val NO_WRITE = "Preciso da permissão Alterar configurações do sistema. No app Jarvis, toque em Permissões extras."
 
+    /**
+     * Brilho em % DA BARRA do Android (não do valor linear). A barra usa curva gama: gravar 128/255 deixa a barra em
+     * ~87 %; por isso "brilho 50" grava ~22/255 (ver BrightnessCurve). "up"/"down" andam 12 pontos na barra.
+     */
     fun brightness(mode: String, value: Int): String? {
         if (!canWriteSettings) return NO_WRITE
         val cr = ctx.contentResolver
@@ -97,13 +115,15 @@ class Device(private val ctx: Context) {
             }
             Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
             val cur = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128)
-            val v = when (mode) {
-                "max" -> 255
-                "min" -> 5
-                "up" -> cur + 45
-                "down" -> cur - 45
-                else -> Math.round(value.coerceIn(0, 100) * 2.55f)
-            }.coerceIn(3, 255)
+            val curPct = if (GAMMA_SLIDER) BrightnessCurve.toPercent(cur) else Math.round(cur / 2.55f)
+            val pct = when (mode) {
+                "max" -> 100
+                "min" -> 0
+                "up" -> curPct + 12
+                "down" -> curPct - 12
+                else -> value
+            }.coerceIn(0, 100)
+            val v = if (GAMMA_SLIDER) BrightnessCurve.toSetting(pct) else Math.round(pct * 2.55f).coerceIn(3, 255)
             Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, v)
             null
         } catch (e: Exception) { "Não consegui mudar o brilho (${e.javaClass.simpleName})." }
@@ -164,9 +184,16 @@ class Device(private val ctx: Context) {
 
     // ---------- contatos e ligações ----------
 
-    data class Contact(val name: String, val number: String)
+    /** mobile = celular (tipo Celular na agenda, ou número com 9 dígitos começando por 9). */
+    data class Contact(val name: String, val number: String, val mobile: Boolean = false)
 
-    /** null = sem permissão. */
+    /** DDD mais comum na agenda: completa números salvos sem DDD (no Brasil, são da região do próprio usuário). */
+    @Volatile private var defaultDdd: String? = null
+
+    /**
+     * null = sem permissão. Mesma pessoa com vários números: vem primeiro o número principal (marcado na agenda),
+     * depois o celular (para o WhatsApp e para ligar não cair no fixo).
+     */
     fun findContacts(who: String): List<Contact>? {
         if (!has(Manifest.permission.READ_CONTACTS)) return null
         val q = CommandParser.norm(who)
@@ -174,29 +201,35 @@ class Device(private val ctx: Context) {
             .replace(Regex("""^(?:minha|meu)\s+"""), "").trim()
         if (q.isEmpty()) return emptyList()
         val all = ArrayList<Pair<Contact, Int>>()
+        val ddds = HashMap<String, Int>()
         ctx.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER,
-                ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY),
+                ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY, ContactsContract.CommonDataKinds.Phone.TYPE),
             null, null, null
         )?.use { c ->
             while (c.moveToNext()) {
-                val name = c.getString(0) ?: continue
                 val num = c.getString(1) ?: continue
+                PhoneBR.ddd(num)?.let { ddds[it] = (ddds[it] ?: 0) + 1 }
+                val name = c.getString(0) ?: continue
                 val sc = CommandParser.matchScore(q, name)
-                if (sc >= 60) all.add(Contact(name, num) to sc + (if (c.getInt(2) == 1) 1 else 0))
+                if (sc < 60) continue
+                val mobile = c.getInt(3) == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE || PhoneBR.isMobile(num)
+                all.add(Contact(name, num, mobile) to sc + (if (c.getInt(2) == 1) 1 else 0))
             }
         }
+        ddds.maxByOrNull { it.value }?.let { if (it.value >= 3) defaultDdd = it.key }
         if (all.isEmpty()) return emptyList()
         val best = all.maxOf { it.second }
         return all.filter { it.second >= best - 1 }
-            .sortedByDescending { it.second }
+            .sortedWith(compareByDescending<Pair<Contact, Int>> { it.second }.thenByDescending { it.first.mobile })
             .map { it.first }
             .distinctBy { it.name.lowercase() + "|" + it.number.filter(Char::isDigit).takeLast(8) }
     }
 
     @SuppressLint("MissingPermission")
     fun call(number: String): Boolean {
+        if (number.count(Char::isDigit) < 3) return false
         val uri = Uri.fromParts("tel", number, null)
         return try {
             if (has(Manifest.permission.CALL_PHONE)) {
@@ -207,22 +240,13 @@ class Device(private val ctx: Context) {
         } catch (_: Exception) { false }
     }
 
-    /** Número no formato do WhatsApp (55 + DDD + número). */
-    fun whatsappNumber(number: String): String {
-        var d = number.filter(Char::isDigit)
-        if (number.trim().startsWith("+")) return d
-        d = d.trimStart('0')
-        if (d.length == 12 || d.length == 13) {
-            // 0XX DDD...: operadora + DDD + número (ex.: 015 65 9...)
-            if (!d.startsWith("55")) d = d.substring(2)
-        }
-        return if (d.startsWith("55") && d.length >= 12) d else "55$d"
-    }
+    /** Número no formato do WhatsApp (55 + DDD + número). Número salvo sem DDD ganha o DDD mais comum da agenda. */
+    fun whatsappNumber(number: String): String = PhoneBR.whatsapp(number, defaultDdd)
 
     fun openWhatsapp(number: String, text: String): Boolean {
         val uri = Uri.parse("https://api.whatsapp.com/send?phone=" + whatsappNumber(number) + "&text=" + Uri.encode(text))
         val pm = ctx.packageManager
-        val pkg = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { p ->
+        val pkg = WHATSAPP.firstOrNull { p ->
             try { pm.getPackageInfo(p, 0); true } catch (_: Exception) { false }
         } ?: return false
         return try { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
@@ -247,4 +271,15 @@ class Device(private val ctx: Context) {
         }
         ctx.startActivity(i); true
     } catch (_: Exception) { false }
+
+    companion object {
+        /**
+         * A barra de brilho usa a curva gama do AOSP (BrightnessUtils)? Se no aparelho "brilho 50" deixar a barra
+         * bem abaixo do meio, a barra da Samsung é linear: troque para false (volta ao comportamento da v1.0.12).
+         */
+        const val GAMMA_SLIDER = true
+
+        /** Pacotes do WhatsApp (normal e Business), na ordem de preferência. */
+        val WHATSAPP = listOf("com.whatsapp", "com.whatsapp.w4b")
+    }
 }

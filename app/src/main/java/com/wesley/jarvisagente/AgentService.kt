@@ -41,6 +41,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     @Volatile private var pendingAnswer: CountDownLatch? = null
     @Volatile private var answerText: String? = null
     @Volatile private var lastCommand: String? = null
+    /** Nomes que o reconhecimento deve preferir (EXTRA_BIASING_STRINGS / customVocabulary do Gemini). */
+    @Volatile private var vocab: List<String> = emptyList()
     @Volatile private var lastWasMacro = false
     private lateinit var earcons: Earcons
 
@@ -61,7 +63,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         speaker = Speaker(this)
         reader = ScreenReader(this) { prefs.protectApps }
         actions = Actions(this)
-        router = LocalRouter(this, actions, prefs, this, this) { overlay.hideStatus(); overlay.clearHighlight(); overlay.clearMarks() }
+        router = LocalRouter(this, actions, prefs, this, this) { overlay.hideStatus(); overlay.clearHighlight(); overlay.clearMarks(); overlay.hideBubbleFor(1500) }
         // [A6b] Trava: pergunta pela interface real (this); o ClaudeAgent recebe a interface "embrulhada", que registra
         // as perguntas do próprio modelo (ask_user) para não perguntar duas vezes a mesma coisa.
         gate = GuardGate(this, prefs, this, live = { live.isActive }, protectApps = { prefs.protectApps },
@@ -72,21 +74,34 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         agent.gate = gate
         agent.quick = { router.handle(it, fromAgent = true) }
         voice = VoiceSession(this, this)
+        voice.labelCount = { router.marksCount() }
+        voice.busyNow = { busy }
+        Thread({
+            // Nomes dos apps instalados (rótulos curtos) → o reconhecedor erra menos "abre o Nubank", "abre o iFood".
+            val names = try { actions.installedApps().map { it.label }.filter { it.length in 2..30 }.distinct().take(90) } catch (_: Exception) { emptyList() }
+            vocab = names
+            voice.setBiasing(names)
+        }, "vocab").start()
         live = GeminiLive(this, prefs, this)
         overlay = Overlay(this, onTap = { onBubbleTap() }, onLongPress = { openTextInput() })
+        actions.guard = overlay           // gesto do agente nunca toca na bolha nem no "Sim" da confirmação
+        reader.captureGuard = overlay     // a captura que vai para o modelo sai sem a pílula/bolha/destaque
         earcons = Earcons(this)
         overlay.show()
         overlay.status("Jarvis pronto. Toque na bolha para conversar.", 3500)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Thread principal: só anota (barato). Exceção aqui derrubaria o serviço.
+        if (event == null || !::router.isInitialized) return
+        try { router.onScreenEvent(event.eventType, event.packageName?.toString()) } catch (_: Exception) { }
+    }
     override fun onInterrupt() {}
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!::overlay.isInitialized) return
-        router.clearMarks()           // rótulos/grade ficam em posições velhas depois de girar
-        overlay.onScreenChanged()     // traz a bolha de volta para dentro da tela
+        router.clearMarks()           // rótulos/grade ficam em posições velhas depois de girar (a bolha se reposiciona sozinha)
     }
 
     override fun onDestroy() {
@@ -105,22 +120,33 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     // ---------- sessão de voz ----------
 
     private fun onBubbleTap() {
-        // 1º toque durante uma tarefa só interrompe a tarefa; a escuta continua ligada.
+        // 1º toque durante a fala: só cala. Durante uma tarefa: só interrompe a tarefa. A escuta continua ligada.
+        if (speaker.isSpeaking && !busy) { speaker.stop(); overlay.status("Parei de falar.", 1500); return }
         if (busy || pendingAnswer != null) { cancelCurrent("Parei."); return }
         if (voice.active || live.isActive) { stopSession("Escuta desligada."); return }
         speaker.stop()
         overlay.status("Ligando o microfone…")
         if (MicService.running) { onMicReady(); return }
-        try {
-            startActivity(Intent(this, SessionStarterActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
-        } catch (e: Exception) {
-            onMicFailed(e.javaClass.simpleName)
+        // Abre a tela invisível e avisa a falha se em 4 s o microfone não ligar.
+        MicService.launch(this)
+    }
+
+    /** Com o aparelho bloqueado só valem comandos inofensivos (como num assistente na tela de bloqueio). */
+    private fun lockedBlock(text: String): String? {
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (km == null || !km.isKeyguardLocked) return null
+        val ok = when (val c = CommandParser.parse(text)) {
+            is Cmd.Info, is Cmd.Calc, is Cmd.Torch, is Cmd.Media, is Cmd.Timer, is Cmd.Alarm, is Cmd.Help -> true
+            is Cmd.Volume -> true
+            is Cmd.Repeat -> c.cmd is Cmd.Volume || c.cmd is Cmd.Media
+            else -> false
         }
+        return if (ok) null else "Desbloqueie o aparelho para eu fazer isso."
     }
 
     /** Toque longo na bolha: caixa para digitar um comando (sem desligar a escuta). */
     private fun openTextInput() = main.post {
+        agent.prewarm()
         ListenActivity.listen(this, "Digite um comando", textOnly = true) { t ->
             if (!t.isNullOrBlank()) runCommand(t, typed = true)
         }
@@ -193,6 +219,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         pendingAnswer?.countDown()
         pendingAnswer = null
         overlay.clearHighlight()
+        router.clearPending()
         busy = false
         overlay.setState("idle")
         overlay.status(msg, 2500)
@@ -208,7 +235,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     // VoiceSession.Callbacks (thread principal)
 
-    override fun onPartial(text: String) { overlay.status("🎤 $text") }
+    override fun onPartial(text: String) { overlay.status("🎤 $text"); agent.prewarm() }
 
     override fun onFinal(text: String) {
         // Resposta a uma pergunta do agente (ex.: confirmação)?
@@ -260,6 +287,19 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     override fun onIdleTimeout() { stopSession("Desliguei a escuta por inatividade.") }
 
+    /** "Para" dito enquanto o Jarvis falava: cala; se era uma pergunta, conta como "não"; se havia tarefa, cancela. */
+    override fun onBargeIn(text: String) {
+        speaker.stop()
+        pendingAnswer?.let { latch -> answerText = text; latch.countDown() }
+        if (busy) { router.clearPending(); agent.cancel(); current?.cancel(true); busy = false; refreshBubble() }
+        overlay.status("Parei.", 1500)
+    }
+
+    override fun onEngine(info: String) {
+        JLog.i("VOZ", info)
+        if (info.startsWith("Pedi o download")) overlay.status(info, 6000)
+    }
+
     override fun onFatal(message: String) {
         JLog.e("VOZ", "Escuta parou: $message")
         voice.stop(); main.post { if (!voice.active) MicService.stop(this) }   // depois de desfazer o mudo (Android 17)
@@ -302,6 +342,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             main.post { refreshBubble() }
             try {
                 Thread.sleep(if (typed) 300 else 80)
+                lockedBlock(text)?.let { overlay.status(it, 4000); if (prefs.speak && !live.isActive) speakBlocking(it); return@submit }
                 if (CommandParser.norm(text).removePrefix("jarvis ") in AUTOTESTE) {
                     val r = SelfTest.run(this, local = { router.handle(it) }, progress = { overlay.status(it, 5000) })
                     overlay.status(r.lines().firstOrNull { it.startsWith("✗") } ?: "Autoteste concluído: tudo certo (detalhes no log).", 8000)
@@ -335,10 +376,12 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     /** Fala sem o microfone ouvir a própria voz. Só fora da thread principal. */
     private fun speakBlocking(text: String) {
         val wasListening = voice.active
-        if (wasListening) { voice.pause(); Thread.sleep(180) }
-        speaker.say(text, wait = true)
-        if (wasListening) Thread.sleep(250)
-        if (wasListening) voice.resume()
+        if (wasListening) voice.beginSpeaking(text)      // ouve só "para/chega/Jarvis para"; o resto é eco e é descartado
+        try {
+            speaker.say(text, wait = true)
+        } finally {
+            if (wasListening) voice.endSpeaking()        // descarta o que ouviu durante a fala e volta a ouvir em ~150 ms
+        }
     }
 
     // ---------- ClaudeAgent.Ui ----------
@@ -353,9 +396,24 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     override fun showMarks(list: List<Pair<Int, Rect>>, grid: Boolean) { overlay.showMarks(list, grid) }
     override fun clearMarks() { overlay.clearMarks() }
 
+    override fun showConfirm(question: String, seconds: Int) {
+        overlay.confirm(question, seconds) { ans ->
+            when (ans) {
+                // só se a pergunta ainda vale: se o "sim" já veio por voz, o toque não pode interromper o envio em curso
+                true -> if (router.hasPending()) runCommand("sim", typed = true)
+                false -> if (router.hasPending()) runCommand("não", typed = true)
+                null -> router.clearPending()            // o tempo acabou: a pergunta deixa de valer
+            }
+        }
+    }
+    override fun clearConfirm() { overlay.clearConfirm() }
+
     override fun highlight(r: Rect, label: String?) { overlay.highlight(r, label) }
     override fun clearHighlight() { overlay.clearHighlight() }
     override fun tapPulse(x: Float, y: Float) { overlay.tapPulse(x, y) }
+    override fun foregroundPackage(): String? =
+        rootInActiveWindow?.packageName?.toString()?.takeIf { it != packageName }
+            ?: try { windows.firstOrNull { it.isActive }?.root?.packageName?.toString() } catch (_: Exception) { null }
 
     override fun ask(question: String): String? {
         overlay.status(question)
@@ -399,6 +457,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             return "Parei." to false
         }
         val text = resolveAgain(request) ?: return "Não tenho comando para repetir." to true
+        lockedBlock(text)?.let { return it to true }
         val t0 = System.currentTimeMillis()
         overlay.status("“$text”")
         main.post { busy = true; refreshBubble() }
@@ -437,12 +496,14 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         return "Já respondi ao usuário pela voz do aparelho (conteúdo privado da tela). Não repita nem comente; espere o próximo pedido." to false
     }
 
+    override fun vocabulary(): List<String> = vocab
+
     override fun cancelTask() {
         JLog.i("AGENTE", "Cancelado: o usuário fez outro pedido")
         agent.cancel()
     }
 
-    override fun onUserText(text: String) { overlay.status("🎤 $text"); gate.heard(text) }
+    override fun onUserText(text: String) { overlay.status("🎤 $text"); gate.heard(text); agent.prewarm() }
     override fun onAssistantText(text: String) { overlay.status("🤖 $text", 6000) }
 
     override fun onState(state: String) {

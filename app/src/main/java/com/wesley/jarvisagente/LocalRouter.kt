@@ -3,9 +3,13 @@ package com.wesley.jarvisagente
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Rect
+import android.graphics.Region
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.KeyEvent
@@ -28,6 +32,9 @@ class LocalRouter(
     interface MarksUi {
         fun showMarks(list: List<Pair<Int, Rect>>, grid: Boolean)
         fun clearMarks()
+        /** Pílula com botões Sim/Não (Overlay.confirm). Padrão: nada (só voz). */
+        fun showConfirm(question: String, seconds: Int) {}
+        fun clearConfirm() {}
     }
 
     private val device = Device(svc)
@@ -41,7 +48,7 @@ class LocalRouter(
     private class Pending(val question: String, val asked: Long, var expires: Long, val onAnswer: (Pending, String) -> Pair<String, Boolean>?)
     @Volatile private var pending: Pending? = null
 
-    fun clearPending() { pending = null }
+    fun clearPending() { pending = null; marksUi.clearConfirm() }
 
     /**
      * [A6b] Modo Gemini: o "sim" chega reescrito pelo modelo de voz. O AgentService liga isto à transcrição da VOZ DO
@@ -60,6 +67,7 @@ class LocalRouter(
     private fun confirm(question: String, strict: Boolean = false, stillValid: () -> Boolean = { true },
                         action: () -> Pair<String, Boolean>): Pair<String, Boolean> {
         val now = System.currentTimeMillis()
+        marksUi.showConfirm(question, (CONFIRM_TTL_MS / 1000).toInt())
         pending = Pending(question, now, now + CONFIRM_TTL_MS) { p, ans ->
             when (Guard.reply(ans, strict)) {
                 Guard.Reply.YES -> when {
@@ -103,6 +111,7 @@ class LocalRouter(
         if (!fromAgent) {
             pending?.let { p ->
                 pending = null
+                marksUi.clearConfirm()
                 if (System.currentTimeMillis() < p.expires) p.onAnswer(p, raw)?.let { return it }
             }
         }
@@ -131,6 +140,11 @@ class LocalRouter(
             if (fromAgent) throw e
             JLog.i("LOCAL", "${cmd.javaClass.simpleName} → recusado pelo app")
             (e.message ?: "Não posso fazer isso.") to true
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            // Exceção num comando local vira "não resolvi": numa sequência, o Claude recebe só o que falta.
+            JLog.e("LOCAL", "Falha em ${cmd.javaClass.simpleName}", e); null
         }
         if (r != null) {
             val now = System.currentTimeMillis()
@@ -273,20 +287,82 @@ class LocalRouter(
 
     /** Espera a tela trocar/assentar depois de uma ação, antes do próximo comando da sequência. */
     private fun settle(cmd: Cmd, beforePkg: String?) {
-        val launches = cmd is Cmd.OpenApp || cmd is Cmd.OpenUrl || cmd is Cmd.Settings || cmd is Cmd.Camera ||
-                (cmd is Cmd.Global && cmd.action in setOf("home", "recents", "prev_app"))
-        val max = if (launches) 3000L else 1000L
-        val t0 = System.currentTimeMillis()
-        Thread.sleep(if (launches) 400 else if (cmd is Cmd.Tap || cmd is Cmd.Global) 450 else 200)
+        // Volume, mídia, brilho, lanterna, contas...: nada muda na tela, nada a esperar (antes: ~450 ms por passo).
+        if (cmd is Cmd.Volume || cmd is Cmd.Media || cmd is Cmd.Ringer || cmd is Cmd.Brightness || cmd is Cmd.Rotation ||
+            cmd is Cmd.Torch || cmd is Cmd.Info || cmd is Cmd.Calc || cmd is Cmd.Marks || cmd is Cmd.MacroList) return
+        val launches = cmd is Cmd.OpenApp || cmd is Cmd.OpenUrl || cmd is Cmd.Settings || cmd is Cmd.Camera || cmd is Cmd.ShowAlarms ||
+                (cmd is Cmd.Global && cmd.action in setOf("home", "recents", "prev_app", "close_all"))
+        val max = if (launches) 3000L else 1200L
+        val t0 = SystemClock.uptimeMillis()
+        Thread.sleep(if (launches) 400 else if (cmd is Cmd.Tap || cmd is Cmd.Global || cmd is Cmd.Number) 350 else 150)
         var lastSig = Int.MIN_VALUE; var stable = 0
-        while (System.currentTimeMillis() - t0 < max) {
+        while (SystemClock.uptimeMillis() - t0 < max) {
             val root = svc.rootInActiveWindow
             val pkg = root?.packageName?.toString()
-            if (launches && cmd !is Cmd.Global && pkg == beforePkg && System.currentTimeMillis() - t0 < 1500) { Thread.sleep(120); continue }
+            if (launches && cmd !is Cmd.Global && pkg == beforePkg && SystemClock.uptimeMillis() - t0 < 1500) { Thread.sleep(100); continue }
             val sig = if (root == null) -1 else (pkg.hashCode() * 31 + root.childCount) * 31 + root.windowId
-            if (sig == lastSig) { if (++stable >= 2) break } else { stable = 0; lastSig = sig }
-            Thread.sleep(120)
+            if (sig == lastSig) stable++ else { stable = 0; lastSig = sig }
+            // assentou: janela estável em 2 leituras E nenhum evento de conteúdo de outro app nos últimos 200 ms
+            if (stable >= 2 && SystemClock.uptimeMillis() - lastEventAt >= 200) break
+            Thread.sleep(100)
         }
+    }
+
+    /** Repete [f] a cada [stepMs] até devolver algo não nulo ou acabar o tempo. */
+    private fun <T> waitFor(maxMs: Long, stepMs: Long = 100, f: () -> T?): T? {
+        val end = SystemClock.uptimeMillis() + maxMs
+        while (true) {
+            f()?.let { return it }
+            if (SystemClock.uptimeMillis() >= end) return null
+            Thread.sleep(stepMs)
+        }
+    }
+
+    // ---------- eventos de acessibilidade (AgentService.onAccessibilityEvent) ----------
+
+    @Volatile private var lastEventAt = 0L
+    private val appHistory = ArrayDeque<String>()            // apps que estiveram na frente, mais recente no fim
+    private val launchable = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    @Volatile private var homePkg: String? = null
+
+    /**
+     * Chamado na thread principal a cada evento (tem de ser barato): guarda a hora do último evento (settle), o
+     * histórico de apps ("app anterior") e, com números/grade na tela, agenda refazer os rótulos fora da thread principal.
+     */
+    fun onScreenEvent(type: Int, pkg: String?) {
+        if (pkg == null || pkg == svc.packageName) return
+        lastEventAt = SystemClock.uptimeMillis()
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) noteApp(pkg)
+        if (marks.isNotEmpty()) scheduleMarksRefresh()
+    }
+
+    private fun noteApp(pkg: String) {
+        if (pkg == "com.android.systemui") return
+        var home = homePkg
+        if (home == null) {
+            home = try {
+                svc.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
+            } catch (_: Exception) { null }
+            homePkg = home
+        }
+        if (pkg == home || pkg == "com.sec.android.app.launcher") return
+        // só apps com ícone (teclado, diálogos de permissão e telas do sistema não entram)
+        if (!launchable.getOrPut(pkg) { try { svc.packageManager.getLaunchIntentForPackage(pkg) != null } catch (_: Exception) { false } }) return
+        synchronized(appHistory) {
+            appHistory.remove(pkg); appHistory.addLast(pkg)
+            while (appHistory.size > 6) appHistory.removeFirst()
+        }
+    }
+
+    /** App anterior: o último app na frente antes do atual (pelos eventos); sem histórico, dois "recentes" seguidos. */
+    private fun prevApp(): Boolean {
+        val cur = foregroundPkg()
+        val prev = synchronized(appHistory) { appHistory.lastOrNull { it != cur } }
+        if (prev != null && actions.launchPackage(prev)) return true
+        if (!actions.recents()) return false
+        waitFor(1200) { foregroundPkg()?.takeIf { isLauncher(it) } }   // espera a tela de recentes abrir
+        Thread.sleep(150)
+        return actions.recents()
     }
 
     private fun exec(cmd: Cmd, fromAgent: Boolean): Pair<String, Boolean>? = when (cmd) {
@@ -318,8 +394,8 @@ class LocalRouter(
         is Cmd.Settings -> settings(cmd.key)
         is Cmd.Tap -> tap(cmd.target, cmd.long, fromAgent)
         is Cmd.Highlight -> highlight(cmd.target)
-        is Cmd.Type -> type(cmd.text, cmd.submit, cmd.append)
-        is Cmd.Field -> field(cmd.action)
+        is Cmd.Type -> if (fromAgent && cmd.submit) null else type(cmd.text, cmd.submit, cmd.append)
+        is Cmd.Field -> if (fromAgent && cmd.action == "send") null else field(cmd.action)
         is Cmd.Call -> if (fromAgent) null else call(cmd.who)
         is Cmd.Message -> if (fromAgent) null else message(cmd.who, cmd.text)
         is Cmd.Phone -> if (fromAgent) null else phone(cmd.action == "answer")
@@ -495,13 +571,13 @@ class LocalRouter(
             "home" -> actions.home()
             "recents" -> actions.recents()
             "notifications" -> actions.notifications()
-            "close_shade" -> actions.global(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            "close_shade" -> actions.dismissShade()
             "quick_settings" -> actions.quickSettings()
             "lock" -> actions.global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
             "screenshot" -> { clearMarks(); hideOverlay(); Thread.sleep(250); actions.takeScreenshotToGallery() }
             "split" -> actions.global(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
             "power" -> actions.global(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
-            "prev_app" -> { actions.recents(); Thread.sleep(400); actions.recents() }
+            "prev_app" -> prevApp()
             "close_all" -> return closeAll()
             else -> false
         }
@@ -509,14 +585,14 @@ class LocalRouter(
     }
 
     private fun closeAll(): Pair<String, Boolean>? {
-        actions.recents(); Thread.sleep(900)
-        for (t in listOf("fechar tudo", "fechar todos", "limpar tudo", "close all", "clear all")) {
-            pick(find(t))?.takeIf { it.score >= 88 }?.let { actions.tapNode(it.node); return "Apps fechados." to false }
-        }
-        return null // a tela de recentes fica aberta e o Claude resolve
+        if (!actions.recents()) return null
+        val names = listOf("fechar tudo", "fechar todos", "limpar tudo", "close all", "clear all")
+        val h = waitFor(1500, 150) { names.firstNotNullOfOrNull { t -> pick(find(t))?.takeIf { it.score >= 88 } } }
+            ?: return null // a tela de recentes fica aberta e o Claude resolve
+        return if (actions.tapNode(h.node)) "Apps fechados." to false else null
     }
 
-    private fun dismissShade() { actions.global(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE); Thread.sleep(250) }
+    private fun dismissShade() { actions.dismissShade(); Thread.sleep(250) }
 
     // ---------- rolagem e gestos ----------
 
@@ -605,48 +681,91 @@ class LocalRouter(
         val word = if (on) "ligado" else "desligado"
         if (what == "dnd" && device.dnd(on)) return "$nice $word." to false
         val names = QS_NAMES[what] ?: return null
-        actions.quickSettings(); Thread.sleep(850)
-        var tile = findToggle(names)
-        if (tile == null) { actions.swipe("right"); Thread.sleep(650); tile = findToggle(names) }
-        val before = tile?.let { stateOf(it) }
-        if (tile == null || before == null) {
-            dismissShade(); openSettingsFor(what)
-            return null // o Claude termina na tela de configurações
+        actions.quickSettings()
+        var closed = false
+        fun close() { closed = true; dismissShade() }
+        try {
+            // Sonda o painel enquanto ele abre (antes: 850 ms fixos). Não está na 1ª página: rola o PRÓPRIO painel
+            // (antes: deslize no meio da tela, que no tablet pode cair na barra de brilho ou no player).
+            var scan: QsScan? = null
+            var tile: AccessibilityNodeInfo? = null
+            val t0 = SystemClock.uptimeMillis()
+            var lastCount = -1
+            while (true) {
+                val s = scanQs(names); scan = s
+                if (s.tile != null) { tile = s.tile; break }
+                val elapsed = SystemClock.uptimeMillis() - t0
+                // painel já aberto e parado (mesma quantidade de botões) e o pedido não está nesta página
+                if (elapsed >= 450 && s.toggleCount >= 4 && s.toggleCount == lastCount) break
+                if (elapsed >= 1500) break
+                lastCount = s.toggleCount
+                Thread.sleep(100)
+            }
+            if (tile == null) {
+                val s = scan
+                if (s?.pager != null && nextQsPage(s.pager, s.pagerRect)) tile = waitFor(1000) { scanQs(names).tile }
+            }
+            val found = tile
+            val before = found?.let { stateOf(it) }
+            if (found == null || before == null) {
+                close(); openSettingsFor(what)
+                return null // o Claude termina na tela de configurações
+            }
+            if (before == on) { close(); return "$nice já está $word." to true }
+            if (!found.performAction(AccessibilityNodeInfo.ACTION_CLICK)) actions.tapNode(found)
+            // Alguns botões passam por "ligando…": espera o estado novo (até 2 s) em vez de 800 ms fixos.
+            val after = waitFor(2000) { found.refresh(); stateOf(found)?.takeIf { it == on } } ?: stateOf(found)
+            close()
+            if (after == on) return "$nice $word." to false
+            openSettingsFor(what)
+            return null
+        } finally {
+            if (!closed) actions.dismissShade()   // interrompido ("para", outro comando): não deixa o painel aberto
         }
-        if (before == on) { dismissShade(); return "$nice já está $word." to true }
-        if (!tile.performAction(AccessibilityNodeInfo.ACTION_CLICK)) actions.tapNode(tile)
-        Thread.sleep(800)
-        tile.refresh()
-        val after = stateOf(tile)
-        dismissShade()
-        if (after == on) return "$nice $word." to false
-        openSettingsFor(what)
-        return null
     }
 
-    private fun findToggle(names: List<String>): AccessibilityNodeInfo? {
+    private class QsScan(val tile: AccessibilityNodeInfo?, val pager: AccessibilityNodeInfo?, val pagerRect: Rect?, val toggleCount: Int)
+
+    /**
+     * Uma varredura do painel rápido: o botão pedido (casamento ESTRITO: "Roteador Wi‑Fi", "Chamadas Wi‑Fi" e
+     * "Economia de dados" não casam mais) e o contêiner rolável que contém os botões (para ir à página seguinte).
+     */
+    private fun scanQs(names: List<String>): QsScan {
         var best: AccessibilityNodeInfo? = null
         var bestScore = 0
+        val toggles = ArrayList<Rect>()
+        val scrollables = ArrayList<Pair<AccessibilityNodeInfo, Rect>>()
         walkAll(onlyPkg = "com.android.systemui") { n, _ ->
-            if (!(n.isCheckable || !stateDesc(n).isNullOrBlank())) return@walkAll
-            val label = labelsOf(n).joinToString(" ").ifBlank { childText(n) }
-            val sc = names.maxOf { CommandParser.matchScore(CommandParser.norm(it), label) }
-            if (sc >= 78 && sc > bestScore) { best = n; bestScore = sc }
+            if (n.isScrollable) scrollables.add(n to Rect().also { n.getBoundsInScreen(it) })
+            val labels = labelsOf(n)
+            val child = if (labels.isEmpty()) childText(n) else ""
+            // botão liga/desliga: marcável, com estado ("Ligado"), ou clicável com o estado escrito no rótulo
+            val looksToggle = n.isCheckable || !stateDesc(n).isNullOrBlank() ||
+                    (n.isClickable && ToggleMatch.stateFromText(labels.joinToString(" ") + " " + child) != null)
+            if (!looksToggle) return@walkAll
+            toggles.add(Rect().also { n.getBoundsInScreen(it) })
+            val sc = ToggleMatch.score(names, *(labels + child).toTypedArray())
+            if (sc >= 90 && sc > bestScore) { best = n; bestScore = sc }
         }
-        return best
+        val pager = scrollables.filter { (_, r) -> toggles.count { r.contains(it) } >= 2 }
+            .minByOrNull { (_, r) -> r.width().toLong() * r.height() }
+        return QsScan(best, pager?.first, pager?.second, toggles.size)
+    }
+
+    private fun nextQsPage(pager: AccessibilityNodeInfo, r: Rect?): Boolean {
+        if (actions.scrollNode(pager, "right")) { Thread.sleep(300); return true }
+        if (r != null && r.width() > 100 && r.height() > 100 && actions.swipeIn(r, "right")) { Thread.sleep(400); return true }
+        return false
     }
 
     private fun stateDesc(n: AccessibilityNodeInfo): String? =
         if (Build.VERSION.SDK_INT >= 30) n.stateDescription?.toString() else null
 
+    /** Estado do botão: marcado/desmarcado; senão a descrição de estado ("Ligado"); senão o que o rótulo diz por último. */
     private fun stateOf(n: AccessibilityNodeInfo): Boolean? {
         if (n.isCheckable) return n.isChecked
-        val s = " " + CommandParser.norm(listOfNotNull(stateDesc(n), n.contentDescription?.toString(), n.text?.toString()).joinToString(" ")) + " "
-        return when {
-            Regex(""" (?:desligad[oa]|desativad[oa]|off|inativ[oa]) """).containsMatchIn(s) -> false
-            Regex(""" (?:ligad[oa]|ativad[oa]|on|ativ[oa]) """).containsMatchIn(s) -> true
-            else -> null
-        }
+        ToggleMatch.stateFromText(stateDesc(n))?.let { return it }
+        return ToggleMatch.stateFromText(listOfNotNull(n.contentDescription?.toString(), n.text?.toString()).joinToString(" ") + " " + childText(n))
     }
 
     private fun childText(n: AccessibilityNodeInfo): String {
@@ -763,8 +882,11 @@ class LocalRouter(
             val pkg = foregroundPkg()
             val asked = CommandParser.norm(h.label)
             return confirm("Confirma tocar em “${h.label.take(40)}”?", strict = Guard.isStrict(hit.cat), stillValid = { foregroundPkg() == pkg }) {
-                pick(find(target))?.takeIf { CommandParser.norm(it.label) == asked }?.let { doTap(it, long) }
-                    ?: ("Não achei mais “${h.label.take(40)}” na tela." to true)
+                // O "sim" pode chegar depois: só toca se for o MESMO item, visível e no mesmo lugar.
+                val r0 = Rect(h.rect)
+                val same = actions.fresh(h.node) && Rect().also { h.node.getBoundsInScreen(it) }.let { Rect.intersects(it, r0) } &&
+                        labelsOf(h.node).any { CommandParser.norm(it) == asked }
+                if (same) doTap(h, long) else "A tela mudou; não toquei em “${h.label.take(40)}”." to true
             }
         }
         return doTap(h, long)
@@ -790,8 +912,8 @@ class LocalRouter(
     private fun doTap(h: Hit, long: Boolean): Pair<String, Boolean> {
         ui.clearHighlight()
         ui.tapPulse(h.rect.exactCenterX(), h.rect.exactCenterY())
-        if (long) actions.longPressNode(h.node) else actions.tapNode(h.node)
-        return "Toquei em “${h.label.take(40)}”." to false
+        if (if (long) actions.longPressNode(h.node) else actions.tapNode(h.node)) return "Toquei em “${h.label.take(40)}”." to false
+        return (if (!h.node.isEnabled) "“${h.label.take(40)}” está desativado." else "Não consegui tocar em “${h.label.take(40)}”.") to true
     }
 
     private fun highlight(target: String): Pair<String, Boolean>? {
@@ -838,16 +960,21 @@ class LocalRouter(
         f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
 
     /** Aperta o botão de enviar da conversa aberta (WhatsApp, Mensagens...). */
-    private fun pressSend(): Boolean {
+    private fun pressSend(only: List<String>? = null): Boolean {
+        // Só no app pedido ou, sem pedido, no app ATIVO: na tela dividida, "Enviar" do outro app (e-mail) não conta.
+        val onlyPkgs = only ?: foregroundPkg()?.let { listOf(it) }
         val root = svc.rootInActiveWindow
-        if (root != null) for (id in SEND_IDS) {
+        if (root != null && (onlyPkgs == null || root.packageName?.toString() in onlyPkgs)) for (id in SEND_IDS) {
             root.findAccessibilityNodeInfosByViewId(id)?.firstOrNull { it.isVisibleToUser && it.isEnabled }?.let {
                 val r = Rect(); it.getBoundsInScreen(r); ui.tapPulse(r.exactCenterX(), r.exactCenterY())
                 return actions.tapNode(it)
             }
         }
         for (t in listOf("enviar", "enviar mensagem", "send")) {
-            pick(find(t))?.takeIf { it.score >= 88 && it.node.isEnabled }?.let { doTap(it, false); return true }
+            pick(find(t))?.takeIf { it.score >= 88 && it.node.isEnabled && (onlyPkgs == null || it.node.packageName?.toString() in onlyPkgs) }?.let {
+                ui.clearHighlight(); ui.tapPulse(it.rect.exactCenterX(), it.rect.exactCenterY())
+                return actions.tapNode(it.node)
+            }
         }
         return false
     }
@@ -885,42 +1012,71 @@ class LocalRouter(
 
     private fun sendWhats(c: Device.Contact, text: String, ask: Boolean): Pair<String, Boolean> {
         if (!device.openWhatsapp(c.number, text)) return "Não consegui abrir o WhatsApp para ${c.name}." to true
-        Thread.sleep(2200)
+        // Só segue com o WhatsApp NA FRENTE (antes, depois de 2,2 s fixos, "Enviar" podia ser o botão do app anterior).
+        if (waitFor(6000) { foregroundPkg()?.takeIf { it in Device.WHATSAPP } } == null)
+            return "O WhatsApp não abriu a conversa com ${c.name}." to true
         val send = {
-            var ok = false
-            for (i in 0 until 6) { if (pressSend()) { ok = true; break }; Thread.sleep(500) }
-            if (ok) "Enviado para ${c.name}." to false
+            // Na hora de enviar (o "sim" pode vir até o fim do prazo): ainda é a conversa certa, com o texto no campo?
+            if (waitFor(4000) { whatsReady(c.name, text).takeIf { it } } != true)
+                "A conversa com ${c.name} não está mais aberta com a mensagem pronta; não enviei." to true
+            else if (waitFor(3000) { pressSend(Device.WHATSAPP).takeIf { it } } == true) "Enviado para ${c.name}." to false
             else "Abri a conversa com ${c.name} e a mensagem pronta, mas não achei o botão de enviar." to true
         }
-        // [A6b] Se o usuário saiu do WhatsApp antes de responder, o "sim" não aperta o Enviar de outra tela.
+        // Se o usuário saiu do WhatsApp antes de responder, o "sim" não aperta o Enviar de outra tela.
         return if (ask) confirm("Mando “$text” para ${c.name}?", stillValid = { foregroundPkg() in WHATSAPP }) { send() } else send()
+    }
+
+    /** Repete check() até devolver algo não nulo ou o prazo acabar. */
+    private fun <T> waitFor(ms: Long, check: () -> T?): T? {
+        val end = System.currentTimeMillis() + ms
+        while (true) {
+            try { check()?.let { return it } } catch (_: Exception) {}
+            if (System.currentTimeMillis() >= end) return null
+            Thread.sleep(150)
+        }
+    }
+
+    /** WhatsApp na frente, nome do contato na tela e o campo de mensagem com exatamente o texto pedido. */
+    private fun whatsReady(name: String, text: String): Boolean {
+        if (foregroundPkg() !in Device.WHATSAPP) return false
+        val want = CommandParser.norm(text)
+        val nn = CommandParser.norm(name)
+        var hasText = false; var hasName = false
+        walkAll { n, _ ->
+            if (n.packageName?.toString() !in Device.WHATSAPP) return@walkAll
+            if (n.isEditable) { if (CommandParser.norm(n.text?.toString().orEmpty()) == want) hasText = true; return@walkAll }
+            if (!hasName && labelsOf(n).any { CommandParser.matchScore(nn, it) >= 78 }) hasName = true
+        }
+        return hasText && hasName
     }
 
     private fun phone(answer: Boolean): Pair<String, Boolean>? {
         if (device.phone(answer)) return done
         val names = if (answer) listOf("atender", "aceitar") else listOf("encerrar chamada", "encerrar", "desligar", "recusar")
-        for (t in names) pick(find(t))?.takeIf { it.score >= 88 }?.let { return doTap(it, false) }
+        for (t in names) pick(find(t))?.takeIf { it.score >= 88 }?.let { h -> doTap(h, false)?.let { return it } }
         return null
     }
 
     private fun camera(selfie: Boolean, shoot: Boolean): Pair<String, Boolean>? {
         if (!device.camera(selfie)) return null
         if (!shoot) return done
-        Thread.sleep(2200)
-        for (t in listOf("tirar foto", "capturar", "obturador", "botao do obturador", "shutter", "tirar uma foto")) {
-            pick(find(t))?.takeIf { it.score >= 88 }?.let { actions.tapNode(it.node); return "Foto tirada." to false }
-        }
+        Thread.sleep(1500)   // a prévia da câmera precisa estar pronta; botão visível antes disso não tira foto
+        val names = listOf("tirar foto", "capturar", "obturador", "botao do obturador", "shutter", "tirar uma foto")
+        val h = waitFor(3000, 200) { names.firstNotNullOfOrNull { t -> pick(find(t))?.takeIf { it.score >= 88 } } }
+        if (h != null && actions.tapNode(h.node)) return "Foto tirada." to false
         return null // o Claude olha a câmera e aperta o botão
     }
 
     // ---------- rótulos numerados e grade ----------
 
-    private class Mark(val n: Int, val node: AccessibilityNodeInfo?, val rect: Rect)
+    private class Mark(val n: Int, val node: AccessibilityNodeInfo?, val rect: Rect, val sig: String? = null)
     @Volatile private var marks: List<Mark> = emptyList()
     @Volatile private var marksUntil = 0L
 
     private fun marksOn() = marks.isNotEmpty() && System.currentTimeMillis() < marksUntil
-    private fun usesMarks(cmd: Cmd) = cmd is Cmd.Number || cmd is Cmd.Marks || cmd is Cmd.Tap
+    /** Quantos rótulos/quadros numerados estão valendo agora (0 = nenhum). Usado pela voz para executar "sete" no parcial. */
+    fun marksCount(): Int = if (marksOn()) marks.size else 0
+    private fun usesMarks(cmd: Cmd) = cmd is Cmd.Number || cmd is Cmd.Marks || cmd is Cmd.Tap || cmd is Cmd.Scroll
 
     /** "o segundo", "a terceira", "o último" → número do rótulo (só quando há rótulos na tela). */
     private fun ordinal(raw: String): Int? {
@@ -933,20 +1089,90 @@ class LocalRouter(
         }
     }
 
+    @Volatile private var marksGrid = false
+    @Volatile private var marksScreen: Rect? = null
+    private val marksLock = Any()
+    private var marksGen = 0                 // muda a cada setMarks/clearMarks: refação atrasada não ressuscita rótulos
+    private val marksExec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+    private var marksJob: java.util.concurrent.ScheduledFuture<*>? = null
+    private var marksExpiry: java.util.concurrent.ScheduledFuture<*>? = null
+    @Volatile private var marksRefreshedAt = 0L
+
     fun clearMarks() {
-        if (marks.isEmpty()) return
-        marks = emptyList()
+        synchronized(marksLock) {
+            marksGen++
+            marksJob?.cancel(false); marksJob = null
+            marksExpiry?.cancel(false); marksExpiry = null
+            if (marks.isEmpty()) return
+            marks = emptyList()
+        }
         marksUi.clearMarks()
     }
 
     private fun setMarks(list: List<Mark>, grid: Boolean) {
-        marks = list
-        marksUntil = System.currentTimeMillis() + 60_000
+        synchronized(marksLock) {
+            marksGen++
+            marks = list
+            marksGrid = grid
+            marksScreen = screen()
+            marksUntil = System.currentTimeMillis() + 60_000
+            marksJob?.cancel(false); marksJob = null
+            marksExpiry?.cancel(false)
+            val gen = marksGen
+            marksExpiry = marksExec.schedule({ expireMarks(gen) }, 60, java.util.concurrent.TimeUnit.SECONDS)
+        }
         marksUi.showMarks(list.map { it.n to it.rect }, grid)
+    }
+
+    private fun expireMarks(gen: Int) {
+        synchronized(marksLock) {
+            if (gen != marksGen || marks.isEmpty()) return
+            marksGen++
+            marks = emptyList()
+            marksJob?.cancel(false); marksJob = null
+        }
+        marksUi.clearMarks()
+    }
+
+    /** Tela mudou com os rótulos à mostra: refaz 300 ms depois do último evento (no máximo 1 vez a cada 700 ms). */
+    private fun scheduleMarksRefresh() {
+        synchronized(marksLock) {
+            if (marks.isEmpty()) return
+            marksJob?.cancel(false)
+            val gen = marksGen
+            val wait = maxOf(300L, 700L - (SystemClock.uptimeMillis() - marksRefreshedAt))
+            marksJob = marksExec.schedule({ refreshMarks(gen) }, wait, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun refreshMarks(gen: Int) {
+        try {
+            marksRefreshedAt = SystemClock.uptimeMillis()
+            val grid = marksGrid
+            val list = if (grid) gridMarks() else collectNumberMarks()
+            synchronized(marksLock) {
+                if (gen != marksGen || marks.isEmpty()) return
+                val old = marks
+                if (list.size == old.size && list.indices.all { list[it].rect == old[it].rect && list[it].sig == old[it].sig }) return   // nada mudou
+                if (list.isEmpty()) { marksUi.clearMarks(); marks = emptyList(); return }
+                marks = list
+                marksScreen = screen()
+            }
+            marksUi.showMarks(list.map { it.n to it.rect }, grid)
+        } catch (e: Exception) {
+            JLog.e("LOCAL", "Falha ao refazer os números", e)
+        }
     }
 
     /** Um número em cada item tocável visível (como o Voice Access): depois é só dizer o número. */
     private fun showNumbers(): Pair<String, Boolean> {
+        val list = collectNumberMarks()
+        if (list.isEmpty()) return "Não achei itens tocáveis nesta tela. Tente “mostra a grade”." to true
+        setMarks(list, grid = false)
+        return "Diga o número." to false
+    }
+
+    private fun collectNumberMarks(): List<Mark> {
         val scr = screen()
         val dens = svc.resources.displayMetrics.density
         val minSide = (14 * dens).toInt()
@@ -963,11 +1189,9 @@ class LocalRouter(
             if (found.any { same(it.second, r) }) return@walkAll
             found.add(n to r)
         }
-        if (found.isEmpty()) return "Não achei itens tocáveis nesta tela. Tente “mostra a grade”." to true
         val row = (28 * dens).toInt().coerceAtLeast(1)
         val sorted = found.sortedWith(compareBy<Pair<AccessibilityNodeInfo, Rect>> { it.second.top / row }.thenBy { it.second.left }).take(150)
-        setMarks(sorted.mapIndexed { i, (n, r) -> Mark(i + 1, n, r) }, grid = false)
-        return "Diga o número." to false
+        return sorted.mapIndexed { i, (n, r) -> Mark(i + 1, n, r, markSig(n)) }
     }
 
     private fun same(a: Rect, b: Rect): Boolean {
@@ -982,6 +1206,11 @@ class LocalRouter(
 
     /** Grade numerada sobre a tela toda, para o que não tem item de acessibilidade (mapa, foto, jogo). */
     private fun showGrid(): Pair<String, Boolean> {
+        setMarks(gridMarks(), grid = true)
+        return "Diga o número do quadro." to false
+    }
+
+    private fun gridMarks(): List<Mark> {
         val scr = screen()
         val dens = svc.resources.displayMetrics.density
         val cells = 140.0 * Math.pow(2.0, gridLevel.toDouble())
@@ -994,29 +1223,65 @@ class LocalRouter(
         for (y in 0 until rows) for (x in 0 until cols) {
             list.add(Mark(n++, null, Rect((scr.left + x * cw).toInt(), (scr.top + y * ch).toInt(), (scr.left + (x + 1) * cw).toInt(), (scr.top + (y + 1) * ch).toInt())))
         }
-        setMarks(list, grid = true)
-        return "Diga o número do quadro." to false
+        return list
     }
 
     private fun number(n: Int, explicit: Boolean, long: Boolean): Pair<String, Boolean>? {
         if (marksOn()) {
             val mk = marks.firstOrNull { it.n == n } ?: return "Não tem o número $n na tela." to true
+            // A tela girou (grade) ou o item saiu do lugar onde o número foi desenhado (rolou, mudou):
+            // refaz os números e pede de novo, em vez de tocar no item que ERA o número n.
+            if (marksScreen != null && marksScreen != screen()) return redoMarks()
+            val node = mk.node
+            if (node != null) {
+                val now = if (actions.fresh(node)) Rect().also { node.getBoundsInScreen(it) } else null
+                if (now == null || overlap(now, mk.rect) < 50 || (mk.sig != null && markSig(node) != mk.sig)) return redoMarks()
+            }
             clearMarks()
             val x = mk.rect.exactCenterX(); val y = mk.rect.exactCenterY()
             ui.clearHighlight(); ui.tapPulse(x, y)
-            val node = mk.node?.takeIf { try { it.refresh() && it.isVisibleToUser } catch (_: Exception) { false } }
-            when {
+            val ok = when {
                 node != null && long -> actions.longPressNode(node)
                 node != null -> actions.tapNode(node)
                 long -> actions.gesture(x, y, x, y, 800)
                 else -> actions.tapXY(x, y)
             }
-            return done
+            return if (ok) done else "Não consegui tocar no $n." to true
         }
         clearMarks()
         if (!explicit) return null   // número solto sem rótulos na tela: o Claude decide pelo contexto
         return pick(find(n.toString()))?.takeIf { it.score >= 100 }?.let { doTap(it, long) }
     }
+
+    /** Os números ficaram velhos: desenha de novo e pede o número outra vez. */
+    private fun redoMarks(): Pair<String, Boolean> {
+        val r = if (marksGrid) showGrid() else showNumbers()
+        return (if (marks.isEmpty()) r.first else "A tela mudou e os números foram refeitos. Diga o número de novo.") to true
+    }
+
+    /** Texto do item e dos filhos diretos (o que o usuário lê nele), para saber se a view passou a mostrar outro item. */
+    private fun markSig(n: AccessibilityNodeInfo): String =
+        try { (labelsOf(n).joinToString("|") + "|" + childText(n)).take(120) } catch (_: Exception) { "" }
+
+    /** % da área do menor retângulo coberta pela interseção dos dois. */
+    private fun overlap(a: Rect, b: Rect): Int {
+        val i = Rect(a)
+        if (!i.intersect(b)) return 0
+        val small = minOf(a.width().toLong() * a.height(), b.width().toLong() * b.height()).coerceAtLeast(1)
+        return (i.width().toLong() * i.height() * 100 / small).toInt()
+    }
+
+    /**
+     * Regiões tocáveis das janelas (sem ler a árvore: só a lista de janelas), para descartar itens que estão
+     * ATRÁS de outra janela (diálogo, painel, teclado). Android 13+: região tocável (um toast não cobre nada).
+     */
+    private fun touchCovers(): List<Pair<Int, Region>> = try {
+        svc.windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.map { w ->
+            val reg = Region()
+            if (Build.VERSION.SDK_INT >= 33) w.getRegionInScreen(reg) else reg.set(Rect().also { w.getBoundsInScreen(it) })
+            w.layer to reg
+        }
+    } catch (_: Exception) { emptyList() }
 
     /** Janelas com conteúdo (para saber o que está por cima do quê). */
     private fun windowCovers(): List<Pair<Int, Rect>> = try {
@@ -1071,6 +1336,7 @@ class LocalRouter(
         val t = CommandParser.cleanTarget(target)
         if (t.isEmpty()) return emptyList()
         val scr = screen()
+        val covers = touchCovers()
         val hits = ArrayList<Hit>()
         var order = 0
         walkAll { n, layer ->
@@ -1081,10 +1347,21 @@ class LocalRouter(
             if (sc < 60) return@walkAll
             val r = Rect(); n.getBoundsInScreen(r)
             if (r.width() < 2 || r.height() < 2 || !Rect.intersects(r, scr)) return@walkAll
+            // atrás de um diálogo/painel/teclado: o usuário não vê, e ACTION_CLICK tocaria "por baixo"
+            if (covers.any { it.first > layer && it.second.contains(r.centerX(), r.centerY()) }) return@walkAll
             hits.add(Hit(n, sc, lab, r, layer, order++))
         }
-        return hits.sortedWith(compareByDescending<Hit> { it.score }.thenByDescending { it.layer }.thenBy { it.order })
+        // Empate de nota: item tocável (ou dentro de um tocável) antes de texto solto — o "Sim" do diálogo antes da
+        // mensagem "Sim" da conversa que ficou atrás dele na mesma janela.
+        val act = hits.associateWith { h -> actionable(h.node) }
+        return hits.sortedWith(compareByDescending<Hit> { it.score }.thenByDescending { act[it] == true }
+            .thenByDescending { it.layer }.thenBy { it.order })
     }
+
+    private fun actionable(n: AccessibilityNodeInfo): Boolean = try {
+        n.isClickable || n.isCheckable || n.isEditable || n.isLongClickable ||
+            (n.parent?.let { p -> p.isClickable || p.parent?.isClickable == true } ?: false)
+    } catch (_: Exception) { false }
 
     /** Escolhe o alvo; null se estiver ambíguo (dois itens diferentes com a mesma nota). */
     private fun pick(hits: List<Hit>): Hit? {
@@ -1178,6 +1455,9 @@ class LocalRouter(
 
         private val SEND_IDS = listOf("com.whatsapp:id/send", "com.whatsapp.w4b:id/send",
             "com.google.android.apps.messaging:id/send_message_button_icon", "com.samsung.android.messaging:id/send_button")
+
+        /** Prazo para responder uma confirmação (voz ou pílula Sim/Não). Antes: 60 s. */
+        const val CONFIRM_SECONDS = 30
 
         private val SHORT_VIDEO = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.kwai.video", "com.instagram.android")
 

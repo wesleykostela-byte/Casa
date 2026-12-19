@@ -11,48 +11,150 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.text.Normalizer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** Ações físicas no aparelho: tocar, rolar, digitar, abrir apps, botões do sistema. */
+/**
+ * Ações físicas no aparelho: tocar, rolar, digitar, abrir apps, botões do sistema.
+ * Chame FORA da thread principal (os gestos esperam a confirmação do sistema, que chega na thread principal).
+ */
 class Actions(private val service: AccessibilityService) {
+
+    /**
+     * Avisado antes/depois de cada gesto injetado. Quem tem janela TOCÁVEL por cima de tudo (a bolha, a pílula de
+     * confirmação) usa isto para não receber o toque do próprio agente: um toque por coordenada embaixo da bolha
+     * desligaria a escuta, e embaixo do "Sim" confirmaria sozinho uma ação sensível. O Overlay implementa.
+     */
+    interface GestureGuard {
+        /** xs/ys = onde cada dedo encosta (só o primeiro toque decide qual janela recebe o gesto). Pode bloquear ~50 ms. */
+        fun beforeGesture(xs: FloatArray, ys: FloatArray)
+        fun afterGesture()
+    }
+
+    @Volatile var guard: GestureGuard? = null
+
+    // ---------- tela ----------
+
+    /** Tela inteira (na rotação atual). */
+    fun screenBounds(): Rect = service.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+
+    /**
+     * Janela do app ativo (tela dividida, janela flutuante, DeX); sem ela, a tela inteira.
+     * Na tela dividida lado a lado, o meio da TELA é a divisória: gestos têm de ser feitos dentro da janela do app.
+     */
+    fun appBounds(): Rect {
+        val scr = screenBounds()
+        try {
+            val ws = service.windows
+            val w = ws.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+                ?: ws.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }
+                ?: ws.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            if (w != null) {
+                val r = Rect(); w.getBoundsInScreen(r)
+                val min = 120 * service.resources.displayMetrics.density
+                if (r.intersect(scr) && r.width() >= min && r.height() >= min) return r
+            }
+        } catch (_: Exception) { }
+        return scr
+    }
 
     // ---------- elementos ----------
 
+    /**
+     * O nó ainda existe, está visível e mostra o mesmo texto? (atualiza os dados dele). Nó velho = a tela mudou desde
+     * que foi lido. O texto importa porque uma lista que rolou REAPROVEITA a mesma view para outro item: refresh()
+     * dá certo, mas o item é outro (ex.: o Claude manda "rola" e "toca no [12]" da mesma observação).
+     * Campo editável pode mudar de texto (não conta).
+     */
+    fun fresh(n: AccessibilityNodeInfo): Boolean = try {
+        val before = if (n.isEditable) null else n.text?.toString()?.takeIf { it.isNotBlank() }
+        n.refresh() && n.isVisibleToUser && (before == null || n.text?.toString() == before)
+    } catch (_: Exception) { false }
+
+    /** Parte do nó que está dentro da tela; null se estiver toda fora. */
+    fun visibleRect(n: AccessibilityNodeInfo): Rect? {
+        val r = Rect(); n.getBoundsInScreen(r)
+        return if (r.intersect(screenBounds()) && r.width() > 0 && r.height() > 0) r else null
+    }
+
+    /**
+     * Toca num elemento. Devolve false, SEM tocar, se o nó sumiu (tela mudou), está fora da tela, está desativado,
+     * ou se o toque por coordenada cairia em outra janela que está por cima dele.
+     * Ordem: ACTION_CLICK no próprio nó; senão no ancestral clicável mais próximo (até 6 níveis), desde que não seja
+     * um contêiner do tamanho da tela; senão toque por coordenada no centro da parte visível do nó.
+     */
     fun tapNode(n: AccessibilityNodeInfo): Boolean {
+        if (!fresh(n)) return false
+        val r = visibleRect(n) ?: return false
+        val scr = screenBounds()
+        val half = scr.width().toLong() * scr.height() / 2
         var cur: AccessibilityNodeInfo? = n
         var hops = 0
         while (cur != null && hops < 6) {
-            if (cur.isClickable && cur.isEnabled) {
-                if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            if (cur.isClickable) {
+                if (!cur.isEnabled) return false                         // botão desativado: não sobe para o pai
+                val cr = Rect(); cur.getBoundsInScreen(cr)
+                val huge = hops > 0 && cr.width().toLong() * cr.height() > half
+                if (!huge && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                break                                                    // contêiner gigante ou clique recusado
+            }
+            cur = cur.parent; hops++
+        }
+        if (coveredAt(n, r.centerX(), r.centerY())) return false
+        return tapXY(r.exactCenterX(), r.exactCenterY())
+    }
+
+    /** Toque longo (mesmas regras do tapNode). */
+    fun longPressNode(n: AccessibilityNodeInfo): Boolean {
+        if (!fresh(n)) return false
+        val r = visibleRect(n) ?: return false
+        val scr = screenBounds()
+        val half = scr.width().toLong() * scr.height() / 2
+        var cur: AccessibilityNodeInfo? = n
+        var hops = 0
+        while (cur != null && hops < 3) {
+            if (cur.isLongClickable) {
+                if (!cur.isEnabled) return false
+                val cr = Rect(); cur.getBoundsInScreen(cr)
+                val huge = hops > 0 && cr.width().toLong() * cr.height() > half   // ex.: área de trabalho do launcher
+                if (!huge && cur.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true
                 break
             }
             cur = cur.parent; hops++
         }
-        val r = Rect(); n.getBoundsInScreen(r)
-        return tapXY(r.centerX().toFloat(), r.centerY().toFloat())
+        if (coveredAt(n, r.centerX(), r.centerY())) return false
+        return gesture(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), r.exactCenterY(), 800)
     }
 
-    fun longPressNode(n: AccessibilityNodeInfo): Boolean {
-        if (n.isLongClickable && n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true
-        val r = Rect(); n.getBoundsInScreen(r)
-        return gesture(r.centerX().toFloat(), r.centerY().toFloat(), r.centerX().toFloat(), r.centerY().toFloat(), 800)
-    }
-
-    fun typeText(n: AccessibilityNodeInfo, text: String, submit: Boolean): Boolean {
-        var target = n
-        if (!target.isEditable) {
-            findEditable(n)?.let { target = it }
+    /** O ponto (x,y) do nó está embaixo de outra janela (diálogo, teclado, painel)? Só para toques por coordenada. */
+    private fun coveredAt(n: AccessibilityNodeInfo, x: Int, y: Int): Boolean = try {
+        val mine = n.window
+        if (mine == null) false else service.windows.any { w ->
+            w.id != mine.id && w.layer > mine.layer && w.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                    Rect().also { w.getBoundsInScreen(it) }.contains(x, y)
         }
+    } catch (_: Exception) { false }
+
+    /**
+     * Escreve o texto no campo, SUBSTITUINDO o que houver (ferramenta type_text do Claude).
+     * Recusa campo de senha (o agente nunca digita senhas) e nó que sumiu.
+     */
+    fun typeText(n: AccessibilityNodeInfo, text: String, submit: Boolean): Boolean {
+        if (!fresh(n)) return false
+        var target = n
+        if (!target.isEditable) findEditable(n, 0)?.let { target = it }
+        if (target.isPassword) return false
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
-        val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val ok = setText(target, text)
         if (submit) {
             Thread.sleep(250)
             target.refresh()
@@ -61,27 +163,82 @@ class Actions(private val service: AccessibilityService) {
         return ok
     }
 
-    private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    /**
+     * Insere no cursor (ou no lugar do trecho selecionado), como um teclado faria: "digita X" não apaga mais o que já
+     * estava escrito. atEnd = no fim ("acrescenta X"). Campo vazio ou mostrando só a dica = escreve o texto.
+     * Recusa campo de senha.
+     */
+    fun insertText(n: AccessibilityNodeInfo, text: String, atEnd: Boolean = false): Boolean {
+        if (!fresh(n) || !n.isEditable || n.isPassword) return false
+        val raw = n.text?.toString().orEmpty()
+        val hint = n.hintText?.toString()
+        val showingHint = n.isShowingHintText || (hint != null && raw == hint)
+        val cur = if (showingHint) "" else raw
+        val a = if (atEnd) cur.length else n.textSelectionStart
+        val b = if (atEnd) cur.length else n.textSelectionEnd
+        val (value, caret) = TextInsert.insert(cur, a, b, text)
+        n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        if (!setText(n, value)) return false
+        if (caret < value.length) {
+            n.refresh()
+            n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, caret)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, caret)
+            })
+        }
+        return true
+    }
+
+    private fun setText(n: AccessibilityNodeInfo, text: String): Boolean =
+        n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        })
+
+    /**
+     * Campo onde "digita X" deve escrever: o que tem o foco de entrada (em qualquer janela); sem foco, o ÚNICO campo
+     * editável visível da janela ativa. Vários campos e nenhum com foco = null (não adivinha: o Claude decide).
+     */
+    fun focusedEditable(): AccessibilityNodeInfo? {
+        try {
+            service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { f ->
+                if (f.isEditable && f.packageName?.toString() != service.packageName) return f
+            }
+        } catch (_: Exception) { }
+        val root = service.rootInActiveWindow ?: return null
+        if (root.packageName?.toString() == service.packageName) return null
+        var found: AccessibilityNodeInfo? = null
+        var count = 0
+        val stack = ArrayDeque<AccessibilityNodeInfo>(); stack.addLast(root)
+        var visited = 0
+        while (stack.isNotEmpty() && visited < 800) {
+            val n = stack.removeLast(); visited++
+            if (!n.isVisibleToUser) continue
+            if (n.isEditable) { count++; if (found == null) found = n; if (count > 1) return null; continue }
+            for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { stack.addLast(it) }
+        }
+        return found
+    }
+
+    private fun findEditable(n: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
         if (n.isEditable) return n
+        if (depth > 12) return null
         for (i in 0 until n.childCount) {
             val c = n.getChild(i) ?: continue
-            findEditable(c)?.let { return it }
+            findEditable(c, depth + 1)?.let { return it }
         }
         return null
     }
 
+    /** Rola o contêiner do nó (ação de acessibilidade na direção certa); sem contêiner, desliza dentro da janela do app. */
     fun scroll(direction: String, node: AccessibilityNodeInfo?): Boolean {
-        if (node != null) {
+        if (node != null && fresh(node)) {
             var cur: AccessibilityNodeInfo? = node
             var hops = 0
             while (cur != null && hops < 8) {
                 if (cur.isScrollable) {
-                    val action = when (direction) {
-                        "down", "right" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        else -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                    }
-                    if (cur.performAction(action)) return true
-                    break
+                    if (scrollNode(cur, direction)) return true
+                    val r = visibleRect(cur)
+                    return if (r != null && r.width() > 200 && r.height() > 200) swipeIn(r, direction) else swipe(direction)
                 }
                 cur = cur.parent; hops++
             }
@@ -89,55 +246,94 @@ class Actions(private val service: AccessibilityService) {
         return swipe(direction)
     }
 
-    /** "down" = ver o conteúdo de baixo (o dedo sobe). */
-    fun swipe(direction: String): Boolean {
-        val b = service.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
-        val w = b.width().toFloat(); val h = b.height().toFloat()
+    /** ACTION_SCROLL_DOWN/UP/LEFT/RIGHT quando o contêiner oferece; senão para frente/para trás. */
+    fun scrollNode(n: AccessibilityNodeInfo, direction: String): Boolean {
+        val dirAction = when (direction) {
+            "down" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+            "up" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+            "right" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
+            "left" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT
+            else -> return false
+        }
+        if (n.actionList.any { it.id == dirAction.id } && n.performAction(dirAction.id)) return true
+        val generic = if (direction == "down" || direction == "right") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                      else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return n.performAction(generic)
+    }
+
+    /** "down" = ver o conteúdo de baixo (o dedo sobe). Feito dentro da janela do app ativo. */
+    fun swipe(direction: String): Boolean = swipeIn(appBounds(), direction)
+
+    /** Deslize dentro de um retângulo (janela do app, painel rápido, lista). */
+    fun swipeIn(b: Rect, direction: String): Boolean {
+        val l = b.left.toFloat(); val t = b.top.toFloat(); val w = b.width().toFloat(); val h = b.height().toFloat()
         return when (direction) {
-            "down" -> gesture(w / 2, h * 0.72f, w / 2, h * 0.30f, 350)
-            "up" -> gesture(w / 2, h * 0.30f, w / 2, h * 0.72f, 350)
-            "right" -> gesture(w * 0.80f, h / 2, w * 0.20f, h / 2, 300)
-            "left" -> gesture(w * 0.20f, h / 2, w * 0.80f, h / 2, 300)
+            "down" -> gesture(l + w / 2, t + h * 0.72f, l + w / 2, t + h * 0.30f, 350)
+            "up" -> gesture(l + w / 2, t + h * 0.30f, l + w / 2, t + h * 0.72f, 350)
+            "right" -> gesture(l + w * 0.80f, t + h / 2, l + w * 0.20f, t + h / 2, 300)
+            "left" -> gesture(l + w * 0.20f, t + h / 2, l + w * 0.80f, t + h / 2, 300)
             else -> false
         }
     }
 
     fun tapXY(x: Float, y: Float): Boolean = gesture(x, y, x, y, 60)
 
-    /** Pinça com dois dedos no centro da tela (zoom). */
+    /** Pinça com dois dedos no centro da janela do app ativo (zoom). */
     fun pinch(zoomIn: Boolean): Boolean {
-        val b = service.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
-        val cx = b.width() / 2f; val cy = b.height() / 2f
-        val near = b.width() * 0.06f; val far = b.width() * 0.30f
+        val b = appBounds()
+        val cx = b.exactCenterX(); val cy = b.exactCenterY()
+        val side = minOf(b.width(), b.height()).toFloat()
+        val near = side * 0.08f; val far = side * 0.38f
         val s = if (zoomIn) near else far
         val e = if (zoomIn) far else near
-        val p1 = Path().apply { moveTo(cx - s, cy); lineTo(cx - e, cy) }
-        val p2 = Path().apply { moveTo(cx + s, cy); lineTo(cx + e, cy) }
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p1, 0, 400))
-            .addStroke(GestureDescription.StrokeDescription(p2, 0, 400))
-            .build()
-        return dispatch(g, 400)
+        val maxX = (screenBounds().width() - 1).toFloat().coerceAtLeast(0f)
+        fun clampX(v: Float) = v.coerceIn(0f, maxX)
+        val p1 = Path().apply { moveTo(clampX(cx - s), cy); lineTo(clampX(cx - e), cy) }
+        val p2 = Path().apply { moveTo(clampX(cx + s), cy); lineTo(clampX(cx + e), cy) }
+        return try {
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(p1, 0, 400))
+                .addStroke(GestureDescription.StrokeDescription(p2, 0, 400))
+                .build()
+            dispatch(g, floatArrayOf(clampX(cx - s), clampX(cx + s)), floatArrayOf(cy, cy), 400)
+        } catch (e: IllegalArgumentException) { false } catch (e: IllegalStateException) { false }
     }
 
+    /**
+     * Um dedo de (x1,y1) a (x2,y2). Coordenadas são limitadas à tela: a documentação de StrokeDescription exige
+     * caminho sem coordenada negativa (senão lança exceção).
+     */
     fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
-        val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
-            .build()
-        return dispatch(g, durationMs)
+        val scr = screenBounds()
+        val mx = (scr.width() - 1).toFloat().coerceAtLeast(0f); val my = (scr.height() - 1).toFloat().coerceAtLeast(0f)
+        val ax = x1.coerceIn(0f, mx); val ay = y1.coerceIn(0f, my)
+        val bx = x2.coerceIn(0f, mx); val by = y2.coerceIn(0f, my)
+        val d = durationMs.coerceIn(1L, 59_000L)
+        return try {
+            val path = Path().apply { moveTo(ax, ay); if (ax != bx || ay != by) lineTo(bx, by) }
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, d))
+                .build()
+            dispatch(g, floatArrayOf(ax), floatArrayOf(ay), d)
+        } catch (e: IllegalArgumentException) { false } catch (e: IllegalStateException) { false }
     }
 
-    private fun dispatch(g: GestureDescription, durationMs: Long): Boolean {
-        val latch = CountDownLatch(1)
-        var ok = false
-        val dispatched = service.dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) { ok = true; latch.countDown() }
-            override fun onCancelled(gestureDescription: GestureDescription?) { latch.countDown() }
-        }, null)
-        if (!dispatched) return false
-        latch.await(durationMs + 2000, TimeUnit.MILLISECONDS)
-        return ok
+    private fun dispatch(g: GestureDescription, xs: FloatArray, ys: FloatArray, durationMs: Long): Boolean {
+        val gd = guard
+        try {
+            gd?.beforeGesture(xs, ys)
+            val latch = CountDownLatch(1)
+            val ok = AtomicBoolean(false)
+            val dispatched = service.dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { ok.set(true); latch.countDown() }
+                override fun onCancelled(gestureDescription: GestureDescription?) { latch.countDown() }
+            }, null)
+            if (!dispatched) return false
+            latch.await(durationMs + 2000, TimeUnit.MILLISECONDS)
+            return ok.get()
+        } finally {
+            gd?.afterGesture()
+        }
     }
 
     // ---------- sistema ----------
@@ -151,17 +347,29 @@ class Actions(private val service: AccessibilityService) {
     fun quickSettings() = global(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
     fun takeScreenshotToGallery() = global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
 
+    /** Fecha o painel de notificações/rápido. GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE só existe no Android 12+. */
+    fun dismissShade(): Boolean =
+        if (Build.VERSION.SDK_INT >= 31) global(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) else back()
+
     data class AppEntry(val label: String, val norm: String, val pkg: String)
 
+    @Volatile private var appsCache: List<AppEntry>? = null
+    @Volatile private var appsAt = 0L
+
+    /** Apps com ícone. Guardado por 60 s (ler os rótulos de ~200 apps custa dezenas de ms a cada "abre X"). */
     fun installedApps(): List<AppEntry> {
+        val now = SystemClock.elapsedRealtime()
+        appsCache?.let { if (now - appsAt < 60_000) return it }
         val pm = service.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
-            .map {
-                val label = it.loadLabel(pm).toString()
-                AppEntry(label, normalize(label), it.activityInfo.packageName)
-            }
-            .distinctBy { it.pkg }
+        val infos = if (Build.VERSION.SDK_INT >= 33) pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+                    else @Suppress("DEPRECATION") pm.queryIntentActivities(intent, 0)   // ResolveInfoFlags é API 33; minSdk é 30
+        val list = infos.map {
+            val label = it.loadLabel(pm).toString()
+            AppEntry(label, normalize(label), it.activityInfo.packageName)
+        }.distinctBy { it.pkg }
+        appsCache = list; appsAt = now
+        return list
     }
 
     /** Procura o app pelo nome falado. strict = só aceita casamento quase exato. */
@@ -178,12 +386,21 @@ class Actions(private val service: AccessibilityService) {
     }
 
     fun launch(app: AppEntry): Boolean {
-        val i = service.packageManager.getLaunchIntentForPackage(app.pkg) ?: return false
+        if (launchPackage(app.pkg)) return true
+        appsCache = null   // app desinstalado/desativado desde a última leitura
+        return false
+    }
+
+    /** Traz o app para a frente (se já está aberto, volta à tarefa dele como o launcher faz). */
+    fun launchPackage(pkg: String): Boolean {
+        val i = service.packageManager.getLaunchIntentForPackage(pkg) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         return try { service.startActivity(i); true } catch (_: Exception) { false }
     }
 
     fun openUri(uri: String): Boolean {
+        // [A6b] intent:, file:, content:, javascript:, pagamento, tel: com */# etc. nunca abrem, peça quem pedir.
+        if (Guard.uri(uri, fromAgent = false).kind == Guard.Kind.DENY) { JLog.i("ACOES", "link recusado (${uri.substringBefore(':').take(20)}:)"); return false }
         return try {
             val i = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             service.startActivity(i); true
@@ -194,22 +411,32 @@ class Actions(private val service: AccessibilityService) {
         service.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
     } catch (_: Exception) { false }
 
-    fun setAlarm(hour: Int, minute: Int, label: String? = null): Boolean = try {
-        service.startActivity(Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
-            .putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
-            .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
-            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
-            .apply { if (!label.isNullOrBlank()) putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label) }
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
-    } catch (_: Exception) { false }
+    fun setAlarm(hour: Int, minute: Int, label: String? = null): Boolean {
+        if (hour !in 0..23 || minute !in 0..59) return false
+        return try {
+            service.startActivity(Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+                .putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
+                .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
+                .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                .apply { if (!label.isNullOrBlank()) putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label) }
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+        } catch (_: Exception) { false }
+    }
 
-    fun setTimer(seconds: Int, label: String? = null): Boolean = try {
-        service.startActivity(Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
-            .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, seconds)
-            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
-            .apply { if (!label.isNullOrBlank() && label != "Jarvis") putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label) }
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
-    } catch (_: Exception) { false }
+    /** EXTRA_LENGTH aceita de 1 a 86.400 s (24 h). */
+    fun setTimer(seconds: Int, label: String? = null): Boolean {
+        if (seconds !in 1..86_400) return false
+        return try {
+            service.startActivity(Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+                .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, seconds)
+                .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                .apply { if (!label.isNullOrBlank() && label != "Jarvis") putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label) }
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+        } catch (_: Exception) { false }
+    }
+
+    /** [A6b] Elemento real que está em (x, y): o GuardGate confere toques por coordenada (tap_xy) por ele. */
+    fun nodeAt(x: Float, y: Float): AccessibilityNodeInfo? = NodeGuard.nodeAt(service, x, y)
 
     fun copyText(text: String) {
         val cm = service.getSystemService(android.content.ClipboardManager::class.java)
@@ -269,7 +496,17 @@ class Actions(private val service: AccessibilityService) {
             "mensagens" to listOf("com.samsung.android.messaging", "com.google.android.apps.messaging"),
             "teams" to listOf("com.microsoft.teams"),
             "outlook" to listOf("com.microsoft.office.outlook"),
-            "dji" to listOf("dji.go.v5", "dji.pilot2")
+            "dji" to listOf("dji.go.v5", "dji.pilot2"),
+            "notas" to listOf("com.samsung.android.app.notes"),
+            "bloco de notas" to listOf("com.samsung.android.app.notes"),
+            "meus arquivos" to listOf("com.sec.android.app.myfiles"),
+            "arquivos" to listOf("com.sec.android.app.myfiles", "com.google.android.apps.nbu.files"),
+            "loja" to listOf("com.android.vending"),
+            "play store" to listOf("com.android.vending"),
+            "galaxy store" to listOf("com.sec.android.app.samsungapps"),
+            "gravador" to listOf("com.sec.android.app.voicenote"),
+            "saude" to listOf("com.sec.android.app.shealth"),
+            "smartthings" to listOf("com.samsung.android.oneconnect")
         )
     }
 }
