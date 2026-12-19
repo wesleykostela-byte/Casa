@@ -146,6 +146,24 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
 
+        col.addView(h("Comandos instantâneos (sem IA)"))
+        col.addView(p("Mais de 100 comandos rodam no próprio aparelho, em milissegundos e sem custo (o resto vai para o Claude). Alguns precisam de permissão:"))
+        col.addView(b("Permitir contatos, ligar e atender chamadas") {
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS), 2)
+        })
+        col.addView(b("Permitir mudar brilho e rotação") {
+            try { startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))) }
+            catch (_: Exception) { startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)) }
+        })
+        col.addView(b("Permitir modo silencioso e Não perturbe") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        })
+        col.addView(b("Ver lista de comandos") {
+            android.app.AlertDialog.Builder(this).setTitle("O que o Jarvis faz na hora")
+                .setMessage(CommandParser.HELP).setPositiveButton("OK", null).show()
+        })
+        col.addView(p("Atalhos: o ícone \"Jarvis Ouvir\" liga e desliga a escuta. Para usar a tecla lateral: Configurações → Recursos avançados → Tecla lateral → Pressionar duas vezes → Abrir app → Jarvis Ouvir. Toque longo na bolha abre uma caixa para digitar o comando; toque simples liga/desliga a escuta."))
+
         col.addView(h("4. Testar sem voz"))
         val testField = EditText(this).apply { hint = "ex.: abra o relógio e mostre o relógio mundial" }
         col.addView(testField)

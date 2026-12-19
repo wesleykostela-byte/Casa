@@ -377,6 +377,7 @@ class GeminiLive(
     - Qualquer pedido que envolva o aparelho, apps, a tela, mensagens, e-mails, pesquisas ou o que está aberto: chame usar_celular imediatamente com o pedido, SEM falar antes.
     - Quando a ferramenta voltar com falar=false (foi uma ação), não diga nada (no máximo "pronto" se ele perguntar).
     - Quando voltar com falar=true, diga o "resultado" com naturalidade. Se o resultado for uma pergunta (ex.: confirmar envio), faça a pergunta e, quando ele responder, chame usar_celular de novo com a resposta dele.
+    - Hora, data, bateria, espaço livre, contas, alarmes, timers, volume, brilho e ligar/desligar Wi-Fi, Bluetooth etc.: chame usar_celular (o aparelho resolve na hora).
     - Perguntas de conhecimento geral você mesmo responde, em no máximo 2 frases.
     - Se ele se despedir ou pedir para parar de ouvir, chame encerrar_conversa.
     - Chame usar_celular UMA ÚNICA vez por pedido falado. Nunca repita a mesma chamada sem um pedido novo do usuário, mesmo que o resultado pareça curto.

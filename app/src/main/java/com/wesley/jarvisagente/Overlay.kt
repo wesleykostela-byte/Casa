@@ -23,7 +23,7 @@ import kotlin.math.abs
 
 /**
  * Camadas desenhadas por cima de tudo (overlay de acessibilidade, sem permissão extra):
- *  - bolha arrastável: toque = falar, toque longo = parar
+ *  - bolha arrastável: toque = liga/desliga a escuta, toque longo = digitar um comando
  *  - pílula de status no topo
  *  - moldura de destaque em volta de um elemento
  */

@@ -104,11 +104,31 @@ class Actions(private val service: AccessibilityService) {
 
     fun tapXY(x: Float, y: Float): Boolean = gesture(x, y, x, y, 60)
 
+    /** Pinça com dois dedos no centro da tela (zoom). */
+    fun pinch(zoomIn: Boolean): Boolean {
+        val b = service.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        val cx = b.width() / 2f; val cy = b.height() / 2f
+        val near = b.width() * 0.06f; val far = b.width() * 0.30f
+        val s = if (zoomIn) near else far
+        val e = if (zoomIn) far else near
+        val p1 = Path().apply { moveTo(cx - s, cy); lineTo(cx - e, cy) }
+        val p2 = Path().apply { moveTo(cx + s, cy); lineTo(cx + e, cy) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p1, 0, 400))
+            .addStroke(GestureDescription.StrokeDescription(p2, 0, 400))
+            .build()
+        return dispatch(g, 400)
+    }
+
     fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
         val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         val g = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
+        return dispatch(g, durationMs)
+    }
+
+    private fun dispatch(g: GestureDescription, durationMs: Long): Boolean {
         val latch = CountDownLatch(1)
         var ok = false
         val dispatched = service.dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
@@ -174,20 +194,27 @@ class Actions(private val service: AccessibilityService) {
         service.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
     } catch (_: Exception) { false }
 
-    fun setAlarm(hour: Int, minute: Int): Boolean = try {
+    fun setAlarm(hour: Int, minute: Int, label: String? = null): Boolean = try {
         service.startActivity(Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
             .putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
             .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
             .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+            .apply { if (!label.isNullOrBlank()) putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label) }
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
     } catch (_: Exception) { false }
 
-    fun setTimer(seconds: Int): Boolean = try {
+    fun setTimer(seconds: Int, label: String? = null): Boolean = try {
         service.startActivity(Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
             .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, seconds)
             .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+            .apply { if (!label.isNullOrBlank() && label != "Jarvis") putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label) }
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
     } catch (_: Exception) { false }
+
+    fun copyText(text: String) {
+        val cm = service.getSystemService(android.content.ClipboardManager::class.java)
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Jarvis", text))
+    }
 
     fun torch(on: Boolean): Boolean {
         return try {

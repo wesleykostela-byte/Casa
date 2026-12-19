@@ -34,6 +34,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     @Volatile private var busy = false
     @Volatile private var pendingAnswer: CountDownLatch? = null
     @Volatile private var answerText: String? = null
+    @Volatile private var lastCommand: String? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -44,11 +45,12 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         speaker = Speaker(this)
         reader = ScreenReader(this)
         actions = Actions(this)
-        router = LocalRouter(actions)
+        router = LocalRouter(this, actions, prefs, this) { overlay.hideStatus(); overlay.clearHighlight() }
         agent = ClaudeAgent(prefs, reader, actions, this)
+        agent.quick = { router.handle(it, fromAgent = true) }
         voice = VoiceSession(this, this)
         live = GeminiLive(this, prefs, this)
-        overlay = Overlay(this, onTap = { onBubbleTap() }, onLongPress = { stopSession("Escuta desligada.") })
+        overlay = Overlay(this, onTap = { onBubbleTap() }, onLongPress = { openTextInput() })
         overlay.show()
         overlay.status("Jarvis pronto. Toque na bolha para conversar.", 3500)
     }
@@ -81,6 +83,23 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         } catch (e: Exception) {
             onMicFailed(e.javaClass.simpleName)
         }
+    }
+
+    /** Toque longo na bolha: caixa para digitar um comando (sem desligar a escuta). */
+    private fun openTextInput() = main.post {
+        ListenActivity.listen(this, "Digite um comando", textOnly = true) { t ->
+            if (!t.isNullOrBlank()) runCommand(t, typed = true)
+        }
+    }
+
+    /** Atalho do sistema (tecla lateral / assistente padrão): liga ou desliga a escuta. */
+    fun toggleFromAssist() = main.post { onBubbleTap() }
+
+    /** "de novo" → repete o último comando. Guarda o comando atual (menos respostas sim/não). */
+    private fun resolveAgain(text: String): String? {
+        if (LocalRouter.isAgain(text)) return lastCommand
+        if (CommandParser.answer(text) == null) lastCommand = text
+        return text
     }
 
     /** Chamado pelo MicService quando o microfone foi liberado. */
@@ -138,6 +157,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             return
         }
         if (LocalRouter.isStop(text)) {
+            router.clearPending()
             if (busy) { agent.cancel(); current?.cancel(true); speaker.stop(); overlay.status("Parei.", 2000); busy = false; refreshBubble() }
             else stopSession("Escuta desligada.")
             return
@@ -158,8 +178,10 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     // ---------- execução ----------
 
     /** Também é chamado pela tela principal (botão "Executar"). */
-    fun runCommand(text: String) {
-        JLog.i("COMANDO", "Ouvido: \"$text\"")
+    fun runCommand(heard: String, typed: Boolean = false) {
+        JLog.i("COMANDO", (if (typed) "Digitado" else "Ouvido") + ": \"$heard\"")
+        val text = resolveAgain(heard) ?: run { overlay.status("Não tenho comando para repetir.", 2500); return }
+        if (text != heard) JLog.i("COMANDO", "Repetindo: \"$text\"")
         current?.cancel(true)
         agent.cancel()
         overlay.status("“$text”")
@@ -167,13 +189,13 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             busy = true
             main.post { refreshBubble() }
             try {
-                Thread.sleep(80)
-                val local = try { router.handle(text) } catch (_: Exception) { null }
-                if (local != null) JLog.i("LOCAL", "Resolvido no aparelho: ${local.first}")
+                Thread.sleep(if (typed) 300 else 80)
+                val local = try { router.handle(text) } catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
+                if (local != null) agent.remember(text, local.first.ifBlank { "feito" })
                 val (answer, speak) = local ?: agent.run(text)
                 if (answer.isNotBlank()) {
                     overlay.status(answer, if (speak) 9000 else 3500)
-                    if (speak && prefs.speak) speakBlocking(answer)
+                    if (speak && prefs.speak && !live.isActive) speakBlocking(answer)
                 } else overlay.hideStatus()
             } catch (_: InterruptedException) {
             } catch (e: Exception) {
@@ -238,12 +260,13 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     override fun runTask(request: String): Pair<String, Boolean> {
         JLog.i("COMANDO", "Pedido do Gemini: \"$request\"")
-        overlay.status("“$request”")
+        val text = resolveAgain(request) ?: return "Não tenho comando para repetir." to true
+        overlay.status("“$text”")
         main.post { busy = true; refreshBubble() }
         try {
-            val local = try { router.handle(request) } catch (_: Exception) { null }
-            if (local != null) { JLog.i("LOCAL", "Resolvido no aparelho: ${local.first}"); agent.remember(request, local.first); return local }
-            return agent.run(request)
+            val local = try { router.handle(text) } catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
+            if (local != null) { agent.remember(text, local.first.ifBlank { "feito" }); return local }
+            return agent.run(text)
         } finally {
             main.post { busy = false; refreshBubble() }
         }

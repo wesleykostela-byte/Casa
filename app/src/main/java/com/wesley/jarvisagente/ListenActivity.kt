@@ -41,6 +41,7 @@ class ListenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prompt = intent.getStringExtra(EXTRA_PROMPT)
+        val textOnly = intent.getBooleanExtra(EXTRA_TEXT_ONLY, false)
 
         val root = FrameLayout(this)
         root.setOnClickListener { deliver(null) }
@@ -92,7 +93,11 @@ class ListenActivity : Activity() {
         root.addView(card, lp)
         setContentView(root)
 
-        startListening()
+        if (textOnly) {
+            input.hint = "digite o comando e toque em Enviar"
+            input.requestFocus()
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        } else startListening()
     }
 
     private fun sendTyped() {
@@ -173,16 +178,18 @@ class ListenActivity : Activity() {
 
     companion object {
         const val EXTRA_PROMPT = "prompt"
+        const val EXTRA_TEXT_ONLY = "text_only"
 
         @Volatile private var callback: ((String?) -> Unit)? = null
 
         /** Abre a escuta. O resultado chega no callback (texto ou null se cancelado). */
-        fun listen(ctx: Context, prompt: String?, cb: (String?) -> Unit) {
+        fun listen(ctx: Context, prompt: String?, textOnly: Boolean = false, cb: (String?) -> Unit) {
             callback?.invoke(null)
             callback = cb
             val i = Intent(ctx, ListenActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             if (prompt != null) i.putExtra(EXTRA_PROMPT, prompt)
+            if (textOnly) i.putExtra(EXTRA_TEXT_ONLY, true)
             ctx.startActivity(i)
         }
     }

@@ -48,6 +48,8 @@ class ClaudeAgent(
     private class Triage(val kind: String, val answer: String)
 
     val cancelled = AtomicBoolean(false)
+    /** Comandos rápidos do aparelho (LocalRouter), usados pela ferramenta "quick". */
+    @Volatile var quick: ((String) -> Pair<String, Boolean>?)? = null
     private val triageExec = Executors.newCachedThreadPool()
     @Volatile private var liveConn: HttpURLConnection? = null
 
@@ -267,6 +269,17 @@ class ClaudeAgent(
                 "finish" -> {
                     val msg = input.optString("message", "Pronto.")
                     "Concluído." to msg
+                }
+                "quick" -> {
+                    val c = input.optString("command")
+                    ui.clearHighlight()
+                    val r = try { quick?.invoke(c) } catch (e: Exception) { null }
+                    (if (r == null) "Falhou: \"$c\" não é um comando rápido conhecido (ou o item não está na tela, ou precisa de confirmação). Use as outras ferramentas."
+                    else "Feito" + (if (r.first.isNotBlank()) ": ${r.first}" else ".")) to null
+                }
+                "copy_text" -> {
+                    actions.copyText(input.getString("text"))
+                    "Copiado para a área de transferência." to null
                 }
                 "look" -> "Captura da tela anexada no próximo resultado." to null
                 else -> "Ferramenta desconhecida: $name" to null
@@ -555,6 +568,7 @@ Como trabalhar:
 - A cada passo você recebe a lista de elementos da tela com ids [n]. A captura (imagem) só vem quando a tela tem pouco texto ou o pedido é visual. Se precisar ver fotos, mapas, imagens, cores ou layout, chame look e a captura vem no próximo resultado.
 - Prefira tap/type_text por id; use tap_xy/swipe (coordenadas da CAPTURA) só quando tiver a imagem.
 - VELOCIDADE: suas ferramentas são executadas na hora, enquanto você ainda escreve. Se o pedido se resolve com uma ação óbvia (abrir app, voltar, rolar, tocar num item claro, abrir link), chame a ação e LOGO EM SEGUIDA finish na MESMA resposta. Só deixe para conferir no passo seguinte quando o resultado for incerto.
+- ATALHOS: a ferramenta quick executa na hora, sem ids, comandos escritos como o usuário falaria: "toca em Enviar", "desce até Avançado", "volume 50", "brilho 70", "liga o wifi", "modo silencioso", "timer de 5 minutos", "alarme às 7", "cola", "aperta enter", "seleciona tudo", "vai pro final", "tela dividida", "bloqueia a tela", "tira um print", "próxima música", "pausa". Prefira quick quando servir; se falhar, use tap/type_text por id.
 - Para abrir apps use open_app. Mapa: open_url "geo:0,0?q=<busca>"; rota/navegação: open_url "google.navigation:q=<destino>"; sites: URL https.
 - Para digitar, use o id do campo editável (tipo EditText ou {editável}); se o campo de busca ainda não está aberto, toque na lupa antes.
 - Se o usuário pedir para MOSTRAR onde fica algo (um botão, uma configuração), navegue até a tela e use highlight no elemento, sem tocar nele.
@@ -617,6 +631,10 @@ $confirm- Se travar (tela não muda, elemento some), tente outro caminho uma vez
             .put(tool("ask_user", "Pergunta algo por voz e espera a resposta do usuário (use para confirmar ações sensíveis ou tirar dúvidas).",
                 JSONObject().put("question", p("string", "pergunta curta")), listOf("question")))
             .put(tool("wait", "Espera a tela carregar.", JSONObject().put("seconds", p("number", "segundos (até 8)")), listOf()))
+            .put(tool("quick", "Comando rápido do aparelho, escrito em português como o usuário falaria (ex.: \"toca em Configurações\", \"liga o bluetooth\", \"volume 30\", \"desce até Sobre o telefone\"). Não serve para ligar nem mandar mensagem.",
+                JSONObject().put("command", p("string", "o comando")), listOf("command")))
+            .put(tool("copy_text", "Copia um texto para a área de transferência (para o usuário colar depois).",
+                JSONObject().put("text", p("string", "texto a copiar")), listOf("text")))
             .put(tool("look", "Pede a CAPTURA (imagem) da tela, quando a lista de elementos não basta: fotos, mapas, imagens, gráficos, layout, cores, conteúdo sem texto.",
                 JSONObject(), listOf()))
             .put(tool("finish", "Encerra o pedido. speak=true só para responder perguntas; ações terminam caladas.",
