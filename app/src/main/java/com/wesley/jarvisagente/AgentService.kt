@@ -262,8 +262,10 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         }
         if (LocalRouter.isEndSession(text)) { stopSession("Até mais."); return }
         var cmd = text
-        if (needWake() && !router.hasPending() && !router.dictating) {
+        if (needWake() && !router.dictating) {
             cmd = stripWake(text) ?: run {
+                // com pergunta pendente, só a resposta (sim/não/ordinal) passa sem "Jarvis"
+                if (router.hasPending() && (Guard.reply(text) != Guard.Reply.OTHER || Guard.ordinal(text, 9) != null)) return@run text
                 JLog.i("VOZ", "Ignorado: frase sem “Jarvis” (${text.length} letras)")
                 overlay.status("🎵 Diga “Jarvis” antes do comando.", 1500)
                 return
@@ -329,7 +331,10 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     }
 
     fun runCommand(heard: String, typed: Boolean = false) {
-        if (!typed && router.dictating && !router.hasPending()) { runDictation(heard); return }
+        if (!typed && router.dictating) {
+            if (!router.hasPending()) { runDictation(heard); return }
+            if (Guard.reply(heard) == Guard.Reply.OTHER) { router.clearPending(); runDictation(heard); return }
+        }
         // [A6b] Ditado ("digita…", "manda mensagem… dizendo…"), nomes e atalhos entram no log só como tamanho.
         JLog.i("COMANDO", (if (typed) "Digitado" else "Ouvido") + ": \"${Guard.logHeard(heard)}\"")
         val text = resolveAgain(heard) ?: run { overlay.status("Não tenho comando para repetir.", 2500); return }
@@ -353,7 +358,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
                 val local = try { router.handle(text) } catch (e: InterruptedException) { throw e }
                     catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
                 if (local != null) agent.remember(text, local.first.ifBlank { "feito" })
-                val (answer, speak) = local ?: agent.run(router.takeLeftover() ?: text)
+                val (answer, speak) = local ?: run { gate.beginRun(); agent.run(router.takeLeftover() ?: text) }
                 History.add(this, heard, if (viaMacro) "atalho" else if (local != null) "local" else "claude", answer, System.currentTimeMillis() - t0)
                 if (prefs.sounds) { if (router.hasPending()) earcons.ask() else if (local != null && !speak) earcons.ok() }
                 if (answer.isNotBlank()) {
@@ -470,6 +475,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
                 return local
             }
             liveQuestion = null
+            gate.beginRun()
             val r = agent.run(router.takeLeftover() ?: text)
             History.add(this, request, "claude", r.first, System.currentTimeMillis() - t0)
             return privateAnswer(r)
@@ -491,7 +497,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             overlay.status(r.first, 9000)
             speaker.say(r.first, wait = true)
         } finally {
-            Thread.sleep(300); live.holdMic = false
+            try { Thread.sleep(300) } catch (_: InterruptedException) { Thread.currentThread().interrupt() } finally { live.holdMic = false }
         }
         return "Já respondi ao usuário pela voz do aparelho (conteúdo privado da tela). Não repita nem comente; espere o próximo pedido." to false
     }

@@ -94,6 +94,7 @@ class GeminiLive(
     // =====================================================================================================  ciclo de vida
 
     fun start() {
+        holdMic = false
         synchronized(lock) {
             if (active) return
             active = true; everReady = false; reconnects = 0; failedFresh = 0

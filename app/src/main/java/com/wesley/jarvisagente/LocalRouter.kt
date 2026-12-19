@@ -942,8 +942,9 @@ class LocalRouter(
 
     private fun type(text: String, submit: Boolean, append: Boolean): Pair<String, Boolean>? {
         lastTypedAt = System.currentTimeMillis()
-        val f = focusedEditable() ?: return null
-        if (f.isPassword) return "Não digito em campo de senha; essa parte é com você." to true
+        Guard.forbiddenText(text)?.let { throw Guard.Blocked(it) }          // senha/cartão ditado nunca vai para a nuvem
+        val f = focusedEditable() ?: return "Toque no campo onde quer escrever e diga de novo." to true
+        if (f.isPassword || NodeGuard.isSecretField(f)) throw Guard.Blocked(Guard.SECRET_FIELD_MSG)
         val cur = currentText(f)
         if (cur.isEmpty()) actions.typeText(f, text, false)
         else {

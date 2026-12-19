@@ -552,6 +552,8 @@ class ClaudeAgent(
                 "swipe" -> {
                     if (out.dirty) return Res("Não executado: a tela mudou depois da ação anterior; essas coordenadas eram da tela antiga.", false)
                     val s = obs.scale
+                    val gx = input.getDouble("x1").toFloat() * s; val gy = input.getDouble("y1").toFloat() * s
+                    guard("tap_xy", nodeAt(obs, sig, gx, gy), null, null, r)?.let { return Res(it, false) }
                     val ok = actions.gesture(
                         input.getDouble("x1").toFloat() * s, input.getDouble("y1").toFloat() * s,
                         input.getDouble("x2").toFloat() * s, input.getDouble("y2").toFloat() * s,

@@ -203,6 +203,8 @@ class GuardGate(
 
     /** "parar"/fim da sessão: nenhuma liberação sobrevive. */
     fun reset() { approvals.clear(); denied.clear(); heardLines.clear(); lastCommand = null }
+    /** Cada execução nova do agente é um comando novo (um segundo "sim" igual ao anterior não pode travar). */
+    fun beginRun() { lastCommand = null }
 
     /**
      * Interface para o ClaudeAgent: igual à real, mas registra as perguntas do PRÓPRIO modelo (ask_user).
