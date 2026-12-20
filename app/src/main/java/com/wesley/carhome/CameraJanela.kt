@@ -8,7 +8,6 @@ import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -71,11 +70,18 @@ object CameraJanela {
     const val SAY_ONLY_HOME = "Câmera disponível só no Wi-Fi de casa"
 
     private val main = Handler(Looper.getMainLooper())
-    private var root: View? = null
-    private var params: WindowManager.LayoutParams? = null
-    private var status: TextView? = null
-    private var video: FrameLayout? = null
-    private var gateBtn: TextView? = null
+
+    /**
+     * A janelinha aberta (as vistas ficam aqui, não soltas no objeto: ao fechar, tudo sai junto e nada fica preso).
+     * Null = fechada.
+     */
+    private class Win(val root: View, val status: TextView, val video: FrameLayout, val gate: TextView)
+
+    private var win: Win? = null
+    private val root: View? get() = win?.root
+    private val status: TextView? get() = win?.status
+    private val video: FrameLayout? get() = win?.video
+    private val gateBtn: TextView? get() = win?.gate
     private var exo: ExoPlayer? = null
     private var libVlc: LibVLC? = null
     private var vlc: VlcPlayer? = null
@@ -141,7 +147,7 @@ object CameraJanela {
             toast(app, "Configure a câmera da garagem em Configurações: o IP, o login e a senha.")
             return
         }
-        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(app)) {
+        if (!Settings.canDrawOverlays(app)) {
             Registro.w(TAG, "pedido ($from), mas sem a permissão de mostrar por cima dos outros apps")
             toast(app, "Falta a permissão de mostrar o Jarvis por cima dos outros apps.")
             return
@@ -194,11 +200,7 @@ object CameraJanela {
         main.removeCallbacks(guard)
         releasePlayers()
         try { wm(r.context).removeView(r) } catch (e: Exception) { }
-        root = null
-        params = null
-        status = null
-        video = null
-        gateBtn = null
+        win = null
         hideLogin = ""
         hidePass = ""
         Registro.i(TAG, "fechada ($why)")
@@ -470,8 +472,7 @@ object CameraJanela {
             addView(vid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, videoH))
             addView(gate, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).apply { topMargin = dp(8) })
         }
-        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         val w = videoW + dp(20)
         val p = WindowManager.LayoutParams(
             w,
@@ -508,11 +509,7 @@ object CameraJanela {
             }
         })
         wm(app).addView(box, p)
-        root = box
-        params = p
-        status = st
-        video = vid
-        gateBtn = gate
+        win = Win(box, st, vid, gate)
     }
 
     // ---------- auxiliares ----------
