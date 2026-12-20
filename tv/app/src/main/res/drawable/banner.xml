@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- o banner da fileira de apps do Fire TV (320x180) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#FF0D1117" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#FF4FB3FF" android:pathData="M124,54h72a16,16 0 0 1 16,16v40a16,16 0 0 1 -16,16h-72a16,16 0 0 1 -16,-16v-40a16,16 0 0 1 16,-16z" />
+    <path
+        android:pathData="M137,88l23,-18 23,18 M142,85v26h36v-26 M155,111v-15h10v15"
+        android:strokeColor="#FF0D1117"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

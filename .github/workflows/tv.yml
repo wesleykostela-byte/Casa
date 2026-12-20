@@ -1,0 +1,108 @@
+name: Casa na TV
+
+# O app do Fire TV de casa (pasta tv/). Separado do "Gerar APK" do carro: roda só no branch casa-na-tv, compila só a pasta
+# tv/ (com a biblioteca nuvem/) e publica numa release fixa, "casa-na-tv", marcada como pré-lançamento. Assim a release
+# "latest" (o link que a central e o celular baixam) continua sendo sempre a do carro.
+on:
+  push:
+    branches: [casa-na-tv]
+    paths:
+      - "tv/**"
+      - "nuvem/**"
+      - ".github/workflows/tv.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: casa-na-tv
+  cancel-in-progress: false
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Compilar o app da TV
+        env:
+          VERSAO_TV: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          ./gradlew -p tv :app:assembleRelease --no-daemon --console=plain 2>&1 | tee compilacao.txt
+
+      # um erro de compilação vira uma anotação (dá para ler pela API, sem baixar o registro inteiro)
+      - name: Erros da compilação
+        if: failure()
+        run: |
+          ERROS=$(grep -E "^e: |error:|What went wrong|Could not (resolve|find)|> .*(failed|Failed)|AAPT|Unresolved|Execution failed" compilacao.txt | head -40 || true)
+          [ -z "$ERROS" ] && ERROS=$(tail -40 compilacao.txt)
+          ERROS="${ERROS//'%'/'%25'}"
+          ERROS="${ERROS//$'\r'/'%0D'}"
+          ERROS="${ERROS//$'\n'/'%0A'}"
+          echo "::error title=Compilação da TV::${ERROS}"
+
+      - name: Renomear
+        run: cp tv/app/build/outputs/apk/release/app-release.apk CasaNaTV.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: CasaNaTV-apk
+          retention-days: 7
+          path: CasaNaTV.apk
+
+  publicar:
+    needs: compilar
+    if: github.ref == 'refs/heads/casa-na-tv'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: CasaNaTV-apk
+
+      - name: Notas da versão
+        run: |
+          {
+            echo "Casa na TV v${{ github.run_number }} (o app do Fire TV de casa)"
+            echo
+            echo "Instalar no Fire TV pelo app Downloader com o link:"
+            echo "https://github.com/${{ github.repository }}/releases/download/casa-na-tv/CasaNaTV.apk"
+            echo
+            echo "SHA-256:"
+            echo '```'
+            sha256sum CasaNaTV.apk
+            echo '```'
+          } > notas.txt
+          cat notas.txt
+
+      # o link fica sempre o mesmo: apaga o APK anterior da release antes de mandar o novo
+      - name: Tirar o APK anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete-asset casa-na-tv CasaNaTV.apk -y -R "${{ github.repository }}" || true
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: casa-na-tv
+          target_commitish: ${{ github.sha }}
+          name: Casa na TV v${{ github.run_number }}
+          body_path: notas.txt
+          prerelease: true
+          make_latest: false
+          files: CasaNaTV.apk
