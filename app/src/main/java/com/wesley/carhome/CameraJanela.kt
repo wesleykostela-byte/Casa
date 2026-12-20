@@ -7,7 +7,6 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -32,12 +31,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
-import org.videolan.libvlc.LibVLC
-import org.videolan.libvlc.Media
-import org.videolan.libvlc.util.VLCVideoLayout
 import java.net.InetSocketAddress
 import java.net.Socket
-import org.videolan.libvlc.MediaPlayer as VlcPlayer
 
 /**
  * v122 (pedido do Wesley em 20/12): a câmera da garagem (iCSee X6E-WEQ) ao vivo numa janelinha por cima dos outros apps,
@@ -49,8 +44,9 @@ import org.videolan.libvlc.MediaPlayer as VlcPlayer
  *   para o código, para o GitHub ou para o registro.
  * - Primeiro confere se a câmera responde (5 s). Não respondeu: "Câmera disponível só no Wi-Fi de casa" e fecha. Fora de
  *   casa ela responde pela VPN de casa (o mesmo IP); com uma VPN ligada e sem resposta, a frase diz isso.
- * - O vídeo é tocado pelo Media3 (ExoPlayer, RTSP forçando TCP, sem som); se ele der erro ou não mostrar imagem em 8 s, pela
- *   LibVLC (a do VLC, que já abre essa câmera).
+ * - O vídeo é tocado pelo Media3 (ExoPlayer, RTSP forçando TCP, sem som). v123: só ele (no teste do Wesley em 20/12 a imagem
+ *   veio pelo ExoPlayer e não pela LibVLC, que saiu do app). Sem imagem em 10 s, tenta mais uma vez; a imagem que cai (o Wi-Fi
+ *   piscou) reconecta sozinha até 3 vezes, conferindo antes se a câmera responde (fora de casa: "só no Wi-Fi de casa").
  * - O vídeo só roda com a janelinha aberta: ao fechar, o player é liberado na hora. De ré, a janelinha some (a câmera de ré
  *   fica livre) e volta ao sair da ré; com o carro desligado, fecha.
  * - "Abrir portão": o mesmo comando do botão Abrir da tela principal (a mesma regra de distância de casa), com o mesmo
@@ -63,10 +59,14 @@ object CameraJanela {
     const val DEFAULT_PORT = 554
     /** A câmera tem este tempo para responder; depois, "Câmera disponível só no Wi-Fi de casa". */
     const val CONNECT_MS = 5_000
-    /** Sem imagem do Media3 neste tempo: tenta a LibVLC. */
-    const val EXO_FRAME_MS = 8_000L
-    /** Sem imagem da LibVLC neste tempo: desiste e fecha. */
-    const val VLC_FRAME_MS = 12_000L
+    /** Sem imagem do player neste tempo: tenta de novo (ou desiste, depois de [MAX_TRIES]). */
+    const val FIRST_FRAME_MS = 10_000L
+    /** Tentativas até a primeira imagem. */
+    const val MAX_TRIES = 2
+    /** Reconexões depois que a imagem já veio (zeram depois de [STABLE_MS] de imagem). */
+    const val MAX_RECONNECTS = 3
+    const val STABLE_MS = 60_000L
+    private const val RETRY_DELAY_MS = 1_000L
     const val SAY_ONLY_HOME = "Câmera disponível só no Wi-Fi de casa"
 
     private val main = Handler(Looper.getMainLooper())
@@ -84,8 +84,13 @@ object CameraJanela {
     private val video: FrameLayout? get() = win?.video
     private val gateBtn: TextView? get() = win?.gate
     private var exo: ExoPlayer? = null
-    private var libVlc: LibVLC? = null
-    private var vlc: VlcPlayer? = null
+    /** Cada player tem um número: avisos e prazos de um player já liberado são ignorados. */
+    private var playerToken = 0
+    /** Este player já mostrou imagem? ([gotFrame]: alguma imagem nesta abertura) */
+    private var playerFrame = false
+    private var playingSince = 0L
+    private var tries = 0
+    private var reconnects = 0
     /** Cada abertura tem um número: respostas atrasadas de uma janelinha já fechada são ignoradas. */
     private var session = 0
     private var gotFrame = false
@@ -175,6 +180,8 @@ object CameraJanela {
         hideLogin = login
         hidePass = senha
         gotFrame = false
+        tries = 0
+        reconnects = 0
         sawOn = CarNow.fresh(15_000L)?.on == true
         armedUntil = 0L
         try {
@@ -188,6 +195,11 @@ object CameraJanela {
         Registro.i(TAG, "abrindo ($from): ${t.host}:${t.port}, imagem leve")
         main.removeCallbacks(guard)
         main.post(guard)
+        connect(app, s, t, rtspUrl(t, login, senha))
+    }
+
+    /** Confere se a câmera responde (5 s) e abre o player; sem resposta, "só no Wi-Fi de casa" e fecha. */
+    private fun connect(app: Context, s: Int, t: Target, url: String) {
         Thread({
             val ok = reachable(t, CONNECT_MS)
             main.post {
@@ -199,9 +211,41 @@ object CameraJanela {
                     main.postDelayed({ if (s == session) close("a câmera não respondeu") }, 3_000L)
                     return@post
                 }
-                startExo(app, s, rtspUrl(t, login, senha))
+                startExo(app, s, t, url)
             }
         }, "camera-conexao").apply { isDaemon = true }.start()
+    }
+
+    /** O que fazer quando o player para ou não mostra imagem. */
+    internal enum class Next { RETRY, RECONNECT, GIVE_UP, LOST }
+
+    internal fun next(gotFrame: Boolean, tries: Int, reconnects: Int): Next = when {
+        !gotFrame && tries < MAX_TRIES -> Next.RETRY
+        !gotFrame -> Next.GIVE_UP
+        reconnects < MAX_RECONNECTS -> Next.RECONNECT
+        else -> Next.LOST
+    }
+
+    private fun problem(app: Context, s: Int, t: Target, url: String) {
+        if (s != session) return
+        // a imagem estava firme havia um tempo: a queda de agora não conta junto com as antigas
+        if (gotFrame && playerFrame && SystemClock.elapsedRealtime() - playingSince >= STABLE_MS) reconnects = 0
+        releaseExo()
+        when (next(gotFrame, tries, reconnects)) {
+            Next.RETRY -> {
+                Registro.i(TAG, "tento abrir o vídeo de novo")
+                say("Conectando na câmera…")
+                main.postDelayed({ if (s == session) connect(app, s, t, url) }, RETRY_DELAY_MS)
+            }
+            Next.RECONNECT -> {
+                reconnects++
+                Registro.i(TAG, "a imagem caiu: reconectando ($reconnects de $MAX_RECONNECTS)")
+                say("Reconectando na câmera…")
+                main.postDelayed({ if (s == session) connect(app, s, t, url) }, RETRY_DELAY_MS)
+            }
+            Next.GIVE_UP -> fail(s)
+            Next.LOST -> lost(s)
+        }
     }
 
     /** Fecha a janelinha e libera o player na hora (de qualquer linha). */
@@ -213,7 +257,7 @@ object CameraJanela {
         val r = root ?: return
         session++
         main.removeCallbacks(guard)
-        releasePlayers()
+        releaseExo()
         try { wm(r.context).removeView(r) } catch (e: Exception) { }
         r.tag = null
         winRef = null
@@ -224,8 +268,13 @@ object CameraJanela {
 
     // ---------- os players ----------
 
-    private fun startExo(app: Context, s: Int, url: String) {
+    private fun startExo(app: Context, s: Int, t: Target, url: String) {
+        if (s != session) return
         val v = video ?: return
+        releaseExo()
+        if (!gotFrame) tries++
+        val token = ++playerToken
+        playerFrame = false
         try {
             val surface = SurfaceView(app)
             v.addView(surface, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -239,23 +288,28 @@ object CameraJanela {
             p.setVideoSurfaceView(surface)
             p.addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() {
-                    if (s != session || gotFrame) return
-                    gotFrame = true
-                    Registro.i(TAG, "imagem ao vivo (Media3)")
+                    if (s != session || token != playerToken) return
+                    if (!playerFrame) {
+                        playerFrame = true
+                        playingSince = SystemClock.elapsedRealtime()
+                        val fmt = p.videoFormat?.let { " (${it.sampleMimeType?.substringAfter('/') ?: "?"} ${it.width}x${it.height})" }.orEmpty()
+                        Registro.i(TAG, (if (gotFrame) "imagem de volta" else "imagem ao vivo") + fmt)
+                        gotFrame = true
+                    }
                     say(null)
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    if (s != session) return
-                    Registro.w(TAG, "o Media3 parou: ${error.errorCodeName}: ${redact(error.message.orEmpty())}${error.cause?.let { "; ${it.javaClass.simpleName}: ${redact(it.message.orEmpty())}" } ?: ""}")
-                    // fora deste aviso do player: ele é liberado na troca
-                    main.post { if (!gotFrame) startVlc(app, s, url) else lost(s) }
+                    if (s != session || token != playerToken) return
+                    Registro.w(TAG, "o player parou: ${error.errorCodeName}: ${redact(error.message.orEmpty())}${error.cause?.let { "; ${it.javaClass.simpleName}: ${redact(it.message.orEmpty())}" } ?: ""}")
+                    // fora deste aviso do player: ele é liberado no problem()
+                    main.post { if (s == session && token == playerToken) problem(app, s, t, url) }
                 }
 
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (s != session || state != Player.STATE_ENDED) return
-                    Registro.w(TAG, "o Media3 chegou ao fim do vídeo (a câmera parou de mandar)")
-                    main.post { if (!gotFrame) startVlc(app, s, url) else lost(s) }
+                    if (s != session || token != playerToken || state != Player.STATE_ENDED) return
+                    Registro.w(TAG, "o vídeo acabou (a câmera parou de mandar)")
+                    main.post { if (s == session && token == playerToken) problem(app, s, t, url) }
                 }
             })
             val source = RtspMediaSource.Factory()
@@ -266,93 +320,36 @@ object CameraJanela {
             p.playWhenReady = true
             p.prepare()
             main.postDelayed({
-                if (s == session && !gotFrame && exo != null) {
-                    Registro.w(TAG, "o Media3 não mostrou imagem em ${EXO_FRAME_MS / 1000} s: tento pela LibVLC")
-                    startVlc(app, s, url)
+                if (s == session && token == playerToken && !playerFrame) {
+                    Registro.w(TAG, "sem imagem em ${FIRST_FRAME_MS / 1000} s")
+                    problem(app, s, t, url)
                 }
-            }, EXO_FRAME_MS)
+            }, FIRST_FRAME_MS)
         } catch (e: Throwable) {
-            Registro.w(TAG, "o Media3 não abriu: ${e.javaClass.simpleName}: ${redact(e.message.orEmpty())}")
-            startVlc(app, s, url)
+            Registro.w(TAG, "o player não abriu: ${e.javaClass.simpleName}: ${redact(e.message.orEmpty())}")
+            problem(app, s, t, url)
         }
     }
 
-    private fun startVlc(app: Context, s: Int, url: String) {
-        if (s != session) return
-        releaseExo()
-        if (vlc != null) return
-        val v = video ?: return
-        say("Conectando na câmera…")
-        try {
-            val lib = LibVLC(app, arrayListOf("--rtsp-tcp", "--network-caching=300", "--no-audio", "--no-stats"))
-            libVlc = lib
-            val layout = VLCVideoLayout(app)
-            v.addView(layout, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            val mp = VlcPlayer(lib)
-            vlc = mp
-            mp.attachViews(layout, null, false, false)
-            mp.setEventListener { e ->
-                main.post {
-                    if (s != session) return@post
-                    when (e.type) {
-                        VlcPlayer.Event.Vout -> if (e.voutCount > 0 && !gotFrame) {
-                            gotFrame = true
-                            Registro.i(TAG, "imagem ao vivo (LibVLC)")
-                            say(null)
-                        }
-                        VlcPlayer.Event.EncounteredError -> {
-                            Registro.w(TAG, "a LibVLC também não abriu o vídeo")
-                            if (gotFrame) lost(s) else fail(s)
-                        }
-                        VlcPlayer.Event.EndReached -> {
-                            Registro.w(TAG, "a LibVLC chegou ao fim do vídeo (a câmera parou de mandar)")
-                            if (gotFrame) lost(s) else fail(s)
-                        }
-                    }
-                }
-            }
-            val m = Media(lib, Uri.parse(url))
-            m.setHWDecoderEnabled(true, false)
-            m.addOption(":network-caching=300")
-            m.addOption(":rtsp-tcp")
-            m.addOption(":no-audio")
-            mp.media = m
-            m.release()
-            mp.play()
-            main.postDelayed({
-                if (s == session && !gotFrame) {
-                    Registro.w(TAG, "a LibVLC não mostrou imagem em ${VLC_FRAME_MS / 1000} s")
-                    fail(s)
-                }
-            }, VLC_FRAME_MS)
-        } catch (e: Throwable) {
-            Registro.w(TAG, "a LibVLC não abriu: ${e.javaClass.simpleName}: ${redact(e.message.orEmpty())}")
-            fail(s)
-        }
-    }
-
-    /** Nenhum dos dois mostrou imagem: avisa e fecha. */
+    /** Não veio imagem nenhuma: avisa e fecha. */
     private fun fail(s: Int) {
         if (s != session) return
-        releasePlayers()
+        releaseExo()
         say("Não consegui abrir o vídeo da câmera.")
         main.postDelayed({ if (s == session) close("o vídeo não abriu") }, 4_000L)
     }
 
-    /** A imagem estava vindo e caiu (saiu do alcance do Wi-Fi, por exemplo). */
+    /** A imagem estava vindo, caiu e não voltou. */
     private fun lost(s: Int) {
         if (s != session) return
-        releasePlayers()
+        releaseExo()
         say("A imagem da câmera caiu.")
         main.postDelayed({ if (s == session) close("a imagem caiu") }, 3_000L)
     }
 
-    private fun releasePlayers() {
-        releaseExo()
-        releaseVlc()
-    }
-
+    /** Libera o player na hora (e invalida os avisos e prazos dele). */
     private fun releaseExo() {
+        playerToken++
         val p = exo ?: return
         exo = null
         try {
@@ -360,22 +357,6 @@ object CameraJanela {
             p.release()
         } catch (e: Exception) { }
         video?.let { v -> (0 until v.childCount).map { v.getChildAt(it) }.filterIsInstance<SurfaceView>().forEach { v.removeView(it) } }
-    }
-
-    private fun releaseVlc() {
-        val mp = vlc
-        vlc = null
-        if (mp != null) {
-            try {
-                mp.setEventListener(null)
-                mp.stop()
-                mp.detachViews()
-                mp.release()
-            } catch (e: Exception) { }
-        }
-        libVlc?.let { try { it.release() } catch (e: Exception) { } }
-        libVlc = null
-        video?.let { v -> (0 until v.childCount).map { v.getChildAt(it) }.filterIsInstance<VLCVideoLayout>().forEach { v.removeView(it) } }
     }
 
     // ---------- a janelinha ----------
