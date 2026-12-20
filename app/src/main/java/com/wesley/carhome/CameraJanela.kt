@@ -510,10 +510,10 @@ object CameraJanela {
                 return true
             }
         })
-        val w = Win(box, st, vid, gate)
-        box.tag = w
+        val held = Win(box, st, vid, gate)
+        box.tag = held
         wm(app).addView(box, p)
-        winRef = java.lang.ref.WeakReference(w)
+        winRef = java.lang.ref.WeakReference(held)
     }
 
     // ---------- auxiliares ----------
