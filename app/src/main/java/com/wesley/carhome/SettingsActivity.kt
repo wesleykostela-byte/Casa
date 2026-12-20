@@ -69,6 +69,10 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbIntro: CheckBox
     private lateinit var etFbUrl: EditText
     private lateinit var etFbKey: EditText
+    // v122: a câmera da garagem
+    private lateinit var etCameraIp: EditText
+    private lateinit var etCameraLogin: EditText
+    private lateinit var etCameraPassword: EditText
     private lateinit var etFbEmail: EditText
     private lateinit var etFbPassword: EditText
     private lateinit var tvFbStatus: TextView
@@ -180,6 +184,13 @@ class SettingsActivity : AppCompatActivity() {
         // v101: o app do celular (Firebase)
         etFbUrl = findViewById(R.id.etFbUrl)
         etFbKey = findViewById(R.id.etFbKey)
+        etCameraIp = findViewById(R.id.etCameraIp)
+        etCameraLogin = findViewById(R.id.etCameraLogin)
+        etCameraPassword = findViewById(R.id.etCameraPassword)
+        findViewById<Button>(R.id.btnCameraTest).setOnClickListener {
+            saveCamera()
+            CameraJanela.open(this, "configurações")
+        }
         etFbEmail = findViewById(R.id.etFbEmail)
         etFbPassword = findViewById(R.id.etFbPassword)
         tvFbStatus = findViewById(R.id.tvFbStatus)
@@ -734,6 +745,23 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /** O WhatsApp do registro vale na hora, mesmo sem tocar em Salvar. */
+    /** v122: a câmera da garagem; a senha só muda quando algo é digitado no campo. */
+    private fun saveCamera() {
+        val ip = etCameraIp.text.toString().trim()
+        if (ip.isNotEmpty() && CameraJanela.target(ip) == null) {
+            Toast.makeText(this, "O IP da câmera não parece um endereço (ex.: 192.168.1.2): ele não mudou.", Toast.LENGTH_LONG).show()
+        } else {
+            cfg.cameraIp = ip
+        }
+        cfg.cameraLogin = etCameraLogin.text.toString()
+        val senha = etCameraPassword.text.toString()
+        if (senha.isNotEmpty()) {
+            cfg.cameraPassword = senha
+            etCameraPassword.setText("")
+            etCameraPassword.hint = "senha guardada (digite só para trocar)"
+        }
+    }
+
     private fun saveLogContact() {
         cfg.logName = etLogName.text.toString()
         cfg.logPrivate = cbLogPrivate.isChecked
@@ -853,6 +881,11 @@ class SettingsActivity : AppCompatActivity() {
         cbIntro.isChecked = cfg.introOn
         etFbUrl.setText(cfg.fbUrl)
         etFbKey.setText(cfg.fbKey)
+        etCameraIp.setText(cfg.cameraIp)
+        etCameraLogin.setText(cfg.cameraLogin)
+        // a senha guardada não volta para a tela: o campo vazio mantém a guardada
+        etCameraPassword.setText("")
+        etCameraPassword.hint = if (cfg.cameraPassword.isNotEmpty()) "senha guardada (digite só para trocar)" else "senha da câmera"
         etFbEmail.setText(cfg.fbEmail)
         showFbStatus()
         cbWarnTyres.isChecked = cfg.warnTyres
@@ -1199,6 +1232,7 @@ class SettingsActivity : AppCompatActivity() {
         cfg.fbUrl = url
         if (etFbUrl.text.toString() != url) etFbUrl.setText(url)
         cfg.fbKey = etFbKey.text.toString().replace(Regex("\\s+"), "")
+        saveCamera()
         cfg.fbEmail = etFbEmail.text.toString().trim()
     }
 

@@ -42,6 +42,9 @@ android {
     androidResources { noCompress += listOf("onnx") }
 
     packaging {
+        // v122: as bibliotecas nativas vão comprimidas no APK (a LibVLC da câmera é grande; a voz também fica menor no
+        // download). A central extrai na instalação.
+        jniLibs { useLegacyPackaging = true }
         resources {
             excludes += setOf("META-INF/LICENSE.md", "META-INF/LICENSE-notice.md", "META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
         }
@@ -82,6 +85,10 @@ dependencies {
     // v101: o Firebase do app do celular (o mesmo formato dos dois lados)
     implementation(project(":nuvem"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // v122: a câmera da garagem (RTSP): o Media3 (Apache 2.0) primeiro; se ele não abrir, a LibVLC (LGPL 2.1, a do VLC)
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1")
+    implementation("org.videolan.android:libvlc-all:3.6.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     // voz embutida (sherpa-onnx, Apache 2.0); o arquivo é baixado na hora da compilação

@@ -277,6 +277,11 @@ class Config(ctx: Context) {
         if (send) try { appRef.get()?.let { Celular.gateAreaChanged(it) } } catch (e: Throwable) { }
     }
 
+    /** v122: o IP da câmera da garagem no Wi-Fi de casa (ou IP:porta); o padrão é o da iCSee de casa. */
+    var cameraIp: String
+        get() = s("camera_ip").ifBlank { CameraJanela.DEFAULT_IP }
+        set(v) = put("camera_ip", v.trim())
+
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
         get() = s("lights")

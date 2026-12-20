@@ -402,6 +402,36 @@
             android:text="Ver a abertura agora"
             android:textAllCaps="false" />
 
+        <!-- v122: a câmera da garagem (iCSee): os dados ficam só no aparelho -->
+        <TextView style="@style/Section" android:text="Câmera da garagem" />
+        <TextView
+            style="@style/Label"
+            android:text="A imagem ao vivo da câmera numa janelinha por cima dos outros apps (botão Câmera da garagem na tela principal, ou diga &quot;câmera da garagem&quot;). A câmera responde no Wi-Fi de casa; fora de casa, só por uma VPN de casa. O login e a senha ficam só no aparelho." />
+        <EditText
+            android:id="@+id/etCameraIp"
+            style="@style/Field"
+            android:hint="IP da câmera (padrão 192.168.1.2)"
+            android:inputType="textUri|textNoSuggestions"
+            android:textColorHint="@color/muted" />
+        <EditText
+            android:id="@+id/etCameraLogin"
+            style="@style/Field"
+            android:hint="login da câmera"
+            android:inputType="text|textNoSuggestions"
+            android:textColorHint="@color/muted" />
+        <EditText
+            android:id="@+id/etCameraPassword"
+            style="@style/Field"
+            android:hint="senha da câmera"
+            android:inputType="textPassword"
+            android:textColorHint="@color/muted" />
+        <Button
+            android:id="@+id/btnCameraTest"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Salvar e testar a câmera"
+            android:textAllCaps="false" />
+
         <TextView style="@style/Section" android:text="App do celular (Firebase)" />
         <TextView
             style="@style/Label"

@@ -48,6 +48,11 @@ object Brain {
     }
 
     @Synchronized
+    /** v122: carrega na primeira vez (a janelinha da câmera usa o comando do portão sem a tela principal aberta). */
+    fun ensure(context: Context) {
+        if (!::ctx.isInitialized) reload(context)
+    }
+
     fun reload(context: Context) {
         ctx = context.applicationContext
         cfg = Config(ctx)
@@ -129,6 +134,11 @@ object Brain {
             // ter pegado o rádio ou o passageiro)
             if (m.length >= 2 && !looksLikeCommand(m)) return confirmWork(m.replaceFirstChar { it.uppercase() })
             Registro.i("whatsapp", "recado para o Jarvis do trabalho: a resposta parece um comando; segue como pedido normal")
+        }
+        // v122: "câmera da garagem": a janelinha com a imagem ao vivo, sem o Claude
+        if (CameraJanela.VOICE.containsMatchIn(text)) {
+            CameraJanela.open(ctx, "voz")
+            return Answer("Abrindo a câmera da garagem.", false)
         }
         // "próxima música", "volta a música", "pausa a música": direto, sem esperar o Claude
         Musica.parse(text)?.let { action -> return Answer(Musica.run(ctx, action), false) }
@@ -267,7 +277,8 @@ object Brain {
      * subestação quebrou" continuam sendo recados.
      */
     internal fun looksLikeCommand(text: String): Boolean =
-        LOCAL_COMMAND.containsMatchIn(text) || Musica.parse(text) != null || Protocolo.parse(text) != null
+        LOCAL_COMMAND.containsMatchIn(text) || Musica.parse(text) != null || Protocolo.parse(text) != null ||
+            CameraJanela.VOICE.containsMatchIn(text)
 
     private val LOCAL_COMMAND = Regex(
         "(?i)^\\W*(?:j[aá]rvis[\\s,]*)?(?:por favor[\\s,]+)?(?:" +
