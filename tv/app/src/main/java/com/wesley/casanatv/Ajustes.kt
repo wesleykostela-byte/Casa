@@ -11,6 +11,11 @@ import com.wesley.nuvem.Firebase
 class Ajustes(ctx: Context) {
     val p: SharedPreferences = ctx.applicationContext.getSharedPreferences("tv", Context.MODE_PRIVATE)
 
+    init {
+        // v2: a imagem leve (stream 1) passa a ser o padrão: foi a que abriu no VLC; a alta fica no ≡ da tela da câmera
+        if (!p.contains("cam_v2")) p.edit().putString("cam_qualidade", "leve").putBoolean("cam_v2", true).apply()
+    }
+
     private fun s(k: String, d: String = ""): String = p.getString(k, d) ?: d
     private fun put(k: String, v: String) {
         p.edit().putString(k, v).apply()
@@ -49,8 +54,8 @@ class Ajustes(ctx: Context) {
     var camIp: String get() = s("cam_ip", "192.168.1.2"); set(v) = put("cam_ip", v)
     var camLogin: String get() = s("cam_login"); set(v) = put("cam_login", v)
     var camSenha: String get() = s("cam_senha"); set(v) = put("cam_senha", v)
-    /** alta (stream 0) ou leve (stream 1). */
-    var camQualidade: String get() = s("cam_qualidade", "alta"); set(v) = put("cam_qualidade", v)
+    /** leve (stream 1, o padrão) ou alta (stream 0). */
+    var camQualidade: String get() = s("cam_qualidade", "leve"); set(v) = put("cam_qualidade", v)
 
     /** O endereço que abriu no VLC: rtsp://IP:554/user=LOGIN_password=SENHA&channel=0&stream=N.sdp */
     fun camUrl(): String? {

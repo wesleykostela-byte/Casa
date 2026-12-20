@@ -55,7 +55,7 @@ button{margin-top:24px;width:100%;padding:16px;border:none;border-radius:12px;ba
 <label for="cam_senha">Senha da câmera${guardado(aj.camSenha.isNotBlank())}</label>
 <input id="cam_senha" name="cam_senha" type="password" autocomplete="off">
 <label for="cam_qualidade">Imagem</label>
-<select id="cam_qualidade" name="cam_qualidade">${qual("alta", "Alta qualidade (stream 0)")}${qual("leve", "Leve (stream 1)")}</select>
+<select id="cam_qualidade" name="cam_qualidade">${qual("leve", "Leve (stream 1, a que abriu no VLC)")}${qual("alta", "Alta qualidade (stream 0)")}</select>
 
 <h2>Portão (Tuya)</h2>
 <label for="tuya_regiao">Região</label>
