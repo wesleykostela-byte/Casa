@@ -55,9 +55,12 @@ object CarWatch {
         // central recém-ligada: deixa ela terminar de ligar antes de abrir o ajudante; acordando (ou o app reaberto
         // para destravar o volante), começa em 1 s e com a leitura curta, para a ré em casa já ser vista (registro
         // de 11/12, 21:33: ligou o carro e já engatou a ré). A leitura completa fica para uns 10 s depois.
+        // v121 (pedido do Wesley em 19/12: "depois que o app liga e eu dou sinal de luz, demora para aceitar"): com a central
+        // recém-ligada, a primeira leitura vem em 5 s (eram 20 s, e até lá os dois sinais não eram vistos), e a completa,
+        // com o hodômetro que libera a posição guardada de casa para o portão, logo na segunda (uns 5 s depois)
         val justBooted = android.os.SystemClock.elapsedRealtime() < 3 * 60_000L
-        lastFullAt = android.os.SystemClock.elapsedRealtime() - SLOW_MS + 10_000L
-        schedule(if (justBooted) 20_000L else 1_000L)
+        lastFullAt = android.os.SystemClock.elapsedRealtime() - SLOW_MS + 4_000L
+        schedule(if (justBooted) 5_000L else 1_000L)
     }
 
     /** Agenda a próxima conferência (tirando a que estiver na fila: uma só por vez). */

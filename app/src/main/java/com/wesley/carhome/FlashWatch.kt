@@ -178,7 +178,9 @@ object GateFlash {
         val cfg = Config(app)
         if (!cfg.gateFlash) return false
         val home = cfg.home() ?: return false
-        val fix = CarLocation.gateNow(app)
+        // v121: logo depois de ligar, sem GPS ainda e sem a leitura completa do carro, a posição guardada de casa (o carro
+        // parado desde ela) é conferida na hora, com uma leitura do hodômetro (antes esperava a leitura completa do vigia)
+        val fix = CarLocation.gateNow(app) ?: CarLocation.stillHereNow(app)
         val dist = fix?.let { CarLocation.distanceM(it.lat, it.lon, home.first, home.second) }
         if (dist == null || !near(true, dist, fix?.ageMs)) {
             // pelo último palpite (até da rede) está perto de casa, mas sem posição boa: o portão fica travado, e os sinais
@@ -261,19 +263,23 @@ object FlashWatch {
             try {
                 val cfg = Config(app)
                 // v103: os dois sinais também são o controle do portão perto de casa
+                // v121: o carro ligando é visto em até 1 s (eram 3 s)
                 if (!(cfg.flashOpens || cfg.gateFlash) || !cfg.carEnabled || !carOn) {
                     seen = -1L
-                    Thread.sleep(3_000L)
+                    failures = 0
+                    Thread.sleep(1_000L)
                     continue
                 }
                 val r = try { CarLink.request(app, "farol_espera 25000 $seen", 32_000) } catch (e: Exception) { null }
                 if (r == null || !r.optBoolean("ok")) {
                     failures++
                     if (failures == 3) {
-                        Registro.i(TAG, "não consigo ver a luz alta agora (${r?.optString("erro") ?: "sem resposta"}): dois sinais não abrem o Jarvis; tento de novo em 5 minutos")
+                        Registro.i(TAG, "não consigo ver a luz alta agora (${r?.optString("erro") ?: "sem resposta"}): tento de novo a cada pouco")
                     }
                     seen = -1L
-                    Thread.sleep(if (failures >= 3) 5 * 60_000L else 15_000L)
+                    // v121: logo depois de ligar o ajudante ainda está abrindo; antes, 3 falhas seguidas faziam os sinais
+                    // ficarem 5 minutos sem ser vistos. Agora espera 5, 10, 15 s... até no máximo 1 minuto
+                    Thread.sleep(minOf(60_000L, 5_000L * failures))
                     continue
                 }
                 failures = 0

@@ -720,6 +720,19 @@ object CarLocation {
         return Fix(saved.lat, saved.lon, saved.accuracy, (System.currentTimeMillis() - saved.at).coerceAtLeast(0L), "guardada (carro parado desde então)")
     }
 
+    /**
+     * v121: a posição guardada precisa do hodômetro lido nos últimos 2 minutos ([stillHere]); logo depois de ligar, a
+     * primeira leitura completa ainda não veio. Lê o carro agora (até [timeoutMs]) e confere de novo. Faz uma leitura:
+     * fora da linha da tela.
+     */
+    fun stillHereNow(ctx: Context, timeoutMs: Int = 6_000): Fix? {
+        stillHere(ctx)?.let { return it }
+        val app = ctx.applicationContext
+        if (liveOdo() != null || moved(app) || parseSaved(Config(app).savedFix) == null) return null
+        try { CarLink.request(app, "ler", timeoutMs) } catch (e: Exception) { return null }
+        return stillHere(app)
+    }
+
     /** v85: a marca de que o carro andou sem posição boa desde a guardada. */
     internal fun moved(ctx: Context): Boolean = try {
         Config.prefsOf(ctx).getBoolean(MOVED_KEY, false)

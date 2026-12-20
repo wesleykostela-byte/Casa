@@ -2,6 +2,17 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 121: o sinal de luz pronto logo que o sistema liga
+
+Pedido do Wesley em 19/12: "depois que o app liga e eu dou sinal de luz, demora para aceitar".
+- Com a central recém-ligada, a primeira leitura do carro vem em 5 s (eram 20 s, e até ela os dois sinais não eram vistos), e
+  a completa, com o hodômetro, logo depois.
+- O aviso do sistema de que o carro ligou já liga o vigia dos dois sinais, e ele vê o carro ligando em até 1 s (eram 3 s).
+- Logo depois de ligar, sem GPS ainda, a posição guardada de casa (o carro parado desde ela) é conferida na hora, com uma
+  leitura do hodômetro, e o portão abre (antes esperava a leitura completa do vigia).
+- Falhas seguidas ao ver a luz alta (o ajudante ainda abrindo) esperam 5, 10, 15 s até no máximo 1 minuto; antes, 3 falhas
+  deixavam os sinais 5 minutos sem ser vistos.
+
 ## Versão 120: o registro de 18/12
 
 - **Abre, entra e fecha:** depois de acionar o portão, outro par de sinais espera 10 s (eram 30 s). No registro das 13:23, o
