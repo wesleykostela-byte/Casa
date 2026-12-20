@@ -72,12 +72,13 @@ object CameraJanela {
     private val main = Handler(Looper.getMainLooper())
 
     /**
-     * A janelinha aberta (as vistas ficam aqui, não soltas no objeto: ao fechar, tudo sai junto e nada fica preso).
-     * Null = fechada.
+     * A janelinha aberta. Quem a segura é a própria janela (a vista de fora guarda este objeto na tag, e o sistema segura a
+     * vista enquanto ela está na tela); aqui fica só uma referência fraca, então nada fica preso depois de fechar.
      */
     private class Win(val root: View, val status: TextView, val video: FrameLayout, val gate: TextView)
 
-    private var win: Win? = null
+    private var winRef: java.lang.ref.WeakReference<Win>? = null
+    private val win: Win? get() = winRef?.get()
     private val root: View? get() = win?.root
     private val status: TextView? get() = win?.status
     private val video: FrameLayout? get() = win?.video
@@ -200,7 +201,8 @@ object CameraJanela {
         main.removeCallbacks(guard)
         releasePlayers()
         try { wm(r.context).removeView(r) } catch (e: Exception) { }
-        win = null
+        r.tag = null
+        winRef = null
         hideLogin = ""
         hidePass = ""
         Registro.i(TAG, "fechada ($why)")
@@ -508,8 +510,10 @@ object CameraJanela {
                 return true
             }
         })
+        val w = Win(box, st, vid, gate)
+        box.tag = w
         wm(app).addView(box, p)
-        win = Win(box, st, vid, gate)
+        winRef = java.lang.ref.WeakReference(w)
     }
 
     // ---------- auxiliares ----------
