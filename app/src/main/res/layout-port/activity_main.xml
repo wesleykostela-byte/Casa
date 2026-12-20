@@ -384,6 +384,15 @@
                 style="@style/Tela.BotaoPortao"
                 android:layout_marginTop="14dp"
                 android:text="Fechar" />
+            <!-- v122: a câmera da garagem numa janelinha por cima dos outros apps -->
+            <TextView
+                android:id="@+id/btnCamera"
+                style="@style/Tela.Link"
+                android:layout_width="match_parent"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:paddingEnd="0dp"
+                android:text="Câmera da garagem" />
             <TextView
                 android:id="@+id/btnRemote"
                 style="@style/Tela.Link"

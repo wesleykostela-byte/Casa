@@ -17,6 +17,13 @@ var Config.tuyaSecret: String
     get() = s("tuya_secret")
     set(v) = put("tuya_secret", v)
 
+/** v122: o login e a senha da câmera da garagem (digitados em Configurações; nunca vão para o registro nem para o GitHub). */
+var Config.cameraLogin: String
+    get() = s("camera_login")
+    set(v) = put("camera_login", v.trim())
+var Config.cameraPassword: String
+    get() = s("camera_senha")
+    set(v) = put("camera_senha", v)
 /** v95: a chave do TomTom (o trânsito no mapa da aba Estrada). Fica só no aparelho; nunca vai para o registro. */
 var Config.tomtomKey: String
     get() = s("tomtom_key")

@@ -179,6 +179,7 @@ class MainActivity : AppCompatActivity() {
         ui = MainScreen(findViewById(R.id.root))
         ui.orb.setOnClickListener { onOrbTap() }
         ui.btnOpen.setOnClickListener { onGateTap(close = false) }
+        ui.btnCamera.setOnClickListener { CameraJanela.open(this, "tela") }
         ui.btnClose.setOnClickListener { onGateTap(close = true) }
         ui.btnRemote.setOnClickListener { onRemoteTap() }
         ui.carDash.setOnClickListener { showCar() }

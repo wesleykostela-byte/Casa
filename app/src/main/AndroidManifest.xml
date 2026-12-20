@@ -18,6 +18,8 @@
     <!-- permite ao app vir para a frente quando a voz é chamada pelo volante -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- v122: a câmera da garagem confere se há uma VPN ligada (é por ela que a câmera responde fora de casa) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- o serviço fixo acompanha a posição do carro com o Jarvis em segundo plano (vigia de casa e portão) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />

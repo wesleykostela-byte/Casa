@@ -2,6 +2,23 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 122: a câmera da garagem numa janelinha
+
+Pedido do Wesley em 20/12: a imagem ao vivo da câmera da garagem (iCSee X6E-WEQ) numa janelinha por cima dos outros apps.
+- Abre pelo botão "Câmera da garagem" da tela principal (embaixo dos botões do portão), pelo "Salvar e testar a câmera" das
+  Configurações e pela voz ("câmera da garagem", "mostra a garagem").
+- Em Configurações, seção "Câmera da garagem": o IP (padrão 192.168.1.2), o login e a senha, digitados no aparelho. Nada
+  disso vai para o código, para o GitHub ou para o registro (a senha nem volta para o campo depois de salva).
+- O mesmo endereço que abre no VLC, com stream=1 (a imagem leve). Primeiro o Media3 (RTSP por TCP, sem som); se ele der erro
+  ou não mostrar imagem em 8 s, a LibVLC. O registro diz qual dos dois abriu.
+- A câmera tem 5 s para responder; sem resposta: "Câmera disponível só no Wi-Fi de casa", e a janelinha fecha. Fora de casa,
+  ela responde por uma VPN de casa (o mesmo IP); com a VPN ligada e sem resposta, a frase diz isso.
+- O vídeo só roda com a janelinha aberta; ao fechar (o X), o player é liberado na hora. De ré a janelinha some e volta ao
+  sair da ré; se o carro desligar com ela aberta, fecha.
+- "Abrir portão" na janelinha: o mesmo comando do Abrir da tela principal (a mesma regra de distância de casa), com o mesmo
+  toque duplo. A janelinha pode ser arrastada pelo título.
+- O app ficou maior (a LibVLC).
+
 ## Versão 121: o sinal de luz pronto logo que o sistema liga
 
 Pedido do Wesley em 19/12: "depois que o app liga e eu dou sinal de luz, demora para aceitar".

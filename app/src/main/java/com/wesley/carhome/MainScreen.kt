@@ -69,6 +69,8 @@ class MainScreen(val root: View) {
     val btnOpen: TextView = root.findViewById(R.id.btnOpen)
     val btnClose: TextView = root.findViewById(R.id.btnClose)
     val btnRemote: TextView = root.findViewById(R.id.btnRemote)
+    /** v122: abre a câmera da garagem numa janelinha por cima dos outros apps. */
+    val btnCamera: TextView = root.findViewById(R.id.btnCamera)
     private val tvDate: TextView = root.findViewById(R.id.tvDate)
     private val tvGear: TextView = root.findViewById(R.id.tvGear)
     val carDash: View = root.findViewById(R.id.carDash)
