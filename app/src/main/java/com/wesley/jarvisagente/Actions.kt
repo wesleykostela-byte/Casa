@@ -471,6 +471,11 @@ class Actions(private val service: AccessibilityService) {
 
         /** Nomes falados comuns → pacotes ou rótulos normalizados. */
         val ALIASES = mapOf(
+            "email" to listOf("com.google.android.gm"),
+            "e mail" to listOf("com.google.android.gm"),
+            "emails" to listOf("com.google.android.gm"),
+            "meu email" to listOf("com.google.android.gm"),
+            "meu e mail" to listOf("com.google.android.gm"),
             "maps" to listOf("com.google.android.apps.maps"),
             "google maps" to listOf("com.google.android.apps.maps"),
             "mapa" to listOf("com.google.android.apps.maps"),

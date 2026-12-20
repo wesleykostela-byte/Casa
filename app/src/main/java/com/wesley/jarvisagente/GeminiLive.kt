@@ -285,8 +285,9 @@ class GeminiLive(
                 if (!mime.startsWith("audio/")) continue
                 val rate = RATE_RE.find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
                 val pcm = try { Base64.decode(inline.optString("data"), Base64.DEFAULT) } catch (_: Exception) { continue }
-                if (!modelTalking) { modelTalking = true; duck(true); cb.onState("falando") }
                 lastActivityAt = now()
+                if (!prefs.speak) continue          // modo sem voz: a resposta só aparece escrita na tela
+                if (!modelTalking) { modelTalking = true; duck(true); cb.onState("falando") }
                 playQueue.offer(Chunk(playGen, rate, pcm))
             }
         }
@@ -319,6 +320,17 @@ class GeminiLive(
     private var batchSeq = 0
     // Proteção contra pedido duplicado (o modelo às vezes chama a mesma ferramenta 2x seguidas).
     @Volatile private var lastReq = ""
+
+    private val STOP = setOf("abra", "abre", "abrir", "abri", "meu", "minha", "o", "a", "os", "as", "de", "do", "da", "para", "pra",
+        "ai", "agora", "por", "favor", "me", "um", "uma", "e", "no", "na", "em", "aplicativo", "app", "jarvis", "pode", "voce")
+
+    /** Pedidos parecidos: as palavras de conteúdo se sobrepõem em pelo menos metade. */
+    private fun similar(a: String, b: String): Boolean {
+        val x = a.split(' ').filter { it.isNotBlank() && it !in STOP }.toSet()
+        val y = b.split(' ').filter { it.isNotBlank() && it !in STOP }.toSet()
+        if (x.isEmpty() || y.isEmpty()) return false
+        return x.intersect(y).size * 2 >= x.union(y).size
+    }
     @Volatile private var lastReqAt = 0L
     @Volatile private var lastIgnoredKey = ""
 
@@ -362,7 +374,9 @@ class GeminiLive(
             // Repetido = mesmo pedido em andamento/acabado e o usuário não falou nada novo desde então.
             val same = jobs.firstOrNull { it.key == key }
             val lastStart = maxOf(lastReqAt, same?.createdAt ?: 0L)
-            if ((same != null || (key == lastReq && now() - lastReqAt < 60_000)) && lastUserSpeechAt <= lastStart) {
+            // Mesmo pedido com outras palavras ("Abra meu e-mail" → "Abrir e-mail") logo em seguida: é o modelo repetindo.
+            val paraphrase = key != lastReq && now() - lastReqAt < 4_000 && similar(key, lastReq)
+            if (paraphrase || (same != null || (key == lastReq && now() - lastReqAt < 60_000)) && lastUserSpeechAt <= lastStart) {
                 if (key != lastIgnoredKey) JLog.i("GEMINI", "Pedido repetido ignorado: \"${pedido.take(80)}\" (repetições seguintes não aparecem no log)")
                 lastIgnoredKey = key
                 respond(c, id, name, if (same != null) "JÁ ESTÁ SENDO FEITO. Não chame de novo." else
@@ -635,12 +649,13 @@ Regras:
 - Quando ele mandar parar ou cancelar o que está sendo feito ("para", "chega", "cancela"), chame usar_celular com "para".
 - Resultado com falar=false foi uma ação: não diga nada. Resultado com falar=true: diga o "result" com naturalidade. Se for uma pergunta (ex.: confirmar envio), faça a pergunta e, quando ele responder, chame usar_celular de novo com a resposta dele.
 - Hora, data, bateria, espaço livre, contas, alarmes, timers, volume, brilho e ligar/desligar Wi-Fi, Bluetooth etc.: chame usar_celular (o aparelho resolve na hora).
+- "autoteste", "diagnóstico", "sem voz", "fica quieto", "com voz", "pode falar": chame usar_celular com a frase dele.
 - Perguntas de conhecimento geral você mesmo responde, em no máximo 2 frases.
 - Se ele se despedir ou pedir para parar de ouvir, chame encerrar_conversa.
 - Chame usar_celular UMA ÚNICA vez por pedido falado. Nunca repita a mesma chamada sem um pedido novo do usuário.
 - Ignore conversas dele com outras pessoas que claramente não são para você.
 - O usuário fala português do Brasil; interprete tudo como português.
-""".trim()
+""".trim() + (if (!prefs.speak) "\n- MODO SEM VOZ: o usuário lê na tela. Responda com o mínimo de palavras e nunca comente ações; foque em agir." else "")
             val setup = JSONObject()
                 .put("model", "models/" + prefs.geminiModel.removePrefix("models/"))
                 .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")))

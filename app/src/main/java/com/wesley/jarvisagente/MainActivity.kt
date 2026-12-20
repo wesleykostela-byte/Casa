@@ -202,7 +202,7 @@ class MainActivity : Activity() {
         col.addView(p("Modelo rápido da triagem (responde perguntas gerais na hora; deixe vazio para desligar):"))
         val fastField = EditText(this).apply { hint = "claude-haiku-5-5"; setText(prefs.fastModel); inputType = InputType.TYPE_CLASS_TEXT }
         col.addView(fastField)
-        val speakBox = CheckBox(this).apply { text = "Responder perguntas em voz alta"; isChecked = prefs.speak }
+        val speakBox = CheckBox(this).apply { text = "Responder em voz alta (desmarcado = modo sem voz: tudo aparece só na tela; também por voz: “sem voz” / “com voz”)"; isChecked = prefs.speak }
         val confirmBox = CheckBox(this).apply { text = "Confirmar por voz antes de enviar, postar, comprar ou apagar"; isChecked = prefs.confirmSensitive }
         // [A6b] Privacidade: apps de banco/senhas ficam fora do alcance do agente (não lê, não captura, não toca).
         val protectBox = CheckBox(this).apply { text = "Proteger apps de banco, carteira, autenticador e senhas (o Claude não lê nem mexe neles)"; isChecked = prefs.protectApps }

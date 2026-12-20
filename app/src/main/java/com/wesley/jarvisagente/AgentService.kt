@@ -261,6 +261,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             return
         }
         if (LocalRouter.isEndSession(text)) { stopSession("Até mais."); return }
+        voiceToggle(text)?.let { overlay.status(it, 2500); return }
         var cmd = text
         if (needWake() && !router.dictating) {
             cmd = stripWake(text) ?: run {
@@ -272,6 +273,16 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             }
         }
         runCommand(cmd)
+    }
+
+    /** "sem voz" / "com voz": liga ou desliga as respostas faladas (tudo continua aparecendo na tela). */
+    private fun voiceToggle(text: String): String? {
+        val t = CommandParser.norm(text).removePrefix("jarvis ").trim()
+        return when {
+            OFF_VOICE.matches(t) -> { prefs.speak = false; speaker.stop(); JLog.i("VOZ", "Modo sem voz ligado"); "🔇 Sem voz: respondo só na tela." }
+            ON_VOICE.matches(t) -> { prefs.speak = true; JLog.i("VOZ", "Respostas faladas ligadas"); "🔊 Voz ligada." }
+            else -> null
+        }
     }
 
     /** Exigir a palavra "Jarvis"? (configuração: nunca / com música tocando / sempre) */
@@ -380,6 +391,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     /** Fala sem o microfone ouvir a própria voz. Só fora da thread principal. */
     private fun speakBlocking(text: String) {
+        if (!prefs.speak) { overlay.status(text, 8000); return }      // modo sem voz: só na tela
         val wasListening = voice.active
         if (wasListening) voice.beginSpeaking(text)      // ouve só "para/chega/Jarvis para"; o resto é eco e é descartado
         try {
@@ -461,6 +473,13 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             main.post { overlay.clearHighlight() }
             return "Parei." to false
         }
+        voiceToggle(request)?.let { return it to false }
+        if (CommandParser.norm(request).removePrefix("jarvis ") in AUTOTESTE || CommandParser.norm(request) == "diagnostico") {
+            val r = SelfTest.run(this, local = { router.handle(it) }, progress = { overlay.status(it, 5000) })
+            val msg = r.lines().firstOrNull { it.startsWith("✗") } ?: "Autoteste concluído: tudo certo (detalhes no log)."
+            overlay.status(msg, 8000)
+            return msg to false
+        }
         val text = resolveAgain(request) ?: return "Não tenho comando para repetir." to true
         lockedBlock(text)?.let { return it to true }
         val t0 = System.currentTimeMillis()
@@ -495,7 +514,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         live.holdMic = true
         try {
             overlay.status(r.first, 9000)
-            speaker.say(r.first, wait = true)
+            if (prefs.speak) speaker.say(r.first, wait = true)
         } finally {
             try { Thread.sleep(300) } catch (_: InterruptedException) { Thread.currentThread().interrupt() } finally { live.holdMic = false }
         }
@@ -532,6 +551,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     }
 
     companion object {
+        private val OFF_VOICE = Regex("""(?:modo\s+)?sem\s+voz|fica\s+(?:quieto|calado|mudo)|modo\s+mudo|nao\s+(?:fala|precisa\s+falar)(?:\s+mais)?|para\s+de\s+falar(?:\s+(?:tanto|comigo))?|so\s+(?:faz|faca|na\s+tela)|desliga\s+a\s+(?:sua\s+)?voz""")
+        private val ON_VOICE = Regex("""(?:modo\s+)?com\s+voz|pode\s+falar(?:\s+de\s+novo)?|volta\s+a\s+falar|fala\s+de\s+novo|liga\s+a\s+(?:sua\s+)?voz""")
         private val AUTOTESTE = setOf("autoteste", "auto teste", "faz o autoteste", "roda o autoteste", "rodar autoteste")
         private val WAKE = Regex("""^\s*(?:(?:ei|oi|ok|ola|e ai|fala)\s+)?(?:jarvis|jarbas|jarves|jervis|djarvis|jarvys|javis|jarvi|jarvas|jarvisse)\b""")
         @Volatile var instance: AgentService? = null
