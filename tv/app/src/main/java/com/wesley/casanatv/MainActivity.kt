@@ -10,6 +10,7 @@ import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -61,7 +62,7 @@ class MainActivity : Activity() {
     private var carroErro: String? = null
     private var ultimaLeituraCarro = 0L
 
-    private var camera: Camera? = null
+    private var camera: MotorCamera? = null
     private var servidor: Servidor? = null
     @Volatile private var codigo = ""
 
@@ -600,13 +601,25 @@ class MainActivity : Activity() {
 
     private fun telaCamera(): View {
         val f = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        val video = VLCVideoLayout(this)
+        val exo = aj.camMotor == "exo"
+        val video: View = if (exo) SurfaceView(this) else VLCVideoLayout(this)
         f.addView(video, FrameLayout.LayoutParams(-1, -1))
-        val msg = ui.texto("", 18f, Cor.SUAVE).apply {
-            gravity = Gravity.CENTER
-            setPadding(ui.dp(120), 0, ui.dp(120), 0)
+        val msg = ui.texto("", 18f, Cor.SUAVE).apply { gravity = Gravity.CENTER }
+        val diag = ui.texto("", 12f, Cor.DICA).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.START
+            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+            background = ui.fundo(Cor.VIDRO, 10f)
+            visibility = View.GONE
         }
-        f.addView(msg, FrameLayout.LayoutParams(-1, -1))
+        val meio = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(ui.dp(90), ui.dp(70), ui.dp(90), ui.dp(110))
+            addView(msg, LinearLayout.LayoutParams(-1, -2))
+            addView(diag, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
+        }
+        f.addView(meio, FrameLayout.LayoutParams(-1, -1))
 
         f.addView(aoVivo("Câmera da garagem"), FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(ui.dp(32), ui.dp(24), 0, 0) })
         val relogio = ui.texto("", 17f, Cor.TEXTO, negrito = true).apply {
@@ -632,10 +645,13 @@ class MainActivity : Activity() {
         f.addView(barra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(ui.dp(32), 0, ui.dp(32), ui.dp(24)) })
 
         if (aj.cameraPronta) {
-            camera = Camera(this, video) { texto, _ ->
+            val cb: AvisoCamera = { texto, _, d ->
                 msg.text = texto.orEmpty()
-                msg.visibility = if (texto == null) View.GONE else View.VISIBLE
+                meio.visibility = if (texto == null) View.GONE else View.VISIBLE
+                diag.text = d.orEmpty()
+                diag.visibility = if (d.isNullOrBlank()) View.GONE else View.VISIBLE
             }
+            camera = if (exo) CameraExo(this, video as SurfaceView, cb) else Camera(this, video as VLCVideoLayout, cb)
         } else {
             camera = null
             msg.text = "A câmera ainda não foi configurada. Aperte ≡ para configurar."
@@ -647,15 +663,25 @@ class MainActivity : Activity() {
             estadoTxt.text = "●  $texto"
             estadoTxt.setTextColor(coresPortao(aberto).first)
             acao.text = "⏯   " + acaoPortao(aberto)
-            qualidade.text = "≡ imagem " + (if (aj.camQualidade == "leve") "leve" else "alta")
+            qualidade.text = "≡  " + nomeCamera()
         }
         acao.post { acao.requestFocus() }
         return f
     }
 
+    private fun nomeCamera(): String =
+        (if (aj.camMotor == "exo") "ExoPlayer" else "VLC") + " · imagem " + (if (aj.camQualidade == "alta") "alta" else "leve")
+
+    /** v3: o ≡ da câmera passa pelos 4 jeitos: VLC leve → ExoPlayer leve → VLC alta → ExoPlayer alta. */
     private fun trocarQualidade() {
-        aj.camQualidade = if (aj.camQualidade == "leve") "alta" else "leve"
-        mostrarAviso(if (aj.camQualidade == "leve") "Imagem leve (stream 1)" else "Imagem em alta qualidade (stream 0)")
+        val alta = aj.camQualidade == "alta"
+        if (aj.camMotor == "exo") {
+            aj.camMotor = "vlc"
+            aj.camQualidade = if (alta) "leve" else "alta"
+        } else {
+            aj.camMotor = "exo"
+        }
+        mostrarAviso("Câmera: " + nomeCamera())
         abrir(Tela.CAMERA)
     }
 

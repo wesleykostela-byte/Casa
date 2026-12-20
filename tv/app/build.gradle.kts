@@ -63,6 +63,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     // a câmera: o mesmo motor do VLC (o endereço RTSP da câmera abriu no VLC do celular)
     implementation("org.videolan.android:libvlc-all:3.6.0")
+    // v3: o player do próprio Android, para comparar com o VLC no Fire TV
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1")
     // o QR code da tela de configurar (o celular abre a página de configuração da TV)
     implementation("com.google.zxing:core:3.5.3")
 }

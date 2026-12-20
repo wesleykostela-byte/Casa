@@ -54,6 +54,8 @@ class Ajustes(ctx: Context) {
     var camIp: String get() = s("cam_ip", "192.168.1.2"); set(v) = put("cam_ip", v)
     var camLogin: String get() = s("cam_login"); set(v) = put("cam_login", v)
     var camSenha: String get() = s("cam_senha"); set(v) = put("cam_senha", v)
+    /** v3: o motor da câmera: vlc ou exo (o ExoPlayer do Android). */
+    var camMotor: String get() = s("cam_motor", "vlc"); set(v) = put("cam_motor", v)
     /** leve (stream 1, o padrão) ou alta (stream 0). */
     var camQualidade: String get() = s("cam_qualidade", "leve"); set(v) = put("cam_qualidade", v)
 
