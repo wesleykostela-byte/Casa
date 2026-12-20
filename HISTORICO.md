@@ -2,6 +2,15 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 123: a câmera só pelo ExoPlayer
+
+Teste do Wesley em 20/12: a imagem da câmera veio pelo ExoPlayer, e a LibVLC não abriu.
+- A LibVLC saiu do app; o vídeo é só pelo ExoPlayer (Media3, RTSP por TCP). O app ficou menor.
+- Sem imagem em 10 s, tenta mais uma vez antes de dizer "Não consegui abrir o vídeo da câmera".
+- A imagem que cai (o Wi-Fi piscou) reconecta sozinha, até 3 vezes seguidas, conferindo antes se a câmera responde: fora do
+  alcance de casa, "Câmera disponível só no Wi-Fi de casa" e fecha.
+- O registro diz o formato e o tamanho da imagem que chegou (ex.: hevc 640x360), sem o login e a senha.
+
 ## Versão 122: a câmera da garagem numa janelinha
 
 Pedido do Wesley em 20/12: a imagem ao vivo da câmera da garagem (iCSee X6E-WEQ) numa janelinha por cima dos outros apps.
