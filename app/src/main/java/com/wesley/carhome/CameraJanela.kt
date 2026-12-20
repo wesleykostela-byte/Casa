@@ -89,6 +89,8 @@ object CameraJanela {
     /** Cada abertura tem um número: respostas atrasadas de uma janelinha já fechada são ignoradas. */
     private var session = 0
     private var gotFrame = false
+    /** O carro esteve ligado com a janelinha aberta (só então "desligou" fecha: aberta com o carro em espera, fica). */
+    private var sawOn = false
     private var armedUntil = 0L
     /** O login e a senha desta abertura, só para tirar das mensagens de erro antes do registro. */
     private var hideLogin = ""
@@ -128,6 +130,17 @@ object CameraJanela {
 
     // ---------- abrir e fechar ----------
 
+    const val SAY_NOT_SET = "A câmera da garagem ainda não está configurada: coloque o IP, o login e a senha em Configurações."
+    const val SAY_REVERSE = "De ré, a câmera da garagem não abre por cima da câmera de ré."
+
+    /** Por que não abre agora (para a resposta de voz); null = pode abrir. */
+    fun whyNot(ctx: Context): String? {
+        val cfg = Config(ctx.applicationContext)
+        if (cfg.cameraLogin.isBlank() || cfg.cameraPassword.isBlank() || target(cfg.cameraIp) == null) return SAY_NOT_SET
+        if (CarNow.reversing()) return SAY_REVERSE
+        return null
+    }
+
     /** Abre a janelinha (de qualquer linha). [from] vai para o registro: "tela", "voz", "configurações". */
     fun open(ctx: Context, from: String) {
         val app = ctx.applicationContext
@@ -145,7 +158,7 @@ object CameraJanela {
         val t = target(cfg.cameraIp)
         if (login.isBlank() || senha.isBlank() || t == null) {
             Registro.i(TAG, "pedido ($from), mas a câmera não está configurada")
-            toast(app, "Configure a câmera da garagem em Configurações: o IP, o login e a senha.")
+            toast(app, SAY_NOT_SET)
             return
         }
         if (!Settings.canDrawOverlays(app)) {
@@ -155,13 +168,14 @@ object CameraJanela {
         }
         if (CarNow.reversing()) {
             Registro.i(TAG, "pedido ($from) de ré: a câmera de ré fica livre")
-            toast(app, "De ré, a câmera da garagem não abre por cima da câmera de ré.")
+            toast(app, SAY_REVERSE)
             return
         }
         val s = ++session
         hideLogin = login
         hidePass = senha
         gotFrame = false
+        sawOn = CarNow.fresh(15_000L)?.on == true
         armedUntil = 0L
         try {
             buildWindow(app)
@@ -234,7 +248,14 @@ object CameraJanela {
                 override fun onPlayerError(error: PlaybackException) {
                     if (s != session) return
                     Registro.w(TAG, "o Media3 parou: ${error.errorCodeName}: ${redact(error.message.orEmpty())}${error.cause?.let { "; ${it.javaClass.simpleName}: ${redact(it.message.orEmpty())}" } ?: ""}")
-                    if (!gotFrame) startVlc(app, s, url) else lost(s)
+                    // fora deste aviso do player: ele é liberado na troca
+                    main.post { if (!gotFrame) startVlc(app, s, url) else lost(s) }
+                }
+
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (s != session || state != Player.STATE_ENDED) return
+                    Registro.w(TAG, "o Media3 chegou ao fim do vídeo (a câmera parou de mandar)")
+                    main.post { if (!gotFrame) startVlc(app, s, url) else lost(s) }
                 }
             })
             val source = RtspMediaSource.Factory()
@@ -281,6 +302,10 @@ object CameraJanela {
                         }
                         VlcPlayer.Event.EncounteredError -> {
                             Registro.w(TAG, "a LibVLC também não abriu o vídeo")
+                            if (gotFrame) lost(s) else fail(s)
+                        }
+                        VlcPlayer.Event.EndReached -> {
+                            Registro.w(TAG, "a LibVLC chegou ao fim do vídeo (a câmera parou de mandar)")
                             if (gotFrame) lost(s) else fail(s)
                         }
                     }
@@ -355,7 +380,10 @@ object CameraJanela {
 
     // ---------- a janelinha ----------
 
-    /** De ré, some (a câmera de ré fica livre); com o carro desligado, fecha. Confere a cada 0,3 s. */
+    /**
+     * De ré, some (a câmera de ré fica livre); se o carro desligar com ela aberta, fecha. Aberta com o carro em espera
+     * (a central ligada, o carro não), fica: só o ligado → desligado fecha. Confere a cada 0,3 s.
+     */
     private val guard = object : Runnable {
         override fun run() {
             val r = root ?: return
@@ -365,7 +393,9 @@ object CameraJanela {
                 r.visibility = want
                 if (rev) Registro.i(TAG, "de ré: a janelinha some (a câmera de ré fica livre) e volta ao sair da ré")
             }
-            if (CarNow.fresh(15_000L)?.on == false) {
+            val on = CarNow.fresh(15_000L)?.on
+            if (on == true) sawOn = true
+            if (on == false && sawOn) {
                 close("o carro desligou")
                 return
             }

@@ -53,6 +53,11 @@ class V122Test {
         assertFalse(CameraJanela.VOICE.containsMatchIn("liga a câmera de ré"))
         assertTrue(Brain.looksLikeCommand("câmera da garagem"))
         Brain.reload(app)
+        // sem o login e a senha: diz onde configurar, e não abre
+        assertEquals(CameraJanela.SAY_NOT_SET, Brain.answer("câmera da garagem").text)
+        val cfg = Config(app)
+        cfg.cameraLogin = "fulano"
+        cfg.cameraPassword = "s3nh4-falsa"
         assertEquals("Abrindo a câmera da garagem.", Brain.answer("câmera da garagem").text)
     }
 

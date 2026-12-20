@@ -137,6 +137,7 @@ object Brain {
         }
         // v122: "câmera da garagem": a janelinha com a imagem ao vivo, sem o Claude
         if (CameraJanela.VOICE.containsMatchIn(text)) {
+            CameraJanela.whyNot(ctx)?.let { return Answer(it, false) }
             CameraJanela.open(ctx, "voz")
             return Answer("Abrindo a câmera da garagem.", false)
         }
