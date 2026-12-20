@@ -57,6 +57,9 @@ class BootReceiver : BroadcastReceiver() {
             KeepAlive.log(context, "aviso do sistema: $reason" + if (ready) " (volante já pronto)" else "")
             // viagem nova: o volante pode ser destravado de novo (a central não reinicia entre viagens)
             if (reason == CAR_ON) KeepAlive.newTrip(context)
+            // v121: o sistema avisou que o carro ligou: os dois sinais de luz já começam a ser vistos (sem esperar a primeira
+            // leitura do vigia); se o carro ainda não responder, o vigia dos sinais tenta de novo em poucos segundos
+            if (reason == CAR_ON) FlashWatch.carOn = true
             KeepAlive.start(context, reason)
             // uma posição já na partida (v74): o app pode não fechar mais na partida, e em viagem a posição só entra
             // nas contas a cada hora
