@@ -68,4 +68,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1")
     // o QR code da tela de configurar (o celular abre a página de configuração da TV)
     implementation("com.google.zxing:core:3.5.3")
+    // v5: o teste da ponte (vindo do Casa na TV), no computador
+    testImplementation("junit:junit:4.13.2")
 }

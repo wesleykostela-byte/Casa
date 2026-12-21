@@ -42,13 +42,13 @@ jobs:
           VERSAO_TV: ${{ github.run_number }}
         run: |
           set -o pipefail
-          ./gradlew -p tv :app:assembleRelease --no-daemon --console=plain 2>&1 | tee compilacao.txt
+          ./gradlew -p tv :app:testDebugUnitTest :app:assembleRelease --no-daemon --console=plain 2>&1 | tee compilacao.txt
 
       # um erro de compilação vira uma anotação (dá para ler pela API, sem baixar o registro inteiro)
       - name: Erros da compilação
         if: failure()
         run: |
-          ERROS=$(grep -E "^e: |error:|What went wrong|Could not (resolve|find)|> .*(failed|Failed)|AAPT|Unresolved|Execution failed" compilacao.txt | head -40 || true)
+          ERROS=$(grep -E "^e: |error:|FAILED|Test.*>|What went wrong|Could not (resolve|find)|> .*(failed|Failed)|AAPT|Unresolved|Execution failed" compilacao.txt | head -40 || true)
           [ -z "$ERROS" ] && ERROS=$(tail -40 compilacao.txt)
           ERROS="${ERROS//'%'/'%25'}"
           ERROS="${ERROS//$'\r'/'%0D'}"

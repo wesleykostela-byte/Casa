@@ -825,12 +825,13 @@ class MainActivity : Activity() {
             addView(ui.texto(endereco ?: "A TV não está conectada ao Wi-Fi.", 19f, Cor.DESTAQUE, negrito = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(4) })
             addView(ui.linha(ui.texto("3. Código para salvar:", 15f, Cor.TEXTO), ui.texto(codigo.chunked(3).joinToString(" "), 28f, Cor.TEXTO, titulo = true), espaco = 12), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(6) })
             addView(status, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(10) })
-            addView(ui.linha(atualizarApp, versao, espaco = 14), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(10) })
         }
-        atualizarApp.layoutParams = LinearLayout.LayoutParams(-2, ui.dp(40))
+        atualizarApp.layoutParams = LinearLayout.LayoutParams(-2, ui.dp(36))
+        atualizarApp.textSize = 14f
         corpo.addView(passos, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(36) })
 
-        col.addView(rodape("Voltar" to "Início", direita = ui.texto("As chaves e senhas ficam só neste Fire TV.", 13f, Cor.DICA)))
+        // v5: a versão e o botão de atualizar no rodapé (a coluna de cima ganhou a ponte e o vigia)
+        col.addView(rodape("Voltar" to "Início", direita = ui.linha(versao, atualizarApp, espaco = 14)))
 
         atualizar = {
             relogio.text = hora()
@@ -843,9 +844,21 @@ class MainActivity : Activity() {
             for ((ok, t) in linhas) {
                 status.addView(ui.texto((if (ok) "✓  " else "•  ") + t, 15f, if (ok) Cor.VERDE_TXT else Cor.SUAVE), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(4) })
             }
+            // v5: a ponte da câmera para o carro (vinda do Casa na TV)
+            val ts = Rede.tailscaleIp(this)
+            status.addView(
+                ui.texto(
+                    "Ponte do carro: " + (if (Estado.ligada) "ligada na porta ${Ponte.DEFAULT_PORT}" else "desligada") +
+                        " · Tailscale " + (ts ?: "desconectado") +
+                        (if (Estado.conexoes > 0) " · ${Estado.conexoes} conexão(ões) agora" else "") +
+                        (if (Estado.ultima.isNotBlank()) " · última: ${Estado.ultima}" else ""),
+                    13f, if (Estado.ligada && ts != null) Cor.VERDE_TXT else Cor.LARANJA_TXT,
+                ),
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(12) },
+            )
             // v4: o resultado do vigia da madrugada
             for ((i, t) in Diario.resumo(aj).withIndex()) {
-                status.addView(ui.texto(t, 14f, if (i == 0) Cor.AZUL_TXT else Cor.TECLA), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(if (i == 0) 12 else 3) })
+                status.addView(ui.texto(t, 13f, if (i == 0) Cor.AZUL_TXT else Cor.TECLA), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(if (i == 0) 8 else 2) })
             }
             versao.text = "Casa na TV v${versaoInstalada()}"
         }

@@ -20,6 +20,9 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
+ * v5: também a ponte da câmera (vinda do app "Casa na TV", que sai): o carro chega na porta 8554 do Fire Stick pelo
+ * Tailscale e a ponte repassa para a câmera; e o Tailscale ligado sozinho (confere de minuto em minuto).
+ *
  * v4: o vigia da madrugada. Teste para saber se o Fire Stick aguenta ficar acordado a noite toda (base para ele vigiar a
  * câmera e mandar as fotos de movimento para a nuvem). Fica em primeiro plano, segura o processador e o Wi-Fi acordados
  * e, de minuto em minuto, anota um sinal e se a câmera respondeu. Um buraco de mais de 2,5 min entre dois sinais é uma
@@ -31,11 +34,31 @@ class Vigia : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
     private lateinit var aj: Ajustes
+    private var ponte: Ponte? = null
 
     private val tique = object : Runnable {
         override fun run() {
             pulso()
+            // a ponte de pé (se a porta estava ocupada pelo app antigo, tenta de novo até ele sair)
+            if (ponte?.running != true) ligarPonte()
+            try {
+                Tailscale.garantir(this@Vigia, "o Tailscale não estava conectado")
+            } catch (e: Exception) { }
             main.postDelayed(this, PERIODO_MS)
+        }
+    }
+
+    private fun ligarPonte() {
+        try {
+            ponte?.start()
+            Estado.ligada = ponte?.running == true
+        } catch (e: Exception) {
+            Estado.ligada = false
+            val m = e.message.orEmpty()
+            Estado.evento(
+                if (m.contains("in use", true) || m.contains("EADDRINUSE")) "a porta ${Ponte.DEFAULT_PORT} está ocupada (o app Casa na TV antigo ainda está instalado?)"
+                else "não consegui abrir a porta ${Ponte.DEFAULT_PORT}: $m",
+            )
         }
     }
 
@@ -47,7 +70,7 @@ class Vigia : Service() {
         val aviso = Notification.Builder(this, CANAL)
             .setSmallIcon(R.drawable.icone)
             .setContentTitle("Casa")
-            .setContentText("Vigia da câmera ligado")
+            .setContentText("Vigia e ponte da câmera ligados")
             .setOngoing(true)
             .build()
         startForeground(NOTIFICACAO, aviso)
@@ -65,6 +88,14 @@ class Vigia : Service() {
                 acquire()
             }
         Diario.comecou(aj)
+        val app = applicationContext
+        ponte = Ponte(
+            Ponte.DEFAULT_PORT,
+            target = { Ajustes(app).camIp to 554 },
+            events = { Estado.evento(it) },
+            onActive = { n -> Estado.conexoes = n },
+        )
+        ligarPonte()
         main.post(tique)
     }
 
@@ -72,6 +103,9 @@ class Vigia : Service() {
 
     override fun onDestroy() {
         main.removeCallbacks(tique)
+        ponte?.stop()
+        ponte = null
+        Estado.ligada = false
         try { wake?.release() } catch (e: Exception) { }
         try { wifi?.release() } catch (e: Exception) { }
         io.shutdownNow()
@@ -106,10 +140,15 @@ class Vigia : Service() {
     }
 }
 
-/** Liga o vigia quando o Fire Stick liga e depois de atualizar o app. */
+/** Liga o vigia e a ponte quando o Fire Stick liga e depois de atualizar o app; e pede o Tailscale conectado. */
 class AoLigar : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val porque = if (intent.action == Intent.ACTION_BOOT_COMPLETED) "o aparelho ligou" else "app atualizado"
+        Estado.evento("ligando o vigia e a ponte ($porque)")
         Vigia.ligar(context)
+        try {
+            Tailscale.garantir(context, porque)
+        } catch (e: Exception) { }
     }
 }
 
