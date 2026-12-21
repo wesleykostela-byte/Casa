@@ -42,6 +42,9 @@ import java.net.Socket
  *   para o código, para o GitHub ou para o registro.
  * - Primeiro confere se a câmera responde (5 s). Não respondeu: "Câmera disponível só no Wi-Fi de casa" e fecha. Fora de
  *   casa ela responde pela VPN de casa (o mesmo IP); com uma VPN ligada e sem resposta, a frase diz isso.
+ * - v125: acionou o portão pelo carro (voz, tela, sinal de luz, de longe com o PIN), a câmera abre sozinha, a qualquer
+ *   distância, para ver se há alguém ou alguma coisa perto do portão (pedido do Wesley em 20/12). Aberta assim, fecha
+ *   sozinha depois de [AUTO_CLOSE_MS] se ninguém mexer nela; de ré, espera sair da ré (até [REVERSE_WAIT_MS]).
  * - v124: numa rede com a mesma faixa da de casa (a Starlink dá 192.168.1.x), o 192.168.1.2 é procurado na rede dela e a
  *   VPN não ajuda. Por isso há a ponte do Fire Stick (o app Casa na TV), no endereço 100.x dele no Tailscale, que nunca
  *   coincide: a câmera direto e a ponte são conferidas ao mesmo tempo, e o direto tem a preferência.
@@ -75,6 +78,10 @@ object CameraJanela {
     private const val DIRECT_FIRST_MS = 1_500L
     /** v125: com a VPN desligada, quanto o Tailscale tem para ficar de pé antes de a ponte ser conferida. */
     private const val VPN_WAIT_MS = 6_000L
+    /** v125: aberta sozinha pelo portão, fecha depois deste tempo sem ninguém mexer nela. */
+    const val AUTO_CLOSE_MS = 90_000L
+    /** v125: portão acionado de ré: a câmera espera sair da ré por até este tempo. */
+    const val REVERSE_WAIT_MS = 30_000L
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -109,6 +116,11 @@ object CameraJanela {
     private var hidePass = ""
     /** v124: por onde a imagem desta abertura está vindo ("direto" ou "pela ponte do Fire Stick"), para o registro. */
     private var viaNow = ""
+    /** v125: aberta sozinha pelo portão e ninguém mexeu nela ainda (fecha em [AUTO_CLOSE_MS]). */
+    private var autoArmed = false
+    private val autoCloser = Runnable {
+        if (autoArmed && root != null) close("aberta sozinha pelo portão: ${AUTO_CLOSE_MS / 1000} s sem mexer nela")
+    }
 
     /** v124: os caminhos desta abertura: a câmera direto e, se configurada, a ponte do Fire Stick. */
     private class Rota(val camera: Target, val bridge: Target?, val login: String, val senha: String)
@@ -164,7 +176,61 @@ object CameraJanela {
         main.post { openNow(app, from) }
     }
 
-    private fun openNow(app: Context, from: String) {
+    /** v125: o que fazer quando o portão é acionado pelo carro. */
+    internal enum class GateAuto { SKIP, RENEW, WAIT_REVERSE, OPEN }
+
+    internal fun gateAuto(optionOn: Boolean, configured: Boolean, isOpen: Boolean, reversing: Boolean): GateAuto = when {
+        !optionOn || !configured -> GateAuto.SKIP
+        isOpen -> GateAuto.RENEW
+        reversing -> GateAuto.WAIT_REVERSE
+        else -> GateAuto.OPEN
+    }
+
+    /**
+     * v125: o portão foi acionado pelo carro ([origin]: "voz", "tela", "sinal de luz"...): abre a câmera sozinha, a qualquer
+     * distância. Sem a câmera configurada ou com a opção desligada, nada. De qualquer linha.
+     */
+    fun openForGate(ctx: Context, origin: String) {
+        val app = ctx.applicationContext
+        main.post {
+            val cfg = Config(app)
+            val configured = cfg.cameraLogin.isNotBlank() && cfg.cameraPassword.isNotBlank() && target(cfg.cameraIp) != null
+            when (gateAuto(cfg.cameraOnGate, configured, root != null, CarNow.reversing())) {
+                GateAuto.SKIP -> { }
+                // já aberta: se foi aberta sozinha, o prazo para fechar recomeça
+                GateAuto.RENEW -> if (autoArmed) {
+                    main.removeCallbacks(autoCloser)
+                    main.postDelayed(autoCloser, AUTO_CLOSE_MS)
+                }
+                GateAuto.WAIT_REVERSE -> {
+                    Registro.i(TAG, "portão acionado ($origin) de ré: a câmera abre quando sair da ré")
+                    waitReverse(app, origin, SystemClock.elapsedRealtime() + REVERSE_WAIT_MS)
+                }
+                GateAuto.OPEN -> openNow(app, "portão acionado: $origin", auto = true)
+            }
+        }
+    }
+
+    private fun waitReverse(app: Context, origin: String, until: Long) {
+        main.postDelayed({
+            when {
+                root != null -> { }
+                !CarNow.reversing() -> openNow(app, "portão acionado: $origin, depois da ré", auto = true)
+                SystemClock.elapsedRealtime() < until -> waitReverse(app, origin, until)
+                else -> Registro.i(TAG, "continuou de ré por ${REVERSE_WAIT_MS / 1000} s: a câmera do portão não abriu")
+            }
+        }, 500L)
+    }
+
+    /** v125: mexeu na janelinha aberta sozinha: ela fica aberta (sem o prazo de [AUTO_CLOSE_MS]). */
+    private fun keepOpen() {
+        if (!autoArmed) return
+        autoArmed = false
+        main.removeCallbacks(autoCloser)
+        Registro.i(TAG, "mexeu na janelinha aberta pelo portão: ela fica aberta")
+    }
+
+    private fun openNow(app: Context, from: String, auto: Boolean = false) {
         if (root != null) {
             Registro.i(TAG, "pedido ($from) com a janelinha já aberta")
             return
@@ -206,6 +272,10 @@ object CameraJanela {
             return
         }
         say("Conectando na câmera…")
+        // v125: aberta sozinha pelo portão: fecha sozinha se ninguém mexer nela
+        autoArmed = auto
+        main.removeCallbacks(autoCloser)
+        if (auto) main.postDelayed(autoCloser, AUTO_CLOSE_MS)
         Registro.i(TAG, "abrindo ($from): ${t.host}:${t.port}, imagem leve" + (bridge?.let { ", com a ponte do Fire Stick em ${it.host}:${it.port}" } ?: ""))
         main.removeCallbacks(guard)
         main.post(guard)
@@ -339,6 +409,8 @@ object CameraJanela {
         val r = root ?: return
         session++
         main.removeCallbacks(guard)
+        main.removeCallbacks(autoCloser)
+        autoArmed = false
         releaseExo()
         try { wm(r.context).removeView(r) } catch (e: Exception) { }
         r.tag = null
@@ -476,6 +548,7 @@ object CameraJanela {
     }
 
     private fun onGate(app: Context) {
+        keepOpen()
         val b = gateBtn ?: return
         val now = SystemClock.elapsedRealtime()
         // o mesmo toque duplo do botão Abrir da tela principal: um toque sem querer não mexe no portão
@@ -592,6 +665,7 @@ object CameraJanela {
             override fun onTouch(view: View, e: MotionEvent): Boolean {
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        keepOpen()
                         sx = e.rawX
                         sy = e.rawY
                         px = p.x
@@ -606,6 +680,11 @@ object CameraJanela {
                 return true
             }
         })
+        // v125: um toque na imagem também conta como "mexeu" (a janelinha aberta pelo portão fica aberta)
+        box.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) keepOpen()
+            false
+        }
         val held = Win(box, st, vid, gate)
         box.tag = held
         wm(app).addView(box, p)

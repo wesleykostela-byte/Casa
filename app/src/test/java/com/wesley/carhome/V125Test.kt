@@ -35,6 +35,22 @@ class V125Test {
         TailscaleVpn.ensure(app, "teste")
     }
 
+    /** A câmera abre sozinha quando o portão é acionado pelo carro; já aberta, o prazo recomeça; de ré, espera sair. */
+    @Test
+    fun cameraNoPortao() {
+        assertTrue(Config(app).cameraOnGate)
+        val c = CameraJanela
+        assertEquals(CameraJanela.GateAuto.OPEN, c.gateAuto(optionOn = true, configured = true, isOpen = false, reversing = false))
+        assertEquals(CameraJanela.GateAuto.RENEW, c.gateAuto(optionOn = true, configured = true, isOpen = true, reversing = false))
+        assertEquals(CameraJanela.GateAuto.WAIT_REVERSE, c.gateAuto(optionOn = true, configured = true, isOpen = false, reversing = true))
+        assertEquals(CameraJanela.GateAuto.SKIP, c.gateAuto(optionOn = false, configured = true, isOpen = false, reversing = false))
+        assertEquals(CameraJanela.GateAuto.SKIP, c.gateAuto(optionOn = true, configured = false, isOpen = false, reversing = false))
+        // sem a câmera configurada, o portão acionado não abre nada (e não quebra)
+        c.openForGate(app, "teste")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertFalse(c.isOpen)
+    }
+
     /** Com ele instalado, o pedido sai; com a opção desligada em Configurações, não. */
     @Test
     fun comTailscale() {

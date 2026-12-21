@@ -425,6 +425,11 @@
             android:hint="senha da câmera"
             android:inputType="textPassword"
             android:textColorHint="@color/muted" />
+        <!-- v125: a câmera abre sozinha quando o portão é acionado pelo carro -->
+        <CheckBox
+            android:id="@+id/cbCameraOnGate"
+            style="@style/Check"
+            android:text="Abrir a câmera sozinha quando o portão for acionado pelo carro (fecha sozinha em 90 s se você não mexer nela)" />
         <!-- v125: o Tailscale ligado sozinho -->
         <CheckBox
             android:id="@+id/cbTailscaleAuto"

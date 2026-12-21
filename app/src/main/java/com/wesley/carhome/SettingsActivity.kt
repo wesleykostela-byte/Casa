@@ -75,6 +75,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etCameraPassword: EditText
     private lateinit var etCameraBridge: EditText
     private lateinit var cbTailscaleAuto: CheckBox
+    private lateinit var cbCameraOnGate: CheckBox
     private lateinit var etFbEmail: EditText
     private lateinit var etFbPassword: EditText
     private lateinit var tvFbStatus: TextView
@@ -191,6 +192,7 @@ class SettingsActivity : AppCompatActivity() {
         etCameraPassword = findViewById(R.id.etCameraPassword)
         etCameraBridge = findViewById(R.id.etCameraBridge)
         cbTailscaleAuto = findViewById(R.id.cbTailscaleAuto)
+        cbCameraOnGate = findViewById(R.id.cbCameraOnGate)
         findViewById<Button>(R.id.btnCameraTest).setOnClickListener {
             saveCamera()
             CameraJanela.open(this, "configurações")
@@ -759,6 +761,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         // v125: o Tailscale ligado sozinho
         cfg.tailscaleAuto = cbTailscaleAuto.isChecked
+        cfg.cameraOnGate = cbCameraOnGate.isChecked
         // v124: a ponte do Fire Stick (vazio = sem ponte)
         val ponte = etCameraBridge.text.toString().trim()
         if (ponte.isNotEmpty() && CameraJanela.target(ponte, CameraJanela.BRIDGE_PORT) == null) {
@@ -898,6 +901,7 @@ class SettingsActivity : AppCompatActivity() {
         etCameraLogin.setText(cfg.cameraLogin)
         etCameraBridge.setText(cfg.cameraBridge)
         cbTailscaleAuto.isChecked = cfg.tailscaleAuto
+        cbCameraOnGate.isChecked = cfg.cameraOnGate
         // a senha guardada não volta para a tela: o campo vazio mantém a guardada
         etCameraPassword.setText("")
         etCameraPassword.hint = if (cfg.cameraPassword.isNotEmpty()) "senha guardada (digite só para trocar)" else "senha da câmera"
