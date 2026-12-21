@@ -176,7 +176,7 @@ class Olho(private val app: Context, private val cameras: Cameras) {
             for (i in candidatas.indices) if (i !in escolha) candidatas[i].jpeg.cancel(false)
             val fotos = escolha.map { candidatas[it] }
             val melhor = fotos.indices.maxByOrNull { fotos[it].nota } ?: 0
-            cameras.novoEvento(Cameras.Bruto(inicio, agora, fotos.map { it.jpeg }, melhor))
+            cameras.novoEvento(Cameras.Bruto(inicio, agora, fotos.map { it.jpeg }, fotos.map { it.t }, melhor))
         }
         inicio = 0L
         candidatas.clear()

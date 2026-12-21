@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit
  */
 object Atualizador {
     const val TAG_RELEASE = "casa-na-tv"
-    const val LINK_APK = "https://github.com/wesleykostela-byte/casa/releases/download/$TAG_RELEASE/CasaNaTV.apk"
-    private const val API = "https://api.github.com/repos/wesleykostela-byte/casa/releases/tags/$TAG_RELEASE"
+    const val LINK_APK = "https://github.com/wesleykostela-byte/Casa/releases/download/$TAG_RELEASE/CasaNaTV.apk"
+    private const val API = "https://api.github.com/repos/wesleykostela-byte/Casa/releases/tags/$TAG_RELEASE"
 
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
 

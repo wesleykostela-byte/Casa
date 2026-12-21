@@ -132,7 +132,7 @@ class Ajustes(ctx: Context) {
 
     companion object {
         /** v6: o site das câmeras (GitHub Pages deste repositório). */
-        const val SITE = "https://wesleykostela-byte.github.io/casa/"
+        const val SITE = "https://wesleykostela-byte.github.io/Casa/"
 
         val REGIOES = listOf(
             "Américas Oeste (padrão p/ Brasil)" to "https://openapi.tuyaus.com",

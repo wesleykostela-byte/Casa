@@ -43,8 +43,8 @@ import java.util.concurrent.TimeUnit
 class Cameras(private val app: Context) {
     class Jpegs(val foto: ByteArray, val mini: ByteArray)
 
-    /** Um movimento que o vigia viu: quando começou e terminou, as fotos escolhidas e a de nota mais alta. */
-    class Bruto(val inicio: Long, val fim: Long, val fotos: List<Future<Jpegs>>, val melhor: Int)
+    /** Um movimento que o vigia viu: quando começou e terminou, as fotos escolhidas (e a hora de cada) e a de nota mais alta. */
+    class Bruto(val inicio: Long, val fim: Long, val fotos: List<Future<Jpegs>>, val tempos: List<Long>, val melhor: Int)
 
     private class Analise(val titulo: String, val descricao: String, val etiquetas: List<String>, val relevante: Boolean, val custo: Double)
 
@@ -188,14 +188,16 @@ class Cameras(private val app: Context) {
     // ---------- um movimento: o Claude olha, o banco guarda, o celular avisa ----------
 
     private fun processar(b: Bruto) {
-        val fotos = b.fotos.mapNotNull {
+        val prontas = b.fotos.mapIndexedNotNull { i, f ->
             try {
-                it.get(20, TimeUnit.SECONDS)
+                f.get(20, TimeUnit.SECONDS) to (b.tempos.getOrNull(i) ?: b.inicio)
             } catch (e: Exception) {
                 null
             }
         }
-        if (fotos.isEmpty()) return
+        if (prontas.isEmpty()) return
+        val fotos = prontas.map { it.first }
+        val tempos = prontas.map { it.second }
         val contexto = contexto(b)
         var a: Analise? = null
         var semAnalise: String? = null
@@ -220,7 +222,7 @@ class Cameras(private val app: Context) {
             if (contas.int("c_sem_hora") >= MAX_SEM_ANALISE_HORA) return
             contas.somar("c_sem_hora")
         }
-        guardar(b, fotos, a, semAnalise)
+        guardar(b, fotos, tempos, a, semAnalise)
     }
 
     private fun analisar(fotos: List<Jpegs>, contexto: String): Analise {
@@ -298,7 +300,7 @@ class Cameras(private val app: Context) {
         return sb.toString()
     }
 
-    private fun guardar(b: Bruto, fotos: List<Jpegs>, a: Analise?, semAnalise: String?) {
+    private fun guardar(b: Bruto, fotos: List<Jpegs>, tempos: List<Long>, a: Analise?, semAnalise: String?) {
         val id = b.inicio.toString()
         val mini = fotos[b.melhor.coerceIn(0, fotos.size - 1)].mini
         val fotosB64 = fotos.map { b64(it.foto) }
@@ -314,6 +316,7 @@ class Cameras(private val app: Context) {
             .put("etiquetas", JSONArray(etiquetas))
             .put("analise", if (a != null) "claude" else "sem")
             .put("fotos", fotos.size)
+            .put("fotos_t", JSONArray(tempos))
             .put("mini", miniB64)
             .put("bytes", bytes)
         if (portaoTexto.isNotBlank() && System.currentTimeMillis() - portaoEm < 120_000) meta.put("portao", portaoTexto)
