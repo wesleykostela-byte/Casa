@@ -5,8 +5,6 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -75,6 +73,8 @@ object CameraJanela {
     const val BRIDGE_PORT = 8554
     /** v124: quanto a câmera direto tem para responder antes de a ponte (se já respondeu) ser usada. */
     private const val DIRECT_FIRST_MS = 1_500L
+    /** v125: com a VPN desligada, quanto o Tailscale tem para ficar de pé antes de a ponte ser conferida. */
+    private const val VPN_WAIT_MS = 6_000L
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -232,6 +232,9 @@ object CameraJanela {
     private fun connect(app: Context, s: Int, r: Rota) {
         Thread({
             val start = SystemClock.elapsedRealtime()
+            // v125: sem a VPN de pé, pede ao Tailscale para conectar; a ponte só responde por ela, então espera um pouco
+            val startVpn = !vpnOn(app) && Config(app).tailscaleAuto && TailscaleVpn.installed(app)
+            if (startVpn && r.bridge == null) TailscaleVpn.ask(app, "abrindo a câmera")
             val results = java.util.concurrent.atomic.AtomicReferenceArray<Probe>(2)
             val directDone = java.util.concurrent.CountDownLatch(1)
             val bridgeDone = java.util.concurrent.CountDownLatch(if (r.bridge != null) 1 else 0)
@@ -241,13 +244,18 @@ object CameraJanela {
             }, "camera-direto").apply { isDaemon = true }.start()
             r.bridge?.let { b ->
                 Thread({
+                    if (startVpn) {
+                        main.post { if (s == session && !gotFrame) say("Ligando o Tailscale…") }
+                        TailscaleVpn.ensureAndWait(app, VPN_WAIT_MS, "abrindo a câmera")
+                        main.post { if (s == session && !gotFrame) say("Conectando na câmera…") }
+                    }
                     results.set(1, probe(b, CONNECT_MS))
                     bridgeDone.countDown()
                 }, "camera-ponte").apply { isDaemon = true }.start()
             }
             fun left(total: Long) = (total - (SystemClock.elapsedRealtime() - start)).coerceAtLeast(0L)
             val ms = java.util.concurrent.TimeUnit.MILLISECONDS
-            val limit = CONNECT_MS + 500L
+            val limit = CONNECT_MS + 500L + if (startVpn && r.bridge != null) VPN_WAIT_MS else 0L
             directDone.await(DIRECT_FIRST_MS, ms)
             if (results.get(0)?.ok != true) {
                 bridgeDone.await(left(limit), ms)
@@ -629,11 +637,5 @@ object CameraJanela {
     }
 
     /** Há uma VPN ligada (é por ela que a câmera responde fora de casa)? */
-    @Suppress("DEPRECATION")
-    private fun vpnOn(ctx: Context): Boolean = try {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
-    } catch (e: Exception) {
-        false
-    }
+    private fun vpnOn(ctx: Context): Boolean = TailscaleVpn.vpnOn(ctx)
 }

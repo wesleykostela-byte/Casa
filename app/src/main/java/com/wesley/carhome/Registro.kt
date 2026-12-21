@@ -482,6 +482,8 @@ class JarvisApp : Application() {
                 val um = getSystemService(USER_SERVICE) as android.os.UserManager
                 if (um.isUserUnlocked && !KeepAliveService.alive) KeepAlive.start(this, "início")
             } catch (e: Throwable) { }
+            // v125: o Tailscale (a VPN de casa, para a câmera fora de casa) liga junto
+            try { TailscaleVpn.ensure(this, "o app abriu") } catch (e: Throwable) { }
         }, 3_000L)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->

@@ -290,6 +290,11 @@ class Config(ctx: Context) {
         get() = s("camera_ponte")
         set(v) = put("camera_ponte", v.trim())
 
+    /** v125: o app liga o Tailscale sozinho (na partida, ao abrir e antes da câmera), se ele estiver instalado. */
+    var tailscaleAuto: Boolean
+        get() = flag("tailscale_auto", true)
+        set(v) = putFlag("tailscale_auto", v)
+
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
         get() = s("lights")

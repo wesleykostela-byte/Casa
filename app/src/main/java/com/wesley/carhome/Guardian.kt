@@ -64,6 +64,8 @@ class BootReceiver : BroadcastReceiver() {
             // uma posição já na partida (v74): o app pode não fechar mais na partida, e em viagem a posição só entra
             // nas contas a cada hora
             if (reason == CAR_ON) CarLocation.onCarStart(context)
+            // v125: o Tailscale (a VPN de casa, para a câmera fora de casa) liga junto com o carro
+            if (reason == CAR_ON) try { TailscaleVpn.ensure(context, "o carro ligou") } catch (e: Exception) { }
             // v106 (auditoria EST-07): o vigia lê devagar com o carro desligado; na partida, confere já
             if (reason == CAR_ON) try { CarWatch.checkNow(context) } catch (e: Exception) { }
             // a voz carrega uns 20 s depois de o carro ligar ou de o volante destravar (v73): na partida de 13/12 ela só

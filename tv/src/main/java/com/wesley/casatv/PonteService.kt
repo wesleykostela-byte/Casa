@@ -40,6 +40,18 @@ class PonteService : Service() {
             onActive = { n -> main.post { segurar(n) } },
         )
         ligar()
+        // v125: o Tailscale de pé: confere já e de minuto em minuto (se o endereço 100.x sumir, pede para conectar)
+        main.post(vigiaTailscale)
+    }
+
+    /** v125: o Tailscale caiu (o endereço 100.x sumiu do aparelho)? Pede para conectar, no máximo uma vez por minuto. */
+    private val vigiaTailscale = object : Runnable {
+        override fun run() {
+            try {
+                Tailscale.garantir(this@PonteService, "o Tailscale não estava conectado")
+            } catch (e: Exception) { }
+            main.postDelayed(this, VIGIA_MS)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -48,6 +60,7 @@ class PonteService : Service() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(vigiaTailscale)
         ponte?.stop()
         ponte = null
         Estado.ligada = false
@@ -118,6 +131,8 @@ class PonteService : Service() {
         private const val AVISO = 1
         /** O máximo que o processador fica preso de uma vez (renovado a cada conexão nova). */
         private const val SEGURAR_MS = 4 * 60 * 60 * 1000L
+        /** De quanto em quanto tempo o Tailscale é conferido. */
+        private const val VIGIA_MS = 60_000L
 
         fun start(ctx: Context) {
             try {

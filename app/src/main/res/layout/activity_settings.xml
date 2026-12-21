@@ -425,6 +425,11 @@
             android:hint="senha da câmera"
             android:inputType="textPassword"
             android:textColorHint="@color/muted" />
+        <!-- v125: o Tailscale ligado sozinho -->
+        <CheckBox
+            android:id="@+id/cbTailscaleAuto"
+            style="@style/Check"
+            android:text="Ligar o Tailscale sozinho (ao ligar o carro, ao abrir o app e antes da câmera)" />
         <!-- v124: a ponte no Fire Stick (Casa na TV), pelo Tailscale -->
         <EditText
             android:id="@+id/etCameraBridge"
