@@ -960,7 +960,7 @@ class MainActivity : Activity() {
                 if (tela == Tela.CONFIGURAR) atualizar?.invoke()
                 mostrarAviso("Configuração recebida do celular.")
             }
-            return 200 to Pagina.resultado(r)
+            return 200 to Pagina.resultado(r, aj.linkDoSite())
         }
         return 404 to Pagina.mensagem("Não encontrado", "Abra o endereço que aparece na TV.")
     }

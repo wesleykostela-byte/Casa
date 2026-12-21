@@ -93,12 +93,14 @@ ${aj.linkDoSite()?.let { "<a class=\"botao\" href=\"${esc(it)}\">Abrir o site da
 </main></body></html>"""
     }
 
-    fun resultado(linhas: List<Pair<Boolean, String>>): String {
+    /** v6: com o botão do site das câmeras ([site] = o link com o banco), para abrir direto depois de salvar. */
+    fun resultado(linhas: List<Pair<Boolean, String>>, site: String? = null): String {
         val itens = linhas.joinToString("") { (ok, t) ->
             "<div class=\"linha ${if (ok) "ok" else "falha"}\">${if (ok) "✓" else "!"} ${esc(t)}</div>"
         }
+        val botao = site?.let { "<a class=\"botao\" href=\"${esc(it)}\">Abrir o site das câmeras neste celular</a>" }.orEmpty()
         return "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><title>Salvo</title>$ESTILO</head><body><main>" +
-            "<h1>Salvo na TV</h1>$itens<p>Pode fechar esta página. Para mudar algo, volte e mande de novo.</p></main></body></html>"
+            "<h1>Salvo na TV</h1>$itens$botao<p>Pode fechar esta página. Para mudar algo, volte e mande de novo.</p></main></body></html>"
     }
 
     /** Os campos do formulário (application/x-www-form-urlencoded). */
