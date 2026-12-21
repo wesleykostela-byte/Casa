@@ -177,7 +177,7 @@ function motivoLogin(e) {
   return 'Não consegui entrar (' + (c || e?.message || 'erro') + ').';
 }
 
-function telaEntrar(erro = '') {
+function telaEntrar(erro = '', email = '') {
   pararTudo();
   app.innerHTML = `
   <div class="entrar">
@@ -187,7 +187,7 @@ function telaEntrar(erro = '') {
       <p>Entre com o mesmo login do Jarvis Celular.</p>
       <form class="form" id="form-entrar">
         ${erro ? `<div class="erro" role="alert">${esc(erro)}</div>` : ''}
-        <div><label for="email">E-mail</label><input id="email" type="email" autocomplete="username" placeholder="seu e-mail" required></div>
+        <div><label for="email">E-mail</label><input id="email" type="email" autocomplete="username" placeholder="seu e-mail" required value="${esc(email)}"></div>
         <div><label for="senha">Senha</label><input id="senha" type="password" autocomplete="current-password" placeholder="sua senha" required></div>
         <button class="botao" type="submit" id="botao-entrar">Entrar</button>
       </form>
@@ -200,10 +200,11 @@ function telaEntrar(erro = '') {
     const b = document.getElementById('botao-entrar');
     b.disabled = true;
     b.textContent = 'Entrando…';
+    const email = document.getElementById('email').value.trim();
     try {
-      await signInWithEmailAndPassword(S.auth, document.getElementById('email').value.trim(), document.getElementById('senha').value);
+      await signInWithEmailAndPassword(S.auth, email, document.getElementById('senha').value);
     } catch (x) {
-      telaEntrar(motivoLogin(x));
+      telaEntrar(motivoLogin(x), email);
     }
   });
   document.getElementById('trocar-banco').addEventListener('click', () => {
