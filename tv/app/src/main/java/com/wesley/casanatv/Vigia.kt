@@ -1,0 +1,172 @@
+package com.wesley.casanatv
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+/**
+ * v4: o vigia da madrugada. Teste para saber se o Fire Stick aguenta ficar acordado a noite toda (base para ele vigiar a
+ * câmera e mandar as fotos de movimento para a nuvem). Fica em primeiro plano, segura o processador e o Wi-Fi acordados
+ * e, de minuto em minuto, anota um sinal e se a câmera respondeu. Um buraco de mais de 2,5 min entre dois sinais é uma
+ * "pausa" (o Fire Stick dormiu ou o app foi fechado). O resultado aparece na tela Configurar.
+ */
+class Vigia : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private var wake: PowerManager.WakeLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+    private lateinit var aj: Ajustes
+
+    private val tique = object : Runnable {
+        override fun run() {
+            pulso()
+            main.postDelayed(this, PERIODO_MS)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        aj = Ajustes(this)
+        val nm = getSystemService(NotificationManager::class.java)
+        nm?.createNotificationChannel(NotificationChannel(CANAL, "Vigia da câmera", NotificationManager.IMPORTANCE_MIN))
+        val aviso = Notification.Builder(this, CANAL)
+            .setSmallIcon(R.drawable.icone)
+            .setContentTitle("Casa")
+            .setContentText("Vigia da câmera ligado")
+            .setOngoing(true)
+            .build()
+        startForeground(NOTIFICACAO, aviso)
+        wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "casa:vigia")
+            .apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        @Suppress("DEPRECATION")
+        wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "casa:vigia")
+            .apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        Diario.comecou(aj)
+        main.post(tique)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onDestroy() {
+        main.removeCallbacks(tique)
+        try { wake?.release() } catch (e: Exception) { }
+        try { wifi?.release() } catch (e: Exception) { }
+        io.shutdownNow()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun pulso() {
+        if (io.isShutdown) return
+        io.execute {
+            val cam = if (!aj.cameraPronta) null else try {
+                Socket().use { it.connect(InetSocketAddress(aj.camIp, 554), 2500) }
+                true
+            } catch (e: Exception) {
+                false
+            }
+            Diario.pulso(aj, cam)
+        }
+    }
+
+    companion object {
+        const val PERIODO_MS = 60_000L
+        private const val CANAL = "vigia"
+        private const val NOTIFICACAO = 7
+
+        fun ligar(ctx: Context) {
+            try {
+                ctx.startForegroundService(Intent(ctx, Vigia::class.java))
+            } catch (e: Exception) { }
+        }
+    }
+}
+
+/** Liga o vigia quando o Fire Stick liga e depois de atualizar o app. */
+class AoLigar : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        Vigia.ligar(context)
+    }
+}
+
+/** O diário do vigia (fica no Fire TV). */
+object Diario {
+    /** Mais que isso sem sinal = uma pausa (o sinal é de minuto em minuto). */
+    private const val PAUSA_MS = 150_000L
+
+    fun comecou(aj: Ajustes) {
+        val agora = System.currentTimeMillis()
+        val e = aj.p.edit()
+        if (aj.p.getLong("vigia_desde", 0L) == 0L) e.putLong("vigia_desde", agora)
+        e.putLong("vigia_inicios", aj.p.getLong("vigia_inicios", 0L) + 1).apply()
+    }
+
+    @Synchronized
+    fun pulso(aj: Ajustes, cameraRespondeu: Boolean?) {
+        val agora = System.currentTimeMillis()
+        val ultimo = aj.p.getLong("vigia_ultimo", 0L)
+        val e = aj.p.edit()
+        if (ultimo > 0L && agora - ultimo > PAUSA_MS) {
+            val pausas = (aj.p.getString("vigia_pausas", "").orEmpty().lines().filter { it.contains('|') } + "$ultimo|$agora").takeLast(30)
+            e.putString("vigia_pausas", pausas.joinToString("\n"))
+        }
+        e.putLong("vigia_ultimo", agora)
+        e.putLong("vigia_pulsos", aj.p.getLong("vigia_pulsos", 0L) + 1)
+        if (cameraRespondeu == false) e.putLong("vigia_cam_falhas", aj.p.getLong("vigia_cam_falhas", 0L) + 1)
+        e.apply()
+    }
+
+    fun zerar(aj: Ajustes) {
+        aj.p.edit().remove("vigia_desde").remove("vigia_ultimo").remove("vigia_pulsos").remove("vigia_pausas")
+            .remove("vigia_cam_falhas").remove("vigia_inicios").apply()
+        comecou(aj)
+    }
+
+    /** O resumo para a tela: desde quando, o último sinal, as pausas e as falhas da câmera. */
+    fun resumo(aj: Ajustes): List<String> {
+        val desde = aj.p.getLong("vigia_desde", 0L)
+        if (desde == 0L) return listOf("Vigia: ainda não começou")
+        val h = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
+        val hh = SimpleDateFormat("HH:mm", Locale("pt", "BR"))
+        val ultimo = aj.p.getLong("vigia_ultimo", 0L)
+        val pulsos = aj.p.getLong("vigia_pulsos", 0L)
+        val falhas = aj.p.getLong("vigia_cam_falhas", 0L)
+        val pausas = aj.p.getString("vigia_pausas", "").orEmpty().lines().filter { it.contains('|') }.mapNotNull {
+            val a = it.substringBefore('|').toLongOrNull()
+            val b = it.substringAfter('|').toLongOrNull()
+            if (a == null || b == null) null else a to b
+        }
+        val out = ArrayList<String>()
+        val ha = (System.currentTimeMillis() - ultimo) / 60_000L
+        out += "Vigia ligado desde ${h.format(Date(desde))} · $pulsos sinais · último " +
+            (if (ultimo == 0L) "nenhum" else if (ha < 2) "agora" else "há $ha min")
+        out += if (pausas.isEmpty()) "Sem pausas: o Fire Stick ficou acordado o tempo todo"
+        else "Pausas (${pausas.size}): " + pausas.takeLast(4).joinToString(", ") { (a, b) -> "${hh.format(Date(a))}–${hh.format(Date(b))}" }
+        if (aj.cameraPronta) out += if (falhas == 0L) "A câmera respondeu em todos os sinais" else "A câmera não respondeu $falhas vez(es)"
+        return out
+    }
+}

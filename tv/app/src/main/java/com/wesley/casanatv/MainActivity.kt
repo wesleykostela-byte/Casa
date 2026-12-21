@@ -97,6 +97,7 @@ class MainActivity : Activity() {
         }
         raiz.addView(aviso, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = ui.dp(26) })
         setContentView(raiz)
+        Vigia.ligar(this)
         abrir(if (aj.algoPronto) Tela.INICIO else Tela.CONFIGURAR)
     }
 
@@ -819,14 +820,14 @@ class MainActivity : Activity() {
         val atualizarApp = botaoSecundario("Procurar atualização do app") { procurarAtualizacao() }
         val passos = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(ui.texto("1. Conecte o celular no mesmo Wi-Fi da TV.", 17f, Cor.TEXTO))
-            addView(ui.texto("2. Aponte a câmera do celular para o código ao lado, ou abra:", 17f, Cor.TEXTO), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(10) })
-            addView(ui.texto(endereco ?: "A TV não está conectada ao Wi-Fi.", 22f, Cor.DESTAQUE, negrito = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(6) })
-            addView(ui.linha(ui.texto("3. Código para salvar:", 17f, Cor.TEXTO), ui.texto(codigo.chunked(3).joinToString(" "), 34f, Cor.TEXTO, titulo = true), espaco = 14), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(10) })
-            addView(status, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(16) })
-            addView(ui.linha(atualizarApp, versao, espaco = 14), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(16) })
+            addView(ui.texto("1. Conecte o celular no mesmo Wi-Fi da TV.", 15f, Cor.TEXTO))
+            addView(ui.texto("2. Aponte a câmera do celular para o código ao lado, ou abra:", 15f, Cor.TEXTO), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(6) })
+            addView(ui.texto(endereco ?: "A TV não está conectada ao Wi-Fi.", 19f, Cor.DESTAQUE, negrito = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(4) })
+            addView(ui.linha(ui.texto("3. Código para salvar:", 15f, Cor.TEXTO), ui.texto(codigo.chunked(3).joinToString(" "), 28f, Cor.TEXTO, titulo = true), espaco = 12), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(6) })
+            addView(status, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(10) })
+            addView(ui.linha(atualizarApp, versao, espaco = 14), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(10) })
         }
-        atualizarApp.layoutParams = LinearLayout.LayoutParams(-2, ui.dp(44))
+        atualizarApp.layoutParams = LinearLayout.LayoutParams(-2, ui.dp(40))
         corpo.addView(passos, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(36) })
 
         col.addView(rodape("Voltar" to "Início", direita = ui.texto("As chaves e senhas ficam só neste Fire TV.", 13f, Cor.DICA)))
@@ -841,6 +842,10 @@ class MainActivity : Activity() {
             )
             for ((ok, t) in linhas) {
                 status.addView(ui.texto((if (ok) "✓  " else "•  ") + t, 15f, if (ok) Cor.VERDE_TXT else Cor.SUAVE), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(4) })
+            }
+            // v4: o resultado do vigia da madrugada
+            for ((i, t) in Diario.resumo(aj).withIndex()) {
+                status.addView(ui.texto(t, 14f, if (i == 0) Cor.AZUL_TXT else Cor.TECLA), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(if (i == 0) 12 else 3) })
             }
             versao.text = "Casa na TV v${versaoInstalada()}"
         }
