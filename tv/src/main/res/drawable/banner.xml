@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v124: a faixa que o Fire TV mostra na lista de apps (320 x 180) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#FF0E1A2B"
+        android:pathData="M0,0 H320 V180 H0 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF24395A"
+        android:strokeWidth="2"
+        android:pathData="M8,8 H312 V172 H8 Z" />
+    <!-- a casa -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF3ED6EA"
+        android:strokeWidth="7"
+        android:strokeLineJoin="round"
+        android:pathData="M110,92 L160,50 L210,92 M122,82 V140 H198 V82" />
+    <!-- a lente -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFEAF1F8"
+        android:strokeWidth="5"
+        android:pathData="M160,92 a18,18 0 1 1 0,36 a18,18 0 1 1 0,-36" />
+    <path
+        android:fillColor="#FF3ED6EA"
+        android:pathData="M160,103 a7,7 0 1 1 0,14 a7,7 0 1 1 0,-14" />
+</vector>

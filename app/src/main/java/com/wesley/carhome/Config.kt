@@ -282,6 +282,14 @@ class Config(ctx: Context) {
         get() = s("camera_ip").ifBlank { CameraJanela.DEFAULT_IP }
         set(v) = put("camera_ip", v.trim())
 
+    /**
+     * v124: a ponte da câmera no Fire Stick de casa (o endereço dele no Tailscale, ex.: 100.x.y.z ou 100.x.y.z:8554). Vazio =
+     * sem ponte. Fora de casa, numa rede com a mesma faixa da de casa (a Starlink), a câmera só é alcançada por ela.
+     */
+    var cameraBridge: String
+        get() = s("camera_ponte")
+        set(v) = put("camera_ponte", v.trim())
+
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
         get() = s("lights")

@@ -73,6 +73,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etCameraIp: EditText
     private lateinit var etCameraLogin: EditText
     private lateinit var etCameraPassword: EditText
+    private lateinit var etCameraBridge: EditText
     private lateinit var etFbEmail: EditText
     private lateinit var etFbPassword: EditText
     private lateinit var tvFbStatus: TextView
@@ -187,6 +188,7 @@ class SettingsActivity : AppCompatActivity() {
         etCameraIp = findViewById(R.id.etCameraIp)
         etCameraLogin = findViewById(R.id.etCameraLogin)
         etCameraPassword = findViewById(R.id.etCameraPassword)
+        etCameraBridge = findViewById(R.id.etCameraBridge)
         findViewById<Button>(R.id.btnCameraTest).setOnClickListener {
             saveCamera()
             CameraJanela.open(this, "configurações")
@@ -753,6 +755,13 @@ class SettingsActivity : AppCompatActivity() {
         } else {
             cfg.cameraIp = ip
         }
+        // v124: a ponte do Fire Stick (vazio = sem ponte)
+        val ponte = etCameraBridge.text.toString().trim()
+        if (ponte.isNotEmpty() && CameraJanela.target(ponte, CameraJanela.BRIDGE_PORT) == null) {
+            Toast.makeText(this, "A ponte não parece um endereço (ex.: 100.101.102.103): ela não mudou.", Toast.LENGTH_LONG).show()
+        } else {
+            cfg.cameraBridge = ponte
+        }
         cfg.cameraLogin = etCameraLogin.text.toString()
         val senha = etCameraPassword.text.toString()
         if (senha.isNotEmpty()) {
@@ -883,6 +892,7 @@ class SettingsActivity : AppCompatActivity() {
         etFbKey.setText(cfg.fbKey)
         etCameraIp.setText(cfg.cameraIp)
         etCameraLogin.setText(cfg.cameraLogin)
+        etCameraBridge.setText(cfg.cameraBridge)
         // a senha guardada não volta para a tela: o campo vazio mantém a guardada
         etCameraPassword.setText("")
         etCameraPassword.hint = if (cfg.cameraPassword.isNotEmpty()) "senha guardada (digite só para trocar)" else "senha da câmera"

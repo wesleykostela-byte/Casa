@@ -44,6 +44,9 @@ import java.net.Socket
  *   para o código, para o GitHub ou para o registro.
  * - Primeiro confere se a câmera responde (5 s). Não respondeu: "Câmera disponível só no Wi-Fi de casa" e fecha. Fora de
  *   casa ela responde pela VPN de casa (o mesmo IP); com uma VPN ligada e sem resposta, a frase diz isso.
+ * - v124: numa rede com a mesma faixa da de casa (a Starlink dá 192.168.1.x), o 192.168.1.2 é procurado na rede dela e a
+ *   VPN não ajuda. Por isso há a ponte do Fire Stick (o app Casa na TV), no endereço 100.x dele no Tailscale, que nunca
+ *   coincide: a câmera direto e a ponte são conferidas ao mesmo tempo, e o direto tem a preferência.
  * - O vídeo é tocado pelo Media3 (ExoPlayer, RTSP forçando TCP, sem som). v123: só ele (no teste do Wesley em 20/12 a imagem
  *   veio pelo ExoPlayer e não pela LibVLC, que saiu do app). Sem imagem em 10 s, tenta mais uma vez; a imagem que cai (o Wi-Fi
  *   piscou) reconecta sozinha até 3 vezes, conferindo antes se a câmera responde (fora de casa: "só no Wi-Fi de casa").
@@ -68,6 +71,10 @@ object CameraJanela {
     const val STABLE_MS = 60_000L
     private const val RETRY_DELAY_MS = 1_000L
     const val SAY_ONLY_HOME = "Câmera disponível só no Wi-Fi de casa"
+    /** v124: a porta da ponte do Fire Stick (o app Casa na TV). */
+    const val BRIDGE_PORT = 8554
+    /** v124: quanto a câmera direto tem para responder antes de a ponte (se já respondeu) ser usada. */
+    private const val DIRECT_FIRST_MS = 1_500L
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -100,6 +107,11 @@ object CameraJanela {
     /** O login e a senha desta abertura, só para tirar das mensagens de erro antes do registro. */
     private var hideLogin = ""
     private var hidePass = ""
+    /** v124: por onde a imagem desta abertura está vindo ("direto" ou "pela ponte do Fire Stick"), para o registro. */
+    private var viaNow = ""
+
+    /** v124: os caminhos desta abertura: a câmera direto e, se configurada, a ponte do Fire Stick. */
+    private class Rota(val camera: Target, val bridge: Target?, val login: String, val senha: String)
 
     val isOpen: Boolean get() = root != null
 
@@ -108,10 +120,10 @@ object CameraJanela {
     internal data class Target(val host: String, val port: Int)
 
     /** "192.168.1.2" ou "192.168.1.2:554"; vazio = o padrão. Null = não é um endereço. */
-    internal fun target(ip: String): Target? {
+    internal fun target(ip: String, defaultPort: Int = DEFAULT_PORT): Target? {
         val t = ip.trim().ifEmpty { DEFAULT_IP }
         val host = t.substringBefore(':').trim()
-        val port = if (t.contains(':')) t.substringAfter(':').trim().toIntOrNull() ?: return null else DEFAULT_PORT
+        val port = if (t.contains(':')) t.substringAfter(':').trim().toIntOrNull() ?: return null else defaultPort
         if (host.isEmpty() || port !in 1..65535 || !host.matches(Regex("[A-Za-z0-9.\\-]+"))) return null
         return Target(host, port)
     }
@@ -161,6 +173,8 @@ object CameraJanela {
         val login = cfg.cameraLogin
         val senha = cfg.cameraPassword
         val t = target(cfg.cameraIp)
+        // v124: a ponte do Fire Stick (vazio = sem ponte)
+        val bridge = cfg.cameraBridge.takeIf { it.isNotBlank() }?.let { target(it, BRIDGE_PORT) }
         if (login.isBlank() || senha.isBlank() || t == null) {
             Registro.i(TAG, "pedido ($from), mas a câmera não está configurada")
             toast(app, SAY_NOT_SET)
@@ -192,28 +206,88 @@ object CameraJanela {
             return
         }
         say("Conectando na câmera…")
-        Registro.i(TAG, "abrindo ($from): ${t.host}:${t.port}, imagem leve")
+        Registro.i(TAG, "abrindo ($from): ${t.host}:${t.port}, imagem leve" + (bridge?.let { ", com a ponte do Fire Stick em ${it.host}:${it.port}" } ?: ""))
         main.removeCallbacks(guard)
         main.post(guard)
-        connect(app, s, t, rtspUrl(t, login, senha))
+        connect(app, s, Rota(t, bridge, login, senha))
     }
 
-    /** Confere se a câmera responde (5 s) e abre o player; sem resposta, "só no Wi-Fi de casa" e fecha. */
-    private fun connect(app: Context, s: Int, t: Target, url: String) {
+    /** v124: o resultado de uma tentativa de conexão (com o motivo, para o registro). */
+    internal data class Probe(val ok: Boolean, val ms: Long, val why: String)
+
+    /** v124: por onde abrir o vídeo. */
+    internal enum class Via { DIRECT, BRIDGE, NONE }
+
+    /** A câmera direto tem a preferência; a ponte entra quando o direto não responde (a Starlink, com a faixa de casa). */
+    internal fun via(direct: Probe?, bridge: Probe?): Via = when {
+        direct?.ok == true -> Via.DIRECT
+        bridge?.ok == true -> Via.BRIDGE
+        else -> Via.NONE
+    }
+
+    /**
+     * Confere a câmera direto e a ponte do Fire Stick ao mesmo tempo (5 s) e abre o player pelo caminho que respondeu (o
+     * direto tem 1,5 s de preferência). Nenhum: "só no Wi-Fi de casa" (sem VPN) e fecha.
+     */
+    private fun connect(app: Context, s: Int, r: Rota) {
         Thread({
-            val ok = reachable(t, CONNECT_MS)
+            val start = SystemClock.elapsedRealtime()
+            val results = java.util.concurrent.atomic.AtomicReferenceArray<Probe>(2)
+            val directDone = java.util.concurrent.CountDownLatch(1)
+            val bridgeDone = java.util.concurrent.CountDownLatch(if (r.bridge != null) 1 else 0)
+            Thread({
+                results.set(0, probe(r.camera, CONNECT_MS))
+                directDone.countDown()
+            }, "camera-direto").apply { isDaemon = true }.start()
+            r.bridge?.let { b ->
+                Thread({
+                    results.set(1, probe(b, CONNECT_MS))
+                    bridgeDone.countDown()
+                }, "camera-ponte").apply { isDaemon = true }.start()
+            }
+            fun left(total: Long) = (total - (SystemClock.elapsedRealtime() - start)).coerceAtLeast(0L)
+            val ms = java.util.concurrent.TimeUnit.MILLISECONDS
+            val limit = CONNECT_MS + 500L
+            directDone.await(DIRECT_FIRST_MS, ms)
+            if (results.get(0)?.ok != true) {
+                bridgeDone.await(left(limit), ms)
+                if (results.get(1)?.ok != true) directDone.await(left(limit), ms)
+            }
+            val d = results.get(0)
+            val b = results.get(1)
+            val chosen = via(d, b)
             main.post {
                 if (s != session || root == null) return@post
-                if (!ok) {
-                    val vpn = vpnOn(app)
-                    Registro.i(TAG, "a câmera não respondeu em ${CONNECT_MS / 1000} s (${if (vpn) "com uma VPN ligada" else "sem VPN"})")
-                    say(if (vpn) "Não consegui falar com a câmera agora, nem pela VPN." else SAY_ONLY_HOME)
-                    main.postDelayed({ if (s == session) close("a câmera não respondeu") }, 3_000L)
-                    return@post
+                Registro.i(TAG, describe(r, d, b))
+                when (chosen) {
+                    Via.DIRECT -> startExo(app, s, r, r.camera, "direto")
+                    Via.BRIDGE -> startExo(app, s, r, r.bridge!!, "pela ponte do Fire Stick")
+                    Via.NONE -> {
+                        val vpn = vpnOn(app)
+                        Registro.i(TAG, "a câmera não respondeu em ${CONNECT_MS / 1000} s (${if (vpn) "com uma VPN ligada" else "sem VPN"})")
+                        say(
+                            when {
+                                !vpn -> SAY_ONLY_HOME
+                                r.bridge != null -> "Não consegui falar com a câmera agora, nem pela ponte do Fire Stick."
+                                else -> "Não consegui falar com a câmera agora, nem pela VPN."
+                            },
+                        )
+                        main.postDelayed({ if (s == session) close("a câmera não respondeu") }, 3_000L)
+                    }
                 }
-                startExo(app, s, t, url)
             }
         }, "camera-conexao").apply { isDaemon = true }.start()
+    }
+
+    /** Para o registro: como cada caminho respondeu (sem login e senha). */
+    private fun describe(r: Rota, d: Probe?, b: Probe?): String {
+        fun one(p: Probe?) = when {
+            p == null -> "sem resposta ainda"
+            p.ok -> "respondeu em ${p.ms} ms"
+            else -> "${p.why} (${p.ms} ms)"
+        }
+        return "direto ${r.camera.host}:${r.camera.port}: ${one(d)}" +
+            (r.bridge?.let { "; ponte ${it.host}:${it.port}: ${one(b)}" } ?: "; sem ponte configurada")
     }
 
     /** O que fazer quando o player para ou não mostra imagem. */
@@ -226,7 +300,7 @@ object CameraJanela {
         else -> Next.LOST
     }
 
-    private fun problem(app: Context, s: Int, t: Target, url: String) {
+    private fun problem(app: Context, s: Int, r: Rota) {
         if (s != session) return
         // a imagem estava firme havia um tempo: a queda de agora não conta junto com as antigas
         if (gotFrame && playerFrame && SystemClock.elapsedRealtime() - playingSince >= STABLE_MS) reconnects = 0
@@ -235,13 +309,13 @@ object CameraJanela {
             Next.RETRY -> {
                 Registro.i(TAG, "tento abrir o vídeo de novo")
                 say("Conectando na câmera…")
-                main.postDelayed({ if (s == session) connect(app, s, t, url) }, RETRY_DELAY_MS)
+                main.postDelayed({ if (s == session) connect(app, s, r) }, RETRY_DELAY_MS)
             }
             Next.RECONNECT -> {
                 reconnects++
                 Registro.i(TAG, "a imagem caiu: reconectando ($reconnects de $MAX_RECONNECTS)")
                 say("Reconectando na câmera…")
-                main.postDelayed({ if (s == session) connect(app, s, t, url) }, RETRY_DELAY_MS)
+                main.postDelayed({ if (s == session) connect(app, s, r) }, RETRY_DELAY_MS)
             }
             Next.GIVE_UP -> fail(s)
             Next.LOST -> lost(s)
@@ -263,14 +337,17 @@ object CameraJanela {
         winRef = null
         hideLogin = ""
         hidePass = ""
+        viaNow = ""
         Registro.i(TAG, "fechada ($why)")
     }
 
     // ---------- os players ----------
 
-    private fun startExo(app: Context, s: Int, t: Target, url: String) {
+    private fun startExo(app: Context, s: Int, r: Rota, t: Target, how: String) {
         if (s != session) return
         val v = video ?: return
+        viaNow = how
+        val url = rtspUrl(t, r.login, r.senha)
         releaseExo()
         if (!gotFrame) tries++
         val token = ++playerToken
@@ -293,7 +370,7 @@ object CameraJanela {
                         playerFrame = true
                         playingSince = SystemClock.elapsedRealtime()
                         val fmt = p.videoFormat?.let { " (${it.sampleMimeType?.substringAfter('/') ?: "?"} ${it.width}x${it.height})" }.orEmpty()
-                        Registro.i(TAG, (if (gotFrame) "imagem de volta" else "imagem ao vivo") + fmt)
+                        Registro.i(TAG, (if (gotFrame) "imagem de volta" else "imagem ao vivo") + " $viaNow" + fmt)
                         gotFrame = true
                     }
                     say(null)
@@ -303,13 +380,13 @@ object CameraJanela {
                     if (s != session || token != playerToken) return
                     Registro.w(TAG, "o player parou: ${error.errorCodeName}: ${redact(error.message.orEmpty())}${error.cause?.let { "; ${it.javaClass.simpleName}: ${redact(it.message.orEmpty())}" } ?: ""}")
                     // fora deste aviso do player: ele é liberado no problem()
-                    main.post { if (s == session && token == playerToken) problem(app, s, t, url) }
+                    main.post { if (s == session && token == playerToken) problem(app, s, r) }
                 }
 
                 override fun onPlaybackStateChanged(state: Int) {
                     if (s != session || token != playerToken || state != Player.STATE_ENDED) return
                     Registro.w(TAG, "o vídeo acabou (a câmera parou de mandar)")
-                    main.post { if (s == session && token == playerToken) problem(app, s, t, url) }
+                    main.post { if (s == session && token == playerToken) problem(app, s, r) }
                 }
             })
             val source = RtspMediaSource.Factory()
@@ -322,12 +399,12 @@ object CameraJanela {
             main.postDelayed({
                 if (s == session && token == playerToken && !playerFrame) {
                     Registro.w(TAG, "sem imagem em ${FIRST_FRAME_MS / 1000} s")
-                    problem(app, s, t, url)
+                    problem(app, s, r)
                 }
             }, FIRST_FRAME_MS)
         } catch (e: Throwable) {
             Registro.w(TAG, "o player não abriu: ${e.javaClass.simpleName}: ${redact(e.message.orEmpty())}")
-            problem(app, s, t, url)
+            problem(app, s, r)
         }
     }
 
@@ -535,12 +612,20 @@ object CameraJanela {
         try { Toast.makeText(ctx, text, Toast.LENGTH_LONG).show() } catch (e: Exception) { }
     }
 
-    /** A câmera responde nesse endereço? (só abre e fecha a conexão; nada de login) */
-    internal fun reachable(t: Target, timeoutMs: Int): Boolean = try {
-        Socket().use { it.connect(InetSocketAddress(t.host, t.port), timeoutMs) }
-        true
-    } catch (e: Exception) {
-        false
+    /**
+     * A câmera (ou a ponte) responde nesse endereço? Só abre e fecha a conexão, nada de login. v124: com o tempo e o motivo
+     * (ex.: "No route to host" na Starlink, onde 192.168.1.2 é procurado na rede dela), para o registro.
+     */
+    internal fun probe(t: Target, timeoutMs: Int): Probe {
+        val start = SystemClock.elapsedRealtime()
+        return try {
+            Socket().use { it.connect(InetSocketAddress(t.host, t.port), timeoutMs) }
+            Probe(true, SystemClock.elapsedRealtime() - start, "ok")
+        } catch (e: java.net.SocketTimeoutException) {
+            Probe(false, SystemClock.elapsedRealtime() - start, "sem resposta")
+        } catch (e: Exception) {
+            Probe(false, SystemClock.elapsedRealtime() - start, (e.message ?: e.javaClass.simpleName).substringAfterLast(": ").take(80))
+        }
     }
 
     /** Há uma VPN ligada (é por ela que a câmera responde fora de casa)? */
