@@ -17,4 +17,10 @@ interface ActionGate {
      * @return null = pode seguir; texto = bloqueado (vai para o modelo como resultado da ferramenta)
      */
     fun check(tool: String, node: AccessibilityNodeInfo?, text: String?, url: String?, command: String): String?
+
+    /**
+     * true = check() deixaria esta ação passar SEM perguntar nem recusar (usado pelo início antecipado: com a frase ainda
+     * no ar só roda o que não precisa de confirmação). Na dúvida, false.
+     */
+    fun quiet(tool: String, node: AccessibilityNodeInfo?): Boolean = false
 }

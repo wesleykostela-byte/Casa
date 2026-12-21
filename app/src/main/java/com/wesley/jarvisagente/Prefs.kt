@@ -133,6 +133,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("sounds", false)
         set(v) = sp.edit().putBoolean("sounds", v).apply()
 
+    /** Começar a agir enquanto o usuário ainda fala (abre o app citado e já chama o Claude com a frase parada). */
+    var earlyStart: Boolean
+        get() = sp.getBoolean("early_start", true)
+        set(v) = sp.edit().putBoolean("early_start", v).apply()
+
     // ---------- [A6b] privacidade ----------
 
     /** Não ler (nem mandar para a nuvem) e não agir em apps de banco, carteira, autenticador e cofre de senhas. */

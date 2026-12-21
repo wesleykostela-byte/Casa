@@ -207,7 +207,8 @@ class MainActivity : Activity() {
         // [A6b] Privacidade: apps de banco/senhas ficam fora do alcance do agente (não lê, não captura, não toca).
         val protectBox = CheckBox(this).apply { text = "Proteger apps de banco, carteira, autenticador e senhas (o Claude não lê nem mexe neles)"; isChecked = prefs.protectApps }
         val soundsBox = CheckBox(this).apply { text = "Som curto de confirmação (feito / esperando seu sim)"; isChecked = prefs.sounds }
-        col.addView(speakBox); col.addView(confirmBox); col.addView(protectBox); col.addView(soundsBox)
+        val earlyBox = CheckBox(this).apply { text = "Começar enquanto eu falo (mais rápido: abre o app e já chama o Claude antes do fim da frase; digitar, enviar e perguntas esperam a frase terminar; às vezes gasta uma chamada a mais da API)"; isChecked = prefs.earlyStart }
+        col.addView(speakBox); col.addView(confirmBox); col.addView(protectBox); col.addView(soundsBox); col.addView(earlyBox)
         col.addView(p("Dizer “Jarvis” antes do comando (evita que música, TV ou conversa virem comando):"))
         val wakeGroup = android.widget.RadioGroup(this)
         val wakeOpts = linkedMapOf("nunca" to "Não precisa (como no vídeo)", "auto" to "Só quando tiver música tocando", "sempre" to "Sempre")
@@ -226,6 +227,7 @@ class MainActivity : Activity() {
             prefs.confirmSensitive = confirmBox.isChecked
             prefs.protectApps = protectBox.isChecked
             prefs.sounds = soundsBox.isChecked
+            prefs.earlyStart = earlyBox.isChecked
             wakeButtons.entries.firstOrNull { it.value.id == wakeGroup.checkedRadioButtonId }?.let { prefs.wakeMode = it.key }
             if (mudouChave) getSharedPreferences(SETUP, Context.MODE_PRIVATE).edit().remove("key_test").apply()
         }

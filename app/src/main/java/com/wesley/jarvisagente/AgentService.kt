@@ -46,6 +46,20 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     @Volatile private var lastWasMacro = false
     private lateinit var earcons: Earcons
 
+    // ---------- início antecipado (ideia do Stardive: começar enquanto o usuário ainda fala) ----------
+    /** Pedido começado no Claude com a frase ainda no ar (só ações seguras rodam até a frase final confirmar). */
+    private class Spec(val text: String, val hold: ClaudeAgent.Hold, val at: Long)
+    @Volatile private var spec: Spec? = null
+    /** Tentativas de início antecipado nesta frase (no máximo 2: cada uma é uma chamada da API). */
+    private var specTries = 0
+    /** App já aberto pelo parcial nesta frase ("abre o WhatsApp e …"). */
+    private var earlyOpened: String? = null
+    private var lastPartial = ""
+    private var lastPartialAt = 0L
+    private val specRunnable = Runnable { trySpeculate() }
+    private val openRunnable = Runnable { tryEarlyOpen() }
+    private val earlyExec = Executors.newSingleThreadExecutor()
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         JLog.init(this)
@@ -114,6 +128,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         try { speaker.shutdown() } catch (_: Exception) {}
         try { earcons.release() } catch (_: Exception) {}
         worker.shutdownNow()
+        earlyExec.shutdownNow()
         super.onDestroy()
     }
 
@@ -193,7 +208,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     /** Interrompe só o que está sendo feito (tarefa, pergunta, fala), sem desligar a escuta. Thread principal. */
     private fun cancelCurrent(msg: String) {
-        agent.cancel()
+        dropSpec("o usuário mandou parar")
+        agent.cancel(dismissed = true)
         current?.cancel(true)
         speaker.stop()
         pendingAnswer?.countDown()
@@ -207,7 +223,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     fun stopSession(msg: String) = main.post {
         router.clearMarks(); router.dictating = false
-        agent.cancel()
+        dropSpec("escuta desligada")
+        agent.cancel(dismissed = true)
         gate.reset()
         current?.cancel(true)
         speaker.stop()
@@ -235,9 +252,125 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     // VoiceSession.Callbacks (thread principal)
 
-    override fun onPartial(text: String) { overlay.status("🎤 $text"); agent.prewarm() }
+    override fun onPartial(text: String) {
+        overlay.status("🎤 $text"); agent.prewarm()
+        val now = System.currentTimeMillis()
+        if (now - lastPartialAt > NEW_UTTERANCE_MS) { specTries = 0; earlyOpened = null }   // frase nova sem final da anterior
+        lastPartial = text; lastPartialAt = now
+        main.removeCallbacks(specRunnable); main.removeCallbacks(openRunnable)
+        // A frase continuou depois do início antecipado: aquele pedido não vale mais.
+        spec?.let { sp -> if (sp.hold.pending && !EarlyStart.same(sp.text, commandOf(text) ?: text)) dropSpec("a frase continuou") }
+        if (!prefs.earlyStart || realtime || !voice.active) return
+        main.postDelayed(openRunnable, EARLY_OPEN_MS)
+        main.postDelayed(specRunnable, SPEC_STABLE_MS)
+    }
+
+    /** O comando dentro da frase (sem o "Jarvis" quando ele é exigido). null = a frase não vale como comando. */
+    private fun commandOf(raw: String): String? = if (needWake()) stripWake(raw) else raw.trim().ifBlank { null }
+
+    /**
+     * Parcial parado há [SPEC_STABLE_MS] e que iria para o Claude: começa já, com a frase ainda no ar. O ClaudeAgent
+     * só roda o que é seguro (abrir app, rolar, tocar em algo não sensível); digitar, enviar, perguntar e a resposta
+     * esperam a frase final. Se ela vier igual, o trabalho continua de onde está; se vier outra, tudo é cancelado.
+     */
+    private fun trySpeculate() {
+        if (spec != null || busy || specTries >= 2 || !prefs.earlyStart || realtime || !voice.active) return
+        if (pendingAnswer != null || router.dictating || prefs.apiKey.isBlank()) return
+        val cmd = commandOf(lastPartial) ?: return
+        if (!EarlyStart.speculable(cmd) || isVoiceToggle(cmd) || LocalRouter.isAgain(cmd)) return
+        if (CommandParser.norm(cmd).removePrefix("jarvis ") in AUTOTESTE) return
+        if (VoiceSession.PartialGate.delayFor(cmd, router.marksCount(), false) != null) return
+        if (!router.goesToClaude(cmd) || lockedBlock(cmd) != null) return
+        specTries++
+        val sp = Spec(cmd, ClaudeAgent.Hold(cmd), System.currentTimeMillis())
+        spec = sp
+        JLog.i("ANTECIPADO", "Começando antes do fim da frase (${cmd.split(' ').size} palavras, tentativa $specTries)")
+        busy = true; refreshBubble()
+        current = worker.submit { runSpec(sp) }
+    }
+
+    private fun runSpec(sp: Spec) {
+        val hold = sp.hold
+        try {
+            if (!hold.pending) return
+            gate.beginRun()
+            val t0 = System.currentTimeMillis()
+            val (answer, speak) = agent.run(sp.text, hold)
+            if (hold.state != 1) return                     // a frase mudou: nada a mostrar nem falar
+            History.add(this, sp.text, "claude", answer, System.currentTimeMillis() - t0)
+            if (prefs.sounds && router.hasPending()) earcons.ask()
+            if (answer.isNotBlank()) {
+                overlay.status(answer, if (speak) 9000 else 3500)
+                if (speak && prefs.speak && !live.isActive) speakBlocking(answer)
+            } else overlay.hideStatus()
+        } catch (_: InterruptedException) {
+        } catch (e: Throwable) {
+            JLog.e("ANTECIPADO", "Erro no pedido começado antes do fim da frase", e)
+            if (hold.state == 1) overlay.status("Erro: ${e.message ?: e.javaClass.simpleName}", 6000)
+        } finally {
+            if (spec === sp) spec = null
+            busy = false
+            voice.touch()
+            main.post { refreshBubble() }
+        }
+    }
+
+    /** A frase final chegou: confirma o início antecipado (mesma frase) ou o cancela. true = já está em andamento. */
+    private fun settleSpec(finalCmd: String): Boolean {
+        val sp = spec ?: return false
+        if (sp.hold.pending && EarlyStart.same(sp.text, finalCmd)) {
+            sp.hold.go()
+            JLog.i("COMANDO", "Ouvido: \"${Guard.logHeard(finalCmd)}\"")
+            JLog.i("ANTECIPADO", "Frase confirmada: o pedido já estava em andamento havia ${System.currentTimeMillis() - sp.at} ms")
+            if (CommandParser.answer(finalCmd) == null) lastCommand = finalCmd
+            lastWasMacro = false
+            return true
+        }
+        dropSpec("a frase final foi outra")
+        return false
+    }
+
+    /** Cancela o início antecipado que ainda espera a frase final (o que já foi feito na tela fica). */
+    private fun dropSpec(why: String) {
+        val sp = spec ?: return
+        spec = null
+        if (!sp.hold.pending) return
+        sp.hold.cancel()
+        agent.cancel()
+        JLog.i("ANTECIPADO", "Cancelado: $why")
+    }
+
+    /**
+     * "abre o WhatsApp e manda…": o nome do app já está completo (veio um conectivo depois dele), então abre agora, com a
+     * frase ainda no meio. Abrir app é inofensivo e o resto da frase segue o caminho normal quando ela terminar.
+     */
+    private fun tryEarlyOpen() {
+        if (!prefs.earlyStart || realtime || busy || spec != null || !voice.active) return
+        if (pendingAnswer != null || router.dictating || router.hasPending()) return
+        val cmd = commandOf(lastPartial) ?: return
+        val name = EarlyStart.appHead(cmd) ?: return
+        val key = CommandParser.norm(name)
+        if (key == earlyOpened || lockedBlock(cmd) != null) return
+        earlyOpened = key
+        earlyExec.execute {
+            try {
+                val app = actions.findApp(name, strict = true) ?: return@execute
+                if (prefs.protectApps && Guard.isProtectedApp(app.pkg)) return@execute
+                if (foregroundPackage() == app.pkg) return@execute
+                JLog.i("ANTECIPADO", "Abrindo ${app.label} com a frase ainda no meio")
+                actions.launch(app)
+            } catch (e: Exception) { JLog.e("ANTECIPADO", "Falhou ao abrir o app antes do fim da frase", e) }
+        }
+    }
+
+    private fun isVoiceToggle(text: String): Boolean {
+        val t = CommandParser.norm(text).removePrefix("jarvis ").trim()
+        return OFF_VOICE.matches(t) || ON_VOICE.matches(t)
+    }
 
     override fun onFinal(text: String) {
+        main.removeCallbacks(specRunnable); main.removeCallbacks(openRunnable)
+        specTries = 0; earlyOpened = null; lastPartialAt = 0L
         // Resposta a uma pergunta do agente (ex.: confirmação)?
         pendingAnswer?.let { latch ->
             // [A6b] Frase que chegou antes de a pergunta terminar (TV, outra pessoa, fala que já estava em
@@ -248,6 +381,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             return
         }
         if (LocalRouter.isStop(text)) {
+            dropSpec("o usuário mandou parar")
             router.clearPending()
             gate.reset()
             when {
@@ -261,17 +395,19 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             return
         }
         if (LocalRouter.isEndSession(text)) { stopSession("Até mais."); return }
-        voiceToggle(text)?.let { overlay.status(it, 2500); return }
+        voiceToggle(text)?.let { dropSpec("outro comando"); overlay.status(it, 2500); return }
         var cmd = text
         if (needWake() && !router.dictating) {
             cmd = stripWake(text) ?: run {
                 // com pergunta pendente, só a resposta (sim/não/ordinal) passa sem "Jarvis"
                 if (router.hasPending() && (Guard.reply(text) != Guard.Reply.OTHER || Guard.ordinal(text, 9) != null)) return@run text
+                dropSpec("frase sem “Jarvis”")
                 JLog.i("VOZ", "Ignorado: frase sem “Jarvis” (${text.length} letras)")
                 overlay.status("🎵 Diga “Jarvis” antes do comando.", 1500)
                 return
             }
         }
+        if (settleSpec(cmd)) return
         runCommand(cmd)
     }
 
@@ -302,9 +438,10 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     /** "Para" dito enquanto o Jarvis falava: cala; se era uma pergunta, conta como "não"; se havia tarefa, cancela. */
     override fun onBargeIn(text: String) {
+        dropSpec("o usuário mandou parar")
         speaker.stop()
         pendingAnswer?.let { latch -> answerText = text; latch.countDown() }
-        if (busy) { router.clearPending(); agent.cancel(); current?.cancel(true); busy = false; refreshBubble() }
+        if (busy) { router.clearPending(); agent.cancel(dismissed = true); current?.cancel(true); busy = false; refreshBubble() }
         overlay.status("Parei.", 1500)
     }
 
@@ -348,6 +485,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         }
         // [A6b] Ditado ("digita…", "manda mensagem… dizendo…"), nomes e atalhos entram no log só como tamanho.
         JLog.i("COMANDO", (if (typed) "Digitado" else "Ouvido") + ": \"${Guard.logHeard(heard)}\"")
+        dropSpec("outro comando")
         val text = resolveAgain(heard) ?: run { overlay.status("Não tenho comando para repetir.", 2500); return }
         if (text != heard) JLog.i("COMANDO", "Repetindo: \"${Guard.logHeard(text)}\"")
         current?.cancel(true)
@@ -553,6 +691,12 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     companion object {
         private val OFF_VOICE = Regex("""(?:modo\s+)?sem\s+voz|fica\s+(?:quieto|calado|mudo)|modo\s+mudo|nao\s+(?:fala|precisa\s+falar)(?:\s+mais)?|para\s+de\s+falar(?:\s+(?:tanto|comigo))?|so\s+(?:faz|faca|na\s+tela)|desliga\s+a\s+(?:sua\s+)?voz""")
         private val ON_VOICE = Regex("""(?:modo\s+)?com\s+voz|pode\s+falar(?:\s+de\s+novo)?|volta\s+a\s+falar|fala\s+de\s+novo|liga\s+a\s+(?:sua\s+)?voz""")
+        /** Parcial parado por esse tempo (e que iria para o Claude) já começa o pedido. */
+        private const val SPEC_STABLE_MS = 550L
+        /** "abre o X e …": espera esse tanto para o reconhecedor não reescrever o nome do app. */
+        private const val EARLY_OPEN_MS = 250L
+        /** Parcial depois de tanto silêncio é frase nova (o final da anterior não veio). */
+        private const val NEW_UTTERANCE_MS = 4_000L
         private val AUTOTESTE = setOf("autoteste", "auto teste", "faz o autoteste", "roda o autoteste", "rodar autoteste")
         private val WAKE = Regex("""^\s*(?:(?:ei|oi|ok|ola|e ai|fala)\s+)?(?:jarvis|jarbas|jarves|jervis|djarvis|jarvys|javis|jarvi|jarvas|jarvisse)\b""")
         @Volatile var instance: AgentService? = null

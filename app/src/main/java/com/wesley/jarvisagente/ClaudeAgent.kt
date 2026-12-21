@@ -9,6 +9,7 @@ import java.io.InterruptedIOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -59,15 +60,49 @@ class ClaudeAgent(
     private val api = AnthropicClient({ prefs.apiKey })
     private val triageExec = Executors.newCachedThreadPool()
 
+    /**
+     * Início antecipado (ideia do Stardive): o pedido começou com a frase ainda no ar. Ações seguras (abrir app, rolar,
+     * tocar em algo não sensível) rodam na hora; o resto espera [go] (a frase final confirmou) ou morre no [cancel].
+     */
+    class Hold(val heard: String) {
+        private val latch = CountDownLatch(1)
+        /** 0 = esperando o fim da frase, 1 = confirmado, 2 = cancelado. */
+        @Volatile var state = 0
+            private set
+        val pending: Boolean get() = state == 0
+        fun go() { synchronized(this) { if (state == 0) state = 1 }; latch.countDown() }
+        fun cancel() { synchronized(this) { if (state == 0) state = 2 }; latch.countDown() }
+        /** Espera a decisão por até [maxMs] (sem decisão = cancela). true = confirmado. */
+        fun await(maxMs: Long, stop: () -> Boolean = { false }): Boolean {
+            val end = System.currentTimeMillis() + maxMs
+            while (state == 0) {
+                if (stop()) return false
+                val left = end - System.currentTimeMillis()
+                if (left <= 0) { cancel(); break }
+                try { latch.await(minOf(left, 60L), TimeUnit.MILLISECONDS) } catch (e: InterruptedException) { cancel(); throw e }
+            }
+            return state == 1
+        }
+    }
+
     /** Execução atual: cada run() tem o seu cancelamento (um cancel() não vaza para o comando seguinte). */
-    private class Run(val command: String) {
+    private class Run(val command: String, val hold: Hold?) {
         val token = AnthropicClient.Token()
         val done = ArrayList<String>()
+        /** O usuário mandou parar ("para", toque na bolha): a próxima frase não é correção desta. */
+        @Volatile var dismissed = false
+        /** Memória a gravar só se a frase for confirmada (início antecipado ainda esperando). */
+        var deferred: Mem? = null
+        /** interrupted() já gravou esta tarefa na memória. */
+        var noted = false
     }
     @Volatile private var current: Run? = null
 
+    /** Uma entrada da memória curta. at = quando terminou; dismissed = o usuário cancelou. */
+    private class Mem(val command: String, val answer: String, val at: Long, val dismissed: Boolean)
+
     /** Memória curta da conversa (para "próxima", "volte", "sim", "não, eu disse X"). Acesso sincronizado. */
-    private val recent = ArrayDeque<Pair<String, String>>()
+    private val recent = ArrayDeque<Mem>()
     private var lastAt = 0L
 
     /** Recursos recusados pela API nesta sessão (HTTP 400): não manda mais. */
@@ -81,23 +116,45 @@ class ClaudeAgent(
         api.prewarm(if (useTriage()) 2 else 1)
     }
 
-    fun cancel() {
-        current?.token?.cancel()
+    /** dismissed = o próprio usuário mandou parar (a frase seguinte não é tratada como correção desta tarefa). */
+    fun cancel(dismissed: Boolean = false) {
+        current?.let { if (dismissed) it.dismissed = true; it.token.cancel() }
     }
 
-    fun remember(command: String, answer: String) {
+    fun remember(command: String, answer: String, dismissed: Boolean = false) {
         synchronized(recent) {
-            recent.addLast(command to answer.take(300))
+            recent.addLast(Mem(command, answer.take(300), System.currentTimeMillis(), dismissed))
             while (recent.size > 8) recent.removeFirst()
             lastAt = System.currentTimeMillis()
         }
     }
 
-    fun run(command: String): Pair<String, Boolean> {
-        val r = Run(command)
+    /** Grava na memória curta; com início antecipado ainda esperando, guarda para gravar só se a frase for confirmada. */
+    private fun note(r: Run, answer: String, dismissed: Boolean = false) {
+        if (r.hold?.pending == true) { r.deferred = Mem(r.command, answer.take(300), 0L, dismissed); return }
+        remember(r.command, answer, dismissed)
+    }
+
+    /**
+     * hold != null: início antecipado. A resposta só é devolvida depois que a frase final confirmar o pedido; se a frase
+     * mudar (cancel) ou não chegar, devolve "" e nada é falado nem mostrado.
+     */
+    fun run(command: String, hold: Hold? = null): Pair<String, Boolean> {
+        if (hold != null && hold.state == 2) return "" to false          // a frase já mudou antes de começar
+        val r = Run(command, hold)
         current = r
         try {
-            return runInner(r)
+            val res = runInner(r)
+            if (hold != null) {
+                val ok = hold.await(HOLD_MS) { r.token.cancelled }
+                if (!ok) {
+                    JLog.i("ANTECIPADO", "Resposta descartada: a frase final não confirmou o pedido")
+                    if (!r.noted && r.done.isNotEmpty()) remember(command, "(começado antes do fim da frase e descartado; " + doneNote(r) + ")")
+                    return "" to false
+                }
+                r.deferred?.let { remember(it.command, it.answer, it.dismissed) }
+            }
+            return res
         } finally {
             if (current === r) current = null
         }
@@ -136,6 +193,7 @@ class ClaudeAgent(
             while (step < maxSteps && finalText == null) {
                 if (r.token.cancelled) throw AnthropicClient.Cancelled()
                 step++
+                if (step > 1) r.hold?.let { if (it.pending) holdOn(r, "o passo $step") }
                 if (step == 1) ui.status("Pensando…")
                 trimHistory(messages)
 
@@ -201,15 +259,15 @@ class ClaudeAgent(
             r.token.cancel()
             if (e.answer.isBlank()) { JLog.i("TRIAGEM", "Ignorado (não era comando): \"$command\""); return "" to false }
             JLog.i("TRIAGEM", "Respondido pelo modelo rápido")
-            remember(command, e.answer)
+            note(r, e.answer)
             return e.answer to e.speak
         } catch (e: NeedsUser) {
             r.token.cancel()
             JLog.i("AGENTE", "Precisa do usuário: ${e.question}")
-            remember(command, e.question + doneNote(r).let { if (it.isEmpty()) "" else " ($it)" })
+            note(r, e.question + doneNote(r).let { if (it.isEmpty()) "" else " ($it)" })
             return e.question to true
         } catch (e: AnthropicClient.ApiError) {
-            remember(command, "(falhou: ${e.message}" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")")
+            note(r, "(falhou: ${e.message}" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")")
             return (e.message ?: "Erro na API.") to true
         } catch (e: AnthropicClient.Cancelled) {
             interrupted(r); return "Parei." to false
@@ -220,7 +278,7 @@ class ClaudeAgent(
         } catch (e: Exception) {
             if (r.token.cancelled) { interrupted(r); return "" to false }
             JLog.e("API", "Falha no passo $step", e)
-            remember(command, "(falhou: sem conexão" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")")
+            note(r, "(falhou: sem conexão" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")")
             return "Sem conexão com o Claude (${e.javaClass.simpleName}: ${e.message?.take(80)})." to true
         }
 
@@ -228,14 +286,50 @@ class ClaudeAgent(
         if (finalText == null) finalSpeak = true
         JLog.i("AGENTE", "Fim em $step passo(s) e ${System.currentTimeMillis() - t0}ms (falar=$finalSpeak, ${answer.length} letras)")
         // Frase ignorada (finish vazio sem ação) não entra na memória; o resto entra.
-        if (answer.isNotBlank() || r.done.isNotEmpty()) remember(command, answer.ifBlank { "(feito)" })
+        if (answer.isNotBlank() || r.done.isNotEmpty()) note(r, answer.ifBlank { "(feito)" })
         return answer to finalSpeak
     }
 
     /** Tarefa cortada pelo usuário também entra na memória (para "não, eu disse X" saber o que já foi feito). */
     private fun interrupted(r: Run) {
-        JLog.i("AGENTE", "Interrompido" + if (r.done.isNotEmpty()) " depois de ${r.done.size} ação(ões)" else "")
-        remember(r.command, "(interrompido" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")")
+        r.noted = true
+        JLog.i("AGENTE", "Interrompido" + (if (r.done.isNotEmpty()) " depois de ${r.done.size} ação(ões)" else "") +
+                (if (r.dismissed) " (pelo usuário)" else ""))
+        // Início antecipado cancelado sem ter feito nada: não era um pedido de verdade (a frase mudou).
+        if (r.hold != null && r.hold.state != 1 && r.done.isEmpty()) return
+        val what = if (r.dismissed) "cancelado pelo usuário" else "interrompido"
+        if (r.hold != null && r.hold.state != 1) remember(r.command, "(começado antes do fim da frase; $what" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")", r.dismissed)
+        else remember(r.command, "($what" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")", r.dismissed)
+    }
+
+    /** Ação que não é segura antes do fim da frase: espera a confirmação; frase mudou/não veio = cancela a tarefa. */
+    private fun holdOn(r: Run, what: String) {
+        val h = r.hold ?: return
+        val t0 = System.currentTimeMillis()
+        JLog.i("ANTECIPADO", "$what espera o fim da frase")
+        if (!h.await(HOLD_MS) { r.token.cancelled }) { r.token.cancel(); throw AnthropicClient.Cancelled() }
+        JLog.i("ANTECIPADO", "frase confirmada; $what segue (esperou ${System.currentTimeMillis() - t0}ms)")
+    }
+
+    /**
+     * Pode rodar com a frase ainda no ar? Só o que não depende do resto dela e é fácil de desfazer: olhar, esperar,
+     * destacar, rolar, abrir app e tocar em algo que a trava deixaria sem perguntar. Nunca: digitar, enviar, perguntar,
+     * quick, links, coordenadas; nem o que mira a palavra em que a frase termina ("abre o Google" → "Google Fotos").
+     */
+    private fun earlySafe(name: String, input: JSONObject, obs: Observation, r: Run): Boolean {
+        val heard = r.hold?.heard ?: return true
+        return when (name) {
+            "look", "wait", "highlight", "scroll" -> true
+            "open_app" -> !EarlyStart.endsWithName(heard, input.optString("name"))
+            "tap" -> {
+                val n = obs.node(input.optInt("id", -1)) ?: return false
+                val label = try { NodeGuard.pieces(n).joinToString(" ") } catch (_: Exception) { "" }
+                if (label.isBlank() || SENSITIVE.containsMatchIn(Actions.normalize(label))) return false
+                if (EarlyStart.endsWithName(heard, label)) return false
+                gate?.quiet("tap", n) ?: true
+            }
+            else -> false
+        }
     }
 
     private fun doneNote(r: Run): String =
@@ -265,6 +359,8 @@ class ClaudeAgent(
         var dirtyNeedMs = 0L
         val kinds = LinkedHashSet<String>()
         var launchedPkg: String? = null
+        /** Campo editável em que esta resposta acabou de tocar: digitar nele não exige o mesmo lugar (o teclado empurra a tela). */
+        var focusId = -1
         val actionSig = StringBuilder()
         var executed = 0
         var stop: String? = null
@@ -406,7 +502,10 @@ class ClaudeAgent(
                 }
             out.failed && name !in AFTER_FAIL_OK ->
                 Res("Não executado: uma ação anterior desta resposta falhou ou foi recusada. Veja a tela atual abaixo e decida de novo.", false)
-            else -> { out.executed++; execute(name, input, obs, sig, out, r) }
+            else -> {
+                r.hold?.let { h -> if (h.pending && !earlySafe(name, input, obs, r)) holdOn(r, name) }
+                out.executed++; execute(name, input, obs, sig, out, r)
+            }
         }
         if (!res.ok && name != "finish") out.failed = true
         out.results[id] = res
@@ -445,6 +544,32 @@ class ClaudeAgent(
         val moved = Math.abs(now.centerX() - s.r.centerX()) > MOVE_TOL || Math.abs(now.centerY() - s.r.centerY()) > MOVE_TOL
         if (moved || (out.dirty && (now != s.r || labelOf(n) != s.label))) return null to stale(id)
         return n to null
+    }
+
+    /** Campo em que acabamos de tocar: basta continuar existindo, visível e editável (o teclado pode tê-lo movido). */
+    private fun resolveFocused(id: Int, obs: Observation, out: StepOut, r: Run): Pair<AccessibilityNodeInfo?, String?> {
+        val n = obs.node(id) ?: return null to "Elemento [$id] não existe na lista desta tela."
+        if (out.dirty) waitSettle(out, r)
+        val ok = try { n.refresh() && n.isVisibleToUser && n.isEditable } catch (_: Exception) { false }
+        return if (ok) n to null else null to stale(id)
+    }
+
+    /** Teclas da observação atual (calculado uma vez por observação). */
+    private var keyCache: Pair<Observation, Set<Int>>? = null
+
+    private fun isKey(id: Int, obs: Observation, sig: List<NodeSig>): Boolean {
+        val cached = keyCache
+        val keys = if (cached != null && cached.first === obs) cached.second else {
+            val items = sig.mapIndexed { i, s ->
+                val clickable = try { obs.nodes[i].isClickable } catch (_: Exception) { false }
+                val label = s.label.split('|').let { p -> p.getOrNull(0)?.takeIf { it.isNotBlank() } ?: p.getOrNull(1).orEmpty() }
+                if (clickable && !s.r.isEmpty) KeyGrid.Item(label, s.r.left, s.r.top, s.r.right, s.r.bottom) else null
+            }
+            val k = try { KeyGrid.keys(items) } catch (_: Exception) { emptySet() }
+            keyCache = obs to k
+            k
+        }
+        return id in keys
     }
 
     /** Depois de a trava perguntar ao usuário (demorou), confere de novo se o elemento continua lá. */
@@ -507,7 +632,15 @@ class ClaudeAgent(
                     val rr = Rect(); n.getBoundsInScreen(rr)
                     ui.clearHighlight(); ui.tapPulse(rr.exactCenterX(), rr.exactCenterY())
                     val ok = if (name == "tap") actions.tapNode(n) else actions.longPressNode(n)
-                    dirtied(out, name)
+                    // Tecla de calculadora/discador não troca a tela: a próxima tecla vai quase na hora (as conferências
+                    // de id continuam). Campo de texto: o próximo type_text nele pode seguir mesmo que o teclado o mova.
+                    val editable = try { n.isEditable } catch (_: Exception) { false }
+                    dirtied(out, when {
+                        name == "tap" && isKey(id, obs, sig) -> "key"
+                        name == "tap" && editable -> "tap_field"
+                        else -> name
+                    })
+                    out.focusId = if (name == "tap" && editable && ok) id else -1
                     out.actionSig.append(name).append(id).append(';')
                     if (ok) r.done.add((if (name == "tap") "toquei em " else "segurei ") + short(n, id))
                     Res(if (ok) (if (name == "tap") "Toquei em [$id]." else "Toque longo em [$id].") else "Falhou ao tocar em [$id].", ok)
@@ -530,7 +663,7 @@ class ClaudeAgent(
                     val submit = input.optBoolean("submit", false)
                     if (submit && obs.foregroundPackage?.let { it in MESSAGING } == true)
                         return Res("Não executado: neste app, submit pode ENVIAR a mensagem. Digite sem submit e toque no botão de enviar pelo id.", false)
-                    val (n, why) = resolve(id, obs, sig, out, r)
+                    val (n, why) = if (id >= 0 && id == out.focusId) resolveFocused(id, obs, out, r) else resolve(id, obs, sig, out, r)
                     if (n == null) return Res(why ?: stale(id), false)
                     guard("type_text", n, text, null, r)?.let { return Res(it, false) }
                     val ok = actions.typeText(n, text, submit)
@@ -724,6 +857,8 @@ class ClaudeAgent(
             k.isEmpty() -> 0L
             k.all { it == "scroll" || it == "swipe" } -> 350L
             k.all { it == "type_text" } -> 250L
+            k.all { it == "key" } -> 200L
+            k.all { it == "key" || it == "tap_field" || it == "type_text" } -> 300L
             k.all { it == "wait" } -> 0L
             else -> 550L
         }
@@ -743,7 +878,7 @@ class ClaudeAgent(
         val mem = synchronized(recent) { recent.toList() }
         if (mem.isNotEmpty()) {
             ctx.append("Conversa recente:\n")
-            mem.takeLast(4).forEach { (c, a) -> ctx.append("- Usuário: ").append(c).append(" / Assistente: ").append(a).append('\n') }
+            mem.takeLast(4).forEach { m -> ctx.append("- Usuário: ").append(m.command).append(" / Assistente: ").append(m.answer).append('\n') }
         }
         ctx.append("Frase ouvida agora: \"").append(command).append('"')
         val sys = """
@@ -884,8 +1019,17 @@ Você faz a TRIAGEM das frases ouvidas pelo microfone de um assistente que contr
         val mem = synchronized(recent) { recent.toList() }
         if (mem.isNotEmpty()) {
             sb.append("Conversa recente (mais antiga primeiro):\n")
-            mem.forEach { (c, a) -> sb.append("- Usuário: ").append(c).append("\n  Você: ").append(a.ifBlank { "(feito)" }).append('\n') }
+            mem.forEach { m -> sb.append("- Usuário: ").append(m.command).append("\n  Você: ").append(m.answer.ifBlank { "(feito)" }).append('\n') }
             sb.append('\n')
+            // Janela de correção (ideia do Stardive): frase logo depois de outro pedido costuma corrigir ou completar.
+            val last = mem.last()
+            val ago = System.currentTimeMillis() - last.at
+            if (!last.dismissed && ago in 0..CORRECTION_MS) {
+                sb.append("Pedido imediatamente anterior: “").append(last.command).append("” (terminou há ")
+                    .append((ago + 500) / 1000).append(" s). Se a frase de agora corrigir ou completar esse pedido (“não, …”, ")
+                    .append("“o outro”, “na verdade…”, “errado”, “e também…”, “mais alto”), continue a partir dele e do que já foi ")
+                    .append("feito, desfazendo o que for preciso; se for um pedido novo, siga só o novo.\n\n")
+            }
         }
         sb.append(describe(obs)).append('\n')
         // A hora fica aqui, não no prompt de sistema: no sistema ela mudaria a cada minuto e anularia o cache.
@@ -976,6 +1120,10 @@ $confirm
         private const val SPARSE = 12
         /** Tempo máximo esperando a triagem antes da 1ª ação (só com principal ≠ Haiku). */
         private const val TRIAGE_WAIT_MS = 1500L
+        /** Quanto o início antecipado espera a frase final antes de desistir. */
+        private const val HOLD_MS = 6_000L
+        /** Até quantos ms depois de um pedido a frase seguinte pode ser correção dele. */
+        private const val CORRECTION_MS = 6_000L
         /** Mais capturas que isso no histórico: as antigas viram texto. */
         private const val MAX_IMAGES = 3
         /** Quanto o centro de um elemento pode andar (px) para o id continuar valendo. */
@@ -991,7 +1139,7 @@ $confirm
         /** Erros no meio do fluxo que valem nova tentativa (se nada foi executado). */
         private val RETRY_STREAM_ERRORS = setOf("overloaded_error", "api_error", "timeout_error", "rate_limit_error")
         /** Espera para a tela assentar depois de cada tipo de ação, antes de usar outro id na mesma resposta. */
-        private val SETTLE_MS = mapOf("tap" to 350L, "long_press" to 450L, "tap_xy" to 350L, "type_text" to 150L,
+        private val SETTLE_MS = mapOf("key" to 60L, "tap_field" to 250L, "tap" to 350L, "long_press" to 450L, "tap_xy" to 350L, "type_text" to 150L,
             "type_submit" to 450L, "scroll" to 350L, "swipe" to 350L, "system" to 400L, "open_app" to 700L,
             "open_url" to 700L, "quick" to 350L, "wait" to 0L)
         /** Apps em que Enter pode enviar a mensagem. */

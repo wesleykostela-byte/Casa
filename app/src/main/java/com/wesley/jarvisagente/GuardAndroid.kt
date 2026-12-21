@@ -249,6 +249,16 @@ class GuardGate(
         }
     }
 
+    override fun quiet(tool: String, node: AccessibilityNodeInfo?): Boolean = try {
+        when (tool) {
+            "tap", "long_press" -> {
+                val pkg = node?.packageName?.toString() ?: NodeGuard.foregroundPkg(svc)
+                node != null && !(protectApps() && Guard.isProtectedApp(pkg)) && Guard.sensitive(NodeGuard.pieces(node), agent = true) == null
+            }
+            else -> false
+        }
+    } catch (_: Exception) { false }
+
     // ---------- pedido novo: talvez seja a resposta à pergunta anterior (modo Gemini) ----------
 
     private fun newCommand(command: String) {

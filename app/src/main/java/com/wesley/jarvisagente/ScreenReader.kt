@@ -58,6 +58,7 @@ class ScreenReader(private val service: AccessibilityService, private val protec
 
         val roots = collectRoots()
         val apps = roots.count { it.second == "app" }
+        val walkState = Walk(Rect(0, 0, sw, sh))
         for ((root, label, bounds) in roots) {
             if (fgPkg == null && label == "app") fgPkg = root.packageName?.toString()
             sb.append("== janela: ").append(label).append(" (").append(root.packageName).append(")")
@@ -74,7 +75,7 @@ class ScreenReader(private val service: AccessibilityService, private val protec
             }
             // Teclado: teclas e sugestões (área de transferência, senhas sugeridas) não vão para a nuvem.
             if (label == "teclado") { sb.append("(teclado aberto; teclas não listadas)\n"); continue }
-            walk(root, 0, nodes, sb)
+            walk(root, 0, nodes, sb, walkState, "")
             if (nodes.size >= MAX_NODES) {
                 sb.append("... (lista cortada)\n"); break
             }
@@ -158,7 +159,16 @@ class ScreenReader(private val service: AccessibilityService, private val protec
         return result.sortedBy { if (it.second == "app") 0 else 1 }
     }
 
-    private fun walk(n: AccessibilityNodeInfo, depth: Int, out: MutableList<AccessibilityNodeInfo>, sb: StringBuilder) {
+    /** Estado de uma leitura da tela: limites da tela e o que já foi listado (para não repetir). */
+    private class Walk(val screen: Rect) { val seen = HashSet<String>() }
+
+    /**
+     * Lista enxuta (ideias do Stardive): só o que está de fato na tela (4+ px visíveis), texto solto que só repete o
+     * rótulo do controle em volta fica de fora, texto repetido no mesmo lugar sai, controle sem texto próprio leva os
+     * textos de dentro como rótulo ("Wi-Fi · Casa") e os filhos não são listados, interruptor diz ligado/desligado.
+     * Menos linhas = menos tokens = resposta mais rápida, e o modelo toca no controle certo em vez do texto dentro dele.
+     */
+    private fun walk(n: AccessibilityNodeInfo, depth: Int, out: MutableList<AccessibilityNodeInfo>, sb: StringBuilder, w: Walk, above: String) {
         if (out.size >= MAX_NODES || depth > 40) return
         if (!n.isVisibleToUser) return
         val r = Rect(); n.getBoundsInScreen(r)
@@ -168,36 +178,93 @@ class ScreenReader(private val service: AccessibilityService, private val protec
         val text = if (secret) (if (n.text.isNullOrEmpty()) "" else "‹oculto›") else n.text?.toString()?.trim().orEmpty()
         val desc = n.contentDescription?.toString()?.trim().orEmpty()
         val hint = n.hintText?.toString()?.trim().orEmpty()
-        val interesting = text.isNotEmpty() || desc.isNotEmpty() || n.isClickable ||
-                n.isEditable || n.isScrollable || n.isCheckable || n.isLongClickable
+        val control = n.isClickable || n.isEditable || n.isScrollable || n.isCheckable || n.isLongClickable
+        val interesting = text.isNotEmpty() || desc.isNotEmpty() || control
+        var context = above
         if (interesting && !r.isEmpty) {
-            val id = out.size
-            out.add(n)
-            sb.append('[').append(id).append("] ")
-            sb.append(shortClass(n.className?.toString()))
-            if (text.isNotEmpty()) sb.append(" \"").append(clip(text)).append('"')
-            if (desc.isNotEmpty() && desc != text) sb.append(" desc=\"").append(clip(desc)).append('"')
-            if (hint.isNotEmpty() && hint != text) sb.append(" dica=\"").append(clip(hint)).append('"')
-            val flags = ArrayList<String>()
-            if (n.isClickable) flags.add("clicável")
-            if (n.isLongClickable) flags.add("toque-longo")
-            if (n.isEditable) flags.add("editável")
-            if (secret) flags.add("senha: não digitar")
-            if (n.isPassword) flags.add("senha")
-            if (n.isScrollable) flags.add("rolável")
-            if (n.isCheckable) flags.add(if (n.isChecked) "marcado" else "desmarcado")
-            if (n.isSelected) flags.add("selecionado")
-            if (n.isFocused) flags.add("em-foco")
-            if (!n.isEnabled) flags.add("desativado")
-            if (flags.isNotEmpty()) sb.append(" {").append(flags.joinToString(",")).append('}')
-            sb.append(" @(").append(r.centerX()).append(',').append(r.centerY())
-                .append(' ').append(r.width()).append('x').append(r.height()).append(")\n")
+            val vis = Rect(r)
+            val onScreen = vis.intersect(w.screen) && vis.width() >= MIN_SIDE && vis.height() >= MIN_SIDE
+            val own = text.ifEmpty { desc }
+            val repeat = !control && own.isNotEmpty() && says(above, own)
+            val dup = !control && onScreen && !repeat && !w.seen.add("$text|$desc|${r.flattenToString()}")
+            if (onScreen && !repeat && !dup) {
+                // Controle sem texto próprio e só com texto dentro: os textos viram o rótulo dele.
+                val folded = if (control && text.isEmpty() && desc.isEmpty() && !n.isEditable && !n.isScrollable && !secret)
+                    foldTexts(n) else null
+                val id = out.size
+                out.add(n)
+                sb.append('[').append(id).append("] ")
+                sb.append(shortClass(n.className?.toString()))
+                if (folded != null) sb.append(" \"").append(folded).append('"')
+                if (text.isNotEmpty()) sb.append(" \"").append(clip(text)).append('"')
+                if (desc.isNotEmpty() && desc != text) sb.append(" desc=\"").append(clip(desc)).append('"')
+                if (hint.isNotEmpty() && hint != text) sb.append(" dica=\"").append(clip(hint)).append('"')
+                val flags = ArrayList<String>()
+                if (n.isClickable) flags.add("clicável")
+                if (n.isLongClickable) flags.add("toque-longo")
+                if (n.isEditable) flags.add("editável")
+                if (secret) flags.add("senha: não digitar")
+                if (n.isPassword) flags.add("senha")
+                if (n.isScrollable) flags.add("rolável")
+                if (n.isCheckable) {
+                    val cls = n.className?.toString().orEmpty()
+                    val sw = cls.contains("Switch") || cls.contains("Toggle")
+                    flags.add(if (sw) (if (n.isChecked) "ligado" else "desligado") else (if (n.isChecked) "marcado" else "desmarcado"))
+                } else {
+                    val st = try { n.stateDescription?.toString()?.trim().orEmpty() } catch (_: Exception) { "" }
+                    if (st.isNotEmpty() && st.length <= 30 && st != text && st != desc) flags.add(st)
+                }
+                if (n.isSelected) flags.add("selecionado")
+                if (n.isFocused) flags.add("em-foco")
+                if (!n.isEnabled) flags.add("desativado")
+                if (flags.isNotEmpty()) sb.append(" {").append(flags.joinToString(",")).append('}')
+                sb.append(" @(").append(r.centerX()).append(',').append(r.centerY())
+                    .append(' ').append(r.width()).append('x').append(r.height()).append(")\n")
+                if (folded != null) return                      // os filhos (só texto) já estão no rótulo
+                // Texto de dentro de um botão/linha clicável que só repete o rótulo dela não é listado de novo.
+                // (Lista rolável não conta: o rótulo dela não diz o que há em cada item.)
+                if (control && !n.isScrollable) context = own.ifEmpty { above }
+            }
         }
         for (i in 0 until n.childCount) {
             val c = n.getChild(i) ?: continue
-            walk(c, depth + 1, out, sb)
+            walk(c, depth + 1, out, sb, w, context)
             if (out.size >= MAX_NODES) return
         }
+    }
+
+    /**
+     * Textos de dentro de um controle sem texto próprio, para virar o rótulo dele. null = não junta: há outro controle
+     * dentro (cada um precisa do seu id), campo secreto, texto demais ou fundo demais.
+     */
+    private fun foldTexts(n: AccessibilityNodeInfo): String? {
+        val parts = ArrayList<String>()
+        fun go(x: AccessibilityNodeInfo, depth: Int): Boolean {
+            for (i in 0 until x.childCount) {
+                val c = x.getChild(i) ?: continue
+                if (!c.isVisibleToUser) continue
+                if (c.isClickable || c.isEditable || c.isScrollable || c.isCheckable || c.isLongClickable) return false
+                if (c.isPassword || NodeGuard.isSecretField(c)) return false
+                val t = c.text?.toString()?.trim().orEmpty().ifEmpty { c.contentDescription?.toString()?.trim().orEmpty() }
+                    .replace('\n', ' ')
+                if (t.isNotEmpty() && t !in parts) parts.add(t)
+                if (parts.size > 3) return false                // como NodeGuard.pieces: a trava enxerga os mesmos textos
+                if (c.childCount > 0 && (depth >= 3 || !go(c, depth + 1))) return false
+            }
+            return true
+        }
+        if (!go(n, 0) || parts.isEmpty()) return null
+        val joined = parts.joinToString(" · ")
+        return if (joined.length <= 120) joined else null
+    }
+
+    /** O rótulo do controle em volta já diz este texto (inteiro ou como uma das partes "a · b", "a, b")? */
+    private fun says(label: String, text: String): Boolean {
+        if (label.isEmpty()) return false
+        if (label == text) return true
+        val pieces = label.split(" · ", ", ", "\n").map { it.trim() }
+        if (text in pieces) return true
+        return text.length >= 4 && label.contains(text)
     }
 
     private fun shortClass(c: String?): String = c?.substringAfterLast('.') ?: "View"
@@ -248,5 +315,7 @@ class ScreenReader(private val service: AccessibilityService, private val protec
 
     companion object {
         const val MAX_NODES = 220
+        /** Menos que isso visível (px) em qualquer direção: não dá para ver nem tocar com segurança. */
+        private const val MIN_SIDE = 4
     }
 }

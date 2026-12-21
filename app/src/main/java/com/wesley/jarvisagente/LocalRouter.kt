@@ -531,6 +531,15 @@ class LocalRouter(
     /** Se a frase é um atalho salvo, devolve o comando que ele representa. */
     fun expandMacro(raw: String): String? = prefs.macros[CommandParser.key(raw)]
 
+    /**
+     * A frase iria direto para o Claude (nada local a fazer)? Usado pelo início antecipado: só começa no Claude antes do
+     * fim da frase o que não é comando local, sequência local, atalho, resposta pendente nem número na tela.
+     */
+    fun goesToClaude(raw: String): Boolean = try {
+        !hasPending() && !marksOn() && !dictating && expandMacro(raw) == null &&
+                CommandParser.parse(raw) == null && CommandParser.parseSequence(raw) == null
+    } catch (_: Exception) { false }
+
     private fun macroSet(trigger: String, body: String): Pair<String, Boolean> {
         val k = CommandParser.key(trigger)
         if (k.isEmpty() || k.length > 60) return "Não entendi a frase do atalho." to true
