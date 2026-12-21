@@ -2,6 +2,22 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 124: a ponte da câmera no Fire Stick (app Casa na TV)
+
+Teste do Wesley em 20/12: a câmera abria em casa e pelo 4G, mas não na Starlink. A Starlink dá à rede dela a mesma faixa da
+de casa (192.168.1.x): no carro ligado a ela, o 192.168.1.2 era procurado na rede da Starlink ("No route to host" em 1,5 s),
+e o Tailscale não leva para casa uma faixa que coincide com a rede onde o aparelho está (nem com a rota só da câmera, /32).
+- **App novo, Casa na TV (CasaNaTV.apk), para o Fire Stick de casa:** a ponte da câmera. Escuta na porta 8554 e repassa cada
+  conexão para a câmera na rede de casa. O carro chega nela pelo endereço 100.x do Fire Stick no Tailscale, que nunca coincide
+  com a rede onde o carro está. Só aceita quem vem do Tailscale, da rede de casa ou do próprio aparelho, e só leva para a
+  câmera configurada. Fica ligada sozinha (liga com o Fire Stick e depois de atualizar) e segura o Wi-Fi acordado só enquanto
+  há vídeo passando. A tela mostra se a ponte está ligada, o endereço para pôr no carro, se a câmera responde e os últimos
+  acontecimentos; o IP da câmera pode ser trocado lá.
+- **No carro, Configurações > Câmera da garagem > Ponte no Fire Stick:** o endereço 100.x que o Casa na TV mostra. Ao abrir a
+  câmera, o app confere a câmera direto e a ponte ao mesmo tempo: o direto tem a preferência (1,5 s); sem ele, vai pela ponte.
+- O registro diz como cada caminho respondeu (ex.: "direto 192.168.1.2:554: EHOSTUNREACH (No route to host) (1500 ms); ponte
+  100.x:8554: respondeu em 300 ms") e por onde a imagem veio.
+
 ## Versão 123: a câmera só pelo ExoPlayer
 
 Teste do Wesley em 20/12: a imagem da câmera veio pelo ExoPlayer, e a LibVLC não abriu.

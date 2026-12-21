@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v124: a casa com a lente da câmera (o ícone do Casa na TV) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- o telhado e as paredes -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF3ED6EA"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round"
+        android:pathData="M30,52 L54,32 L78,52 M36,47 V76 H72 V47" />
+    <!-- a lente -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFEAF1F8"
+        android:strokeWidth="3"
+        android:pathData="M54,52 a9,9 0 1 1 0,18 a9,9 0 1 1 0,-18" />
+    <path
+        android:fillColor="#FF3ED6EA"
+        android:pathData="M54,57.5 a3.5,3.5 0 1 1 0,7 a3.5,3.5 0 1 1 0,-7" />
+</vector>

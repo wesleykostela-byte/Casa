@@ -101,7 +101,7 @@ jobs:
           set +e
           ./gradlew lintDebug --continue --no-daemon
           ok=$?
-          for m in app celular nuvem; do
+          for m in app celular nuvem tv; do
             echo "===== LINT $m ====="
             cat "$m/build/reports/lint-texto.txt" 2>/dev/null || echo "(sem relatório)"
           done

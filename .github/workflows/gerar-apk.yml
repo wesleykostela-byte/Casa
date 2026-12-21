@@ -93,6 +93,8 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk CasaNoCarro.apk
           # v101: o app do celular (Jarvis Celular)
           cp celular/build/outputs/apk/release/celular-release.apk JarvisCelular.apk
+          # v124: o app do Fire Stick de casa (Casa na TV: a ponte da câmera)
+          cp tv/build/outputs/apk/release/tv-release.apk CasaNaTV.apk
 
       # os APKs ainda sem a chave nova: o passo "publicar" assina
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -102,6 +104,7 @@ jobs:
           path: |
             CasaNoCarro.apk
             JarvisCelular.apk
+            CasaNaTV.apk
 
   publicar:
     needs: compilar
@@ -127,7 +130,7 @@ jobs:
         env:
           ASSINATURA_SENHA: ${{ secrets.ASSINATURA_SENHA }}
           EXIGIR_CHAVE_NOVA: "1"
-        run: bash tools/assinar.sh CasaNoCarro.apk JarvisCelular.apk
+        run: bash tools/assinar.sh CasaNoCarro.apk JarvisCelular.apk CasaNaTV.apk
 
       - name: Notas da versão
         run: |
@@ -138,7 +141,7 @@ jobs:
             echo
             echo "SHA-256 dos APKs:"
             echo '```'
-            sha256sum CasaNoCarro.apk JarvisCelular.apk
+            sha256sum CasaNoCarro.apk JarvisCelular.apk CasaNaTV.apk
             echo '```'
             # v108 (SEG-01): qual chave assinou (a nova, por rotação, ou só a antiga), conferido no próprio APK
             BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
@@ -161,6 +164,7 @@ jobs:
           path: |
             CasaNoCarro.apk
             JarvisCelular.apk
+            CasaNaTV.apk
 
       # Publica o APK numa "Release": o link de download fica sempre o mesmo:
       # https://github.com/SEU-USUARIO/SEU-REPOSITORIO/releases/latest/download/CasaNoCarro.apk
@@ -172,3 +176,4 @@ jobs:
           files: |
             CasaNoCarro.apk
             JarvisCelular.apk
+            CasaNaTV.apk

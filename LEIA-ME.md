@@ -286,6 +286,8 @@ porta-malas e capô, pneus, onde o carro está (com "Ver no mapa" e "Ir até o c
 | As configurações (ajustes, chaves e estado) | `Config.kt`, `ConfigSegredos.kt`, `ConfigEstado.kt`, `SettingsActivity.kt` |
 | O app do celular e o que vai para a nuvem | `Celular.kt` (no carro), módulo `nuvem` (Firebase e o formato do estado), módulo `celular` |
 | O registro (o log que você manda para o Claude) | `Registro.kt`, `LogShare.kt` |
+| A câmera da garagem (a janelinha no carro) | `CameraJanela.kt` |
+| O app do Fire Stick de casa (Casa na TV: a ponte da câmera pelo Tailscale) | módulo `tv` (`Ponte.kt`, `PonteService.kt`) |
 
 ## Como compilar e testar
 
