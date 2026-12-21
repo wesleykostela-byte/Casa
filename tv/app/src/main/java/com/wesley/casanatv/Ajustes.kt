@@ -60,10 +60,49 @@ class Ajustes(ctx: Context) {
     var camQualidade: String get() = s("cam_qualidade", "leve"); set(v) = put("cam_qualidade", v)
 
     /** O endereço que abriu no VLC: rtsp://IP:554/user=LOGIN_password=SENHA&channel=0&stream=N.sdp */
-    fun camUrl(): String? {
+    fun camUrl(): String? = rtsp(if (camQualidade == "leve") 1 else 0)
+
+    /** v6: o vigia usa sempre a imagem leve (stream 1): pesa pouco e basta para ver o movimento. */
+    fun camUrlVigia(): String? = rtsp(1)
+
+    private fun rtsp(stream: Int): String? {
         if (!cameraPronta) return null
-        val stream = if (camQualidade == "leve") 1 else 0
         return "rtsp://$camIp:554/user=${camLogin}_password=$camSenha&channel=0&stream=$stream.sdp"
+    }
+
+    // ---------- v6: as câmeras no site (o vigia, o Claude e os avisos no celular) ----------
+    /** A chave da API do Claude: só no Fire TV (digitada na página de configuração), nunca no banco nem no GitHub. */
+    var claudeChave: String get() = s("claude_chave"); set(v) = put("claude_chave", v)
+    /** Vigiar a câmera e mandar os movimentos para o site (ligado por padrão). */
+    var olhoLigado: Boolean
+        get() = p.getBoolean("olho_ligado", true)
+        set(v) { p.edit().putBoolean("olho_ligado", v).apply() }
+    /** O motor do vigia (começa no mesmo da tela da câmera; troca sozinho se não vier imagem). */
+    var olhoMotor: String get() = s("olho_motor", camMotor); set(v) = put("olho_motor", v)
+    val olhoPronto: Boolean get() = olhoLigado && cameraPronta && carroPronto
+
+    /** As chaves dos avisos no celular (Web Push): criadas uma vez; a privada nunca sai do Fire TV. */
+    @Synchronized
+    fun chavesPush(): WebPush.Chaves {
+        var pub = s("push_pub")
+        var priv = s("push_priv")
+        if (pub.isBlank() || priv.isBlank()) {
+            val (a, b) = WebPush.gerarChaves()
+            pub = a
+            priv = b
+            p.edit().putString("push_pub", a).putString("push_priv", b).commit()
+        }
+        return WebPush.carregar(pub, priv)
+    }
+
+    /**
+     * O link do site já com o endereço do banco e a chave de API do Firebase (no "#", que não vai para o GitHub nem para
+     * servidor nenhum: só o navegador do celular lê e guarda). null = falta configurar o Firebase.
+     */
+    fun linkDoSite(): String? {
+        if (fbUrl.isBlank() || fbKey.isBlank()) return null
+        val cfg = org.json.JSONObject().put("k", fbKey).put("d", fbUrl).toString()
+        return SITE + "#cfg=" + WebPush.b64(cfg.toByteArray(Charsets.UTF_8))
     }
 
     val portaoPronto: Boolean get() = tuyaId.isNotBlank() && tuyaSecret.isNotBlank() && portaoId.isNotBlank()
@@ -92,6 +131,9 @@ class Ajustes(ctx: Context) {
     }
 
     companion object {
+        /** v6: o site das câmeras (GitHub Pages deste repositório). */
+        const val SITE = "https://wesleykostela-byte.github.io/casa/"
+
         val REGIOES = listOf(
             "Américas Oeste (padrão p/ Brasil)" to "https://openapi.tuyaus.com",
             "Américas Leste" to "https://openapi-ueaz.tuyaus.com",

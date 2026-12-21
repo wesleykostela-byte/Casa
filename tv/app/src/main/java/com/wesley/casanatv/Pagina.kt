@@ -22,6 +22,9 @@ textarea{min-height:120px;font-family:ui-monospace,monospace;font-size:14px}
 .guardado{font-weight:400;color:#8C98A8;font-size:14px}
 button{margin-top:24px;width:100%;padding:16px;border:none;border-radius:12px;background:#4FB3FF;color:#0D1117;font-size:18px;font-weight:700}
 .linha{padding:10px 0;border-bottom:1px solid #222B37}
+.caixa{display:flex;gap:12px;align-items:center;font-weight:600;margin-top:18px}
+.caixa input{width:22px;height:22px;flex:none}
+a.botao{display:block;margin-top:18px;padding:15px;border-radius:12px;background:#263243;color:#A9DBFF;font-weight:700;text-align:center;text-decoration:none}
 </style>"""
 
     fun mensagem(titulo: String, texto: String): String =
@@ -77,8 +80,16 @@ button{margin-top:24px;width:100%;padding:16px;border:none;border-radius:12px;ba
 <label for="fb_senha">Senha do login (só para entrar; não fica guardada)</label>
 <input id="fb_senha" name="fb_senha" type="password" autocomplete="off">
 
+<h2>Câmeras no site (com o Claude)</h2>
+<p>O Fire Stick vigia a câmera, o Claude olha as fotos de cada movimento e o site mostra tudo no celular, com avisos.</p>
+<label for="claude_chave">Chave da API do Claude (sk-ant-…)${guardado(aj.claudeChave.isNotBlank())}</label>
+<input id="claude_chave" name="claude_chave" type="password" autocomplete="off" autocapitalize="none">
+<input type="hidden" name="olho_campo" value="1">
+<label class="caixa"><input type="checkbox" name="olho" value="1"${if (aj.olhoLigado) " checked" else ""}> Vigiar a câmera e guardar os movimentos</label>
+
 <button type="submit">Salvar na TV</button>
 </form>
+${aj.linkDoSite()?.let { "<a class=\"botao\" href=\"${esc(it)}\">Abrir o site das câmeras neste celular</a><p>Abra uma vez por aqui: o site guarda o endereço do banco no celular. Depois é só entrar com o e-mail e a senha do Firebase.</p>" } ?: "<p>O link do site aparece aqui depois de configurar o Firebase.</p>"}
 </main></body></html>"""
     }
 

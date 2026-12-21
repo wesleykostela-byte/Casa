@@ -35,6 +35,9 @@ class Vigia : Service() {
     private var wifi: WifiManager.WifiLock? = null
     private lateinit var aj: Ajustes
     private var ponte: Ponte? = null
+    /** v6: as câmeras no site (o Claude, o banco, os avisos) e o vigia da câmera. */
+    private var cameras: Cameras? = null
+    private var olho: Olho? = null
 
     private val tique = object : Runnable {
         override fun run() {
@@ -44,6 +47,8 @@ class Vigia : Service() {
             try {
                 Tailscale.garantir(this@Vigia, "o Tailscale não estava conectado")
             } catch (e: Exception) { }
+            garantirOlho()
+            cameras?.minuto()
             main.postDelayed(this, PERIODO_MS)
         }
     }
@@ -70,7 +75,7 @@ class Vigia : Service() {
         val aviso = Notification.Builder(this, CANAL)
             .setSmallIcon(R.drawable.icone)
             .setContentTitle("Casa")
-            .setContentText("Vigia e ponte da câmera ligados")
+            .setContentText("Vigia da câmera e ponte ligados")
             .setOngoing(true)
             .build()
         startForeground(NOTIFICACAO, aviso)
@@ -96,13 +101,40 @@ class Vigia : Service() {
             onActive = { n -> Estado.conexoes = n },
         )
         ligarPonte()
+        cameras = Cameras(app).also { c -> olho = Olho(app, c) }
         main.post(tique)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // v6: a página de configuração mudou algo (a chave do Claude, ligar ou desligar o vigia): aplica na hora
+        garantirOlho()
+        return START_STICKY
+    }
+
+    /** v6: o vigia da câmera ligado só com a câmera e o Firebase configurados (e se o Wesley não desligou). */
+    private fun garantirOlho() {
+        val c = cameras ?: return
+        val o = olho ?: return
+        if (aj.olhoPronto) {
+            c.ligar()
+            o.ligar()
+        } else {
+            o.desligar()
+            Visao.estado = when {
+                !aj.olhoLigado -> "desligado na configuração"
+                !aj.cameraPronta -> "falta configurar a câmera"
+                else -> "falta entrar no Firebase"
+            }
+            if (aj.carroPronto) c.ligar()
+        }
+    }
 
     override fun onDestroy() {
         main.removeCallbacks(tique)
+        olho?.desligar()
+        olho = null
+        cameras?.desligar()
+        cameras = null
         ponte?.stop()
         ponte = null
         Estado.ligada = false
@@ -178,6 +210,10 @@ object Diario {
         if (cameraRespondeu == false) e.putLong("vigia_cam_falhas", aj.p.getLong("vigia_cam_falhas", 0L) + 1)
         e.apply()
     }
+
+    /** v6: quantas pausas desde [desde] (para o site mostrar "sem pausas"). */
+    fun pausasDesde(aj: Ajustes, desde: Long): Int =
+        aj.p.getString("vigia_pausas", "").orEmpty().lines().count { l -> (l.substringAfter('|', "").toLongOrNull() ?: 0L) >= desde }
 
     fun zerar(aj: Ajustes) {
         aj.p.edit().remove("vigia_desde").remove("vigia_ultimo").remove("vigia_pulsos").remove("vigia_pausas")

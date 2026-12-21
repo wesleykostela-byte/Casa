@@ -148,6 +148,8 @@ class MainActivity : Activity() {
         when (tela) {
             Tela.CAMERA -> {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                // v6: o vigia solta a câmera enquanto ela está aberta aqui (volta sozinho ao sair)
+                Visao.telaDaCamera = true
                 aj.camUrl()?.let { url -> camera?.tocar(url) }
             }
             Tela.CONFIGURAR -> iniciarServidor()
@@ -160,6 +162,7 @@ class MainActivity : Activity() {
     /** Desliga o que a tela aberta estava usando (a câmera para na hora, para não pesar o Fire TV). */
     private fun pararTela() {
         camera?.parar()
+        Visao.telaDaCamera = false
         servidor?.parar()
         servidor = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -856,14 +859,37 @@ class MainActivity : Activity() {
                 ),
                 LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(12) },
             )
-            // v4: o resultado do vigia da madrugada
-            for ((i, t) in Diario.resumo(aj).withIndex()) {
+            // v6: o vigia da câmera e o site
+            status.addView(
+                ui.texto(linhaDoSite(), 13f, if (Visao.vendo) Cor.VERDE_TXT else Cor.LARANJA_TXT),
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(4) },
+            )
+            // v4: o resultado do vigia da madrugada (as duas primeiras linhas)
+            for ((i, t) in Diario.resumo(aj).take(2).withIndex()) {
                 status.addView(ui.texto(t, 13f, if (i == 0) Cor.AZUL_TXT else Cor.TECLA), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(if (i == 0) 8 else 2) })
             }
             versao.text = "Casa na TV v${versaoInstalada()}"
         }
         col.post { atualizarApp.requestFocus() }
         return col
+    }
+
+    /** v6: uma linha sobre o vigia da câmera, o Claude e o site. */
+    private fun linhaDoSite(): String {
+        val partes = ArrayList<String>()
+        partes += "Site das câmeras: " + when {
+            !aj.olhoLigado -> "vigia desligado"
+            Visao.vendo -> "vigiando" + (if (Visao.quadrosPorSegundo > 0f) " (${String.format(ptBR, "%.1f", Visao.quadrosPorSegundo)} imagens/s, ${Visao.motor})" else "")
+            else -> Visao.estado
+        }
+        if (Visao.ultimoEvento.isNotBlank()) partes += "último: ${Visao.ultimoEvento}"
+        partes += when {
+            aj.claudeChave.isBlank() -> "falta a chave do Claude"
+            Visao.claude.isNotBlank() -> "Claude: ${Visao.claude}"
+            else -> "Claude ok"
+        }
+        if (Visao.nuvem.isNotBlank()) partes += "Firebase: ${Visao.nuvem}"
+        return partes.joinToString(" · ")
     }
 
     private fun gerarQr(texto: String, tam: Int): Bitmap {
@@ -1019,6 +1045,27 @@ class MainActivity : Activity() {
         } else if (senha.isBlank()) {
             out += false to "Carro: preencha o endereço do banco, a chave, o e-mail e a senha para entrar."
         }
+
+        // v6: as câmeras no site (o vigia, o Claude e os avisos)
+        f["claude_chave"]?.trim()?.takeIf { it.isNotBlank() }?.let { aj.claudeChave = it }
+        if (f["olho_campo"] == "1") aj.olhoLigado = f["olho"] == "1"
+        if (aj.claudeChave.isNotBlank()) {
+            out += try {
+                Claude.testar(aj.claudeChave)
+                Visao.claude = ""
+                true to "Claude: a chave funcionou."
+            } catch (e: Exception) {
+                false to "Claude: " + ((e as? Claude.Erro)?.motivo ?: e.message ?: "não respondeu")
+            }
+        } else {
+            out += false to "Claude: falta a chave da API (os movimentos ficam sem análise)."
+        }
+        out += aj.olhoPronto to when {
+            aj.olhoPronto -> "Vigia da câmera: ligado. Os movimentos vão para o site."
+            !aj.olhoLigado -> "Vigia da câmera: desligado."
+            else -> "Vigia da câmera: falta a câmera ou entrar no Firebase."
+        }
+        Vigia.ligar(this)
         return out
     }
 

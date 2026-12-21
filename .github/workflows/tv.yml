@@ -44,6 +44,13 @@ jobs:
           set -o pipefail
           ./gradlew -p tv :app:testDebugUnitTest :app:assembleRelease --no-daemon --console=plain 2>&1 | tee compilacao.txt
 
+      # v6: os avisos no celular conferidos com a biblioteca de referência do Web Push (o teste WebPushTest grava o vetor)
+      - name: Conferir os avisos (Web Push)
+        run: |
+          set -o pipefail
+          python3 -m pip install --quiet "http_ece==1.2.3" "cryptography>=42"
+          python3 tv/conferir_webpush.py tv/app/build/webpush-vetor.json 2>&1 | tee -a compilacao.txt
+
       # um erro de compilação vira uma anotação (dá para ler pela API, sem baixar o registro inteiro)
       - name: Erros da compilação
         if: failure()
