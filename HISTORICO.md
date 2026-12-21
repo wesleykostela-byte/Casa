@@ -2,6 +2,21 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 125: a câmera abre sozinha com o portão, e o Tailscale liga sozinho
+
+Pedidos do Wesley em 20/12, depois de a câmera funcionar pela ponte na Starlink e no 4G do carro.
+- **Acionou o portão pelo carro, a câmera da garagem abre sozinha** (voz, tela, sinal de luz, de longe com o PIN; a qualquer
+  distância), para ver se há alguém ou alguma coisa perto do portão. Aberta assim, fecha sozinha em 90 s se ninguém mexer
+  nela (um toque na janelinha a deixa aberta); outro acionamento recomeça o prazo. De ré ela não abre por cima da câmera de
+  ré: espera sair da ré (até 30 s). Configurações > Câmera da garagem: "Abrir a câmera sozinha quando o portão for acionado
+  pelo carro" (ligada).
+- **O Tailscale liga sozinho no carro:** o app pede ao Tailscale para conectar (o pedido com.tailscale.ipn.CONNECT_VPN, o
+  mesmo do Tasker) quando o carro liga e quando o app abre, e confere de novo 45 s depois. Ao abrir a câmera com a VPN
+  desligada, liga o Tailscale e espera até 6 s por ele antes de tentar a ponte ("Ligando o Tailscale…"). Opção em
+  Configurações > Câmera da garagem.
+- **O Tailscale liga sozinho no Fire Stick (Casa na TV):** quando o aparelho liga, depois de atualizar e a cada minuto, se o
+  endereço 100.x sumiu. Botão novo "Ligar o Tailscale" na tela.
+
 ## Versão 124: a ponte da câmera no Fire Stick (app Casa na TV)
 
 Teste do Wesley em 20/12: a câmera abria em casa e pelo 4G, mas não na Starlink. A Starlink dá à rede dela a mesma faixa da

@@ -87,6 +87,8 @@
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
         <package android:name="com.waze" />
+        <!-- v125: o Tailscale (a VPN de casa, para a câmera da garagem fora de casa): o app pede para ele conectar -->
+        <package android:name="com.tailscale.ipn" />
         <package android:name="com.google.android.apps.maps" />
         <!-- a tela da BYD de "Desativar inicialização automática" (o Jarvis desliga a chave dele depois de atualizar) -->
         <package android:name="com.byd.appstartmanagement" />

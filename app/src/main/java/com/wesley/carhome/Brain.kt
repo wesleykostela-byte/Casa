@@ -817,6 +817,9 @@ object Brain {
         cmdLogAt = try { PortaoLog.command(close, cmdOrigin, lastCommandAt) } catch (e: Exception) { 0L }
         unconfirmedClose = 0L
         clearManual("o Jarvis acionou o portão")
+        // v125 (pedido do Wesley em 20/12): acionou o portão pelo carro, a câmera da garagem abre sozinha, a qualquer distância,
+        // para ver se há alguém ou alguma coisa perto do portão
+        try { CameraJanela.openForGate(ctx, cmdOrigin) } catch (e: Exception) { }
         if (farCommand) {
             farCommand = false
             val left = (cfg.gateRemoteLeft - 1).coerceAtLeast(0)

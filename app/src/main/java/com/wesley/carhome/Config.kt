@@ -290,6 +290,16 @@ class Config(ctx: Context) {
         get() = s("camera_ponte")
         set(v) = put("camera_ponte", v.trim())
 
+    /** v125: a câmera da garagem abre sozinha quando o portão é acionado pelo carro (pedido do Wesley em 20/12). */
+    var cameraOnGate: Boolean
+        get() = flag("camera_no_portao", true)
+        set(v) = putFlag("camera_no_portao", v)
+
+    /** v125: o app liga o Tailscale sozinho (na partida, ao abrir e antes da câmera), se ele estiver instalado. */
+    var tailscaleAuto: Boolean
+        get() = flag("tailscale_auto", true)
+        set(v) = putFlag("tailscale_auto", v)
+
     /** Uma luz por linha:  Nome=deviceId   ou   Nome=deviceId:codigo */
     var lightsText: String
         get() = s("lights")

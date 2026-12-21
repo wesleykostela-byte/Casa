@@ -43,6 +43,14 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnSalvar).setOnClickListener { salvar() }
         val testar = findViewById<Button>(R.id.btnTestar)
         testar.setOnClickListener { testarCamera(true) }
+        // v125: liga o Tailscale na hora (ele também liga sozinho quando o Fire Stick liga e quando cai)
+        findViewById<Button>(R.id.btnTailscale).setOnClickListener {
+            tvResultado.text = if (Tailscale.conectar(this, "botão da tela")) {
+                "Pedi para o Tailscale conectar. Em alguns segundos o endereço aparece acima."
+            } else {
+                "O Tailscale não está instalado neste aparelho."
+            }
+        }
         testar.requestFocus()
         PonteService.start(this)
     }
@@ -77,7 +85,7 @@ class MainActivity : Activity() {
         tvEndereco.text = if (ip != null) {
             "No app do carro, em Configurações > Câmera da garagem > Ponte no Fire Stick, coloque: $ip"
         } else {
-            "O Tailscale não está ligado neste Fire Stick: abra o Tailscale e conecte."
+            "O Tailscale não está conectado neste Fire Stick: ele é ligado sozinho em até 1 minuto (ou toque em Ligar o Tailscale)."
         }
         val (host, port) = Ajustes(this).alvo
         tvCamera.text = "Câmera: $host:$port · " + when (cameraOk) {
