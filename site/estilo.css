@@ -118,6 +118,19 @@ h1 { margin: 4px 0 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size
 .botao.texto { height: 44px; background: transparent; color: var(--laranja-claro); font-size: 15px; font-weight: 600; }
 .botao:disabled { opacity: .6; }
 
+.link { text-align: left; line-height: 1.35; }
+.util { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.util p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--suave); }
+.util p.nota { font-size: 12px; }
+.util p.aviso { color: var(--laranja-claro); }
+.util label { font-size: 14px; font-weight: 600; color: var(--claro); }
+.util input { height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--borda2); background: var(--fundo); color: var(--texto); font-size: 16px; }
+.sugestoes-curtas { display: flex; flex-wrap: wrap; gap: 8px; }
+.sugestoes-curtas button { min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--borda2); background: transparent; color: var(--claro); font-size: 13px; }
+.lado-modelo + .lado-modelo { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--borda); }
+.lado-modelo strong { display: block; margin-top: 8px; font-size: 16px; }
+.lado-modelo p { margin: 4px 0 0; }
+
 /* perguntar */
 .conversa { flex: 1; padding: 12px 16px calc(var(--menu) + 140px); display: flex; flex-direction: column; gap: 12px; }
 .eu { align-self: flex-end; max-width: 78%; padding: 10px 14px; border-radius: 16px 16px 4px 16px; background: var(--azul); color: var(--fundo); font-size: 15px; line-height: 1.4; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -152,6 +165,18 @@ h1 { margin: 4px 0 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size
 .uso .linha-uso span:last-child { color: var(--suave); text-align: right; }
 .barra { margin-top: 8px; height: 8px; border-radius: 4px; background: var(--borda); overflow: hidden; }
 .barra div { height: 100%; background: var(--azul); }
+.foto-veiculos { display: block; width: 100%; height: auto; border-radius: 10px; background: var(--slot); }
+.veiculo { display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.veiculo span { font-size: 13px; line-height: 1.4; color: var(--suave); }
+.chave small, .escolha small { display: block; margin-top: 3px; font-size: 12px; line-height: 1.4; color: var(--dica); font-weight: 400; }
+.chave > span { padding: 10px 0; }
+.tirar { width: 44px; height: 44px; flex-shrink: 0; margin-right: -8px; border: none; background: none; color: var(--suave); font-size: 24px; line-height: 1; }
+.chave select { height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--borda2); background: var(--fundo); color: var(--texto); font-family: inherit; font-size: 16px; }
+.escolha { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 0; border: none; border-bottom: 1px solid var(--borda); background: none; color: var(--texto); text-align: left; font-size: 15px; }
+.escolha:last-child { border-bottom: none; }
+.escolha strong { font-weight: 600; }
+.escolha i { width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; border: 2px solid var(--borda2); margin-top: -1px; }
+.escolha[aria-checked="true"] i { border: 7px solid var(--azul); background: var(--fundo); }
 .divisor { height: 1px; background: var(--borda); }
 .camera { border-radius: 16px; background: var(--cartao); padding: 14px; display: flex; align-items: center; gap: 12px; }
 .camera .icone { width: 44px; height: 44px; border-radius: 12px; background: #263243; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }

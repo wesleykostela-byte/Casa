@@ -5,11 +5,15 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  getDatabase, ref, onValue, query, orderByKey, limitToLast, endBefore, get, set, update, push, serverTimestamp,
+  getDatabase, ref, onValue, query, orderByKey, limitToLast, limitToFirst, startAt, endAt, endBefore, get, set, update, push, serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 const CFG = 'casa_cfg';
 const LOTE = 30;
+/** O app da TV a partir desta versão entende os veículos da casa, o "não é útil" e a escolha do modelo. */
+const TV_NOVA = 11;
+/** A foto que o Wesley mandou salvar para os veículos da casa: a do movimento das 22:14 de 21/12/2026. */
+const FOTO_DOS_VEICULOS = 1797905690000;
 const app = document.getElementById('app');
 
 // ---------- utilidades ----------
@@ -62,8 +66,8 @@ const ICONE = {
   camera: (cor, tam) => `<svg width="${tam}" height="${tam}" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l5-3v10l-5-3"/><rect x="3" y="6" width="12" height="12" rx="2"/></svg>`,
 };
 
-const ROTULOS = { entrega: 'Entrega', pessoa: 'Pessoa', byd: 'BYD King', carro: 'Carro', moto: 'Moto', bicicleta: 'Bicicleta', animal: 'Animal', movimento: 'Movimento' };
-const PRIORIDADE = ['entrega', 'pessoa', 'byd', 'carro', 'moto', 'bicicleta', 'animal', 'movimento'];
+const ROTULOS = { entrega: 'Entrega', pessoa: 'Pessoa', byd: 'BYD King', moto_casa: 'Moto da casa', carro: 'Carro', moto: 'Moto', bicicleta: 'Bicicleta', animal: 'Animal', movimento: 'Movimento' };
+const PRIORIDADE = ['entrega', 'pessoa', 'byd', 'moto_casa', 'carro', 'moto', 'bicicleta', 'animal', 'movimento'];
 function etiquetasDe(e) { const a = Array.isArray(e?.etiquetas) ? e.etiquetas : Object.values(e?.etiquetas || {}); return a.filter((x) => ROTULOS[x]); }
 function principal(e) { const et = etiquetasDe(e); return PRIORIDADE.find((p) => et.includes(p)) || 'movimento'; }
 function tag(et) { return `<span class="tag ${et === 'entrega' || et === 'pessoa' ? et : ''}">${esc(ROTULOS[et] || et)}</span>`; }
@@ -71,9 +75,16 @@ const FILTROS = [
   { id: 'tudo', nome: 'Tudo', ve: () => true },
   { id: 'pessoa', nome: 'Pessoas', ve: (et) => et.includes('pessoa') },
   { id: 'entrega', nome: 'Entregas', ve: (et) => et.includes('entrega') },
-  { id: 'carro', nome: 'Carros', ve: (et) => et.includes('carro') || et.includes('byd') || et.includes('moto') },
+  { id: 'carro', nome: 'Carros', ve: (et) => ['carro', 'byd', 'moto', 'moto_casa'].some((x) => et.includes(x)) },
   { id: 'animal', nome: 'Animais', ve: (et) => et.includes('animal') },
 ];
+// quem olha as fotos (v11): o Haiku em tudo, o Sonnet só na dúvida, ou o Sonnet em tudo
+const MODOS = [
+  { id: 'haiku', nome: 'Haiku 5.5', det: 'rápido e barato' },
+  { id: 'duvida', nome: 'Haiku, e o Sonnet 5.6 na dúvida', det: 'quando a foto não deixa claro, ou com gente ou carro de fora de madrugada' },
+  { id: 'sonnet', nome: 'Sonnet 5.6 em tudo', det: 'o mais cuidadoso' },
+];
+const NOME_MODELO = { haiku: 'Haiku 5.5', sonnet: 'Sonnet 5.6' };
 const AVISOS = [
   { id: 'pessoa', nome: 'Pessoa no portão', padrao: true },
   { id: 'entrega', nome: 'Entrega', padrao: true },
@@ -102,6 +113,7 @@ const S = {
   agora: null, resumo: null, resumoDia: '',
   perguntas: {}, pendentes: {}, avisos: {}, pushChave: null, push: 'verificando',
   extra: {}, fotos: {}, foto: 0, eventoAberto: null, sobre: null,
+  claude: {}, ignorar: {}, veiculos: null, comparacoes: {}, comparando: null, naoUtil: false,
 };
 const desligar = { fixos: [], tela: [] };
 let pulsoAgora = null;
@@ -259,9 +271,37 @@ function entrou(user) {
     if (rota().tela === 'linha') desenharLista();
   });
   ouvir(desligar.fixos, r('ajustes/avisos'), (s) => { S.avisos = s.val() || {}; if (rota().tela === 'ajustes') desenhar(); });
+  ouvir(desligar.fixos, r('ajustes/claude'), (s) => { S.claude = s.val() || {}; if (rota().tela === 'ajustes') atualizarQuemOlha(); });
+  ouvir(desligar.fixos, r('ajustes/ignorar'), (s) => { S.ignorar = s.val() || {}; if (rota().tela === 'ajustes') atualizarIgnorar(); });
+  salvarVeiculosDaPrimeiraVez();
   ouvir(desligar.fixos, r('push/chave'), (s) => { S.pushChave = s.val(); garantirAvisos(false); });
   ouvirResumo();
   desenhar();
+}
+
+/** Conta para a TV que algo mudou nos Ajustes: ela relê na hora (senão, em até 5 min). */
+function avisarTv() { return set(r('pedidos/ajustes'), serverTimestamp()).catch(() => {}); }
+
+function tvNova() { return Number(S.status?.versao) >= TV_NOVA; }
+
+/** Guarda a foto dos veículos da casa; a TV recorta a lente da garagem e o Claude descreve cada um. */
+async function salvarVeiculos(id, foto) {
+  await set(r('ajustes/veiculos'), { t: serverTimestamp(), evento: String(id), foto });
+  avisarTv();
+}
+
+async function salvarVeiculosDaPrimeiraVez() {
+  const FEITO = 'casa_veiculos';
+  try {
+    if (localStorage.getItem(FEITO)) return;
+    if (!(await get(r('ajustes/veiculos/t'))).exists()) {
+      const s = await get(query(r('eventos'), orderByKey(), startAt(String(FOTO_DOS_VEICULOS - 20000)), endAt(String(FOTO_DOS_VEICULOS + 20000)), limitToFirst(1)));
+      const id = Object.keys(s.val() || {})[0];
+      const foto = id ? (await get(r('fotos/' + id + '/0'))).val() : null;
+      if (foto) await salvarVeiculos(id, foto);
+    }
+    localStorage.setItem(FEITO, '1');
+  } catch (e) { /* sem internet: tenta na próxima vez que abrir */ }
 }
 
 function ouvirResumo() {
@@ -356,7 +396,7 @@ function atualizarStatus() {
   const c = document.getElementById('chip-portao');
   if (c) c.innerHTML = chipPortao();
   if (rota().tela === 'linha') { atualizarAgora(); atualizarResumo(); }
-  if (rota().tela === 'ajustes') atualizarAjustesUso();
+  if (rota().tela === 'ajustes') { atualizarAjustesUso(); if (document.activeElement?.id !== 'teto') atualizarQuemOlha(); }
 }
 
 // ---------- Linha do tempo ----------
@@ -380,6 +420,7 @@ function telaLinha() {
       <section class="cartao resumo" aria-label="Resumo de hoje">
         <div class="rotulo">${ICONE.brilho}RESUMO DE HOJE · PELO CLAUDE</div>
         <p id="resumo-texto"></p>
+        <div class="nota" id="resumo-conta" style="margin:10px 0 0"></div>
       </section>
       <div class="filtros" role="group" aria-label="Filtrar" id="filtros"></div>
       <div class="lista" id="lista"></div>
@@ -421,6 +462,12 @@ function atualizarAgora() {
 
 function atualizarResumo() {
   ouvirResumo();
+  const conta = document.getElementById('resumo-conta');
+  if (conta) {
+    const g = Number(S.status?.eventos_hoje) || 0;
+    const d = Number(S.status?.descartados_hoje) || 0;
+    conta.textContent = g + d ? `Hoje o vigia olhou ${g + d} movimento${g + d === 1 ? '' : 's'} e guardou ${g}.` : '';
+  }
   const p = document.getElementById('resumo-texto');
   if (!p) return;
   if (S.resumo?.texto) p.textContent = S.resumo.texto;
@@ -487,6 +534,8 @@ function telaEvento(id) {
   if (e && S.eventoAberto !== id) {
     S.foto = Number(e.melhor) || 0;
     S.eventoAberto = id;
+    S.naoUtil = false;
+    S.comparando = null;
   }
   if (!e) {
     app.innerHTML = `<div class="tela"><div class="evento"><a class="voltar" href="#linha">${ICONE.voltar}Linha do tempo</a><p class="meta">Carregando o evento…</p></div></div>`;
@@ -523,8 +572,9 @@ function telaEvento(id) {
       <section class="cartao viu" aria-label="O que o Claude viu">
         <div class="rotulo">${ICONE.brilho}${e.analise === 'claude' ? 'O QUE O CLAUDE VIU' : 'SEM ANÁLISE'}</div>
         <p>${esc(e.descricao || '')}</p>
-        <div class="por">${e.analise === 'claude' ? 'Claude Haiku · análise de ' + n + (n === 1 ? ' foto' : ' fotos') : 'O Fire Stick guardou as fotos sem o Claude olhar.'}</div>
+        <div class="por">${e.analise === 'claude' ? 'Claude ' + (NOME_MODELO[e.modelo] || 'Haiku') + ' · análise de ' + n + (n === 1 ? ' foto' : ' fotos') : 'O Fire Stick guardou as fotos sem o Claude olhar.'}</div>
       </section>
+      <div id="comparacao"></div>
       <div>
         <div class="titulo-secao">${n === 1 ? 'A FOTO' : 'AS ' + n + ' FOTOS'}</div>
         <div class="tres">${Array.from({ length: n }, (_, i) => `
@@ -532,7 +582,9 @@ function telaEvento(id) {
             ${fotos?.[i] ? `<img src="${jpg(fotos[i])}" alt="">` : '<img alt="">'}${tempos[i] ? hhmmss(tempos[i]) : ''}
           </button>`).join('')}
         </div>
+        ${fotos ? '<button class="link" type="button" id="usar-foto">Usar esta foto para reconhecer os veículos da casa</button>' : ''}
       </div>
+      <div id="nao-util"></div>
       <div class="acoes">
         <a class="botao" href="#perguntar/${esc(id)}">Perguntar sobre esta foto</a>
         <a class="botao linha" href="#linha">Ver a câmera agora</a>
@@ -552,13 +604,23 @@ function telaEvento(id) {
     x0 = null;
     if (Math.abs(dx) > 40) mudar(S.foto + (dx < 0 ? 1 : -1));
   });
+  desenharNaoUtil(id, e, ets);
+  desenharComparacao(id);
+  ouvir(desligar.tela, r('eventos/' + id + '/comparacao'), (s) => { S.comparacoes[id] = s.val(); desenharComparacao(id); });
+  document.getElementById('usar-foto')?.addEventListener('click', async () => {
+    if (!confirm('Usar a foto ' + (S.foto + 1) + ' para o Claude reconhecer os veículos da casa? Os dois precisam aparecer bem na lente da garagem.')) return;
+    try {
+      await salvarVeiculos(id, S.fotos[id][S.foto]);
+      recado('Salvo. Em Ajustes dá para ver como o Claude descreveu cada um.');
+    } catch (x) {
+      recado('Não consegui salvar agora.');
+    }
+  });
   document.getElementById('apagar').addEventListener('click', async () => {
     if (!confirm('Apagar este evento e as fotos dele? Não dá para desfazer.')) return;
     try {
       await update(r(''), { ['eventos/' + id]: null, ['fotos/' + id]: null });
-      delete S.antigos[id];
-      delete S.extra[id];
-      delete S.fotos[id];
+      esquecer(id);
       recado('Evento apagado.');
       location.hash = '#linha';
     } catch (x) {
@@ -572,6 +634,91 @@ function telaEvento(id) {
       if (rota().tela === 'evento' && rota().id === id) desenhar();
     }).catch(() => {});
   }
+}
+
+/** "Não é útil": apaga o evento e ensina o vigia a não guardar movimentos parecidos. */
+function desenharNaoUtil(id, e, ets) {
+  const c = document.getElementById('nao-util');
+  if (!c) return;
+  if (!S.naoUtil) {
+    c.innerHTML = '<button class="botao linha" type="button" id="abrir-nao-util">Não é útil</button>';
+    document.getElementById('abrir-nao-util').addEventListener('click', () => { S.naoUtil = true; desenharNaoUtil(id, e, ets); document.getElementById('porque').focus(); });
+    return;
+  }
+  c.innerHTML = `
+  <form class="cartao util" id="form-nao-util">
+    <strong>Não guardar mais assim</strong>
+    <p>O vigia apaga este evento e deixa de guardar movimentos parecidos.</p>
+    <label for="porque">Por quê? Nas suas palavras ajuda a acertar</label>
+    <input id="porque" maxlength="140" autocomplete="off" placeholder="Ex.: só passou na rua" enterkeyhint="done">
+    <div class="sugestoes-curtas">${['Nada se mexeu', 'Só passou na rua'].map((t) => `<button type="button" data-porque="${t}">${t}</button>`).join('')}</div>
+    ${ets.includes('pessoa') ? '<p class="nota aviso" style="margin:0">O Claude não sabe quem é cada pessoa: ele deixa de guardar cenas parecidas com qualquer um, menos de madrugada (22h–6h).</p>' : ''}
+    <button class="botao" type="submit">Não guardar mais assim</button>
+    <button class="botao texto" type="button" id="fechar-nao-util">Cancelar</button>
+  </form>`;
+  c.querySelectorAll('[data-porque]').forEach((b) => b.addEventListener('click', () => { document.getElementById('porque').value = b.dataset.porque; }));
+  document.getElementById('fechar-nao-util').addEventListener('click', () => { S.naoUtil = false; desenharNaoUtil(id, e, ets); });
+  document.getElementById('form-nao-util').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const motivo = document.getElementById('porque').value.trim();
+    try {
+      await update(r(''), {
+        ['ajustes/ignorar/' + id]: { titulo: e.titulo || 'Movimento', descricao: String(e.descricao || '').slice(0, 200), motivo, t: serverTimestamp() },
+        ['eventos/' + id]: null,
+        ['fotos/' + id]: null,
+        'pedidos/ajustes': serverTimestamp(),
+      });
+      esquecer(id);
+      recado('Pronto: não guardo mais assim. Para desfazer, vá em Ajustes.');
+      location.hash = '#linha';
+    } catch (x) {
+      recado('Não consegui salvar agora.');
+    }
+  });
+}
+
+function esquecer(id) {
+  for (const o of [S.antigos, S.extra, S.fotos, S.comparacoes]) delete o[id];
+}
+
+/** O Haiku e o Sonnet olhando as mesmas fotos, com o mesmo pedido. */
+function desenharComparacao(id) {
+  const c = document.getElementById('comparacao');
+  if (!c) return;
+  const x = S.comparacoes[id];
+  const pedindo = S.comparando && S.comparando.id === id && !(x && x.t > S.comparando.t - 60000);
+  if (pedindo) {
+    const demora = Date.now() - S.comparando.t > 60000;
+    c.innerHTML = `<div class="nota" role="status">${demora ? 'A TV ainda não respondeu. O Fire Stick está ligado?' : 'O Haiku e o Sonnet estão olhando as mesmas fotos… (uns 20 s)'}</div>`;
+    return;
+  }
+  if (x) {
+    const lado = (k) => {
+      const a = x[k];
+      if (!a) return '';
+      const et = etiquetasDe(a);
+      return `<div class="lado-modelo"><div class="rotulo">${NOME_MODELO[k].toUpperCase()}</div>
+        ${a.erro ? `<p>Não respondeu: ${esc(a.erro)}.</p>` : `<strong>${esc(a.titulo)}</strong><p>${esc(a.descricao)}</p>
+        <div class="tags">${et.map(tag).join('')}<span class="tag">${a.relevante ? 'guardaria' : 'descartaria'}</span></div>
+        <div class="por">certeza ${esc(a.certeza === 'media' ? 'média' : a.certeza)} · US$ ${Number(a.custo || 0).toFixed(4).replace('.', ',')}</div>`}</div>`;
+    };
+    c.innerHTML = `<section class="cartao viu" aria-label="Comparação">${x.erro ? `<p>Não consegui comparar: ${esc(x.erro)}.</p>` : lado('haiku') + lado('sonnet')}</section>`;
+    return;
+  }
+  if (!tvNova()) { c.innerHTML = ''; return; }
+  c.innerHTML = '<button class="link" type="button" id="comparar">Comparar o Haiku com o Sonnet nestas fotos (≈ US$ 0,01)</button>';
+  document.getElementById('comparar').addEventListener('click', async () => {
+    S.comparando = { id, t: Date.now() };
+    desenharComparacao(id);
+    setTimeout(() => desenharComparacao(id), 61000);
+    try {
+      await set(r('pedidos/comparar/' + id), serverTimestamp());
+    } catch (e) {
+      S.comparando = null;
+      desenharComparacao(id);
+      recado('Não consegui pedir agora.');
+    }
+  });
 }
 
 // ---------- Perguntar ----------
@@ -687,6 +834,18 @@ function telaAjustes() {
         <p class="nota" id="nota-push"></p>
         <button type="button" class="botao linha" id="ativar-push" style="margin-top:10px" hidden>Ativar os avisos neste celular</button>
       </section>
+      <section aria-labelledby="t-veiculos">
+        <h2 id="t-veiculos" class="titulo-secao">VEÍCULOS DA CASA</h2>
+        <div id="veiculos"></div>
+      </section>
+      <section aria-labelledby="t-ignorar">
+        <h2 id="t-ignorar" class="titulo-secao">O QUE NÃO GUARDAR</h2>
+        <div id="ignorar"></div>
+      </section>
+      <section aria-labelledby="t-quem">
+        <h2 id="t-quem" class="titulo-secao">QUEM OLHA AS FOTOS</h2>
+        <div id="quem"></div>
+      </section>
       <section aria-labelledby="t-uso">
         <h2 id="t-uso" class="titulo-secao">ESPAÇO E CUSTO ESTE MÊS</h2>
         <div class="uso" id="uso"></div>
@@ -724,6 +883,93 @@ function telaAjustes() {
   });
   atualizarAjustesUso();
   atualizarNotaPush();
+  atualizarIgnorar();
+  atualizarQuemOlha();
+  desenharVeiculos();
+  ouvir(desligar.tela, r('ajustes/veiculos'), (s) => { S.veiculos = s.val(); desenharVeiculos(); });
+}
+
+function desenharVeiculos() {
+  const c = document.getElementById('veiculos');
+  if (!c) return;
+  const v = S.veiculos;
+  if (!v?.foto) {
+    c.innerHTML = '<div class="uso"><div class="nota" style="margin:0">Nenhuma foto salva ainda. Abra um evento em que o carro e a moto apareçam parados e toque em Usar esta foto para reconhecer os veículos da casa.</div></div>';
+    return;
+  }
+  const l = v.lista || {};
+  const linha = (id) => `<div class="veiculo"><strong>${esc(l[id]?.nome || ROTULOS[id])}</strong><span>${l[id] ? esc(l[id].aparece ? l[id].como || 'salvo' : 'não aparece nesta foto') : '…'}</span></div>`;
+  c.innerHTML = `<div class="uso">
+    <img class="foto-veiculos" src="${jpg(v.foto)}" alt="A garagem com os veículos da casa">
+    ${linha('byd')}<div class="divisor"></div>${linha('moto_casa')}
+  </div>
+  <p class="nota">${v.pronta ? 'O Claude compara cada movimento com esta foto. Para trocar, abra um evento em que os dois apareçam.' : tvNova() ? 'O Claude está olhando a foto…' : 'Foto salva. O Claude passa a usar quando o app da TV for atualizado (≡ › Procurar atualização do app).'}</p>`;
+}
+
+function atualizarIgnorar() {
+  const c = document.getElementById('ignorar');
+  if (!c) return;
+  const ids = Object.keys(S.ignorar).sort().reverse();
+  if (!ids.length) {
+    c.innerHTML = '<div class="uso"><div class="nota" style="margin:0">Nada ainda. Num evento sem importância, toque em Não é útil: o vigia aprende e deixa de guardar movimentos parecidos.</div></div>';
+    return;
+  }
+  c.innerHTML = `<div class="grupo">${ids.map((id) => `<div class="chave"><span>${esc(S.ignorar[id].titulo)}${S.ignorar[id].motivo ? `<small>${esc(S.ignorar[id].motivo)}</small>` : ''}</span>
+    <button type="button" class="tirar" data-tirar="${esc(id)}" aria-label="Voltar a guardar: ${esc(S.ignorar[id].titulo)}">×</button></div>`).join('')}</div>
+    <p class="nota">Toque no × para voltar a guardar movimentos assim.${ids.length > 15 ? ' Valem os 15 mais novos.' : ''}</p>`;
+  c.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await set(r('ajustes/ignorar/' + b.dataset.tirar), null);
+      avisarTv();
+    } catch (e) {
+      recado('Não consegui salvar agora.');
+    }
+  }));
+}
+
+/** A conta de cada escolha, com o ritmo e o custo de verdade quando a TV já mediu. */
+function custoDosModos() {
+  const st = S.status || {};
+  const h = Number(st.haiku_media) || 0.0007;
+  const s = Number(st.sonnet_media) || 0.013;
+  const parte = Number(st.haiku_n) >= 20 ? Math.min(1, (Number(st.duvidas_mes) || 0) / st.haiku_n) : 0.15;
+  const por = { haiku: h, duvida: h + parte * s, sonnet: s };
+  const ritmo = Number(st.ritmo) || 0;
+  const texto = (id) => (ritmo ? `≈ ${dinheiro(ritmo * 30 * por[id])} por mês` : `≈ ${dinheiro(100 * por[id])} a cada 100 movimentos`);
+  return { ritmo, texto };
+}
+
+function atualizarQuemOlha() {
+  const c = document.getElementById('quem');
+  if (!c) return;
+  if (!tvNova()) {
+    c.innerHTML = '<div class="uso"><div class="nota" style="margin:0">Hoje é o Haiku 5.5. Para escolher o Sonnet, atualize o app da TV: ≡ › Procurar atualização do app.</div></div>';
+    return;
+  }
+  const st = S.status || {};
+  const modo = MODOS.some((m) => m.id === S.claude.modo) ? S.claude.modo : 'haiku';
+  const teto = Number(S.claude.teto) || 20;
+  const conta = custoDosModos();
+  c.innerHTML = `<div class="grupo" role="radiogroup" aria-labelledby="t-quem">${MODOS.map((m) => `
+      <button type="button" class="escolha" role="radio" aria-checked="${m.id === modo}" data-modo="${m.id}"><i></i>
+        <span><strong>${m.nome}</strong><small>${m.det} · ${conta.texto(m.id)}</small></span></button>`).join('')}
+      ${modo === 'haiku' ? '' : `<div class="chave"><label for="teto">Teto do Sonnet por mês</label>
+        <select id="teto">${[5, 10, 20, 30, 50].map((v) => `<option value="${v}"${v === teto ? ' selected' : ''}>US$ ${v}</option>`).join('')}</select></div>`}
+    </div>
+    <p class="nota">${conta.ritmo ? `Conta com o seu ritmo: ${Math.round(conta.ritmo)} movimentos por dia.` : 'A conta por mês aparece depois de um dia inteiro de uso.'}${modo === 'haiku' ? '' : ` O Sonnet já gastou ${dinheiro(st.sonnet_mes)} neste mês; no teto, tudo volta para o Haiku.`}</p>
+    ${modo !== 'haiku' && st.sonnet_erro ? `<p class="nota aviso">O Sonnet não respondeu (${esc(st.sonnet_erro)}): ficou a análise do Haiku.</p>` : ''}`;
+  const gravar = async (o) => {
+    S.claude = { ...S.claude, ...o };
+    atualizarQuemOlha();
+    try {
+      await update(r('ajustes/claude'), o);
+      avisarTv();
+    } catch (e) {
+      recado('Não consegui salvar agora.');
+    }
+  };
+  c.querySelectorAll('[data-modo]').forEach((b) => b.addEventListener('click', () => gravar({ modo: b.dataset.modo })));
+  document.getElementById('teto')?.addEventListener('change', (e) => gravar({ teto: Number(e.target.value) }));
 }
 
 function atualizarAjustesUso() {
