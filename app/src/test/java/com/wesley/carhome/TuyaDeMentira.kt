@@ -18,6 +18,8 @@ internal class TuyaDeMentira : java.io.Closeable {
     @Volatile var failReads = 0
     /** A Tuya recusa tudo (menos o token) com este código e esta mensagem. */
     @Volatile var refuse: Pair<Int, String>? = null
+    /** O comando chega ao portão, mas a resposta da Tuya é um erro dela. */
+    @Volatile var failAfterIssue = false
 
     init {
         Thread({
@@ -64,7 +66,7 @@ internal class TuyaDeMentira : java.io.Closeable {
             path.endsWith("/issue") -> {
                 val v = JSONObject(JSONObject(String(body)).getString("properties")).getBoolean("gate1")
                 if (v != gate1) { gate1 = v; pulses++ }
-                ok("{}")
+                if (failAfterIssue) no(500, "system error") else ok("{}")
             }
             else -> ok("{\"category\":\"ckmkzq\",\"online\":true,\"name\":\"portao de mentira\"}")
         }.toByteArray()

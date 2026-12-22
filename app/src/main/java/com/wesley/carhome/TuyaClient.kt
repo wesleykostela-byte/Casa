@@ -133,7 +133,13 @@ class TuyaClient(
         }
     }
 
-    class TuyaException(val code: Int, message: String) : IOException(message)
+    class TuyaException(val code: Int, message: String) : IOException(message) {
+        /**
+         * v128: recusado antes de chegar ao módulo, com certeza (a assinatura, o token, a hora, a permissão, o plano, o módulo fora
+         * do ar, um comando que ele não tem). Um "system error" fica de fora: o comando pode ter ido, e só a resposta ter falhado.
+         */
+        val refused: Boolean get() = code in REFUSED || code / 10_000 == 2884
+    }
 
     /**
      * v85: guarda a diferença de relógio pela hora da resposta da Tuya ([serverT], em ms). Só conta a partir de 1 minuto
@@ -557,6 +563,12 @@ class TuyaClient(
     }
 
     companion object {
+        /** Os códigos do [TuyaException.refused] (developer.tuya.com, "Error Code"). */
+        private val REFUSED = setOf(
+            1001, 1002, 1003, 1004, 1005, 1010, 1011, 1012, 1013, 1105, 1106, 1107, 1108, 1114, 1199, 1400,
+            2001, 2003, 2008, 2009, 2010, 2047, 40000308, 40000801, 40000901,
+        )
+
         private const val KEEP_TOKEN = "token"
         private const val KEEP_PROFILE = "perfil_"
         private const val PROFILE_KEEP_MS = 24 * 60 * 60_000L

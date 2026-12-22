@@ -200,6 +200,26 @@ class V128Test {
         assertEquals(0, t.pulses)
     }
 
+    /** A Tuya acionou o portão e respondeu "system error": não dá para saber, então a TV (que voltou) não aciona de novo. */
+    @Test
+    fun aDuvidaDaNuvemNaoViraSegundoPulso() = TuyaDeMentira().use { t ->
+        val cfg = ready(t, tvOn = false)
+        t.failAfterIssue = true
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        PortaoCasa.port = port
+        Brain.reload(app)
+        Thread { Thread.sleep(700); turnOnTv(cfg, port) }.start()
+        val r = Brain.doGate(close = false)
+        assertFalse(r, r.startsWith("Abrindo"))
+        assertTrue("a TV voltou", PortaoCasa.waitReady(8_000L))
+        Thread.sleep(500)
+        assertEquals(1, t.pulses)
+        assertEquals("nenhum pulso pela TV", 0, casa.pulsos.get())
+        // o que é recusa com certeza e o que é dúvida
+        for (c in listOf(1010, 1106, 2001, 2008, 28841002, 28841105)) assertTrue("$c", TuyaClient.TuyaException(c, "x").refused)
+        for (c in listOf(500, 1103, 1110, 1111, 40000302, 40000999, 0)) assertFalse("$c", TuyaClient.TuyaException(c, "x").refused)
+    }
+
     /** Sem internet até a Tuya (o endereço dela nem existe): o comando com certeza não saiu, e a TV de casa resolve. */
     @Test
     fun semInternetAteATuya() = TuyaDeMentira().use { t ->

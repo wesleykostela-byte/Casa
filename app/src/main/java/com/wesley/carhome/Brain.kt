@@ -519,7 +519,8 @@ object Brain {
     private fun lateHouse(e: Exception, close: () -> Boolean, block: (GateVia, String, Map<String, Any?>) -> String): String? {
         if (!PortaoCasa.configured || e is GateMoved) return null
         // pode ter saído: nunca por outro caminho (recusado pela Tuya, ou sem conexão com ela, com certeza não saiu)
-        val out = commandSent && e !is TuyaClient.TuyaException && e !is java.net.UnknownHostException && e !is java.net.ConnectException
+        val sure = (e as? TuyaClient.TuyaException)?.refused == true || e is java.net.UnknownHostException || e is java.net.ConnectException
+        val out = commandSent && !sure
         if (out) return null
         if (!PortaoCasa.waitReady(LATE_HOUSE_MS)) return null
         Registro.i("portão", "a nuvem da Tuya falhou (${e.message}): tento pela TV de casa")
