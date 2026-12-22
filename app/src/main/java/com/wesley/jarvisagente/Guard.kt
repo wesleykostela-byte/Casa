@@ -415,6 +415,7 @@ object Guard {
     private val REDACTIONS: List<Pair<Regex, String>> = listOf(
         Regex("""sk-ant-[A-Za-z0-9_\-]+""") to "[CHAVE]",
         Regex("""AIza[0-9A-Za-z_\-]{20,}""") to "[CHAVE]",
+        Regex("""\bAQ\.[0-9A-Za-z_\-]{20,}""") to "[CHAVE]",
         Regex("""\bsk-[A-Za-z0-9_\-]{20,}""") to "[CHAVE]",
         Regex("""\bya29\.[A-Za-z0-9_\-.]+""") to "[CHAVE]",
         Regex("""([?&](?:key|api_key|apikey|access_token|token)=)[^&\s"'<>]+""", RegexOption.IGNORE_CASE) to "$1[CHAVE]",

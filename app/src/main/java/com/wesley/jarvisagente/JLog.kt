@@ -12,7 +12,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * Registro (log) do app num arquivo interno.
- * [A6b] Nada de segredo é gravado, nem no arquivo nem no logcat: chaves da Anthropic (sk-ant-…), do Google (AIza…),
+ * [A6b] Nada de segredo é gravado, nem no arquivo nem no logcat: chaves da Anthropic (sk-ant-…), do Google (AIza…, AQ.…),
  * parâmetros ?key=/access_token= de URLs (ex.: o WebSocket do Gemini), cabeçalhos x-api-key/authorization, os valores
  * exatos das chaves salvas (knownSecret) e números de cartão. Texto ditado, nomes de contato e conteúdo da tela
  * entram só como tamanho — isso é feito em quem chama (Guard.logHeard/logCmd/logTool).
@@ -80,8 +80,8 @@ object JLog {
         val gemKey = try { prefs.geminiKey } catch (_: Exception) { "" }
         knownSecret(apiKey); knownSecret(gemKey)
         // Só o estado da chave (nunca pedaços dela).
-        fun keyInfo(k: String, prefix: String) = if (k.isBlank()) "NÃO configurada" else
-            "configurada (${k.length} caracteres, formato esperado: ${if (k.startsWith(prefix)) "sim" else "NÃO"}, espaços/quebras: ${k.any { it.isWhitespace() }})"
+        fun keyInfo(k: String, vararg prefixes: String) = if (k.isBlank()) "NÃO configurada" else
+            "configurada (${k.length} caracteres, formato esperado: ${if (prefixes.any(k::startsWith)) "sim" else "NÃO"}, espaços/quebras: ${k.any { it.isWhitespace() }})"
         val header = buildString {
             append("=== Log Jarvis Agente ===\n")
             append("App: v").append(pkg).append('\n')
@@ -89,7 +89,7 @@ object JLog {
                 .append(" | Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n")
             append("Modelo configurado: ").append(prefs.model).append('\n')
             append("Chave Anthropic: ").append(keyInfo(apiKey, "sk-ant-")).append('\n')
-            append("Voz: ").append(prefs.voiceMode).append(" | chave Gemini: ").append(keyInfo(gemKey, "AIza")).append('\n')
+            append("Voz: ").append(prefs.voiceMode).append(" | chave Gemini: ").append(keyInfo(gemKey, "AIza", "AQ.")).append('\n')
             append("Agente ativo: ").append(AgentService.instance != null).append('\n')
             append("Gerado em: ").append(fmt.format(Date())).append("\n\n")
         }

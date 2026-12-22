@@ -513,7 +513,9 @@ class Actions(private val service: AccessibilityService) {
 
     /** Traz o app para a frente (se já está aberto, volta à tarefa dele como o launcher faz). */
     fun launchPackage(pkg: String): Boolean {
-        val i = service.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        // o próprio Jarvis tem dois ícones ("Jarvis Ouvir" liga e desliga a escuta): por voz, é sempre a tela dele
+        val i = if (pkg == service.packageName) Intent(service, MainActivity::class.java)
+                else service.packageManager.getLaunchIntentForPackage(pkg) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val from = frontPkg()
         return try { service.startActivity(i); lastLaunch = Launch(pkg, from, SystemClock.uptimeMillis()); onLaunch(pkg); true } catch (_: Exception) { false }
@@ -623,6 +625,7 @@ class Actions(private val service: AccessibilityService) {
 
         /** Nomes falados comuns → pacotes ou rótulos normalizados. */
         val ALIASES = mapOf(
+            "jarvis" to listOf("com.wesley.jarvisagente"),
             "email" to listOf("com.google.android.gm"),
             "e mail" to listOf("com.google.android.gm"),
             "emails" to listOf("com.google.android.gm"),

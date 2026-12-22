@@ -719,6 +719,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
 
     override fun onUserText(text: String) { overlay.status("🎤 $text"); gate.heard(text); agent.prewarm(); reader.warm() }
     override fun onAssistantText(text: String) { overlay.status("🤖 $text", 6000) }
+    override fun onIncomplete(text: String) { overlay.status("🎤 $text… (pode continuar)", 6000) }
 
     override fun onState(state: String) {
         main.post {

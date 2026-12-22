@@ -34,12 +34,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    áudio) e troca transparente de conexão: no `goAway` (ou aos 9 min) abre uma conexão nova com o handle, troca o
  *    microfone para ela quando o setup volta e só então fecha a velha; queda inesperada → reconecta com o handle e com o áudio
  *    dos últimos 2 s guardado;
- *  - `gemini-3.8-live`: função assíncrona (NON_BLOCKING) é o padrão; o resultado volta com `scheduling` dentro de `response`:
- *    AÇÃO → SILENT (o modelo não fala nada), PERGUNTA/RESPOSTA → WHEN_IDLE (fala quando terminar o que está fazendo);
+ *  - `gemini-3.8-live`: função assíncrona (NON_BLOCKING) é o padrão; o resultado volta com `scheduling` AO LADO de `response`
+ *    (campo de FunctionResponse): AÇÃO → SILENT (só entra no contexto), PERGUNTA/RESPOSTA → WHEN_IDLE (o modelo fala). Até a
+ *    v1.0.17 ele ia dentro de `response`, onde o servidor o ignora e vale o padrão WHEN_IDLE: depois de cada ação o modelo era
+ *    chamado a falar de novo e repetia o pedido ou soltava uma frase em inglês (log de 22/12);
  *  - modelos de áudio nativo não aceitam `speechConfig.languageCode` (o idioma vai nas instruções); a transcrição de entrada
  *    leva `languageCodes: [pt-BR]` e `customVocabulary` ("Jarvis", apps, contatos);
  *  - VAD automático com fim de fala mais curto (600 ms) e início menos sensível (ruído/eco não interrompem a fala);
- *  - no `interrupted` a fala é cortada na hora (pausa + descarta o buffer do AudioTrack + fila).
+ *  - no `interrupted` a fala é cortada na hora (pausa + descarta o buffer do AudioTrack + fila);
+ *  - o servidor fecha a frase em 600 ms de silêncio: pedido que termina no meio ("colocar o log para") espera o resto e vira um
+ *    só ([LiveText.cut]); fala que aparece depois de uma ação sem o usuário ter dito nada só sai se for para ele ([LiveText.stray]).
  * Toda chamada de ferramenta recebe exatamente uma resposta, exceto as que o próprio servidor cancelou.
  */
 class GeminiLive(
@@ -59,6 +63,8 @@ class GeminiLive(
         fun onEnd(reason: String)
         /** Termos para a transcrição acertar: nomes de apps e contatos ("Jarvis" já vai sempre). */
         fun vocabulary(): List<String> = emptyList()
+        /** O pedido parou no meio ("colocar o log para"): mostra que ainda está ouvindo o resto. */
+        fun onIncomplete(text: String) {}
     }
 
     private val lock = Any()
@@ -100,6 +106,7 @@ class GeminiLive(
             active = true; everReady = false; reconnects = 0; failedFresh = 0
             resumeHandle = null; migrateWhenIdle = false; modelTalking = false
             lastActivityAt = now(); lastUserSpeechAt = 0L
+            quietAfter = false; verdict = 0; waitingAudio.clear(); lastReq = ""; lastReqAt = 0L; lastCallAt = 0L; lastIgnoredKey = ""; headDone = ""
             cb.onState("conectando")
             conn = Conn(null).also { it.open() }
         }
@@ -120,7 +127,7 @@ class GeminiLive(
         cb.onEnd(reason)
     }
 
-    private fun url() = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
+    private fun url() = "$base/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
             URLEncoder.encode(prefs.geminiKey, "UTF-8")
 
     /** Uma conexão WebSocket (a atual ou a nova, durante a troca). Eventos de conexões velhas são ignorados. */
@@ -225,6 +232,11 @@ class GeminiLive(
             minimalSetup = true
             reconnect(0); return
         }
+        // Modelo que não aceita "scheduling" (o de raciocínio estendido fecha com 1007): deixa de mandar e segue a conversa.
+        if (c.ready && !noScheduling && (reason.contains("schedul", true) || code == 1007 && now() - scheduledAt < 3_000)) {
+            noScheduling = true
+            JLog.i("GEMINI", "Este modelo não aceita o aviso de silêncio (scheduling): sigo sem ele")
+        }
         if (!c.ready && c.resume != null) {            // o handle não serviu (expirou?): recomeça do zero
             resumeHandle = null
             reconnect(300); return
@@ -262,21 +274,32 @@ class GeminiLive(
 
     // =====================================================================================================  conteúdo
 
+    /**
+     * A última coisa que o modelo recebeu foi o resultado de uma AÇÃO (calada) e o usuário não falou nada desde então: o que o
+     * modelo disser agora ninguém pediu. Segura o som até dar para ler o começo e só deixa passar se for para o usuário.
+     */
+    @Volatile private var quietAfter = false
+    private var verdict = 0                                  // 0 = ainda não dá para saber, 1 = pode falar, 2 = não é para ele
+    private val waitingAudio = ArrayList<Chunk>()
+
     private fun handleContent(sc: JSONObject) {
         sc.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
             lastUserSpeechAt = now(); lastActivityAt = lastUserSpeechAt
+            if (quietAfter && newSpeech()) { quietAfter = false; if (verdict == 0) releaseAudio() }
             userLine.append(it); cb.onUserText(userLine.toString().trim())
         }
         sc.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let {
             // As marcações ("<!--no speech-->") às vezes chegam picadas: limpa a linha inteira.
             botLine.append(it)
             val shown = clean(botLine.toString()).trim()
-            if (shown.isNotEmpty() && !shown.startsWith("<")) cb.onAssistantText(shown)
+            if (quietAfter && verdict == 0 && LiveText.enough(shown)) judge(shown)
+            if (shown.isNotEmpty() && !shown.startsWith("<") && verdict != 2 && !(quietAfter && verdict == 0)) cb.onAssistantText(shown)
         }
         if (sc.optBoolean("interrupted")) {
             // Você começou a falar: corta a fala do Jarvis na hora (pausa já; o descarte do buffer é feito na thread de som).
             interruptPlayback()
             botLine.setLength(0)
+            waitingAudio.clear(); verdict = 0
         }
         sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { parts ->
             for (i in 0 until parts.length()) {
@@ -285,23 +308,52 @@ class GeminiLive(
                 if (!mime.startsWith("audio/")) continue
                 val rate = RATE_RE.find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
                 val pcm = try { Base64.decode(inline.optString("data"), Base64.DEFAULT) } catch (_: Exception) { continue }
-                lastActivityAt = now()
-                if (!prefs.speak) continue          // modo sem voz: a resposta só aparece escrita na tela
-                if (!modelTalking) { modelTalking = true; duck(true); cb.onState("falando") }
-                playQueue.offer(Chunk(playGen, rate, pcm))
+                if (verdict == 2) continue
+                if (!prefs.speak) { lastActivityAt = now(); continue }          // modo sem voz: a resposta só aparece escrita na tela
+                if (quietAfter && verdict == 0) { waitingAudio.add(Chunk(playGen, rate, pcm)); continue }
+                play(Chunk(playGen, rate, pcm))
             }
         }
         if (sc.optBoolean("turnComplete") || sc.optBoolean("interrupted")) {
             if (sc.optBoolean("turnComplete")) {
                 if (userLine.isNotBlank()) JLog.i("GEMINI", "Você: ${Guard.logHeard(userLine.toString().trim())}")
-                clean(botLine.toString()).trim().takeIf { it.isNotEmpty() }?.let { JLog.i("GEMINI", "Jarvis: $it") }
+                val said = clean(botLine.toString()).trim()
+                if (quietAfter && verdict == 0 && (said.isNotEmpty() || waitingAudio.isNotEmpty())) {
+                    judge(said)
+                    if (verdict == 1) cb.onAssistantText(said)
+                }
+                if (said.isNotEmpty()) JLog.i("GEMINI", (if (verdict == 2) "Jarvis (calei: ninguém perguntou): " else "Jarvis: ") + said)
                 userLine.setLength(0); botLine.setLength(0)
+                waitingAudio.clear(); verdict = 0
             }
             modelTalking = false
             playQueue.offer(Chunk(playGen, 0, EMPTY))       // marca de fim de turno: devolve o foco quando a fila esvaziar
-            if (jobs.isEmpty()) cb.onState("ouvindo")
+            if (jobs.none { !it.waiting }) cb.onState("ouvindo")
             if (migrateWhenIdle) migrate()
         }
+    }
+
+    /** Decide se a fala que ninguém pediu pode sair (ver [quietAfter]). */
+    private fun judge(said: String) {
+        verdict = if (LiveText.stray(said)) 2 else 1
+        if (verdict == 1) releaseAudio() else waitingAudio.clear()
+    }
+
+    private fun releaseAudio() {
+        for (ch in waitingAudio) play(Chunk(playGen, ch.rate, ch.pcm))
+        waitingAudio.clear()
+    }
+
+    /**
+     * O usuário falou de novo depois da última chamada? O texto de uma fala às vezes chega depois da chamada que ela mesma gerou:
+     * aí quem desempata é o microfone. Sem medida do microfone, conta como fala nova.
+     */
+    private fun newSpeech(): Boolean = meter.lastAt == 0L || meter.lastAt > lastCallAt + 200 || now() - lastCallAt > 3_000
+
+    private fun play(ch: Chunk) {
+        lastActivityAt = now()
+        if (!modelTalking) { modelTalking = true; duck(true); cb.onState("falando") }
+        playQueue.offer(ch)
     }
 
     /** Tira marcações internas que o modelo às vezes transcreve ("<no speech>", "{pause}", espaços invisíveis). */
@@ -310,7 +362,9 @@ class GeminiLive(
     // =====================================================================================================  ferramentas
 
     /** Uma chamada de ferramenta em fila ou em execução. Responde exatamente uma vez ([answered]). */
-    private class Job(val id: String, val name: String, val key: String, val conn: Conn, val createdAt: Long, val batch: Int) {
+    private class Job(val id: String, val name: String, val ask: String, val key: String, val conn: Conn, val createdAt: Long, val batch: Int) {
+        /** Frase que parou no meio: espera o resto antes de agir (ver [waitRest]). */
+        @Volatile var waiting = false
         @Volatile var future: java.util.concurrent.Future<*>? = null
         @Volatile var superseded = false
         @Volatile var running = false
@@ -321,17 +375,12 @@ class GeminiLive(
     // Proteção contra pedido duplicado (o modelo às vezes chama a mesma ferramenta 2x seguidas).
     @Volatile private var lastReq = ""
 
-    private val STOP = setOf("abra", "abre", "abrir", "abri", "meu", "minha", "o", "a", "os", "as", "de", "do", "da", "para", "pra",
-        "ai", "agora", "por", "favor", "me", "um", "uma", "e", "no", "na", "em", "aplicativo", "app", "jarvis", "pode", "voce")
-
-    /** Pedidos parecidos: as palavras de conteúdo se sobrepõem em pelo menos metade. */
-    private fun similar(a: String, b: String): Boolean {
-        val x = a.split(' ').filter { it.isNotBlank() && it !in STOP }.toSet()
-        val y = b.split(' ').filter { it.isNotBlank() && it !in STOP }.toSet()
-        if (x.isEmpty() || y.isEmpty()) return false
-        return x.intersect(y).size * 2 >= x.union(y).size
-    }
     @Volatile private var lastReqAt = 0L
+    /** Quando chegou a última chamada que virou trabalho. */
+    @Volatile private var lastCallAt = 0L
+    /** Começo de frase que já foi feito enquanto o usuário terminava de falar ("abre o app do Jarvis" e vamos…). */
+    private var headDone = ""
+    private var headAt = 0L
     @Volatile private var lastIgnoredKey = ""
 
     /** Cancela chamadas (em fila ou rodando) sem responder ao Gemini por elas (ele já as descartou, ou a sessão acabou). */
@@ -353,7 +402,10 @@ class GeminiLive(
             val call = calls.getJSONObject(i)
             val id = call.optString("id"); val name = call.optString("name")
             val args = call.optJSONObject("args") ?: JSONObject()
-            JLog.i("GEMINI", "Ferramenta: $name ${args.toString().take(200)}")
+            var pedido = args.optString("pedido").trim()
+            val gap = now() - meter.lastAt                       // quanto o Gemini levou para fechar a frase e chamar
+            JLog.i("GEMINI", "Ferramenta: $name" + (if (pedido.isEmpty()) "" else " \"${Guard.logHeard(pedido).take(200)}\"") +
+                    (if (meter.lastAt > 0 && gap in 0..9_999) " ($gap ms depois da voz)" else ""))
             when (name) {
                 "encerrar_conversa" -> {
                     respond(c, id, name, "ok", speak = false)
@@ -363,44 +415,68 @@ class GeminiLive(
                 "usar_celular" -> {}
                 else -> { respond(c, id, name, "Função desconhecida: $name. Use usar_celular.", speak = false); continue }
             }
-            val pedido = args.optString("pedido").trim()
             if (pedido.isEmpty()) { respond(c, id, name, "Pedido vazio.", speak = false); continue }
-            val key = Actions.normalize(pedido)
-            if (LocalRouter.isStop(pedido)) {
+            if (headDone.isNotEmpty() && now() - headAt < 10_000) pedido = LiveText.without(headDone, pedido)
+            var key = Actions.normalize(pedido)
+            val stop = LocalRouter.isStop(pedido)
+            if (stop) {
                 // "para": interrompe tudo na hora (não espera a fila) e deixa o comando de parar rodar em seguida.
                 for (old in jobs) { answer(old, "INTERROMPIDO: o usuário mandou parar.", speak = false) }
                 cancelCalls { true }
             }
+            // O resto de uma frase que parou no meio ("colocar o log para" + "compartilhar"): emenda e faz um pedido só.
+            if (!stop) jobs.firstOrNull { it.waiting && it.key != key }?.let { held ->
+                pedido = LiveText.join(held.ask, pedido)
+                key = Actions.normalize(pedido)
+                JLog.i("GEMINI", "Frase emendada com a anterior: \"${Guard.logHeard(pedido).take(200)}\"")
+                held.superseded = true
+                answer(held, "continua no pedido seguinte", speak = false)
+                held.future?.cancel(true)
+                jobs.remove(held)
+            }
             // Repetido = mesmo pedido em andamento/acabado e o usuário não falou nada novo desde então.
             val same = jobs.firstOrNull { it.key == key }
             val lastStart = maxOf(lastReqAt, same?.createdAt ?: 0L)
+            // O microfone ouviu voz depois da última chamada: foi o usuário que pediu de novo, não o modelo que repetiu.
+            val spokeAgain = meter.lastAt > lastCallAt + 200
             // Mesmo pedido com outras palavras ("Abra meu e-mail" → "Abrir e-mail") logo em seguida: é o modelo repetindo.
-            val paraphrase = key != lastReq && now() - lastReqAt < 4_000 && similar(key, lastReq)
-            if (paraphrase || (same != null || (key == lastReq && now() - lastReqAt < 60_000)) && lastUserSpeechAt <= lastStart) {
-                if (key != lastIgnoredKey) JLog.i("GEMINI", "Pedido repetido ignorado: \"${pedido.take(80)}\" (repetições seguintes não aparecem no log)")
+            val paraphrase = key != lastReq && now() - lastReqAt < 4_000 && !spokeAgain && LiveText.sameAsk(key, lastReq)
+            val again = (same != null || (key == lastReq && now() - lastReqAt < 60_000)) && lastUserSpeechAt <= lastStart &&
+                    !(spokeAgain && same == null && LiveText.harmless(CommandParser.parse(pedido)))     // "volta" … "volta"
+            if (paraphrase || again) {
+                if (key != lastIgnoredKey) JLog.i("GEMINI", "Pedido repetido ignorado: \"${Guard.logHeard(pedido).take(80)}\" (repetições seguintes não aparecem no log)")
                 lastIgnoredKey = key
-                respond(c, id, name, if (same != null) "JÁ ESTÁ SENDO FEITO. Não chame de novo." else
-                    "JÁ FEITO. Não chame a ferramenta de novo; espere o usuário pedir outra coisa.", speak = false)
+                // Sem bronca: "espere o usuário pedir outra coisa" ficava na conversa e ele deixava de atender a fala seguinte.
+                respond(c, id, name, if (noScheduling) "JÁ FEITO. Não chame de novo." else if (same != null) "em andamento" else "feito", speak = false)
                 continue
             }
             // Pedido novo depois de o usuário falar de novo: o que estava na fila/rodando (de mensagens anteriores) ficou velho.
             // Chamadas da MESMA mensagem (o modelo pediu várias de uma vez) e encadeamentos sem fala nova não são cancelados.
             for (old in jobs) if (old.batch != batch && lastUserSpeechAt > old.createdAt) {
-                JLog.i("GEMINI", "Interrompendo pedido anterior por um novo: \"${old.key.take(60)}\"")
+                JLog.i("GEMINI", "Interrompendo pedido anterior por um novo: \"${Guard.logHeard(old.ask).take(60)}\"")
                 answer(old, "INTERROMPIDO: o usuário fez um novo pedido.", speak = false)
                 old.superseded = true
                 if (old.running) cb.cancelTask()
                 old.future?.cancel(true)
                 jobs.remove(old)
             }
-            cb.onState("agindo")
-            val job = Job(id, name, key, c, now(), batch)
+            // Parou no meio: faz já o que está inteiro ("abre o app do Jarvis e vamos") ou espera o resto da frase.
+            val cut = LiveText.cut(pedido)
+            val run = cut?.now ?: pedido
+            headDone = cut?.now.orEmpty(); headAt = now()
+            val job = Job(id, name, pedido, key, c, now(), batch)
+            job.waiting = cut != null && cut.now == null
+            if (job.waiting) {
+                JLog.i("GEMINI", "A frase parou no meio: espero o resto")
+                cb.onState("ouvindo"); cb.onIncomplete(pedido)
+            } else cb.onState("agindo")
             jobs.add(job)
+            lastCallAt = job.createdAt
             lastIgnoredKey = ""
             job.future = taskExec.submit {
-                if (job.superseded) return@submit
+                if (job.superseded || job.waiting && !waitRest(job)) return@submit
                 job.running = true
-                val r = try { cb.runTask(pedido) } catch (e: InterruptedException) { null } catch (e: Exception) { ("Erro: ${e.message}") to true }
+                val r = try { cb.runTask(run) } catch (e: InterruptedException) { null } catch (e: Exception) { ("Erro: ${e.message}") to true }
                 job.running = false
                 jobs.remove(job)
                 if (job.superseded || r == null) return@submit
@@ -409,6 +485,25 @@ class GeminiLive(
                 if (jobs.isEmpty()) cb.onState(if (modelTalking) "falando" else "ouvindo")
             }
         }
+    }
+
+    /**
+     * Espera o resto de uma frase que parou no meio. Enquanto houver voz (no microfone ou no texto que chega), continua esperando;
+     * com [REST_QUIET_MS] de silêncio, faz com o que tem. false = o resto chegou e outro pedido já levou esta frase.
+     */
+    private fun waitRest(job: Job): Boolean {
+        try {
+            while (active && !job.superseded) {
+                val t = now()
+                if (t - maxOf(job.createdAt, meter.lastAt, lastUserSpeechAt) >= REST_QUIET_MS || t - job.createdAt >= REST_MAX_MS) break
+                Thread.sleep(40)
+            }
+        } catch (_: InterruptedException) { return false }
+        if (job.superseded || !active) return false
+        job.waiting = false
+        JLog.i("GEMINI", "O resto da frase não veio em ${now() - job.createdAt} ms: faço com o que tenho")
+        cb.onState("agindo")
+        return true
     }
 
     private fun answer(job: Job, result: String, speak: Boolean) {
@@ -420,11 +515,10 @@ class GeminiLive(
 
     /** AÇÃO (speak=false) → SILENT: o modelo não fala. PERGUNTA/RESPOSTA → WHEN_IDLE: fala quando terminar o que faz. */
     private fun respond(c: Conn, id: String, name: String, result: String, speak: Boolean) {
-        val response = JSONObject().put("result", result).put("falar", speak)
-            .put("scheduling", if (speak) "WHEN_IDLE" else "SILENT")
-        val msg = JSONObject().put("toolResponse", JSONObject().put("functionResponses",
-            JSONArray().put(JSONObject().put("id", id).put("name", name).put("response", response))))
-        if (!c.send(msg.toString())) JLog.e("GEMINI", "Não consegui mandar o resultado da ferramenta (conexão caiu)")
+        quietAfter = !speak
+        if (!noScheduling) scheduledAt = now()
+        if (!c.send(toolResponse(id, name, result, speak, !noScheduling).toString()))
+            JLog.e("GEMINI", "Não consegui mandar o resultado da ferramenta (conexão caiu)")
     }
 
     // =====================================================================================================  áudio
@@ -446,6 +540,7 @@ class GeminiLive(
         .setOnAudioFocusChangeListener { }
         .build()
     @Volatile private var ducking = false
+    private val meter = VoiceMeter()
 
     private fun interruptPlayback() {
         playGen++
@@ -495,6 +590,7 @@ class GeminiLive(
             val n = try { rec.read(buf, 0, buf.size) } catch (_: Exception) { -1 }
             if (n < 0) { JLog.e("GEMINI", "Leitura do microfone falhou ($n)"); Thread { stop("O microfone parou.") }.start(); break }
             if (n == 0) continue
+            if (!holdMic) meter.feed(buf, n, now())
             val c = conn
             if (c != null && c.ready) {
                 // Microfone em espera enquanto a voz do aparelho fala algo privado (não vai para o Google).
@@ -610,7 +706,27 @@ class GeminiLive(
         try { am.mode = if (prevMode == AudioManager.MODE_IN_COMMUNICATION) AudioManager.MODE_NORMAL else prevMode } catch (_: Exception) {}
     }
 
+    @Volatile private var scheduledAt = 0L
+
     companion object {
+        /** Endereço do serviço (só o teste no emulador troca, por um Gemini de mentira). */
+        @Volatile var base = "wss://generativelanguage.googleapis.com"
+        /** O modelo em uso recusou o campo "scheduling" (vale até o app reiniciar). */
+        @Volatile private var noScheduling = false
+        /** Silêncio que encerra a espera pelo resto de uma frase (o servidor leva ~1,2 s para fechar a frase e chamar). */
+        private const val REST_QUIET_MS = 2_200L
+        private const val REST_MAX_MS = 7_000L
+
+        /**
+         * O resultado de uma ferramenta. `scheduling` é um campo de FunctionResponse e vai AO LADO de `response`: dentro dele o
+         * servidor o ignora e vale o padrão (WHEN_IDLE), que chama o modelo a falar de novo depois de cada ação.
+         */
+        fun toolResponse(id: String, name: String, result: String, speak: Boolean, scheduling: Boolean = true): JSONObject {
+            val r = JSONObject().put("id", id).put("name", name).put("response", JSONObject().put("result", result).put("falar", speak))
+            if (scheduling) r.put("scheduling", if (speak) "WHEN_IDLE" else "SILENT")
+            return JSONObject().put("toolResponse", JSONObject().put("functionResponses", JSONArray().put(r)))
+        }
+
         private const val HANDLE_TTL_MS = 2 * 60 * 60_000L          // handle vale 2 h (doc de sessão)
         private const val PROACTIVE_RENEW_MS = 9 * 60_000L          // conexão dura ~10 min
         private const val MIC_BUFFER_BYTES = 16000 * 2 * 2          // 2 s
@@ -646,10 +762,13 @@ Você é o Jarvis, assistente de voz do Wesley, falando SEMPRE em português do 
 Você controla o celular/tablet dele através da ferramenta usar_celular.
 Regras:
 - Qualquer pedido que envolva o aparelho, apps, a tela, mensagens, e-mails, pesquisas ou o que está aberto: chame usar_celular imediatamente com o pedido, SEM falar antes.
+- Chame mesmo que falte informação (quem, qual, que texto): a ferramenta vê a tela e pergunta o que faltar. Não faça você mesmo perguntas sobre o aparelho.
+- Depois de uma pergunta, sua ou da ferramenta, a próxima fala dele é a RESPOSTA: chame usar_celular com o pedido completo. Ex.: "O que você quer que eu escreva?" / "Chego às oito" → usar_celular "digita: Chego às oito".
+- Logo depois de digitar um texto, uma frase solta dele é a continuação do texto: chame usar_celular com "acrescenta: " e a frase, com as palavras dele.
 - Quando ele mandar parar ou cancelar o que está sendo feito ("para", "chega", "cancela"), chame usar_celular com "para".
-- Resultado com falar=false foi uma ação: não diga nada. Resultado com falar=true: diga o "result" com naturalidade. Se for uma pergunta (ex.: confirmar envio), faça a pergunta e, quando ele responder, chame usar_celular de novo com a resposta dele.
+- Resultado com falar=false foi uma ação: fique em silêncio, sem comentar e sem pensar em voz alta. Resultado com falar=true: diga o "result" com naturalidade; se for uma pergunta (ex.: confirmar envio), faça a pergunta.
 - Hora, data, bateria, espaço livre, contas, alarmes, timers, volume, brilho e ligar/desligar Wi-Fi, Bluetooth etc.: chame usar_celular (o aparelho resolve na hora).
-- "autoteste", "diagnóstico", "sem voz", "fica quieto", "com voz", "pode falar": chame usar_celular com a frase dele.
+- "autoteste", "diagnóstico", "compartilha o log", "sem voz", "fica quieto", "com voz", "pode falar": chame usar_celular com a frase dele.
 - Perguntas de conhecimento geral você mesmo responde, em no máximo 2 frases.
 - Se ele se despedir ou pedir para parar de ouvir, chame encerrar_conversa.
 - Chame usar_celular UMA ÚNICA vez por pedido falado. Nunca repita a mesma chamada sem um pedido novo do usuário.
@@ -699,7 +818,7 @@ Regras:
                 }
                 override fun onFailure(e: Exception) { result = "❌ Falha: ${e.message?.take(200)}"; latch.countDown() }
             }
-            val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
+            val url = "$base/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
                     URLEncoder.encode(prefs.geminiKey, "UTF-8")
             socket = MiniWebSocket(url, l).also { it.connect() }
             latch.await(12, TimeUnit.SECONDS)

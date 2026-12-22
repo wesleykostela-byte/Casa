@@ -24,7 +24,10 @@ sealed class Cmd {
     data class Alarm(val hour: Int, val minute: Int, val label: String?) : Cmd()
     data class Timer(val seconds: Int, val label: String) : Cmd()
     object ShowAlarms : Cmd()
-    data class OpenApp(val name: String) : Cmd()
+    /** app = disse "app"/"aplicativo": nunca é um item da tela com esse nome. */
+    data class OpenApp(val name: String, val app: Boolean = false) : Cmd() {
+        override fun toString() = "OpenApp(name=$name${if (app) ", app=true" else ""})"
+    }
     data class OpenUrl(val url: String) : Cmd()
     data class Navigate(val dest: String) : Cmd()
     data class MapSearch(val q: String) : Cmd()
@@ -65,6 +68,9 @@ sealed class Cmd {
     data class CloseApp(val name: String) : Cmd()
     /** "aumenta", "abaixa um pouco" sem dizer o quê: o mesmo ajuste de agora há pouco, ou o som se algo está tocando. */
     data class Level(val up: Boolean, val value: Int = -1) : Cmd()
+    // --- v1.0.18 ---
+    /** O registro do Jarvis: to = app dito ("claude"); null = o Android pergunta para onde; copy = só copia. */
+    data class ShareLog(val to: String?, val copy: Boolean = false) : Cmd()
     /** Fala que não pede nada: thanks ("obrigado"), ok ("beleza"), wait ("espera"), call ("oi Jarvis"), quiet ("cala a boca"). */
     data class Nop(val kind: String) : Cmd()
 }
@@ -1059,6 +1065,15 @@ object CommandParser {
             keyOf(SETTINGS_KEYS, mm.s(1))?.let { return Cmd.Settings(it) }
         }
 
+        // ---- o log do Jarvis ("compartilhar logar" é como o reconhecedor costuma ouvir) ----
+        m("""(?:copia|copie|copiar)\s+(?:$LOG|logar)""")?.let { return Cmd.ShareLog(null, copy = true) }
+        m("""(?:abre|abra|abrir|mostra|mostre|mostrar|ver)\s+$LOG""")?.let { return Cmd.OpenApp("Jarvis", app = true) }
+        m("""(?:(?:vamos|bora)\s+)?(?:(?:compartilha|compartilhe|compartilhar|exporta|exporte|exportar)\s+(?:$LOG|logar|loga|logue)|(?:manda|mande|mandar|envia|envie|enviar|passa|passe|passar|joga|jogar)\s+$LOG|(?:coloca|coloque|colocar|poe|bota|botar|prepara|prepare|preparar)\s+$LOG\s+(?:para|pra)\s+(?:compartilhar|enviar|mandar))$LOG_TO""")?.let { mm ->
+            val to = if (mm.has(1)) mm.g(1) else null
+            if (to == null || norm(to) in LOG_NOBODY) return Cmd.ShareLog(null)
+            return if (to.split(' ').size <= 2) Cmd.ShareLog(to) else null         // "pro Claude na conversa do tablet": é com o Claude
+        }
+
         // ---- mensagens e ligações para contatos ----
         message(c)?.let { return it }
         m("""(?:manda|mande|mandar|envia|envie|enviar)\s+(?:um\s+|uma\s+)?(oi|ola|bom\s+dia|boa\s+tarde|boa\s+noite|beijo|abraco|tchau|obrigado|obrigada|parabens|feliz\s+aniversario|feliz\s+natal|ok)\s+(?:para|pra|pro|ao)\s+(.+)""")?.let { mm ->
@@ -1095,9 +1110,14 @@ object CommandParser {
             var text = if (mm.has(2)) mm.g(1) else mm.gTail(1)
             // "Digite o texto: bom dia", "digita na busca tênis", "Inserir o texto bom dia"
             text = text.replace(rxi("""^(?:o\s+texto|a\s+frase|a\s+palavra|o\s+seguinte)\s*:?\s*"""), "")
-                .replace(rxi("""^(?:na\s+busca|no\s+campo(?:\s+de\s+(?:busca|pesquisa|texto))?|na\s+pesquisa|na\s+barra\s+de\s+(?:pesquisa|busca)|aqui|ai)\s*:?\s+"""), "")
-                .trim().trim('"', '“', '”', '\'')
+            val here = rxi("""^(?:na\s+busca|na\s+pesquisa|aqui|ai|(?:n[oa]|ness[ea]|nest[ea]|naquel[ea])\s+(?:campo|caixa|caixinha|barra|espaço|espaco)(?:\s+(?:de|da|do|para|pra)\s+(?:texto|mensagem|mensagens|digitação|digitacao|conversa|chat|escrever|digitar|busca|pesquisa))?)\s*:?\s+""").find(text)
+            if (here != null) {
+                text = text.substring(here.range.last + 1)
+                if (FIELD_NAME.containsMatchIn(norm(text))) return null        // "no campo nome João": escolher o campo é com o Claude
+            }
+            text = text.trim().trim('"', '“', '”', '\'')
             val tn = norm(text)
+            if (aboutText(text)) return null
             // "escreve pra ele que..." é discurso indireto: o Claude reescreve melhor.
             if (rx("""^(?:para|pra|pro|ao|a)\s+(?:ele|ela|eles|elas|o|a)\b|^que\s""").containsMatchIn(tn)) return null
             // pedido de redação ("escreve um email pro chefe...") e dados pessoais ("digita meu email") vão para o Claude
@@ -1109,13 +1129,22 @@ object CommandParser {
             if (text.isNotBlank()) return Cmd.Type(text, submit = mm.has(2), append = false)
             return null
         }
-        m("""(?:acrescenta|acrescente|completa|complete|adiciona|adicione)\s+(?:(?:o\s+texto|a\s+palavra|a\s+frase|no\s+final|no\s+fim)\s+)?:?\s*(.+)""")?.let { mm ->
-            val tn = norm(mm.g(1))
-            val explicit = rx("""^(?:acrescenta|acrescente|completa|complete|adiciona|adicione)\s+(?:o\s+texto|a\s+palavra|a\s+frase|no\s+final|no\s+fim)\b""").containsMatchIn(s)
-            val isAdd = s.startsWith("adicion")
-            if ((!isAdd || explicit) && !rx("""\b(?:carrinho|lista|playlist|favoritos|contato|agenda|sacola|grupo|lembrete|evento)\b""").containsMatchIn(tn) && !COMPOUND.containsMatchIn(" $tn"))
-                return Cmd.Type(mm.gTail(1).replace(rxi("""^(?:o\s+texto|a\s+palavra|a\s+frase|no\s+final|no\s+fim)\s*:?\s*"""), ""), submit = false, append = true)
-            return null
+        // "acrescenta obrigado", "completa a frase com até amanhã". Só o que é texto mesmo: "completa dizendo que…", "completa o cadastro"
+        // e "acrescenta uma frase…" são ordens (até a v1.0.17 a própria ordem ia parar no campo).
+        m("""(acrescenta|acrescente|acrescentar|completa|complete|completar|adiciona|adicione|adicionar)$F\s*:?\s+(.+)""")?.let { mm ->
+            var text = mm.gTail(2)
+            val into = rxi("""^(?:(?:o|ao|no)\s+texto|(?:a|à|na)\s+(?:frase|mensagem)|a\s+palavra|no\s+final|no\s+fim)(?:\s*:\s*|\s+)(?=\S)""").find(text)
+            if (into != null) text = text.substring(into.range.last + 1)
+            val with = if (mm.s(1).startsWith("complet")) rxi("""^com(?:\s*:\s*|\s+)(?=\S)""").find(text) else null
+            if (with != null) text = text.substring(with.range.last + 1)
+            if (!mm.s(1).startsWith("acrescent") && into == null && with == null) return null
+            text = text.trim().trim('"', '“', '”', '\'')
+            val tn = norm(text)
+            if (tn.isEmpty() || aboutText(text) || COMPOSE.containsMatchIn(tn) || COMPOUND.containsMatchIn(" $tn") ||
+                rx("""^(?:isso|isto|aquilo|ele|ela|esse|essa)(?:\s+(?:ai|ali|aqui|la))?$""").matches(tn) ||
+                rx("""\b(?:carrinho|lista|playlist|favoritos|contato|agenda|sacola|grupo|lembrete|evento)\b""").containsMatchIn(tn) ||
+                rx("""^(?:o\s+|a\s+|os\s+|as\s+)?(?:meu|minha|meus|minhas|seu|sua)\s""").containsMatchIn(tn)) return null
+            return Cmd.Type(text, submit = false, append = true)
         }
 
         // ---- abrir site ----
@@ -1197,11 +1226,42 @@ object CommandParser {
             if (verb.startsWith("v") || verb.startsWith("entr") || verb.startsWith("troc") || verb.startsWith("mud") || verb.startsWith("pass")) {
                 if (!mm.has(2) && !appish(nn)) return null
             }
-            return Cmd.OpenApp(name)
+            return Cmd.OpenApp(name, app = mm.has(2))
         }
 
         return null
     }
+
+    // ---------------- texto a digitar × ordem sobre o texto ----------------
+
+    private const val SAYING = """(?:dizendo|falando|escrevendo|avisando|informando|explicando|perguntando|pedindo|contando|comentando|respondendo|agradecendo)"""
+    /** "(digitado) dizendo que…", "que eu chego às 8": discurso indireto, quem escreve bem é o Claude. */
+    private val INDIRECT = Regex("""^(?:(?:que\s+)?(?:eu\s+)?(?:ja\s+)?(?:digitad[oa]s?|escrit[oa]s?|digitei|escrevi)\s+)?(?:$SAYING|que)\b""")
+    /** "de novo", "a mesma coisa", "o que eu falar", "qualquer coisa": fala do texto, não é o texto. */
+    private val REFERS = Regex("""^(?:de\s+novo|outra\s+vez|novamente|(?:a|essa)\s+mesma\s+(?:coisa|frase|mensagem|palavra)|o\s+mesmo(?:\s+texto)?|o\s+que\s+(?:eu|voce|vc|ele|ela|esta|ta|tem|foi|estiver)\b.*|(?:qualquer|alguma|outra)\s+(?:coisa|frase|mensagem|palavra)|algo|algum\s+texto)$""")
+    /** "na conversa…", "no assunto…", "embaixo…", "depois disso…": diz onde escrever. */
+    private val PLACE = Regex("""^(?:(?:n[oa]s?|ness[ea]s?|nest[ea]s?|naquel[ea]s?)\s+(?:conversa|chat|grupo|whatsapp|zap|email|e\s+mail|mensagem|assunto|corpo|titulo|comentarios?|resposta|legenda|descricao|notas?|bloco|documento|planilha|celula|tela|linha|comeco|inicio|fim|final|meio|google|claude|chatgpt|gemini|parte|lugar)|embaixo|em\s+baixo|em\s+cima|ao\s+lado|(?:logo\s+)?abaixo|acima|em\s+seguida|(?:depois|antes)\s+d\w+)\b""")
+    /** "em inglês…", "em maiúsculo…", "bem grande…", "com emoji…": diz como escrever. */
+    private val STYLE = Regex("""^(?:(?:tudo\s+)?(?:em|com|no|na)\s+(?:ingles|espanhol|frances|italiano|alemao|japones|portugues|maiuscul\w+|minuscul\w+|negrito|italico|caixa\s+alta|letras?|emojis?)\b|bem\s+(?:grande|pequen\w+|formal|informal|educad\w+|curt\w+|resumid\w+|bonit\w+)\b)""")
+    /** "o nome dela", "o número do pedido", "a data de hoje": o dado, que só dá para saber olhando. */
+    private val DATUM = Regex("""^(?:o|a|os|as)\s+(?:nome|sobrenome|endereco|telefone|numero|celular|email|e\s+mail|cnpj|link|site|preco|valor|data|hora|titulo|assunto|placa|resultado|resposta|texto|trecho|conteudo|total|soma)(?:\s+(?:d[aeo]s?|del[ea]s?|dess[ea]|dest[ea]|que|aqui|ai|atual|complet[oa]|tod[oa])\b.*)?$""")
+    private val STATES = Regex("""\s(?:é|está|tá|foi|era|ficou|vai|será|são|deu|mudou)\s""", RegexOption.IGNORE_CASE)
+    /** Rótulo de campo depois de "no campo": "digita no campo nome João". */
+    private val FIELD_NAME = Regex("""^(?:nome|sobrenome|email|e\s+mail|telefone|celular|endereco|rua|bairro|cidade|estado|cep|usuario|assunto|titulo|descricao|observac\w+|valor|quantidade|data|numero|complemento)\b""")
+
+    /** O que foi dito depois de "digita"/"acrescenta" é uma ordem sobre o texto, e não o próprio texto? */
+    private fun aboutText(text: String): Boolean {
+        val tn = norm(text)
+        return INDIRECT.containsMatchIn(tn) || REFERS.matches(tn) || PLACE.containsMatchIn(tn) || STYLE.containsMatchIn(tn) ||
+            DATUM.matches(tn) && !STATES.containsMatchIn(" $text ")
+    }
+
+    /** "acrescenta uma frase…", "acrescenta mais uma linha", "completa com um agradecimento": pede para inventar o texto. */
+    private val COMPOSE = Regex("""^(?:mais\s+)?(?:mais|outr[oa]s?|um|uma|uns|umas|dois|duas|tres|algum|alguma)\s+(?:coisas?|frases?|linhas?|palavras?|paragrafos?|textos?|mensagem|mensagens|emojis?|figurinhas?|pontos?|virgulas?|espacos?|itens|item|fotos?|imagens|imagem|links?|vez(?:es)?|agradecimento|despedida|saudacao|pedido|parte|assinatura|resumo|comentario)\b""")
+
+    private const val LOG = """(?:(?:o|os|esse|este|meu|um)\s+)?(?:arquivo\s+(?:de\s+|do\s+)?)?(?:logs?|registro\s+do\s+jarvis)(?:\s+(?:do|deste|desse)\s+(?:jarvis|app|aplicativo)(?:\s+(?:do\s+)?jarvis)?(?:\s+agente)?)?"""
+    private const val LOG_TO = """(?:\s+(?:com|para|pra|pro|no|na|ao|pelo|pela)\s+(?:o\s+|a\s+)?(.+))?"""
+    private val LOG_NOBODY = setOf("ele", "ela", "mim", "voce", "vc", "a gente", "compartilhar", "enviar", "mandar", "alguem")
 
     /** Só a bateria do aparelho ("quanto de bateria", "tô com quanto de bateria"), não a do carro/drone/fone nem preço. */
     private val BATTERY_OK = setOf("quanto", "quanta", "quantos", "de", "tem", "ta", "esta", "estou", "to", "tou", "com", "a", "o", "minha", "meu", "nivel",
@@ -1625,6 +1685,7 @@ TEMPO E CONTAS
 
 APARELHO
 • quanto de bateria tem • quanto espaço livre • estou no Wi‑Fi? • versão do Android • que app é esse
+• compartilha o log / manda o log pro Claude / copia o log (quando algo der errado)
 
 CONTATOS (pede confirmação)
 • liga para Maria • manda mensagem para João dizendo que já estou chegando • atende / desliga a chamada

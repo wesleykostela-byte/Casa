@@ -466,7 +466,8 @@ class LocalRouter(
             ("Alarme para %02d:%02d%s.".format(cmd.hour, cmd.minute, cmd.label?.let { " ($it)" } ?: "") to false) else null
         is Cmd.Timer -> if (actions.setTimer(cmd.seconds, cmd.label)) ("Timer de ${duration(cmd.seconds)}." to false) else null
         is Cmd.ShowAlarms -> if (actions.openSettings(AlarmClock.ACTION_SHOW_ALARMS)) ("" to false) else null
-        is Cmd.OpenApp -> openApp(cmd.name, fromAgent)
+        is Cmd.OpenApp -> openApp(cmd.name, cmd.app, fromAgent)
+        is Cmd.ShareLog -> shareLog(cmd.to, cmd.copy)
         is Cmd.CloseApp -> closeApp(cmd.name)
         is Cmd.Level -> exec(levelOf(cmd), fromAgent)
         is Cmd.Nop -> if (fromAgent) null else nop(cmd.kind)
@@ -1035,14 +1036,23 @@ class LocalRouter(
 
     // ---------- apps, buscas e configurações ----------
 
-    private fun openApp(said: String, fromAgent: Boolean): Pair<String, Boolean>? {
+    private fun openApp(said: String, isApp: Boolean, fromAgent: Boolean): Pair<String, Boolean>? {
         val name = aliasFor(said, "app") ?: said
         actions.findApp(name, strict = true)?.let { if (actions.launch(it)) return done }
+        // "abre o app da Claro": disse que é um app, então não é o item da tela que tem esse nome
+        if (isApp) actions.findApp(name, strict = false)?.let { if (actions.launch(it)) return done }
         // Algo na tela com esse nome ("abre a conversa da Maria", "abre o anúncio de 64,99"):
         // passa por tap(), então "abre o Pagar" pede confirmação como "toca em Pagar".
         if (pick(find(name))?.takeIf { it.score >= 75 } != null) tap(name, false, fromAgent)?.let { return it }
         if (name.trim().split(' ').size <= 2) actions.findApp(name, strict = false)?.let { if (actions.launch(it)) return done }
         return null
+    }
+
+    /** "compartilha o log", "manda o log pro Claude", "copia o log". App que não existe aqui ("pro Pedro") → o Claude resolve. */
+    private fun shareLog(to: String?, copy: Boolean): Pair<String, Boolean>? {
+        if (copy) { LogShare.copy(svc); return "Log copiado. É só colar." to false }
+        val pkg = to?.let { (actions.findApp(aliasFor(it, "app") ?: it, strict = true) ?: return null).pkg }
+        return if (LogShare.send(svc, pkg)) ("" to false) else null
     }
 
     private fun search(q: String, engine: String): Pair<String, Boolean>? {
@@ -1167,7 +1177,10 @@ class LocalRouter(
             // escreve onde está o cursor (ou no fim), sem apagar o que já estava no campo
             val start = if (append) cur.length else f.textSelectionStart
             val end = if (append) cur.length else f.textSelectionEnd
-            val (txt, cursor) = Dictation.insert(cur, start, end, text)
+            val atEnd = start < 0 || start >= cur.trimEnd(' ').length
+            val piece = if (atEnd) LiveText.glue(cur, text) else text
+            val (txt, cursor) = if (piece.startsWith(".")) cur.trimEnd(' ').let { Dictation.insert(it, it.length, it.length, piece) }
+                                else Dictation.insert(cur, start, end, piece)
             setText(f, txt, cursor)
         }
         if (submit) { Thread.sleep(250); if (!pressSend()) enter(f) }

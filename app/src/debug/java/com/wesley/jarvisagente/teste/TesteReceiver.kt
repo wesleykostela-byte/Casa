@@ -7,6 +7,7 @@ import android.util.Base64
 import android.util.Log
 import com.wesley.jarvisagente.AgentService
 import com.wesley.jarvisagente.AnthropicClient
+import com.wesley.jarvisagente.GeminiLive
 import com.wesley.jarvisagente.History
 import com.wesley.jarvisagente.Prefs
 import com.wesley.jarvisagente.ScreenReader
@@ -27,6 +28,7 @@ class TesteReceiver : BroadcastReceiver() {
             "ouvido" -> OuvidoFalso.ajustar(JSONObject(t))
             "esvazia" -> OuvidoFalso.esvaziar()
             "api" -> { AnthropicClient.base = t; log("API $t") }
+            "gemini" -> { GeminiLive.base = t; log("GEMINI $t") }
             "pref" -> {
                 val o = JSONObject(t); val p = Prefs(ctx)
                 for (k in o.keys()) when (k) {
@@ -39,6 +41,9 @@ class TesteReceiver : BroadcastReceiver() {
                     "earlyStart" -> p.earlyStart = o.getBoolean(k)
                     "confirmSensitive" -> p.confirmSensitive = o.getBoolean(k)
                     "effort" -> p.effort = o.getString(k)
+                    "voiceMode" -> p.voiceMode = o.getString(k)
+                    "geminiKey" -> p.geminiKey = o.getString(k)
+                    "geminiModel" -> p.geminiModel = o.getString(k)
                     else -> log("ERRO ajuste desconhecido: $k")
                 }
                 log("PREF ok")
@@ -85,6 +90,11 @@ class TesteReceiver : BroadcastReceiver() {
                 mudos.take(12).forEach { log("MUDOS| ${it.className?.toString()?.substringAfterLast('.')} ${it.viewIdResourceName ?: "(sem id)"}") }
                 log("MUDOS fim")
             }.start()
+            // o que está escrito no campo com o cursor
+            "campo" -> {
+                val f = svc?.rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+                log("CAMPO " + (if (f == null) "(nenhum)" else if (f.isShowingHintText) "" else f.text?.toString().orEmpty()))
+            }
             "historico" -> {
                 val l = History.entries(ctx).take(t.toIntOrNull() ?: 1)
                 for (e in l) log("HIST " + JSONObject().put("ouvido", e.heard).put("via", e.route).put("resposta", e.result).put("ms", e.ms).put("em", e.at))

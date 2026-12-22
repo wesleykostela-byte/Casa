@@ -247,7 +247,7 @@ class MainActivity : Activity() {
         modeGroup.check(if (prefs.voiceMode == "gemini") rbGemini.id else rbClassic.id)
         col.addView(modeGroup)
         val gKey = EditText(this).apply {
-            hint = "chave do Gemini (AIza…)"
+            hint = "chave do Gemini (AIza… ou AQ.…)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             if (prefs.geminiKey.isNotEmpty()) setText(prefs.geminiKey)
         }
@@ -337,7 +337,8 @@ class MainActivity : Activity() {
 
         // ---------- log ----------
         col.addView(h("Log (para mandar ao Claude)"))
-        col.addView(p("Registra comandos, chamadas da API, erros de voz e falhas. A chave nunca aparece no log."))
+        col.addView(p("Registra comandos, chamadas da API, erros de voz e falhas. A chave nunca aparece no log. Por voz: " +
+                "“compartilha o log”, “manda o log pro Claude” ou “copia o log”."))
         val logView = TextView(this).apply {
             textSize = 11f; typeface = Typeface.MONOSPACE
             setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
@@ -347,10 +348,10 @@ class MainActivity : Activity() {
         fun showLog() { logView.text = JLog.export(this, 6000) }
         col.addView(b("Ver final do log") { showLog() })
         col.addView(b("Copiar log") {
-            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Log Jarvis", JLog.export(this)))
+            LogShare.copy(this)
             toast("Log copiado. Cole na conversa com o Claude.")
         })
-        col.addView(b("Compartilhar log (arquivo)") { shareLog() })
+        col.addView(b("Compartilhar log (arquivo)") { LogShare.send(this) })
         col.addView(b("Limpar log") { JLog.clear(); showLog() })
         col.addView(logView)
 
@@ -535,27 +536,6 @@ class MainActivity : Activity() {
                 refreshSteps()
             }
         }.start()
-    }
-
-    private fun shareLog() {
-        try {
-            val f = java.io.File(cacheDir, "jarvis-log-envio.txt")
-            f.writeText(JLog.export(this, 200_000))
-            val uri = Uri.parse("content://${packageName}.log/jarvis-log.txt")
-            val i = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Log Jarvis Agente")
-                // Android 18 deixa de conceder o acesso implicitamente: flag + ClipData explícitos.
-                clipData = ClipData.newRawUri("Log Jarvis", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(Intent.createChooser(i, "Enviar log"))
-        } catch (e: Exception) {
-            JLog.e("LOG", "Falha ao compartilhar", e)
-            val i = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, JLog.export(this@MainActivity, 60_000)) }
-            startActivity(Intent.createChooser(i, "Enviar log"))
-        }
     }
 
     companion object {
