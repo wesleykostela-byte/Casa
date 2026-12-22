@@ -113,7 +113,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Thread principal: só anota (barato). Exceção aqui derrubaria o serviço.
         if (event == null || !::router.isInitialized) return
-        try { router.onScreenEvent(event.eventType, event.packageName?.toString()) } catch (_: Exception) { }
+        try { router.onScreenEvent(event.eventType, event.packageName?.toString(), event.className?.toString()) } catch (_: Exception) { }
     }
     override fun onInterrupt() {}
 

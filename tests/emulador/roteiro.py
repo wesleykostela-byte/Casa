@@ -476,6 +476,7 @@ def parte_local():
     botao("liga a economia de bateria", "liga a economia de bateria", ajuste("global", "low_power", 1))
     botao("desliga a economia de bateria", "desliga a economia de bateria", ajuste("global", "low_power", 0))
     sh("dumpsys battery reset")
+    sh("input keyevent BACK"); time.sleep(1); sh("input keyevent HOME"); time.sleep(1)      # a pergunta que o Android faz na 1ª vez
     botao("liga o modo avião", "liga o modo avião", ajuste("global", "airplane_mode_on", 1), existe=True)
     botao("desliga o modo avião", "desliga o modo avião", ajuste("global", "airplane_mode_on", 0), existe=True)
     sh("cmd connectivity airplane-mode disable")
@@ -500,6 +501,8 @@ def parte_local():
     caso("timer de 5 minutos", "timer de 5 minutos", lambda: "deskclock" in sh("dumpsys alarm | grep -A2 deskclock | head -20") and "timer armado")
     caso("mostra os alarmes", "mostra os alarmes", app("deskclock"))
     foto("alarmes")
+    sh("pm clear com.google.android.deskclock")          # o timer tocaria na frente dos outros testes, 5 minutos depois
+    sh("pm grant com.google.android.deskclock android.permission.POST_NOTIFICATIONS 2>/dev/null")
 
     # --- escrever
     cmd("abre as configurações")

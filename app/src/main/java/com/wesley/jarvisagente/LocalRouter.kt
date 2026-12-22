@@ -385,15 +385,15 @@ class LocalRouter(
      * Chamado na thread principal a cada evento (tem de ser barato): guarda a hora do último evento (settle), o
      * histórico de apps ("app anterior") e, com números/grade na tela, agenda refazer os rótulos fora da thread principal.
      */
-    fun onScreenEvent(type: Int, pkg: String?) {
+    fun onScreenEvent(type: Int, pkg: String?, cls: String? = null) {
         if (pkg == null || pkg == svc.packageName) return
         lastEventAt = SystemClock.uptimeMillis()
         if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED && pkg != "com.android.systemui") lastScrollAt = lastEventAt
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { lastWindowAt = lastEventAt; noteApp(pkg) }
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { lastWindowAt = lastEventAt; noteApp(pkg, cls) }
         if (marks.isNotEmpty()) scheduleMarksRefresh()
     }
 
-    private fun noteApp(pkg: String) {
+    private fun noteApp(pkg: String, cls: String?) {
         if (pkg == "com.android.systemui") return
         var home = homePkg
         if (home == null) {
@@ -405,10 +405,20 @@ class LocalRouter(
         if (pkg == home || pkg == "com.sec.android.app.launcher") return
         // só apps com ícone (teclado, diálogos de permissão e telas do sistema não entram)
         if (!hasIcon(pkg)) return
+        // o Discover e outros painéis da tela inicial avisam com o pacote deles sem o app ter sido aberto
+        if (synchronized(appHistory) { appHistory.lastOrNull() } == pkg) return
+        if (!isScreen(pkg, cls) && foregroundPkg() != pkg) return
         synchronized(appHistory) {
             appHistory.remove(pkg); appHistory.addLast(pkg)
             while (appHistory.size > 6) appHistory.removeFirst()
         }
+    }
+
+    private val screens = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** A janela que abriu é uma tela do app (Activity), e não um painel ou aviso? */
+    private fun isScreen(pkg: String, cls: String?): Boolean = !cls.isNullOrBlank() && screens.getOrPut("$pkg/$cls") {
+        try { svc.packageManager.getActivityInfo(android.content.ComponentName(pkg, cls), 0); true } catch (_: Exception) { false }
     }
 
     private fun hasIcon(pkg: String): Boolean =
@@ -739,7 +749,8 @@ class LocalRouter(
         // a lista do meio da tela que ainda anda; na tela de duas colunas, se a do meio já acabou, a outra
         val node = actions.scrollables(dir).firstOrNull()
         if (node == null) {
-            if (biggestScrollable() == null) repeat(8) { actions.swipe(dir) }   // app que não diz o que rola (jogo, mapa)
+            // app que não diz o que rola (jogo, mapa); na tela inicial não: o deslize abriria as notificações ou a lista de apps
+            if (biggestScrollable() == null && foregroundPkg()?.let { isLauncher(it) } != true) repeat(8) { actions.swipe(dir) }
             return done                                                          // senão: já está no fim (ou no topo)
         }
         actions.scrollToEnd(node, dir)
@@ -840,7 +851,8 @@ class LocalRouter(
         if (device.switchState(what) == on) return "$nice já está $word." to true
         actions.quickSettings()
         var closed = false
-        fun close() { closed = true; dismissShade() }
+        var popup = false             // o botão abriu uma janelinha própria (ver innerSwitch)
+        fun close() { closed = true; if (popup) { actions.back(); Thread.sleep(250) }; dismissShade() }
         try {
             // Sonda o painel enquanto ele abre (antes: 850 ms fixos). Não está na 1ª página: rola o PRÓPRIO painel
             // (antes: deslize no meio da tela, que no tablet pode cair na barra de brilho ou no player).
@@ -882,7 +894,29 @@ class LocalRouter(
             // O que o botão mostra ou o que o Android diz, o que mudar primeiro (o rádio leva um tempo para ligar). No Wi-Fi, só o
             // Android: em alguns o botão apenas desconecta e já aparece como desligado.
             fun state(): Boolean? = device.switchState(what).let { if (it == on || what == "wifi" && it != null) it else shown() }
-            fun waitNew(): Boolean? = waitFor(2000) { state()?.takeIf { it == on } } ?: state()
+            // Em alguns aparelhos (Android 16) o botão só abre uma janelinha, e a chave de verdade está nela: "Usar Bluetooth".
+            fun innerSwitch(): AccessibilityNodeInfo? {
+                val want = names + names.flatMap { listOf("Usar $it", "Usar o $it", "Use $it") }
+                var hit: AccessibilityNodeInfo? = null
+                walkAll(onlyPkg = "com.android.systemui") { n, _ ->
+                    if (hit == null && n.windowId != found.windowId && (n.isCheckable || !stateDesc(n).isNullOrBlank()) &&
+                        ToggleMatch.score(want, *(labelsOf(n) + childText(n)).toTypedArray()) >= 100) hit = n
+                }
+                return hit
+            }
+            fun waitNew(): Boolean? {
+                var end = SystemClock.uptimeMillis() + 2000
+                while (true) {
+                    val s = state()
+                    if (s == on || SystemClock.uptimeMillis() >= end) return s
+                    if (!popup) innerSwitch()?.let { sw ->
+                        popup = true; end = SystemClock.uptimeMillis() + 3000
+                        JLog.i("LOCAL", "Painel rápido: $nice abriu uma janelinha; uso a chave dela")
+                        if (stateOf(sw) != on && !sw.performAction(AccessibilityNodeInfo.ACTION_CLICK)) actions.tapNode(sw)
+                    }
+                    Thread.sleep(100)
+                }
+            }
             if (before == on) {
                 val sure = state() == on          // antes de fechar: depois o botão some
                 close()
@@ -893,7 +927,7 @@ class LocalRouter(
             if (!found.performAction(AccessibilityNodeInfo.ACTION_CLICK)) actions.tapNode(found)
             // Alguns botões passam por "ligando…": espera o estado novo (até 2 s) em vez de 800 ms fixos.
             var after = waitNew()
-            if (after != on && shown() == before) {
+            if (after != on && !popup && shown() == before) {
                 // Nem começou a mudar: o painel ignorou o clique da acessibilidade. Um toque de verdade, uma vez só.
                 JLog.i("LOCAL", "Painel rápido: $nice não reagiu ao clique; toco nele")
                 val r = Rect().also { found.getBoundsInScreen(it) }
