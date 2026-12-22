@@ -2,6 +2,7 @@ package com.wesley.casanatv
 
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * v6: o detector de movimento do vigia da câmera (sem nada do Android: os testes rodam no computador).
@@ -14,12 +15,17 @@ import kotlin.math.max
  * - O relógio da câmera e o que mexe o tempo todo (folhas, uma luz piscando): a faixa de cima (onde fica a data e a hora)
  *   não conta, e um bloco que muda quase sempre fica "mascarado" até sossegar.
  * - Quem para na frente da câmera vira fundo em menos de um minuto (não fica gerando um evento atrás do outro).
+ *
+ * v9: a câmera da garagem tem duas lentes (as duas imagens vêm uma em cima da outra) e a de baixo gira sozinha atrás de
+ * quem passa. A altura acompanha a proporção da câmera (cada lente continua com 128x72); o que mudou de uma imagem para a
+ * outra ([Resultado.agora]) diz se ainda há movimento (antes, a lente virada contava como movimento até o fundo se
+ * acostumar); e [assentar] aceita a cena nova quando o movimento termina.
  */
 class Movimento(
     val largura: Int = 128,
     val altura: Int = 72,
     private val bloco: Int = 8,
-    /** Quantos blocos mudados contam como movimento (são 144 blocos; a faixa de cima não conta). */
+    /** Quantos blocos mudados contam como movimento (são 144 blocos por lente; a faixa de cima não conta). */
     var minBlocos: Int = 2,
     /** As linhas de cima ignoradas (a data e a hora da câmera). */
     private val faixaTopo: Int = 7,
@@ -28,36 +34,58 @@ class Movimento(
 ) {
     class Resultado(
         val movimento: Boolean,
-        /** Quantos blocos mudaram (a "nota" da imagem: mais blocos = mais coisa acontecendo). */
+        /** Quantos blocos estão diferentes do fundo. */
         val blocos: Int,
         /** A parte da imagem que mudou (0 a 1). */
         val fracao: Float,
         /** Mudou a luz da imagem toda (não é movimento). */
         val luz: Boolean,
-    )
+        /** v9: quantos blocos mudaram desde a imagem anterior (0 = nada se mexendo neste instante). */
+        val agora: Int = 0,
+    ) {
+        /**
+         * v9: a nota da foto: muita coisa diferente do fundo (tem alguém) e pouca coisa mudando neste instante (não está
+         * borrada nem com a lente girando).
+         */
+        val nota: Int get() = max(0, blocos * 2 - agora)
+    }
 
     private val n = largura * altura
     private val colunas = largura / bloco
     private val linhas = altura / bloco
     private val fundo = FloatArray(n)
+    private val anterior = ByteArray(n)
     private val contagem = IntArray(colunas * linhas)
+    private val contagemAgora = IntArray(colunas * linhas)
     private val atividade = FloatArray(colunas * linhas)
     private var quadros = 0
     private var seguidos = 0
     private var ajusteRapido = 0
 
-    /** Esquece tudo (a câmera voltou depois de uma pausa: o fundo antigo não vale mais). */
+    /**
+     * O fundo recomeça (a câmera voltou depois de uma pausa: o antigo não vale mais). v9: a máscara fica: o que piscava
+     * antes da pausa continua piscando.
+     */
     fun zerar() {
         quadros = 0
         seguidos = 0
         ajusteRapido = 0
-        atividade.fill(0f)
     }
 
-    fun analisar(lum: ByteArray): Resultado {
+    /** v9: o movimento terminou: a cena de agora (a lente virada, um carro que estacionou) passa a ser o fundo. */
+    fun assentar() {
+        if (quadros == 0) return
+        for (i in 0 until n) fundo[i] = (anterior[i].toInt() and 0xFF).toFloat()
+        seguidos = 0
+        ajusteRapido = 0
+    }
+
+    /** [emEvento] = um movimento em andamento: a máscara não aprende com ele (quem aparece não pode virar "folha"). */
+    fun analisar(lum: ByteArray, emEvento: Boolean = false): Resultado {
         require(lum.size >= n) { "imagem menor que ${largura}x$altura" }
         if (quadros == 0) {
             for (i in 0 until n) fundo[i] = (lum[i].toInt() and 0xFF).toFloat()
+            System.arraycopy(lum, 0, anterior, 0, n)
             quadros = 1
             return Resultado(false, 0, 0f, false)
         }
@@ -65,21 +93,29 @@ class Movimento(
 
         // a diferença média (o ruído da imagem) define o limiar de "mudou"
         var soma = 0L
-        for (i in 0 until n) soma += abs((lum[i].toInt() and 0xFF) - fundo[i].toInt())
+        var somaAgora = 0L
+        for (i in 0 until n) {
+            val v = lum[i].toInt() and 0xFF
+            soma += abs(v - fundo[i].toInt())
+            somaAgora += abs(v - (anterior[i].toInt() and 0xFF))
+        }
         val media = soma.toFloat() / n
         val limiar = max(LIMIAR_MIN, (media * 2.5f + 8f).toInt())
+        val limiarAgora = max(LIMIAR_MIN, (somaAgora.toFloat() / n * 2.5f + 8f).toInt())
 
         contagem.fill(0)
+        contagemAgora.fill(0)
         var mudados = 0
         for (y in 0 until linhas * bloco) {
             val base = y * largura
             val linhaBloco = (y / bloco) * colunas
             for (x in 0 until colunas * bloco) {
-                val d = abs((lum[base + x].toInt() and 0xFF) - fundo[base + x].toInt())
-                if (d > limiar) {
+                val v = lum[base + x].toInt() and 0xFF
+                if (abs(v - fundo[base + x].toInt()) > limiar) {
                     mudados++
                     if (y >= faixaTopo) contagem[linhaBloco + x / bloco]++
                 }
+                if (y >= faixaTopo && abs(v - (anterior[base + x].toInt() and 0xFF)) > limiarAgora) contagemAgora[linhaBloco + x / bloco]++
             }
         }
         val fracao = mudados.toFloat() / n
@@ -87,10 +123,13 @@ class Movimento(
 
         val minPixels = bloco * bloco / 4
         var ativos = 0
+        var agora = 0
         for (b in contagem.indices) {
             val ativo = contagem[b] >= minPixels
-            atividade[b] = atividade[b] * DECAI + (if (ativo) 1f - DECAI else 0f)
-            if (ativo && atividade[b] < MASCARA) ativos++
+            if (!emEvento) atividade[b] = atividade[b] * DECAI + (if (ativo) 1f - DECAI else 0f)
+            if (atividade[b] >= MASCARA) continue
+            if (ativo) ativos++
+            if (contagemAgora[b] >= minPixels / 2) agora++
         }
 
         // o fundo acompanha a cena: depressa depois de uma mudança de luz, devagar enquanto há movimento
@@ -102,10 +141,11 @@ class Movimento(
         }
         if (ajusteRapido > 0) ajusteRapido--
         for (i in 0 until n) fundo[i] += ((lum[i].toInt() and 0xFF) - fundo[i]) * alfa
+        System.arraycopy(lum, 0, anterior, 0, n)
 
         seguidos = if (!luz && ativos >= minBlocos) seguidos + 1 else 0
         val movimento = quadros > aquecimento && seguidos >= 2
-        return Resultado(movimento, if (luz) 0 else ativos, fracao, luz)
+        return Resultado(movimento, if (luz) 0 else ativos, fracao, luz, if (luz) 0 else agora)
     }
 
     companion object {
@@ -118,6 +158,19 @@ class Movimento(
         private const val DECAI = 0.995f
         /** Um bloco ativo em mais de 35% do tempo recente fica mascarado (folhas, luz piscando, chuva fina). */
         private const val MASCARA = 0.35f
+
+        /**
+         * v9: a altura da imagem do detector (128 de largura) para a [proporcao] da câmera (largura / altura), em blocos
+         * inteiros de 8: 16:9 dá 72; a câmera de duas lentes (640x720) dá 144.
+         */
+        fun alturaPara(proporcao: Float): Int =
+            if (proporcao <= 0f) 72 else (((128f / proporcao) / 8f).roundToInt() * 8).coerceIn(64, 192)
+
+        /** v9: as fotos bem separadas (2,5 s) quando o movimento dura; se faltar foto, aceita mais perto (1 s). */
+        fun escolherEspalhadas(candidatas: List<Pair<Long, Int>>, maximo: Int = 3): List<Int> {
+            val longe = escolherFotos(candidatas, maximo, 2_500L)
+            return if (longe.size >= maximo) longe else escolherFotos(candidatas, maximo, 1_000L).let { if (it.size > longe.size) it else longe }
+        }
 
         /**
          * As fotos do evento: a primeira (o começo do movimento) e as de nota mais alta, pelo menos [distanciaMs] longe

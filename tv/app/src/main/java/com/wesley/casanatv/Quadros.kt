@@ -28,6 +28,7 @@ import org.videolan.libvlc.MediaPlayer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.roundToInt
 
 /**
  * v6: as imagens da câmera sem tela, para o vigia. O vídeo (VLC ou ExoPlayer) desenha numa textura do OpenGL e daqui se
@@ -50,7 +51,7 @@ class Quadros(
     /** O player avisou que falhou (null = tudo certo até agora). */
     @Volatile var erro: String? = null
         private set
-    /** Largura / altura da imagem da câmera (16:9 até o player dizer outra coisa). */
+    /** Largura / altura da imagem da câmera (16:9 até o player dizer outra coisa; a de duas lentes dá uns 0,89). */
     @Volatile var proporcao = 16f / 9f
         private set
 
@@ -68,6 +69,9 @@ class Quadros(
     private val fbos = HashMap<Long, IntArray>()
     private val vertices: FloatBuffer = ByteBuffer.allocateDirect(VERTICES.size * 4).order(ByteOrder.nativeOrder())
         .asFloatBuffer().apply { put(VERTICES); position(0) }
+
+    /** v9: a "janela" invisível do VLC já está na proporção da câmera. */
+    private var janelaCerta = false
 
     private var exo: ExoPlayer? = null
     private var lib: LibVLC? = null
@@ -137,6 +141,35 @@ class Quadros(
         quadros++
         ultimoQuadro = System.currentTimeMillis()
     }
+
+    /**
+     * v9: o VLC desenha a imagem inteira dentro da "janela" invisível (com faixas pretas se a proporção for outra) e só
+     * sabe o tamanho do vídeo depois de abrir: aqui a janela fica na proporção da câmera. O ExoPlayer avisa sozinho
+     * (onVideoSizeChanged). Chamado pelo vigia a cada passo; depois de acertar, não faz mais nada.
+     */
+    fun conferirProporcao() {
+        val p = vlc ?: return
+        if (janelaCerta) return
+        val t = try {
+            p.currentVideoTrack
+        } catch (e: Exception) {
+            null
+        } ?: return
+        if (t.width <= 0 || t.height <= 0) return
+        val pixel = if (t.sarNum > 0 && t.sarDen > 0) t.sarNum.toFloat() / t.sarDen else 1f
+        mudarProporcao(t.width * pixel / t.height)
+        val altura = alturaPara(JANELA_L)
+        st?.setDefaultBufferSize(JANELA_L, altura)
+        p.vlcVout.setWindowSize(JANELA_L, altura)
+        janelaCerta = true
+    }
+
+    private fun mudarProporcao(p: Float) {
+        if (p in 0.4f..4f) proporcao = p
+    }
+
+    /** A altura (par) da imagem inteira com [largura] de largura. */
+    fun alturaPara(largura: Int): Int = (largura / proporcao).roundToInt().let { it - it % 2 }.coerceIn(120, 1600)
 
     /**
      * Desenha a imagem atual em [largura] x [altura] e copia para [saida] (RGBA, a primeira linha é a de cima).
@@ -263,7 +296,7 @@ class Quadros(
         p.addListener(object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    proporcao = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                    mudarProporcao(videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
                 }
             }
 

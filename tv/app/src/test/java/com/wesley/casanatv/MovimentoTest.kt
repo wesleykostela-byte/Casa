@@ -111,6 +111,84 @@ class MovimentoTest {
         assertEquals(0, ultimos)
     }
 
+    /** v9: a câmera de duas lentes: 128x144, a lente de baixo (linhas 72 a 143) gira e mostra outra cena. */
+    @Test
+    fun aLenteQueGirouNaoPrendeOMovimento() {
+        val alt = Movimento.alturaPara(640f / 720f)
+        assertEquals(144, alt)
+        val m = Movimento(altura = alt)
+        fun dupla(virada: Int, extra: (ByteArray) -> Unit = {}): ByteArray {
+            val q = ByteArray(w * alt) { i ->
+                val x = i % w
+                val y = i / w
+                val v = if (y < 72) 60 + x / 2 + y else 70 + ((x * 3 + virada * 47) % 120)
+                (v + rnd.nextInt(7) - 3).coerceIn(0, 255).toByte()
+            }
+            extra(q)
+            return q
+        }
+        repeat(40) { assertFalse(m.analisar(dupla(0)).movimento) }
+        // a lente gira em umas 5 imagens e para em outro lugar
+        var viu = false
+        for (v in 1..5) if (m.analisar(dupla(v), emEvento = viu).movimento) viu = true
+        assertTrue(viu)
+        // parada na cena nova: diferente do fundo, mas nada se mexendo agora
+        repeat(6) { i ->
+            val r = m.analisar(dupla(5), emEvento = true)
+            if (i > 0) assertEquals("quadro $i", 0, r.agora)
+            assertTrue(r.blocos > 20)
+        }
+        // o movimento termina: a cena nova vira o fundo e não dispara de novo
+        m.assentar()
+        repeat(60) { assertFalse("quadro $it", m.analisar(dupla(5)).movimento) }
+        // e uma pessoa na lente de baixo continua sendo vista, com movimento "agora"
+        var pessoas = 0
+        for (passo in 0 until 10) {
+            val r = m.analisar(dupla(5) { q -> for (y in 90 until 130) for (x in 10 + passo * 5 until 20 + passo * 5) q[y * w + x] = 5 })
+            if (r.movimento && r.agora > 0) pessoas++
+        }
+        assertTrue("viu $pessoas vezes", pessoas >= 6)
+    }
+
+    @Test
+    fun quemEstaNoEventoNaoViraMascara() {
+        val m = aquecido()
+        // 2 minutos de alguém mexendo no mesmo lugar, dentro de um evento
+        repeat(400) { i -> m.analisar(quadro { retangulo(it, 40, 30, 16, 24, if (i % 2 == 0) 240 else 20) }, emEvento = true) }
+        m.assentar()
+        repeat(20) { m.analisar(quadro()) }
+        var viu = 0
+        repeat(6) { i -> if (m.analisar(quadro { retangulo(it, 40, 30, 16, 24, if (i % 2 == 0) 240 else 20) }).movimento) viu++ }
+        assertTrue("viu $viu vezes", viu >= 3)
+    }
+
+    @Test
+    fun aNotaPrefereAFotoParadaComAlguem() {
+        // com alguém e quase nada mudando (nítida) ganha de "a imagem toda mudando" (a lente girando, borrada)
+        val nitida = Movimento.Resultado(true, 120, 0.4f, false, 6)
+        val girando = Movimento.Resultado(true, 140, 0.5f, false, 130)
+        assertTrue(nitida.nota > girando.nota)
+    }
+
+    @Test
+    fun aAlturaSegueACamera() {
+        assertEquals(72, Movimento.alturaPara(16f / 9f))
+        assertEquals(144, Movimento.alturaPara(8f / 9f))
+        assertEquals(128, Movimento.alturaPara(1f))
+        assertEquals(72, Movimento.alturaPara(0f))
+    }
+
+    @Test
+    fun fotosEspalhadasQuandoDaTempo() {
+        val c = (0..12).map { it * 800L to (if (it == 4 || it == 5) 50 else 10 + it) }
+        val e = Movimento.escolherEspalhadas(c)
+        assertEquals(3, e.size)
+        assertTrue(e.zipWithNext().all { (a, b) -> c[b].first - c[a].first >= 2500L })
+        assertTrue(4 in e)
+        // um movimento curto: as fotos ficam mais juntas, mas não faltam
+        assertEquals(3, Movimento.escolherEspalhadas((0..3).map { it * 1000L to it }).size)
+    }
+
     @Test
     fun escolheAPrimeiraEAsDeNotaMaisAlta() {
         val c = listOf(0L to 2, 700L to 5, 1400L to 9, 2100L to 8, 2800L to 3, 3500L to 7)

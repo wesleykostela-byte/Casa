@@ -282,21 +282,26 @@ class Cameras(private val app: Context) {
         return t
     }
 
+    /** v9: diz também se o BYD está em casa ou longe: assim o Claude não chama o carro da casa de "carro estranho". */
     private fun textoCarro(e: EstadoCarro): String {
-        val agora = System.currentTimeMillis()
         val hh = SimpleDateFormat("HH:mm", ptBR)
-        val sb = StringBuilder("O BYD King da casa")
-        when {
-            e.ligado == true -> {
-                sb.append(" estava ligado")
-                e.velocidade?.takeIf { it > 0 }?.let { sb.append(", a $it km/h") }
-            }
-            e.desligadoEm != null -> sb.append(" estava desligado desde as ").append(hh.format(Date(e.desligadoEm!!)))
-            else -> sb.append(" estava desligado")
+        val sb = StringBuilder("O BYD King da casa ")
+        val longe = (e.casaM ?: 0) > 500
+        if (e.ligado == true) {
+            sb.append("está ligado")
+            e.velocidade?.takeIf { it > 0 }?.let { sb.append(", a $it km/h") }
+        } else {
+            sb.append(if (e.emCasa) "está estacionado em casa, desligado" else "está desligado")
+            e.desligadoEm?.let { sb.append(" desde as ").append(hh.format(Date(it))) }
         }
-        e.lugar?.takeIf { it.isNotBlank() }?.let { sb.append(" (lugar: ").append(it).append(')') }
-        val idade = (agora - e.em) / 60_000L
-        if (idade > 15) sb.append(" (informação de há $idade min)")
+        when {
+            e.emCasa && e.ligado == true -> sb.append(", em casa: pode estar saindo ou chegando agora")
+            e.emCasa -> sb.append(": o carro parado na garagem deve ser ele")
+            longe -> sb.append(", longe de casa (").append(if (e.casaM!! < 1000) "${e.casaM} m" else "${e.casaM!! / 1000} km").append("): um carro nas fotos não é ele")
+        }
+        val idade = (System.currentTimeMillis() - e.em) / 60_000L
+        // desligado, a central dorme e a informação é antiga mesmo: só a do carro ligado envelhece
+        if (idade > 15 && e.ligado == true) sb.append(" (informação de há $idade min, pode ter mudado)")
         return sb.toString()
     }
 
@@ -317,6 +322,7 @@ class Cameras(private val app: Context) {
             .put("analise", if (a != null) "claude" else "sem")
             .put("fotos", fotos.size)
             .put("fotos_t", JSONArray(tempos))
+            .put("melhor", b.melhor.coerceIn(0, fotos.size - 1))
             .put("mini", miniB64)
             .put("bytes", bytes)
         if (portaoTexto.isNotBlank() && System.currentTimeMillis() - portaoEm < 120_000) meta.put("portao", portaoTexto)
@@ -400,8 +406,10 @@ class Cameras(private val app: Context) {
     private fun imagemDoAviso(mini: ByteArray): String? {
         val b = BitmapFactory.decodeByteArray(mini, 0, mini.size) ?: return null
         try {
-            for ((largura, q) in listOf(176 to 55, 160 to 45, 144 to 38, 128 to 32)) {
-                val p = Bitmap.createScaledBitmap(b, largura, (largura * b.height / b.width).coerceAtLeast(2), true)
+            for ((lado, q) in listOf(132 to 55, 120 to 45, 108 to 38, 96 to 32)) {
+                // [lado] = o lado do quadrado com a mesma área: a foto inteira, na proporção da câmera
+                val escala = lado / Math.sqrt(b.width.toDouble() * b.height)
+                val p = Bitmap.createScaledBitmap(b, (b.width * escala).toInt().coerceAtLeast(2), (b.height * escala).toInt().coerceAtLeast(2), true)
                 val j = jpegDe(p, q)
                 if (p !== b) p.recycle()
                 if (j.size <= MAX_FOTO_AVISO) return Base64.getEncoder().encodeToString(j)
@@ -552,9 +560,14 @@ class Cameras(private val app: Context) {
             conteudo.put(Claude.texto("Foto de agora da câmera (${dia.format(Date(agora))}):"))
             conteudo.put(Claude.imagem(it))
         }
+        val byd = try {
+            if (aj.carroPronto) carro.ler()?.let { textoCarro(it) + ".\n\n" } else null
+        } catch (e: Exception) {
+            null
+        }.orEmpty()
         conteudo.put(
             Claude.texto(
-                "Histórico dos últimos 7 dias (id | quando | título | etiquetas | descrição), do mais novo para o mais velho:\n" +
+                byd + "Histórico dos últimos 7 dias (id | quando | título | etiquetas | descrição), do mais novo para o mais velho:\n" +
                     "$linhas\n\nAgora: ${dia.format(Date(agora))}.\nPergunta: $pergunta\nChame a ferramenta responder.",
             ),
         )
@@ -793,14 +806,20 @@ class Cameras(private val app: Context) {
             else -> e.message?.take(120) ?: e.javaClass.simpleName
         }
 
-        private const val SISTEMA_EVENTO = """Você é o vigia da câmera da garagem de uma casa no Brasil. A câmera é fixa e mostra o portão e a garagem. Você recebe as fotos de um mesmo movimento, em ordem de tempo, e o contexto da casa.
-Descreva só o que dá para ver nas fotos, sem inventar, em português do Brasil, com frases curtas.
-O carro da casa é um BYD King (sedã). Use a etiqueta "byd" quando for ele e "carro" para qualquer outro carro.
+        /** v9: a câmera tem duas lentes (vale para os dois pedidos com foto). */
+        private const val DUAS_LENTES = """A câmera tem duas lentes: cada foto traz duas imagens do mesmo instante, uma em cima da outra. A de cima é fixa; a de baixo gira sozinha para seguir quem passa, então a cena dela muda de uma foto para outra e pode sair borrada. Trate as duas como uma cena só e não fale em "imagem de cima" nem "de baixo"."""
+
+        private const val SISTEMA_EVENTO = """Você é o vigia da câmera da garagem de uma casa no Brasil: ela mostra o portão e a garagem. Você recebe as fotos de um mesmo movimento, em ordem de tempo, e o contexto da casa.
+$DUAS_LENTES
+Descreva só o que dá para ver nas fotos, sem inventar, em português do Brasil, com frases curtas. Diga o que aconteceu, sem repetir a hora nem o contexto.
+Carros e motos parados, iguais em todas as fotos, fazem parte da garagem: só ponha a etiqueta de um veículo quando ele estiver chegando, saindo ou com alguém mexendo nele.
+O carro da casa é um BYD King (sedã): use a etiqueta "byd" para ele e "carro" para qualquer outro. Siga o contexto, que diz se o BYD está em casa.
 Use "entrega" quando alguém trouxer ou deixar um pacote, envelope ou comida.
-Use "nada" e relevante=false quando não houver pessoa, animal nem veículo: sombra, mudança de luz, faróis passando na rua, chuva, inseto ou teia perto da lente, folhas, imagem borrada.
+Use "nada" e relevante=false quando não houver pessoa, animal nem veículo em movimento: só a lente girando, sombra, mudança de luz, faróis passando na rua, chuva, inseto ou teia perto da lente, folhas, imagem borrada.
 O título tem no máximo 5 palavras, como "Entregador com pacote", "BYD King chegou", "Pessoa no portão" ou "Gato na garagem"."""
 
         private const val SISTEMA_PERGUNTA = """Você responde perguntas sobre a câmera da garagem da casa do Wesley (o portão e a garagem), em português do Brasil, de forma curta e direta (até 3 frases).
+$DUAS_LENTES
 Use o histórico de eventos e as fotos que vierem junto. Não invente: se o histórico não mostra, diga que não há registro disso.
 O carro da casa é um BYD King. Na lista "eventos", ponha os ids (o número do começo de cada linha do histórico) dos eventos que sustentam a resposta, no máximo 4."""
 

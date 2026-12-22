@@ -10,7 +10,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Future
-import kotlin.math.roundToInt
 
 /**
  * v6: o vigia da câmera. Fica com a imagem leve da câmera aberta (sem tela), olha 3 vezes por segundo se algo se mexeu e,
@@ -28,10 +27,12 @@ class Olho(private val app: Context, private val cameras: Cameras) {
 
     // só usados na thread do vigia
     private var q: Quadros? = null
-    private val detector = Movimento()
-    private val pequeno: ByteBuffer = ByteBuffer.allocateDirect(PL * PA * 4).order(ByteOrder.nativeOrder())
-    private val bytesPequeno = ByteArray(PL * PA * 4)
-    private val cinza = ByteArray((PL / 2) * (PA / 2))
+    private var detector = Movimento()
+    /** A imagem do detector: 256 de largura; a altura segue a proporção da câmera (v9). */
+    private var pa = detector.altura * 2
+    private var pequeno: ByteBuffer = ByteBuffer.allocateDirect(PL * pa * 4).order(ByteOrder.nativeOrder())
+    private var bytesPequeno = ByteArray(PL * pa * 4)
+    private var cinza = ByteArray((PL / 2) * (pa / 2))
     private var grande: ByteBuffer? = null
     private var abertoEm = 0L
     private var proximaTentativa = 0L
@@ -124,11 +125,13 @@ class Olho(private val app: Context, private val cameras: Cameras) {
         }
 
         // o detector olha a imagem pequena
-        if (!qq.ler(PL, PA, pequeno)) return
+        qq.conferirProporcao()
+        prepararDetector(qq.proporcao)
+        if (!qq.ler(PL, pa, pequeno)) return
         pequeno.get(bytesPequeno)
         pequeno.position(0)
-        Movimento.cinzaMetade(bytesPequeno, PL, PA, cinza)
-        val r = detector.analisar(cinza)
+        Movimento.cinzaMetade(bytesPequeno, PL, pa, cinza)
+        val r = detector.analisar(cinza, emEvento = inicio != 0L)
         movimento(qq, agora, r)
 
         // uma pergunta do site quer a foto de agora; e o site aberto quer a foto de agora a cada 5 s
@@ -137,6 +140,22 @@ class Olho(private val app: Context, private val cameras: Cameras) {
             ultimoAgora = agora
             foto(qq)?.let { cameras.mandarAgora(it) }
         }
+    }
+
+    /**
+     * v9: a câmera da garagem tem duas lentes e manda as duas imagens numa só, uma em cima da outra: a imagem do detector
+     * fica na proporção dela, para cada lente ter o mesmo detalhe de uma câmera comum.
+     */
+    private fun prepararDetector(proporcao: Float) {
+        val altura = Movimento.alturaPara(proporcao)
+        if (altura == detector.altura) return
+        detector = Movimento(altura = altura)
+        pa = altura * 2
+        pequeno = ByteBuffer.allocateDirect(PL * pa * 4).order(ByteOrder.nativeOrder())
+        bytesPequeno = ByteArray(PL * pa * 4)
+        cinza = ByteArray((PL / 2) * (pa / 2))
+        inicio = 0L
+        candidatas.clear()
     }
 
     private fun movimento(qq: Quadros, agora: Long, r: Movimento.Resultado) {
@@ -149,13 +168,14 @@ class Olho(private val app: Context, private val cameras: Cameras) {
                 inicio = agora
                 ultimaCandidata = 0L
                 candidatas.clear()
-                candidata(qq, agora, r.blocos)
+                candidata(qq, agora, r.nota)
             }
             return
         }
-        if (r.blocos >= detector.minBlocos) ultimoMov = agora
+        // v9: dura enquanto algo se mexe de uma imagem para a outra (a lente virada para outro lado não conta)
+        if (r.agora >= 1) ultimoMov = agora
         if (agora - inicio <= JANELA_FOTOS_MS && agora - ultimaCandidata >= INTERVALO_FOTOS_MS && candidatas.size < MAX_CANDIDATAS) {
-            candidata(qq, agora, r.blocos)
+            candidata(qq, agora, r.nota)
         }
         if (agora - ultimoMov > FIM_MS || agora - inicio > DURACAO_MAX_MS) terminar(agora)
     }
@@ -172,21 +192,23 @@ class Olho(private val app: Context, private val cameras: Cameras) {
 
     private fun terminar(agora: Long) {
         if (inicio != 0L && candidatas.isNotEmpty()) {
-            val escolha = Movimento.escolherFotos(candidatas.map { it.t to it.nota })
+            val escolha = Movimento.escolherEspalhadas(candidatas.map { it.t to it.nota })
             for (i in candidatas.indices) if (i !in escolha) candidatas[i].jpeg.cancel(false)
             val fotos = escolha.map { candidatas[it] }
             val melhor = fotos.indices.maxByOrNull { fotos[it].nota } ?: 0
-            cameras.novoEvento(Cameras.Bruto(inicio, agora, fotos.map { it.jpeg }, fotos.map { it.t }, melhor))
+            // a duração vai até o último movimento (sem os segundos de espera do fim)
+            cameras.novoEvento(Cameras.Bruto(inicio, ultimoMov.coerceIn(inicio, agora), fotos.map { it.jpeg }, fotos.map { it.t }, melhor))
         }
         inicio = 0L
         candidatas.clear()
+        detector.assentar()
         esperaAte = agora + ESPERA_MS
     }
 
-    /** A imagem atual com 640 de largura (a altura segue a proporção da câmera). */
+    /** A imagem inteira com 640 de largura (a altura segue a proporção da câmera: 720 na de duas lentes). */
     private fun foto(qq: Quadros): Bitmap? {
         val l = FOTO_L
-        val a = (FOTO_L / qq.proporcao).roundToInt().let { it - it % 2 }.coerceIn(240, 640)
+        val a = qq.alturaPara(l)
         val precisa = l * a * 4
         val buf = grande?.takeIf { it.capacity() >= precisa } ?: ByteBuffer.allocateDirect(precisa).order(ByteOrder.nativeOrder()).also { grande = it }
         if (!qq.ler(l, a, buf)) return null
@@ -249,17 +271,16 @@ class Olho(private val app: Context, private val cameras: Cameras) {
 
     companion object {
         private const val PASSO_MS = 300L
-        /** A imagem do detector (vira 128x72 em cinza). */
+        /** A largura da imagem do detector (vira 128 em cinza). */
         private const val PL = 256
-        private const val PA = 144
         private const val FOTO_L = 640
         private const val AGORA_MS = 5_000L
-        /** As fotos do movimento: uma a cada 0,7 s nos primeiros 8 s (até 12). */
-        private const val INTERVALO_FOTOS_MS = 700L
-        private const val JANELA_FOTOS_MS = 8_000L
-        private const val MAX_CANDIDATAS = 12
-        /** O movimento termina depois de 4 s parado, ou com 1 min; um novo só começa 15 s depois. */
-        private const val FIM_MS = 4_000L
+        /** As fotos do movimento: uma a cada 0,8 s nos primeiros 12 s (até 15; a lente de baixo leva uns segundos para virar). */
+        private const val INTERVALO_FOTOS_MS = 800L
+        private const val JANELA_FOTOS_MS = 12_000L
+        private const val MAX_CANDIDATAS = 15
+        /** O movimento termina depois de 5 s parado, ou com 1 min; um novo só começa 15 s depois. */
+        private const val FIM_MS = 5_000L
         private const val DURACAO_MAX_MS = 60_000L
         private const val ESPERA_MS = 15_000L
     }
