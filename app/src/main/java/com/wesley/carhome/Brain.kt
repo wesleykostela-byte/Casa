@@ -413,6 +413,8 @@ object Brain {
             val trigger = garenTrigger(p)
             val state = readForPress(t, id, trigger)
             if (trigger == null) {
+                // v128: a nuvem nem disse quais são os comandos do portão (falhou): se a TV de casa ficar de pé, vai por ela
+                if (p.funcs.isEmpty()) lateHouse(java.io.IOException("sem a lista de comandos do portão"), { close }, ::touch)?.let { return it }
                 // outro módulo (sem o botão único do Garen): o caminho da voz, na direção que o sensor indicar
                 val sensor = state.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
                 val close = (sensor?.value as? Boolean) ?: (!lastCommandClose && System.currentTimeMillis() - lastCommandAt in 0 until 10 * 60_000L)
@@ -516,7 +518,9 @@ object Brain {
      */
     private fun lateHouse(e: Exception, close: () -> Boolean, block: (GateVia, String, Map<String, Any?>) -> String): String? {
         if (!PortaoCasa.configured || e is GateMoved) return null
-        if (commandSent && e !is TuyaClient.TuyaException) return null      // pode ter saído: nunca por outro caminho
+        // pode ter saído: nunca por outro caminho (recusado pela Tuya, ou sem conexão com ela, com certeza não saiu)
+        val out = commandSent && e !is TuyaClient.TuyaException && e !is java.net.UnknownHostException && e !is java.net.ConnectException
+        if (out) return null
         if (!PortaoCasa.waitReady(LATE_HOUSE_MS)) return null
         Registro.i("portão", "a nuvem da Tuya falhou (${e.message}): tento pela TV de casa")
         commandSent = false
@@ -572,6 +576,8 @@ object Brain {
             // abre e fecha) e gate1_fca / gate1_fcf são os fins de curso.
             val trigger = garenTrigger(p)
             if (trigger != null) return garenGate(CloudVia(t, id), trigger, state, close, done)
+            // v128: a nuvem nem disse quais são os comandos (falhou): a TV de casa, se ficar de pé, sabe
+            if (p.funcs.isEmpty()) lateHouse(java.io.IOException("sem a lista de comandos do portão"), { close }, viaHouse)?.let { return it }
 
             // Se o módulo tem sensor de portão aberto/fechado, não aciona à toa
             // (o mesmo pulso abre e fecha: acionar "abrir" com o portão aberto fecharia).

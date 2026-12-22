@@ -78,11 +78,16 @@ class V128Test {
         cfg.cameraBridge = "127.0.0.1:8554"
         if (tvOn) turnOnTv(cfg)
         Brain.reload(app)
-        Brain::class.java.getDeclaredField("lastCommandAt").apply { isAccessible = true }.setLong(null, 0L)
-        Brain::class.java.getDeclaredField("lastRefusal").apply { isAccessible = true }.set(null, null)
+        field("lastCommandAt").setLong(null, 0L)
+        field("lastRefusal").set(null, null)
+        // o acompanhamento de um comando de outro teste (dura um minuto) para aqui
+        field("watchSeq").setInt(null, field("watchSeq").getInt(null) + 1)
+        field("watching").setBoolean(null, false)
         if (tvOn) assertTrue("a TV de casa responde", PortaoCasa.waitReady(5_000L))
         return cfg
     }
+
+    private fun field(name: String) = Brain::class.java.getDeclaredField(name).apply { isAccessible = true }
 
     private fun turnOnTv(cfg: Config, port: Int = 0) {
         val key = PortaoFio.chave(cfg.tuyaClientId, cfg.tuyaSecret, cfg.gateDeviceId)
@@ -193,6 +198,17 @@ class V128Test {
         assertEquals("Portão acionado.", Brain.doGateRemote())
         assertEquals(1, casa.pulsos.get())
         assertEquals(0, t.pulses)
+    }
+
+    /** Sem internet até a Tuya (o endereço dela nem existe): o comando com certeza não saiu, e a TV de casa resolve. */
+    @Test
+    fun semInternetAteATuya() = TuyaDeMentira().use { t ->
+        val cfg = ready(t, tvOn = false)
+        cfg.tuyaBaseUrl = "http://127.0.0.1:1"
+        turnOnTv(cfg)
+        Brain.reload(app)
+        assertEquals("Abrindo o portão.", Brain.doGate(close = false))
+        assertEquals(1, casa.pulsos.get())
     }
 
     /** Longe de casa e sem liberar: nem pela TV. A trava é do carro e vem antes de tudo. */
