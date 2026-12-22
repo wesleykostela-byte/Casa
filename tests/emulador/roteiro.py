@@ -832,8 +832,9 @@ def parte_voz():
 
     # ditado (na página inicial: o app reabre na última tela, que pode não ter a busca)
     configuracoes()
+    espera_ate(visivel("pesquis"), 15, 1)
     cmd("toca em pesquisar")
-    time.sleep(2.5)
+    espera_ate(visivel("editável"), 15, 1)
     diz("    campo:", re.findall(r"[^\n]*editável[^\n]*", tela()[1])[:2])
     dita("voz: modo ditado", "modo ditado", r"LOCAL: Dictation.*→ ok")
     time.sleep(.5)
@@ -1410,6 +1411,7 @@ def parte_gemini():
 
     # --- digitar e completar (log de 22/12 12:16)
     configuracoes()
+    espera_ate(visivel("pesquis"), 15, 1)
     cmd("toca em pesquisar")
     espera_ate(visivel("editável"), 20, 1)
     m = marca_calma()
@@ -1432,7 +1434,7 @@ def parte_gemini():
         pedido.append(t)
         i = acha(t, r"editável")
         return {"itens": [("tool", "type_text", {"id": i, "text": "Isso é um teste digitado pelo Jarvis do tablet", "submit": False}), fim("Completei")]}
-    claude.roteiro(completa)
+    claude.roteiro(completa, completa)          # o segundo é para o emulador lento, em que o app recusa um campo que demorou a responder
     i = g.pede("Depois disso é um teste, complementa falando que é digitado pelo Jarvis do tablet.", "Completa o texto digitado dizendo que é digitado pelo Jarvis do tablet")
     g.resposta(i, 20)
     time.sleep(.6)

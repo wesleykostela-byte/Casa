@@ -65,6 +65,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
     private var sessionReady = false              // já veio onReadyForSpeech nesta sessão
     private var startCalledAt = 0L
     private var cancelAt = 0L                     // último cancelamento NOSSO (para ignorar o ERROR_CLIENT que vem depois)
+    private var swapAt = 0L                       // última troca de reconhecedor
     private var errorsInRow = 0
     private var busyInRow = 0
     @Volatile private var lastSpeechAt = 0L
@@ -249,7 +250,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
 
     private fun destroyRec() {
         val r = rec ?: return
-        rec = null; ear = null
+        rec = null; ear = null; swapAt = now()
         try { r.cancel() } catch (_: Exception) {}
         try { r.destroy() } catch (_: Exception) {}
     }
@@ -611,8 +612,11 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
      */
     private fun onRecognizerError(error: Int) {
         val t = now()
-        // eco do nosso cancel(). Com a sessão nova já aberta não é mais eco: ignorar deixava a escuta surda por 90 s.
-        if (error == SpeechRecognizer.ERROR_CLIENT && t - cancelAt < 800 && !(listening && sessionReady)) return
+        // Eco do que nós fizemos: o cancel() dá "cliente", e desligar o reconhecedor antigo dá "caiu" no novo, que continua bom (se
+        // não estiver, o watch o reabre). Com o microfone novo já aberto não é mais eco: ignorar deixava a escuta surda por 90 s.
+        val open = listening && sessionReady
+        if (error == SpeechRecognizer.ERROR_CLIENT && t - cancelAt < 800 && !open) return
+        if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && t - maxOf(cancelAt, swapAt) < 1_500 && !open) return
         if (!listening && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) return
         listening = false
         cancelEarly(); main.removeCallbacks(segmentStall)
