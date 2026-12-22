@@ -2,6 +2,22 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 126: o modo voz pede para repetir em vez de fechar
+
+Registro do Wesley de 21/12 ("falo as coisas e ele fecha, falo e não entende"): 18 tentativas pela janelinha, 9 voltaram
+"não entendeu" do reconhecimento do Google, e com o modo live desligado a janelinha fechava na hora. Às 18:38 o começo da
+frase se perdeu ("na br-364 na data de hoje"); "imagens da garagem" foi para o Claude, que disse não ter câmera.
+- **Não entendeu: pede para repetir.** "Não entendi. Pode repetir?" e ouve de novo, até 2 vezes; ninguém falou: "Não ouvi. Pode
+  falar.", 1 vez. Só depois se despede. Vale com o modo live desligado (com ele ligado, continua como antes).
+- **O que apareceu no meio vale.** Quando o Google não fecha a frase (não entendeu ou voltou sem texto), o que ele já tinha
+  mostrado na janelinha enquanto você falava segue como pedido.
+- **Pausas:** o pedido ao reconhecedor espera 1,5 s de silêncio para encerrar a vez (o Google pode não seguir).
+- **O microfone no registro:** a cada vez de ouvir, quanto levou para ficar pronto, se você já estava falando quando ele abriu
+  (o começo se perde) e o pico do volume da voz. Não há como aumentar o ganho do microfone pelo app (o reconhecimento é o do
+  Google, e a central não deixa mexer); a "Sensibilidade" de Configurações é a do filtro para interromper a voz do Jarvis.
+- **A câmera por mais frases:** "imagens/imagem/vídeo da garagem", "câmera do portão", "mostra o portão", "ver o portão",
+  "abre a câmera" ("liga a câmera de ré" continua sendo a do carro), e o Claude ganhou a ferramenta camera_da_garagem.
+
 ## Versão 125: a câmera abre sozinha com o portão, e o Tailscale liga sozinho
 
 Pedidos do Wesley em 20/12, depois de a câmera funcionar pela ponte na Starlink e no 4G do carro.

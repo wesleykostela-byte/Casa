@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
@@ -64,6 +65,19 @@ class OverlayService : Service() {
     /** v117: a última resposta desta conversa terminou perguntando (a despedida fica mais estrita, veja [Conversa.goodbye]). */
     private var lastAskedBack = false
     private var retries = 0
+    /**
+     * v126 (registro de 21/12: 9 de 18 tentativas voltaram "não entendeu" e a janelinha fechava na hora, com o modo live
+     * desligado): quantas vezes nesta conversa ela já pediu para repetir. Até [MAX_MISSES] ("não entendeu") ou
+     * [MAX_SILENT] ("ninguém falou") antes de se despedir.
+     */
+    private var misses = 0
+    /** v126: o que o reconhecedor já mostrou enquanto você falava (vale se ele não fechar a frase). */
+    private var lastPartial = ""
+    /** v126: as medidas desta vez de ouvir (para o registro: o microfone estava pronto? a voz chegou alta?). */
+    private var listenAt = 0L
+    private var readyAt = 0L
+    private var speechAt = 0L
+    private var peakDb = -100f
     /** v92: o "fechar" ouvido sozinho, esperando o resto da frase ("portão"); null = nada esperando. */
     private var pendingClose: String? = null
     private var pendingCloseUntil = 0L
@@ -134,6 +148,7 @@ class OverlayService : Service() {
         Brain.forgetWorkAsk()
         busy = true
         lastActivity = System.currentTimeMillis()
+        misses = 0
         holdAudio()
         if (question != null) {
             // o app pergunta (ex.: chegando em casa): fala a pergunta e depois ouve a resposta
@@ -213,6 +228,12 @@ class OverlayService : Service() {
             recognizer = it
         }
         try {
+            // v126: as medidas desta vez (e o que for aparecendo enquanto você fala)
+            lastPartial = ""
+            listenAt = SystemClock.elapsedRealtime()
+            readyAt = 0L
+            speechAt = 0L
+            peakDb = -100f
             // v100: com o que você vai falando aparecendo na janelinha, como no vídeo
             rec.startListening(MainActivity.speechIntent(this).putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
             listeningNow = true
@@ -228,11 +249,52 @@ class OverlayService : Service() {
             if (!busy || speakingNow) return
             retries = 0
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+            logMic("entendeu")
             if (text.isNullOrBlank()) {
+                // v126: sem o texto final, vale o que ele já tinha ouvido no meio
+                usablePartial(lastPartial)?.let { p ->
+                    Registro.i("janelinha", "reconhecimento de voz: voltou sem texto; usei o que ouviu no meio: \"$p\"")
+                    handleHeard(p)
+                    return
+                }
                 Registro.i("janelinha", "reconhecimento de voz: voltou sem texto")
                 keepListeningOrClose(SpeechRecognizer.ERROR_NO_MATCH)
                 return
             }
+            handleHeard(text)
+        }
+
+        override fun onError(error: Int) {
+            listeningNow = false
+            Registro.i("janelinha", "reconhecimento de voz: ${errorName(error)}")
+            logMic("não entendeu")
+            // cancelado para a voz falar (resposta do Jarvis do trabalho): não é erro
+            if (!busy || speakingNow) return
+            if (externalReady()) { speakExternal(); return }
+            // v126: o Google não fechou a frase, mas já tinha mostrado o que ouviu no meio: vale isso
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                usablePartial(lastPartial)?.let { p ->
+                    Registro.i("janelinha", "o reconhecedor não fechou a frase; usei o que ouviu no meio: \"$p\"")
+                    handleHeard(p)
+                    return
+                }
+            }
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> keepListeningOrClose(error)
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
+                    // o reconhecedor ainda estava fechando a vez anterior: tenta de novo daqui a pouco
+                    if (retries++ < 4) main.postDelayed({ if (canListen()) listen() }, 500) else keepListeningOrClose(error)
+                }
+                else -> {
+                    show("Microfone", MainActivity.speechError(error).replace("Toque no microfone quando quiser falar.", "Chame de novo quando quiser."), OrbArt.Mode.IDLE)
+                    main.postDelayed(hide, 2200)
+                }
+            }
+        }
+
+        /** v126: o que foi ouvido (o resultado final, ou o do meio quando o final não veio) segue como pedido. */
+        private fun handleHeard(text: String) {
+            misses = 0
             lastActivity = System.currentTimeMillis()
             // v92: o "fechar" que ficou esperando o resto ("fechar" + pausa + "portão" chega em duas vezes): junta
             val start = pendingClose?.takeIf { System.currentTimeMillis() < pendingCloseUntil }
@@ -269,29 +331,16 @@ class OverlayService : Service() {
             think(said)
         }
 
-        override fun onError(error: Int) {
-            listeningNow = false
-            Registro.i("janelinha", "reconhecimento de voz: ${errorName(error)}")
-            // cancelado para a voz falar (resposta do Jarvis do trabalho): não é erro
-            if (!busy || speakingNow) return
-            if (externalReady()) { speakExternal(); return }
-            when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> keepListeningOrClose(error)
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
-                    // o reconhecedor ainda estava fechando a vez anterior: tenta de novo daqui a pouco
-                    if (retries++ < 4) main.postDelayed({ if (canListen()) listen() }, 500) else keepListeningOrClose(error)
-                }
-                else -> {
-                    show("Microfone", MainActivity.speechError(error).replace("Toque no microfone quando quiser falar.", "Chame de novo quando quiser."), OrbArt.Mode.IDLE)
-                    main.postDelayed(hide, 2200)
-                }
-            }
+        override fun onReadyForSpeech(params: Bundle?) { readyAt = SystemClock.elapsedRealtime() }
+        override fun onBeginningOfSpeech() {
+            lastActivity = System.currentTimeMillis()
+            speechAt = SystemClock.elapsedRealtime()
         }
-
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() { lastActivity = System.currentTimeMillis() }
-        // v100: a bolinha cresce com a sua voz
-        override fun onRmsChanged(rmsdB: Float) { orb?.setLevel(rmsdB) }
+        // v100: a bolinha cresce com a sua voz (v126: e o pico vai para o registro)
+        override fun onRmsChanged(rmsdB: Float) {
+            orb?.setLevel(rmsdB)
+            if (rmsdB > peakDb) peakDb = rmsdB
+        }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {
             // fica na tela o que já foi ouvido (as dicas de "toque para encerrar" saem)
@@ -301,7 +350,10 @@ class OverlayService : Service() {
         override fun onPartialResults(partialResults: Bundle?) {
             if (!listeningNow || !busy) return
             val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-            if (!heard.isNullOrBlank()) body?.let { it.text = "“$heard”"; it.visibility = android.view.View.VISIBLE }
+            if (!heard.isNullOrBlank()) {
+                lastPartial = heard
+                body?.let { it.text = "“$heard”"; it.visibility = android.view.View.VISIBLE }
+            }
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
@@ -352,9 +404,34 @@ class OverlayService : Service() {
             show(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada" else "Não entendi", "Pode responder, ou toque para encerrar.")
             main.postDelayed({ if (canListen()) listen() }, 400)
         } else {
+            // v126: antes de se despedir, pede para repetir (até 2 vezes quando não entendeu, 1 quando ninguém falou)
+            val prompt = retryPrompt(error, misses)
+            if (prompt != null) {
+                misses++
+                Registro.i("janelinha", "pedi para repetir ($misses): \"$prompt\"")
+                sayThenListen(prompt)
+                return
+            }
             show("Até mais", "", OrbArt.Mode.IDLE)
             main.postDelayed(hide, 700)
         }
+    }
+
+    /** v126: fala [text] (curto) e volta a ouvir. */
+    private fun sayThenListen(text: String) {
+        show("Jarvis", text, OrbArt.Mode.SPEAKING)
+        closeAfterSpeech = false
+        lastActivity = System.currentTimeMillis()
+        val spoke = voice?.speak(text, UTT, flush = true) == true
+        if (spoke) speakingNow = true
+        else main.postDelayed({ if (canListen()) listen() }, 900)
+    }
+
+    /** v126: as medidas desta vez de ouvir, no registro (para saber se a voz chega baixa ou se o começo se perdeu). */
+    private fun logMic(how: String) {
+        if (listenAt == 0L) return
+        Registro.i("janelinha", micLine(how, listenAt, readyAt, speechAt, peakDb))
+        listenAt = 0L
     }
 
 
@@ -655,6 +732,39 @@ class OverlayService : Service() {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     companion object {
+        /** v126: quantas vezes ela pede para repetir quando não entendeu (e quando ninguém falou) antes de se despedir. */
+        const val MAX_MISSES = 2
+        const val MAX_SILENT = 1
+
+        /**
+         * v126: a frase para pedir de novo (null = já pediu o bastante: se despede). "Não entendeu" pede até [MAX_MISSES]
+         * vezes; "ninguém falou", [MAX_SILENT].
+         */
+        internal fun retryPrompt(error: Int, misses: Int): String? = when {
+            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> if (misses < MAX_SILENT) "Não ouvi. Pode falar." else null
+            misses < MAX_MISSES -> "Não entendi. Pode repetir?"
+            else -> null
+        }
+
+        /** v126: o que o reconhecedor mostrou no meio serve como pedido? (pelo menos 3 letras) */
+        internal fun usablePartial(p: String?): String? = p?.trim()?.takeIf { t -> t.count { it.isLetterOrDigit() } >= 3 }
+
+        /**
+         * v126: a linha do registro de cada vez de ouvir: quanto o microfone levou para ficar pronto, quando você começou a
+         * falar e o pico do volume da voz (o Google mede de uns -2 dB, silêncio, a uns 10 dB, voz alta perto do microfone).
+         */
+        internal fun micLine(how: String, listenAt: Long, readyAt: Long, speechAt: Long, peakDb: Float): String {
+            val ready = if (readyAt > 0) "pronto em ${readyAt - listenAt} ms" else "sem aviso de pronto"
+            val start = when {
+                speechAt == 0L -> "a fala não começou"
+                readyAt > 0 && speechAt - readyAt < 150 -> "você já estava falando quando o microfone abriu (o começo pode ter se perdido)"
+                readyAt > 0 -> "a fala começou ${speechAt - readyAt} ms depois de pronto"
+                else -> "a fala começou em ${speechAt - listenAt} ms"
+            }
+            val peak = if (peakDb > -100f) "pico da voz ${"%.1f".format(java.util.Locale.US, peakDb)} dB" else "sem volume medido"
+            return "microfone ($how): $ready; $start; $peak"
+        }
+
         /** true enquanto a janelinha de voz está aberta. */
         @Volatile var running = false
         @Volatile private var instance: OverlayService? = null

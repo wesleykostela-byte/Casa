@@ -1193,7 +1193,13 @@ class MainActivity : AppCompatActivity() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
+                // v126: espera um pouco mais nas pausas antes de encerrar a vez (o Google pode não seguir: não atrapalha)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_MS)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_MS)
             }
+
+        /** v126: o silêncio que encerra a sua vez de falar (as pausas no meio da frase não cortam). */
+        const val SILENCE_MS = 1_500L
 
         /** O último tamanho anotado (para não repetir a cada volta para a tela). */
         @Volatile private var areaLogged: String? = null
