@@ -243,13 +243,13 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         }
         if (r == null) { rec = null; return }
         recOnDevice = od && !onDeviceBroken
-        r.setRecognitionListener(listener)
+        r.setRecognitionListener(Ear().also { ear = it })
         rec = r
     }
 
     private fun destroyRec() {
         val r = rec ?: return
-        rec = null
+        rec = null; ear = null
         try { r.cancel() } catch (_: Exception) {}
         try { r.destroy() } catch (_: Exception) {}
     }
@@ -283,7 +283,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         val r = rec ?: run { create(); rec } ?: run { hard(-1, 1500, recreate = true); return }
         val barge = speakingText != null
         val seg = segmentedEnabled && !barge && Build.VERSION.SDK_INT >= 33 && segmentedOk != false
-        sessionSegmented = seg; sessionReady = false
+        sessionSegmented = seg; sessionReady = false; talkingAt = 0L
         segmentEarlyText = null; segmentFiredEarly = false
         if (muteBeep) muteBeepNow()
         listening = true
@@ -293,15 +293,20 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         catch (e: Exception) { listening = false; unmuteBeep(); hard(-2, 500, recreate = true); return }
         newsAt = startCalledAt
         main.postDelayed({ watch(seq) }, READY_LIMIT_MS)
-        if (seg) main.postDelayed({
-            // Rede de segurança: sessão segmentada que nunca termina impediria o desligamento por inatividade.
-            if (seq == sessionSeq && listening && sessionSegmented) { cancelOwn(); restart(40) }
-        }, SEGMENTED_SESSION_MS + 30_000)
+        if (seg) main.postDelayed({ renew(seq) }, renewMs)
+    }
+
+    /** Rede de segurança: sessão segmentada que nunca termina impediria o desligamento por inatividade. Espera a frase que está no meio. */
+    private fun renew(seq: Int) {
+        if (seq != sessionSeq || !listening || !sessionSegmented) return
+        if (talkingAt > 0 && now() - talkingAt < 3_000) { main.postDelayed({ renew(seq) }, 300); return }
+        cancelOwn(); restart(40)
     }
 
     private var runGen = 0
     private var sessionSeq = 0
     private var newsAt = 0L                       // última notícia do reconhecedor nesta sessão (pronto, parcial, nível da voz…)
+    private var talkingAt = 0L                    // última notícia da frase que está no meio (0 = nenhuma)
 
     /**
      * O reconhecedor pode ficar mudo: nem abre o microfone, nem dá erro (o app do Google acabou de se atualizar, travou…). Sem
@@ -474,9 +479,14 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
 
     // =====================================================================================================  ouvinte
 
-    private val listener = object : RecognitionListener {
+    /** O ouvinte do reconhecedor em uso. O que acabamos de trocar ainda se despede ("caiu"), e isso não é notícia do novo. */
+    private var ear: Ear? = null
+
+    private inner class Ear : RecognitionListener {
+        private val old get() = ear !== this
+
         override fun onReadyForSpeech(params: Bundle?) {
-            if (!listening) return
+            if (old || !listening) return
             sessionReady = true; newsAt = now()
             errorsInRow = 0; busyInRow = 0
             val lat = now() - startCalledAt
@@ -485,15 +495,15 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
             val token = muteToken
             main.postDelayed({ if (token == muteToken) unmuteBeep() }, 250)
         }
-        override fun onBeginningOfSpeech() { lastSpeechAt = now(); newsAt = lastSpeechAt }
-        override fun onRmsChanged(rmsdB: Float) { newsAt = now() }
+        override fun onBeginningOfSpeech() { if (old) return; lastSpeechAt = now(); newsAt = lastSpeechAt; talkingAt = lastSpeechAt }
+        override fun onRmsChanged(rmsdB: Float) { if (!old) newsAt = now() }
         override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() { newsAt = now() }
+        override fun onEndOfSpeech() { if (!old) newsAt = now() }
         override fun onEvent(eventType: Int, params: Bundle?) {}
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (!listening) return
-            newsAt = now()
+            if (old || !listening) return
+            newsAt = now(); talkingAt = newsAt
             val t = first(partialResults) ?: return
             if (speakingText != null) {
                 if (isBargeStop(t)) { stopForBargeIn(t) }
@@ -508,7 +518,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         }
 
         override fun onSegmentResults(segmentResults: Bundle) {
-            if (!listening) return
+            if (old || !listening) return
+            talkingAt = 0L
             if (segmentedOk != true) { segmentedOk = true; cb.onEngine("Sessão segmentada ativa (${engineName()})") }
             cancelEarly(); main.removeCallbacks(segmentStall)
             if (lastPartialAt > 0) {
@@ -526,14 +537,14 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         }
 
         override fun onEndOfSegmentedSession() {
-            if (!listening) return
+            if (old || !listening) return
             listening = false
             cancelEarly(); main.removeCallbacks(segmentStall)
             restart(30)
         }
 
         override fun onResults(results: Bundle?) {
-            if (!listening) return
+            if (old || !listening) return
             listening = false
             cancelEarly(); main.removeCallbacks(segmentStall)
             if (sessionSegmented && segmentedOk == null) {
@@ -550,7 +561,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
             restart(30)
         }
 
-        override fun onError(error: Int) { onRecognizerError(error) }
+        override fun onError(error: Int) { if (!old) onRecognizerError(error) }
     }
 
     private var lastPartial: String? = null
@@ -598,9 +609,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
      */
     private fun onRecognizerError(error: Int) {
         val t = now()
-        if (error == SpeechRecognizer.ERROR_CLIENT && t - cancelAt < 800) return   // eco do nosso cancel()
-        // o reconhecedor que acabamos de trocar ainda se despede ("caiu"): não é o novo (se for, o watch reabre em 4 s)
-        if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && t - cancelAt < 1_500) return
+        // eco do nosso cancel(). Com a sessão nova já aberta não é mais eco: ignorar deixava a escuta surda por 90 s.
+        if (error == SpeechRecognizer.ERROR_CLIENT && t - cancelAt < 800 && !(listening && sessionReady)) return
         if (!listening && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) return
         listening = false
         cancelEarly(); main.removeCallbacks(segmentStall)
@@ -765,6 +775,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         const val IDLE_LIMIT_MS = 5 * 60_000L
         /** Duração mínima pedida para a sessão segmentada (depois dela, a sessão termina e recomeça). */
         const val SEGMENTED_SESSION_MS = 60_000L
+        /** Sessão segmentada que passou disto sem terminar é trocada (só o teste no emulador encurta). */
+        @Volatile var renewMs = SEGMENTED_SESSION_MS + 30_000L
         /** Sem o "pode falar" do reconhecedor por este tempo, ele travou (o normal é menos de 1 s; frio, uns 2 a 3 s). */
         private const val READY_LIMIT_MS = 4_000L
         /** Com o microfone aberto e sem notícia nenhuma (no silêncio ele mesmo encerra em uns 5 s). */

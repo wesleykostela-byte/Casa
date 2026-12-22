@@ -701,6 +701,17 @@ def reconhecedor_mudo(modo):
     b = log.espera("OUVIDO sessão", 20, log.linhas.index(a)) if a else None
     anota("voz (%s): reconhecedor travado é reaberto" % modo, bool(b), "surdo por %s ms" % entre(a, b), m)
     dita("voz (%s): obedece depois do reconhecedor travado" % modo, "tela inicial", r"LOCAL: Global\(action=home\).*→ ok", app("launcher"))
+    # o que foi reaberto cai logo em seguida: até a v1.0.17 o aviso passava por despedida do anterior, e eram 90 s sem ouvir
+    m = log.marca()
+    manda("ouvido", json.dumps({"mudas": 1}))
+    time.sleep(.3)
+    manda("fala", json.dumps([[50, "x", 7]]))
+    a = log.espera("OUVIDO muda", 12, m)
+    manda("fala", json.dumps([[50, "x", 11]]))             # fica na fila e toca assim que a sessão nova abrir
+    b = log.espera("OUVIDO fala começou", 20, log.linhas.index(a)) if a else None
+    c = log.espera("OUVIDO sessão", 12, log.linhas.index(b)) if b else None
+    anota("voz (%s): reaberto que cai logo em seguida volta" % modo, bool(c), "surdo por %s ms" % entre(b, c), m)
+    dita("voz (%s): e obedece" % modo, "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"))
 
 
 def parte_voz():
@@ -783,6 +794,22 @@ def parte_voz():
         time.sleep(.4)
     dita("voz: continua obedecendo depois dos erros", "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"))
     reconhecedor_mudo("sessão longa")
+
+    # a troca da sessão longa (a cada 90 s; aqui, 4) não corta a frase que está no meio
+    cmd("tela inicial")
+    manda("troca_sessao", "4000")
+    m = log.marca()
+    manda("fala", json.dumps([[50, "x", 7]]))               # começa uma sessão nova, já com os 4 s
+    a = log.espera("OUVIDO sessão", 12, m)
+    time.sleep(max(0, 2.6 - (time.time() - a[0])) if a else 0)
+    m = fala("abre o relógio agora mesmo por favor jarvis", ms_palavra=300, fim_ms=600)
+    r = log.espera("LOCAL: OpenApp.*→ ok", 12, m)
+    s = log.espera("OUVIDO sessão", 12, m)
+    perdeu = any("fala perdida" in x[2] for x in log.trecho(m))
+    anota("voz: a troca da sessão longa não corta a frase", bool(r and s) and not perdeu, "%s · sessão nova: %s · fala perdida: %s" % (r and r[2], bool(s), perdeu), m)
+    manda("troca_sessao", "90000")
+    manda("fala", json.dumps([[50, "x", 7]]))
+    time.sleep(1.5)
 
     # segunda hipótese do reconhecedor
     cmd("tela inicial")

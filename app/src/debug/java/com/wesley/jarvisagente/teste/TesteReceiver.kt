@@ -11,6 +11,7 @@ import com.wesley.jarvisagente.GeminiLive
 import com.wesley.jarvisagente.History
 import com.wesley.jarvisagente.Prefs
 import com.wesley.jarvisagente.ScreenReader
+import com.wesley.jarvisagente.VoiceSession
 import org.json.JSONObject
 
 /**
@@ -27,6 +28,7 @@ class TesteReceiver : BroadcastReceiver() {
             "fala" -> OuvidoFalso.falar(t)
             "ouvido" -> OuvidoFalso.ajustar(JSONObject(t))
             "esvazia" -> OuvidoFalso.esvaziar()
+            "troca_sessao" -> { VoiceSession.renewMs = t.toLong(); log("TROCA $t") }
             "api" -> { AnthropicClient.base = t; log("API $t") }
             "gemini" -> { GeminiLive.base = t; log("GEMINI $t") }
             "pref" -> {
