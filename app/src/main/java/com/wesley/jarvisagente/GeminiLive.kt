@@ -489,13 +489,15 @@ class GeminiLive(
 
     /**
      * Espera o resto de uma frase que parou no meio. Enquanto houver voz (no microfone ou no texto que chega), continua esperando;
-     * com [REST_QUIET_MS] de silêncio, faz com o que tem. false = o resto chegou e outro pedido já levou esta frase.
+     * depois de um silêncio, faz com o que tem. false = o resto chegou e outro pedido já levou esta frase.
      */
     private fun waitRest(job: Job): Boolean {
+        // O microfone ouviu esta frase? Então dá para confiar nele para saber se a pessoa voltou a falar; senão, espera mais.
+        val quiet = if (meter.lastAt > 0 && job.createdAt - meter.lastAt < 3_000) REST_QUIET_MS else REST_BLIND_MS
         try {
             while (active && !job.superseded) {
                 val t = now()
-                if (t - maxOf(job.createdAt, meter.lastAt, lastUserSpeechAt) >= REST_QUIET_MS || t - job.createdAt >= REST_MAX_MS) break
+                if (t - maxOf(job.createdAt, meter.lastAt, lastUserSpeechAt) >= quiet || t - job.createdAt >= REST_MAX_MS) break
                 Thread.sleep(40)
             }
         } catch (_: InterruptedException) { return false }
@@ -713,16 +715,22 @@ class GeminiLive(
         @Volatile var base = "wss://generativelanguage.googleapis.com"
         /** O modelo em uso recusou o campo "scheduling" (vale até o app reiniciar). */
         @Volatile private var noScheduling = false
-        /** Silêncio que encerra a espera pelo resto de uma frase (o servidor leva ~1,2 s para fechar a frase e chamar). */
-        private const val REST_QUIET_MS = 2_200L
-        private const val REST_MAX_MS = 7_000L
+        /**
+         * Silêncio que encerra a espera pelo resto de uma frase. O servidor leva ~1,2 s para fechar a frase e chamar; no log de
+         * 22/12 os pedaços vieram com 3,1 e 3,7 s de um para o outro. Só atrasa frase que acaba no ar (nenhuma das 200 do log).
+         */
+        private const val REST_QUIET_MS = 2_600L
+        private const val REST_BLIND_MS = 4_000L
+        private const val REST_MAX_MS = 8_000L
 
         /**
          * O resultado de uma ferramenta. `scheduling` é um campo de FunctionResponse e vai AO LADO de `response`: dentro dele o
          * servidor o ignora e vale o padrão (WHEN_IDLE), que chama o modelo a falar de novo depois de cada ação.
          */
         fun toolResponse(id: String, name: String, result: String, speak: Boolean, scheduling: Boolean = true): JSONObject {
-            val r = JSONObject().put("id", id).put("name", name).put("response", JSONObject().put("result", result).put("falar", speak))
+            // "retryable": o guia do 3.8 Live pede para dizer isso; sem ele o modelo às vezes repete a chamada
+            val r = JSONObject().put("id", id).put("name", name)
+                .put("response", JSONObject().put("status", "ok").put("result", result).put("falar", speak).put("retryable", false))
             if (scheduling) r.put("scheduling", if (speak) "WHEN_IDLE" else "SILENT")
             return JSONObject().put("toolResponse", JSONObject().put("functionResponses", JSONArray().put(r)))
         }
@@ -763,8 +771,10 @@ Você controla o celular/tablet dele através da ferramenta usar_celular.
 Regras:
 - Qualquer pedido que envolva o aparelho, apps, a tela, mensagens, e-mails, pesquisas ou o que está aberto: chame usar_celular imediatamente com o pedido, SEM falar antes.
 - Chame mesmo que falte informação (quem, qual, que texto): a ferramenta vê a tela e pergunta o que faltar. Não faça você mesmo perguntas sobre o aparelho.
-- Depois de uma pergunta, sua ou da ferramenta, a próxima fala dele é a RESPOSTA: chame usar_celular com o pedido completo. Ex.: "O que você quer que eu escreva?" / "Chego às oito" → usar_celular "digita: Chego às oito".
-- Logo depois de digitar um texto, uma frase solta dele é a continuação do texto: chame usar_celular com "acrescenta: " e a frase, com as palavras dele.
+- Depois de uma pergunta, sua ou da ferramenta, a próxima fala dele é a RESPOSTA: chame usar_celular com o pedido completo. Ex.: "O que você quer que eu escreva?" / "Chego às oito" → "digita: Chego às oito".
+- Para escrever no campo que está na tela ("digita aí que…"), monte o texto final e passe "digita: " mais o texto pronto, sem as palavras da ordem. Ex.: "digita aí agora que isso é um teste" → "digita: Isso é um teste". Se ele também mandar enviar, termine com "e envia".
+- Para completar ou continuar o que acabou de ser escrito, passe "acrescenta: " mais só o que falta. Ex.: "completa dizendo que foi digitado pelo Jarvis" → "acrescenta: digitado pelo Jarvis". Uma frase solta dele logo depois de digitar também é continuação do texto.
+- Mensagem ou e-mail para alguém ("manda para o João que…", "escreve um e-mail para o chefe…") não é digitar: passe o pedido inteiro, com as palavras dele.
 - Quando ele mandar parar ou cancelar o que está sendo feito ("para", "chega", "cancela"), chame usar_celular com "para".
 - Resultado com falar=false foi uma ação: fique em silêncio, sem comentar e sem pensar em voz alta. Resultado com falar=true: diga o "result" com naturalidade; se for uma pergunta (ex.: confirmar envio), faça a pergunta.
 - Hora, data, bateria, espaço livre, contas, alarmes, timers, volume, brilho e ligar/desligar Wi-Fi, Bluetooth etc.: chame usar_celular (o aparelho resolve na hora).

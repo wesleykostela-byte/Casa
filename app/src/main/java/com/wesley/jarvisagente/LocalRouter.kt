@@ -1172,7 +1172,22 @@ class LocalRouter(
         val f = whenOpen(navBefore) { focusedEditable() } ?: return "Toque no campo onde quer escrever e diga de novo." to true
         if (f.isPassword || NodeGuard.isSecretField(f)) throw Guard.Blocked(Guard.SECRET_FIELD_MSG)
         val cur = currentText(f)
-        if (cur.isEmpty()) actions.typeText(f, text, false)
+        // Tela que ainda está abrindo aceita o texto e não guarda, ou guarda e apaga logo depois: confere e escreve de novo.
+        val justOpened = SystemClock.uptimeMillis() - lastWindowChangeAt() < 4_000
+        fun kept() = !f.refresh() || currentText(f) != cur
+        fun write(put: () -> Boolean): Boolean {
+            repeat(4) {
+                put()
+                if (waitFor(300, 60) { if (kept()) true else null } == true) {
+                    if (!justOpened) return true
+                    Thread.sleep(300)
+                    if (kept()) return true
+                }
+            }
+            JLog.i("LOCAL", "O campo não guardou o texto")
+            return false
+        }
+        if (cur.isEmpty()) { if (!write { actions.typeText(f, text, false) }) return null }
         else {
             // escreve onde está o cursor (ou no fim), sem apagar o que já estava no campo
             val start = if (append) cur.length else f.textSelectionStart
@@ -1181,7 +1196,7 @@ class LocalRouter(
             val piece = if (atEnd) LiveText.glue(cur, text) else text
             val (txt, cursor) = if (piece.startsWith(".")) cur.trimEnd(' ').let { Dictation.insert(it, it.length, it.length, piece) }
                                 else Dictation.insert(cur, start, end, piece)
-            setText(f, txt, cursor)
+            if (!write { setText(f, txt, cursor) }) return null
         }
         if (submit) { Thread.sleep(250); if (!pressSend()) enter(f) }
         return done

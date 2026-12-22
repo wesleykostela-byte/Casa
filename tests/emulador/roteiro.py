@@ -1243,6 +1243,12 @@ def campo():
     return r[2][6:] if r else "?"
 
 
+def marca_calma():
+    """Marca depois de o logcat entregar o que já aconteceu (ele chega aqui com um pouco de atraso)."""
+    time.sleep(.7)
+    return log.marca()
+
+
 def pedidos(m):
     """Os pedidos do Gemini que o app executou de verdade desde a marca."""
     return [re.search(r'"(.*)"', x[2]).group(1) for x in log.trecho(m) if x[1] == "Jarvis/COMANDO" and x[2].startswith("Pedido do Gemini")]
@@ -1268,7 +1274,7 @@ def parte_gemini():
     a0, t0 = g.audio, time.time()
     time.sleep(2)
     kbps = (g.audio - a0) / (time.time() - t0) / 1000
-    anota("gemini: o microfone chega lá", kbps > 20, "%.0f KB/s (16 kHz mono = 32)" % kbps, m)
+    anota("gemini: o microfone chega lá", kbps > 8, "%.0f KB/s (16 kHz mono = 32; o emulador sem som entrega menos)" % kbps, m)
 
     def calada(r):
         return bool(r) and r.get("scheduling") == "SILENT" and r["response"].get("falar") is False and "scheduling" not in r["response"]
@@ -1318,24 +1324,26 @@ def parte_gemini():
     g.diz("Agora são dez horas.")
 
     # --- contrário logo em seguida não é repetição
-    m = log.marca()
+    m = marca_calma()
     g.resposta(g.pede("Abre o relógio"))
     espera_ate(app("deskclock"), 6)
     g.resposta(g.pede("Fecha o relógio"))
     e = espera_ate(app("launcher"), 8)
     anota("gemini: fecha logo depois de abrir", pedidos(m) == ["Abre o relógio", "Fecha o relógio"] and bool(e), "rodou %s · na frente: %s" % (pedidos(m), frente()[0]), m)
 
-    # --- frase cortada pelas pausas (log de 22/12 12:17:04 a 12:17:11)
-    m = log.marca()
+    # --- frase cortada pelas pausas (log de 22/12 12:17:04 a 12:17:11: 3,7 e 3,1 s de um pedaço para o outro)
+    m = marca_calma()
     i = g.pede("Abre o app do Jarvis e vamos")
     e = espera_ate(app("jarvisagente.*MainActivity"), 8)
     r = g.resposta(i)
     anota("gemini: “abre o app do Jarvis e vamos” abre já", bool(e) and calada(r) and pedidos(m) == ["Abre o app do Jarvis"], "%s · rodou %s" % (e, pedidos(m)), m)
-    m = log.marca()
+    m = marca_calma()
+    t0 = time.time()
     i = g.pede("colocar o log para")
-    time.sleep(1.5)
-    cedo = pedidos(m)
+    time.sleep(1)
     foto("gemini_frase_no_meio")
+    time.sleep(max(0, 3.2 - (time.time() - t0)))
+    cedo = pedidos(m)
     j = g.pede("Compartilhar logar.", "Compartilhar logar")
     e = espera_ate(app("[Cc]hooser|intentresolver|[Rr]esolver"), 10)
     ri, rj = g.resposta(i, 5), g.resposta(j, 10)
@@ -1348,33 +1356,44 @@ def parte_gemini():
 
     # o resto demora, mas o texto da fala vai chegando: continua esperando e manda a frase inteira ao Claude
     claude.roteiro(lambda t, p: {"itens": [fim("Certo")]})
-    m = log.marca()
+    m = marca_calma()
     i = g.pede("manda para")
-    time.sleep(1.7)
+    time.sleep(2.7)
     g.ouviu("o Pedro")
-    time.sleep(1.7)
+    time.sleep(2.7)
     g.ouviu(" que eu chego")
     time.sleep(.6)
     j = g.chama("o Pedro que eu chego às oito")
-    log.espera(FIM_CLAUDE, 15, m)
-    g.resposta(j, 5)
-    anota("gemini: espera enquanto a pessoa fala e emenda tudo", pedidos(m) == ["manda para o Pedro que eu chego às oito"], "rodou %s" % pedidos(m), m)
+    r = log.espera("AGENTE: Comando para o Claude", 15, m)
+    g.resposta(j, 10)
+    anota("gemini: espera enquanto a pessoa fala e emenda tudo", bool(r) and "manda para o Pedro que eu chego às oito" in r[2] and len(pedidos(m)) == 1,
+          "%s · rodou %s" % (r and r[2], pedidos(m)), m)
 
-    # não veio resto nenhum: faz com o que tem, sem demorar
+    # não veio resto nenhum: faz com o que tem
     claude.roteiro(lambda t, p: {"itens": [fim("Abrir o quê?", True)]})
-    m = log.marca()
+    m = marca_calma()
     t0 = time.time()
     i = g.pede("abre a minha")
     log.espera("Pedido do Gemini", 12, m)
     d = time.time() - t0
     g.resposta(i, 25)
-    anota("gemini: sem o resto da frase, segue em uns 2 s", 1.8 <= d <= 4.5 and pedidos(m) == ["abre a minha"], "%.1f s · rodou %s" % (d, pedidos(m)), m)
+    anota("gemini: sem o resto da frase, segue em uns 4 s", 3.5 <= d <= 6.5 and pedidos(m) == ["abre a minha"], "%.1f s · rodou %s" % (d, pedidos(m)), m)
 
     # --- digitar e completar (log de 22/12 12:16)
     configuracoes()
     cmd("toca em pesquisar")
-    time.sleep(2.5)
-    m = log.marca()
+    espera_ate(visivel("editável"), 20, 1)
+    m = marca_calma()
+    # o Gemini monta o texto e o aparelho escreve na hora, sem o Claude
+    g.resposta(g.pede("Digita aí agora que isso é um teste.", "digita: Isso é um teste"))
+    c1 = espera_ate(lambda: campo() == "Isso é um teste" and campo(), 5) or campo()
+    g.resposta(g.pede("Depois disso é um teste, complementa falando que é digitado pelo Jarvis do tablet.", "acrescenta: digitado pelo Jarvis do tablet"))
+    c2 = espera_ate(lambda: "Jarvis" in campo() and campo(), 5) or campo()
+    anota("gemini: digita e completa na hora", c1 == "Isso é um teste" and c2 == "Isso é um teste digitado pelo Jarvis do tablet" and not any("AGENTE" in x[1] for x in log.trecho(m)),
+          "“%s” → “%s”" % (c1, c2), m)
+    # se ele mandar a ordem em vez do texto, quem completa é o Claude, que lê o campo (na v1.0.17 a própria ordem ia para o campo)
+    cmd("apaga o texto")
+    m = marca_calma()
     g.resposta(g.pede("Digita isso é um teste."))
     time.sleep(.6)
     c1 = campo()
@@ -1389,7 +1408,7 @@ def parte_gemini():
     g.resposta(i, 20)
     time.sleep(.6)
     c2 = campo()
-    viu = bool(pedido) and re.search("isso é um teste", pedido[0], re.I) is not None
+    viu = bool(pedido) and re.search(r'\[\d+\] [^\n]*"isso é um teste"[^\n]*editável', pedido[0], re.I) is not None
     anota("gemini: completar vai para quem sabe ler o campo", c1.lower() == "isso é um teste" and c2 == "Isso é um teste digitado pelo Jarvis do tablet" and viu,
           "“%s” → “%s” · o Claude viu o campo: %s" % (c1, c2, viu), m)
     g.resposta(g.pede("Está funcionando bem.", "acrescenta: Está funcionando bem"))
@@ -1399,21 +1418,24 @@ def parte_gemini():
     foto("gemini_digitou")
     cmd("volta"), cmd("volta"), cmd("tela inicial")
 
-    # --- "para" no meio de uma tarefa longa
-    claude.roteiro(lambda t, p: {"antes_ms": 7000, "itens": [("tool", "open_app", {"name": "Relógio"}), fim("Abri")]})
-    m = log.marca()
-    i = g.pede("Resolve aquele aplicativo das horas para mim")
-    log.espera("POST stream", 10, m)
-    time.sleep(.8)
-    t0 = time.time()
-    g.pede("Para!", "para")
-    r = g.resposta(i, 5)
-    d = time.time() - t0
-    time.sleep(6.5)
+    # --- "para" no meio de uma tarefa longa (a rede do emulador às vezes cai por um segundo: aí o pedido se perde e tenta de novo)
+    for _ in range(2):
+        claude.roteiro(lambda t, p: {"antes_ms": 7000, "itens": [("tool", "open_app", {"name": "Relógio"}), fim("Abri")]})
+        m = marca_calma()
+        i = g.pede("Resolve aquele aplicativo das horas para mim")
+        log.espera("POST stream", 10, m)
+        time.sleep(.8)
+        t0 = time.time()
+        g.pede("Para!", "para")
+        r = g.resposta(i, 5)
+        d = time.time() - t0
+        time.sleep(6.5)
+        if r or not any("Conexão fechada: 1006" in x[2] for x in log.trecho(m)):
+            break
     anota("gemini: “para” interrompe na hora", bool(r) and "INTERROMPIDO" in r["response"]["result"] and d < 1.5 and "deskclock" not in frente()[0], "em %.1f s · %s" % (d, r and r["response"]), m)
 
     # --- renovação da conexão no meio da conversa (o servidor avisa antes de fechar)
-    m = log.marca()
+    m = marca_calma()
     n = len(g.setups)
     g.manda({"sessionResumptionUpdate": {"newHandle": "h-teste-1", "resumable": True}})
     g.manda({"goAway": {"timeLeft": "8s"}})

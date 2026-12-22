@@ -776,6 +776,7 @@ object CommandParser {
         if (CALLING.matches(whole)) return Cmd.Nop("call")
         val c = core(input) ?: return null
         val s = c.s
+        if (LITERAL.containsMatchIn(c.full.substring(c.start))) return literal(c)
         when {
             THANKING.matches(whole) || THANKING.matches(s) -> return Cmd.Nop("thanks")
             OKAY.matches(whole) || OKAY.matches(s) -> return Cmd.Nop("ok")
@@ -1248,6 +1249,24 @@ object CommandParser {
     private val STATES = Regex("""\s(?:é|está|tá|foi|era|ficou|vai|será|são|deu|mudou)\s""", RegexOption.IGNORE_CASE)
     /** Rótulo de campo depois de "no campo": "digita no campo nome João". */
     private val FIELD_NAME = Regex("""^(?:nome|sobrenome|email|e\s+mail|telefone|celular|endereco|rua|bairro|cidade|estado|cep|usuario|assunto|titulo|descricao|observac\w+|valor|quantidade|data|numero|complemento)\b""")
+
+    private val LITERAL = Regex("""^\s*(digita|digite|digitar|acrescenta|acrescente|acrescentar)\s*:\s*(?=\S)""", RegexOption.IGNORE_CASE)
+    private val LITERAL_SEND = Regex("""\s*,?\s+e\s+(?:pode\s+)?(?:envia|enviar|envie|manda|mandar|mande|pesquisa|pesquisar|busca|buscar|confirma|d[aá]\s+enter|aperta\s+(?:o\s+)?enter)\s*$""", RegexOption.IGNORE_CASE)
+    /** Depois dos dois-pontos ainda veio a ordem ("acrescenta: dizendo que…", "digita: que eu chego…"): quem monta o texto é o Claude. */
+    private val STILL_ORDER = Regex("""^(?:que\s|(?i:(?:e\s+)?(?:diz|fal|avis|inform|pergunt|explic|cont|mencion|escrev|coloc|ped)[aei]ndo\s))""")
+    private val PRIVATE = Regex("""^(?:o\s+|a\s+)?(?:meu|minha|meus|minhas)\s+(?:email|e\s+mail|senha|cpf|rg|endereco|telefone|numero|cartao|cep|nome|dados|conta|pix|chave|login|usuario|data\s+de\s+nascimento)$""")
+
+    /** "digita: Chego às oito", "acrescenta: e levo o bolo" (é assim que o Gemini manda): depois dos dois-pontos é o texto, palavra por palavra. */
+    private fun literal(c: Core): Cmd? {
+        val all = c.full.substring(c.start)
+        val m = LITERAL.find(all) ?: return null
+        var text = all.substring(m.range.last + 1).trim()
+        val send = LITERAL_SEND.find(text)
+        if (send != null) text = text.substring(0, send.range.first)
+        text = text.trim().trim('"', '“', '”', '\'').let { if (it.isNotEmpty() && send == null) it + c.endPunct else it }
+        if (text.isBlank() || PRIVATE.matches(norm(text)) || STILL_ORDER.containsMatchIn(text)) return null
+        return Cmd.Type(text, submit = send != null, append = m.groupValues[1].startsWith("acrescent", ignoreCase = true))
+    }
 
     /** O que foi dito depois de "digita"/"acrescenta" é uma ordem sobre o texto, e não o próprio texto? */
     private fun aboutText(text: String): Boolean {
