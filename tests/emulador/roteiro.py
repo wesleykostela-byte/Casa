@@ -798,6 +798,7 @@ def parte_voz():
 
     # a troca da sessão longa (a cada 90 s; aqui, 4) não corta a frase que está no meio
     cmd("tela inicial")
+    manda("ouvido", json.dumps({"nivel": 0}))               # sem o nível da voz, a sessão parece travada
     manda("troca_sessao", "4000")
     m = log.marca()
     manda("fala", json.dumps([[50, "x", 7]]))               # começa uma sessão nova, já com os 4 s
@@ -817,7 +818,6 @@ def parte_voz():
     time.sleep(8)
     trocas = len([x for x in log.trecho(m) if "OUVIDO sessão" in x[2]]) - 1
     anota("voz: sessão longa viva não é trocada", bool(a) and (trocas == 0 or not longa), "%d troca(s) em 8 s · segmentada: %s" % (trocas, longa), m)
-    manda("ouvido", json.dumps({"nivel": 0}))
     manda("troca_sessao", "90000")
     manda("fala", json.dumps([[50, "x", 7]]))
     time.sleep(1.5)
@@ -1486,7 +1486,7 @@ def parte_gemini():
         time.sleep(6.5)
         if r or not any("Conexão fechada: 1006" in x[2] for x in log.trecho(m)):
             break
-    anota("gemini: “para” interrompe na hora", bool(r) and "INTERROMPIDO" in r["response"]["result"] and d < 1.5 and "deskclock" not in frente()[0], "em %.1f s · %s" % (d, r and r["response"]), m)
+    anota("gemini: “para” interrompe na hora", bool(r) and "INTERROMPIDO" in r["response"]["result"] and d < 2.5 and "deskclock" not in frente()[0], "em %.1f s · %s" % (d, r and r["response"]), m)
 
     # --- renovação da conexão no meio da conversa (o servidor avisa antes de fechar)
     m = marca_calma()

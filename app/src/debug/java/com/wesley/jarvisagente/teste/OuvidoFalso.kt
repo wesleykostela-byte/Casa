@@ -54,7 +54,7 @@ class OuvidoFalso : RecognitionService() {
         private var silencioMs = 5_000L
         private var ignorarSegmentos = false
         /** De quanto em quanto tempo o reconhecedor avisa o nível da voz (o do Google avisa sem parar; 0 = nunca). */
-        private var nivelMs = 0L
+        private var nivelMs = 400L
         private fun nivel(s: Sessao) { if (s.viva && nivelMs > 0) { falha { s.cb.rmsChanged(1f) }; main.postDelayed({ nivel(s) }, nivelMs) } }
         /** Quantas das próximas sessões não respondem nada (o reconhecedor travou). */
         private var mudas = 0
