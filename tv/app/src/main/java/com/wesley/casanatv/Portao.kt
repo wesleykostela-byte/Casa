@@ -56,7 +56,9 @@ class Portao(private val aj: Ajustes) {
     }
 
     /** Onde o portão está agora. Lê a Tuya (fora da thread da tela). */
-    fun ler(): Info {
+    fun ler(): Info = lerDaTuya().also { if (it.pos != Pos.DESCONHECIDO) ultima = it }
+
+    private fun lerDaTuya(): Info {
         val t = tuya() ?: return Info(Pos.DESCONHECIDO, "O portão ainda não foi configurado.")
         val id = aj.portaoId
         return try {
@@ -98,11 +100,22 @@ class Portao(private val aj: Ajustes) {
     }
 
     /**
-     * Aciona o portão (como o botão do controle). Devolve a frase para a tela. Lança erro só se não souber o motivo.
-     * Fora da thread da tela.
+     * v14: o estado antes de acionar. O valor de agora do botão diz qual valor é um pulso: sem ele, o comando ia às cegas e
+     * podia não mexer o portão, com a tela dizendo "Acionei". Lê outra vez; falhando de novo, o erro sobe e a tela conta.
+     */
+    private fun lerParaAcionar(t: Tuya, id: String, botao: String?): Map<String, Any?> {
+        val primeiro = try { t.readState(id) } catch (e: Exception) { emptyMap() }
+        if (botao == null || asBool(primeiro[botao]) != null) return primeiro
+        return t.readState(id)
+    }
+
+    /**
+     * Aciona o portão (como o botão do controle). [mostrado] = o que a tela dizia na hora do aperto: se o portão está do
+     * outro jeito, não mexe e avisa (v14: a leitura da tela pode ter alguns minutos). Devolve a frase para a tela. Lança
+     * erro só se não souber o motivo. Fora da thread da tela.
      */
     @Synchronized
-    fun acionar(): String {
+    fun acionar(mostrado: Pos? = null): String {
         val t = tuya() ?: return "O portão ainda não foi configurado. Abra Configurar (botão ≡)."
         val id = aj.portaoId
         val agora = System.currentTimeMillis()
@@ -110,10 +123,12 @@ class Portao(private val aj: Ajustes) {
         var enviado = false
         try {
             val p = t.profile(id)
-            val st = try { t.readState(id) } catch (e: Exception) { emptyMap() }
             val g = gatilho(p)
+            val st = lerParaAcionar(t, id, g)
             if (g != null) {
                 val pos = posGaren(asBool(st["${g}_fca"]), asBool(st["${g}_fcf"]))
+                if (pos != Pos.DESCONHECIDO) ultima = Info(pos)
+                discorda(mostrado, pos)?.let { return it }
                 val atual = asBool(st[g]) == true
                 enviado = true
                 t.send(id, g, !atual)
@@ -126,6 +141,11 @@ class Portao(private val aj: Ajustes) {
             }
             val sensor = st.entries.firstOrNull { (k, v) -> asBool(v) != null && k.lowercase() in SENSORES }
             val aberto = asBool(sensor?.value)
+            if (aberto != null) {
+                val pos = if (aberto) Pos.ABERTO else Pos.FECHADO
+                ultima = Info(pos)
+                discorda(mostrado, pos)?.let { return it }
+            }
             val fechar = aberto == true
             val control = p.funcs.firstOrNull { Tuya.isEnum(it.type) && it.values.contains("\"open\"") && it.values.contains("\"close\"") }
             if (control != null) {
@@ -168,11 +188,28 @@ class Portao(private val aj: Ajustes) {
         const val ANDAR_MS = 30_000L
         /** Um segundo comando logo depois do primeiro pararia o portão no meio. */
         const val ESPERA_MS = 4_000L
+
+        /** v14: a última leitura boa, da tela ou do vigia: as duas leem o mesmo portão. */
+        @Volatile var ultima: Info? = null
+            private set
+
+        /** v14: a tela dizia uma coisa e o portão está do outro jeito: a frase que explica (null = está como a tela dizia). */
+        fun discorda(mostrado: Pos?, agora: Pos): String? = when {
+            mostrado == Pos.FECHADO && agora == Pos.ABERTO -> "O portão já está aberto. Aperte de novo para fechar."
+            mostrado == Pos.ABERTO && agora == Pos.FECHADO -> "O portão já está fechado. Aperte de novo para abrir."
+            else -> null
+        }
+
         private val SENSORES = listOf("doorcontact_state", "door_state", "contact_state", "door_contact_state")
 
         fun motivo(e: Exception): String {
             val m = e.message.orEmpty()
             return when {
+                // v14: o plano grátis da Tuya (IoT Core) tem prazo e cota por mês
+                m.contains("28841002") || (m.contains("subscription", true) && m.contains("expired", true)) ->
+                    "O plano grátis da Tuya venceu. Renove em platform.tuya.com, em Cloud, IoT Core. Até lá, use o controle."
+                m.contains("28841004") || m.contains("quota", true) ->
+                    "Acabaram as consultas grátis da Tuya deste mês. Até o dia 1º, use o controle do portão."
                 m.contains("permission", true) || m.contains("1106") ->
                     "A Tuya não deu permissão para comandar o portão (deixe o portão como Controllable na plataforma da Tuya)."
                 m.contains("offline", true) || m.contains("2001") -> "O módulo do portão está sem internet."

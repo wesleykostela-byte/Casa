@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
@@ -57,6 +58,9 @@ class MainActivity : Activity() {
     @Volatile private var gate: Portao.Info? = null
     /** O que a TV mandou o portão fazer (para mostrar "Abrindo…" até o sensor confirmar). */
     private var gateEsperado: Portao.Pos? = null
+    /** v14: a última tecla do controle e a última leitura do portão (relógio desde que o aparelho ligou). */
+    private var ultimaTecla = 0L
+    private var ultimaLeituraPortao = 0L
     private var estado: EstadoCarro? = null
     private var carroErro: String? = null
     private var ultimaLeituraCarro = 0L
@@ -69,9 +73,16 @@ class MainActivity : Activity() {
 
     private val tique = object : Runnable {
         override fun run() {
+            // o vigia também lê o portão: vale a leitura mais nova
+            Portao.ultima?.let { if (it.em > (gate?.em ?: 0L)) gate = it }
             atualizar?.invoke()
-            if (tela != Tela.CONFIGURAR && tela != Tela.CARRO && aj.portaoPronto) lerPortao()
+            val agora = SystemClock.elapsedRealtime()
+            if (mostraPortao()) {
+                val cada = Cota.intervalo(agora - ultimaTecla, aj.tuyaUsadas)
+                if (cada != null && agora - ultimaLeituraPortao >= cada - 1_000L) lerPortao()
+            }
             if ((tela == Tela.INICIO || tela == Tela.CARRO) && aj.carroPronto && System.currentTimeMillis() - ultimaLeituraCarro > 30_000L) lerCarro()
+            cameraEsquecida(agora - ultimaTecla)
             main.postDelayed(this, 15_000L)
         }
     }
@@ -105,6 +116,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         ativo = true
+        ultimaTecla = SystemClock.elapsedRealtime()
         lentes?.onResume()
         aoMostrar()
         main.removeCallbacks(tique)
@@ -159,8 +171,34 @@ class MainActivity : Activity() {
             Tela.CONFIGURAR -> iniciarServidor()
             else -> {}
         }
-        if (tela != Tela.CONFIGURAR && tela != Tela.CARRO && aj.portaoPronto) lerPortao()
+        if (mostraPortao()) lerPortao()
         if ((tela == Tela.INICIO || tela == Tela.CARRO) && aj.carroPronto) lerCarro()
+    }
+
+    /** A tela aberta mostra o portão (e ele está configurado). */
+    private fun mostraPortao(): Boolean = tela != Tela.CONFIGURAR && tela != Tela.CARRO && aj.portaoPronto
+
+    /** v14: cada tecla do controle, antes de ela valer. Voltando a mexer depois de um tempo, o portão da tela é lido na hora. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        val agora = SystemClock.elapsedRealtime()
+        ultimaTecla = agora
+        if (ativo && mostraPortao() && agora - ultimaLeituraPortao > 20_000L) lerPortao()
+    }
+
+    /**
+     * v14: com a tela da câmera aberta, o vigia solta a câmera. O Fire Stick fica ligado 24 h: desligando só a TV com a
+     * câmera na tela, ninguém vigiava a garagem até alguém voltar ao Início. Agora, 15 minutos sem tecla nenhuma e ela fecha.
+     */
+    private fun cameraEsquecida(semMexer: Long) {
+        if (tela != Tela.CAMERA || !aj.olhoPronto) return
+        when {
+            semMexer >= CAMERA_ABERTA_MS -> {
+                abrir(Tela.INICIO)
+                mostrarAviso("Fechei a câmera para o vigia voltar a olhar a garagem.")
+            }
+            semMexer >= CAMERA_ABERTA_MS - 45_000L -> mostrarAviso("A câmera vai fechar para o vigia voltar. Aperte ◀ para continuar.")
+        }
     }
 
     /** Desliga o que a tela aberta estava usando (a câmera para na hora, para não pesar o Fire TV). */
@@ -214,6 +252,7 @@ class MainActivity : Activity() {
     }
 
     private fun lerPortao() {
+        ultimaLeituraPortao = SystemClock.elapsedRealtime()
         emFundo {
             val i = try { portao.ler() } catch (e: Exception) { Portao.Info(Portao.Pos.DESCONHECIDO, Portao.motivo(e)) }
             main.post {
@@ -249,9 +288,14 @@ class MainActivity : Activity() {
             return
         }
         mostrarAviso("Acionando o portão…")
+        // v14: o que a tela diz agora (andando, por comando da TV, não conta: apertar de novo é para parar)
+        val andando = gateEsperado != null && System.currentTimeMillis() - portao.ultimoComando in 0 until Portao.ANDAR_MS
+        val mostrado = if (andando) null else gate?.pos
         emFundo {
-            val msg = portao.acionar()
+            val msg = portao.acionar(mostrado)
             main.post {
+                Portao.ultima?.let { if (it.em > (gate?.em ?: 0L)) gate = it }
+                atualizar?.invoke()
                 mostrarAviso(msg)
                 val esperado = when {
                     msg.startsWith("Abrindo") -> Portao.Pos.ABERTO
@@ -289,6 +333,12 @@ class MainActivity : Activity() {
             Portao.Pos.ANDANDO -> "Em movimento" to true
             Portao.Pos.DESCONHECIDO -> (if (i.erro != null) "Sem leitura" else "Sem sensor") to null
         }
+    }
+
+    /** v14: sem ninguém mexer no controle, a leitura fica espaçada: a tela diz de quando ela é (null = de agora). */
+    private fun idadePortao(): String? {
+        val i = gate ?: return null
+        return if (aj.portaoPronto && i.erro == null && System.currentTimeMillis() - i.em > 2 * 60_000L) tempoDesde(i.em) else null
     }
 
     private fun acaoPortao(aberto: Boolean?): String = when (aberto) {
@@ -514,6 +564,7 @@ class MainActivity : Activity() {
             pSub.text = when {
                 !aj.portaoPronto -> "Aperte ≡ para configurar"
                 gate?.erro != null -> gate?.erro
+                idadePortao() != null -> "visto ${idadePortao()}"
                 else -> aj.historico().firstOrNull()?.let { "${it.second} · ${tempoDesde(it.first)}" } ?: "pela nuvem da Tuya"
             }
             pAcao.text = acaoPortao(aberto)
@@ -591,7 +642,7 @@ class MainActivity : Activity() {
             chip.text = "●  $texto"
             chip.setTextColor(corTxt)
             chip.background = ui.fundo(corFundo, 99f)
-            sub.text = gate?.erro ?: (if (aj.portaoPronto) "" else "Aperte ≡ para configurar")
+            sub.text = gate?.erro ?: (if (aj.portaoPronto) idadePortao()?.let { "visto $it" }.orEmpty() else "Aperte ≡ para configurar")
             acao.text = "⏯   " + acaoPortao(aberto)
             desenho.mostrar(if (aberto == true) 1f else 0f, animar = !primeira)
             primeira = false
@@ -660,6 +711,7 @@ class MainActivity : Activity() {
         val acao = botaoPrincipal("") { acionarPortao() }
         val voltar = botaoSecundario("Voltar ao Início") { abrir(Tela.INICIO) }
         val estadoTxt = ui.texto("", 18f, Cor.AZUL_TXT, negrito = true)
+        val nomePortao = ui.texto("Portão", 13f, Cor.SUAVE)
         val qualidade = ui.texto("", 12f, Cor.DICA)
         val barra = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -669,7 +721,7 @@ class MainActivity : Activity() {
             addView(acao, LinearLayout.LayoutParams(-2, ui.dp(52)))
             addView(voltar, LinearLayout.LayoutParams(-2, ui.dp(52)).apply { marginStart = ui.dp(14) })
             addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(ui.coluna(ui.texto("Portão", 13f, Cor.SUAVE), estadoTxt, qualidade, espaco = 3).apply { gravity = Gravity.END })
+            addView(ui.coluna(nomePortao, estadoTxt, qualidade, espaco = 3).apply { gravity = Gravity.END })
         }
         f.addView(barra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(ui.dp(32), 0, ui.dp(32), ui.dp(24)) })
         if (lt != null) {
@@ -711,6 +763,7 @@ class MainActivity : Activity() {
         atualizar = {
             relogio.text = SimpleDateFormat("HH:mm:ss", ptBR).format(Date())
             val (texto, aberto) = estadoPortao()
+            nomePortao.text = "Portão" + (idadePortao()?.let { " · $it" } ?: "")
             estadoTxt.text = "●  $texto"
             estadoTxt.setTextColor(coresPortao(aberto).first)
             acao.text = "⏯   " + acaoPortao(aberto)
@@ -896,7 +949,7 @@ class MainActivity : Activity() {
             relogio.text = hora()
             status.removeAllViews()
             val linhas = listOf(
-                aj.portaoPronto to (if (aj.portaoPronto) "Portão: configurado" else "Portão: falta configurar a Tuya"),
+                aj.portaoPronto to (if (aj.portaoPronto) "Portão: configurado · ${String.format(ptBR, "%,d", aj.tuyaUsadas)} consultas à Tuya no mês" else "Portão: falta configurar a Tuya"),
                 aj.cameraPronta to (if (aj.cameraPronta) "Câmera: ${aj.camIp}" else "Câmera: falta o login e a senha"),
                 aj.carroPronto to (if (aj.carroPronto) "Carro: entrou como ${aj.fbEmail.ifBlank { "o seu login" }}" else "Carro: falta entrar no Firebase"),
             )
@@ -1130,5 +1183,8 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
             KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MENU,
         )
+
+        /** v14: a tela da câmera sem ninguém mexer no controle fecha depois disto (o vigia volta a olhar a garagem). */
+        private const val CAMERA_ABERTA_MS = 15 * 60_000L
     }
 }

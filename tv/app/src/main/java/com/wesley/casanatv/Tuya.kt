@@ -28,6 +28,8 @@ class Tuya(
     interface Keep {
         fun get(key: String): String?
         fun put(key: String, value: String?)
+        /** v14: saiu mais um pedido (o plano grátis conta todos, até os que dão erro). */
+        fun consulta() {}
     }
 
     private val http = OkHttpClient.Builder()
@@ -74,6 +76,7 @@ class Tuya(
         builder.method(method, if (method == "GET") null else bodyStr.toRequestBody("application/json".toMediaType()))
         val what = "$method ${path.substringBefore('?')}"
         val client = if (method == "GET") http else httpCommands
+        try { keep?.consulta() } catch (e: Exception) { }
         client.newCall(builder.build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val json = try { JSONObject(text) } catch (e: Exception) {

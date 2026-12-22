@@ -119,7 +119,15 @@ class Ajustes(ctx: Context) {
         override fun put(key: String, value: String?) {
             if (value == null) p.edit().remove("tuya_keep_$key").apply() else p.edit().putString("tuya_keep_$key", value).apply()
         }
+        override fun consulta() {
+            synchronized(CONTA) {
+                p.edit().putString("tuya_mes", Cota.somar(p.getString("tuya_mes", "").orEmpty(), Cota.mes(System.currentTimeMillis()))).apply()
+            }
+        }
     }
+
+    /** v14: quantas consultas à Tuya esta TV já fez no mês (o carro usa o mesmo plano e não entra nesta conta). */
+    val tuyaUsadas: Int get() = Cota.usadas(p.getString("tuya_mes", "").orEmpty(), Cota.mes(System.currentTimeMillis()))
 
     // ---------- o que o portão fez pela TV (as "últimas ações") ----------
     fun historico(): List<Pair<Long, String>> =
@@ -134,6 +142,8 @@ class Ajustes(ctx: Context) {
     }
 
     companion object {
+        /** A tela e o vigia contam as consultas à Tuya ao mesmo tempo. */
+        private val CONTA = Any()
         /** v6: o site das câmeras (GitHub Pages deste repositório). */
         const val SITE = "https://wesleykostela-byte.github.io/Casa/"
 
