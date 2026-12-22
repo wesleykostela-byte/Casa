@@ -27,6 +27,7 @@ class OuvidoFalso : RecognitionService() {
         val s = Sessao(cb, seg)
         atual = s
         total++
+        if (mudas > 0) { mudas--; log("OUVIDO muda (nem pronto, nem erro)"); return }
         log("OUVIDO sessão $total segmentada=$seg")
         main.postDelayed({
             if (s.viva) {
@@ -51,6 +52,8 @@ class OuvidoFalso : RecognitionService() {
         private var prontoMs = 120L
         private var silencioMs = 5_000L
         private var ignorarSegmentos = false
+        /** Quantas das próximas sessões não respondem nada (o reconhecedor travou). */
+        private var mudas = 0
 
         private fun log(s: String) { Log.i("JarvisTeste", s) }
         private fun falha(f: () -> Unit) { try { f() } catch (e: Exception) { log("OUVIDO erro ao entregar: $e") } }
@@ -58,6 +61,7 @@ class OuvidoFalso : RecognitionService() {
         fun ajustar(o: JSONObject) = main.post {
             prontoMs = o.optLong("pronto", prontoMs)
             silencioMs = o.optLong("silencio", silencioMs)
+            mudas = o.optInt("mudas", mudas)
             ignorarSegmentos = o.optBoolean("ignorarSegmentos", ignorarSegmentos)
             log("OUVIDO ajustado")
         }

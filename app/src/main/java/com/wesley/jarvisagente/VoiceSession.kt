@@ -291,6 +291,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         val seq = ++sessionSeq
         try { r.startListening(sessionIntent(seg, barge)) }
         catch (e: Exception) { listening = false; unmuteBeep(); hard(-2, 500, recreate = true); return }
+        newsAt = startCalledAt
+        main.postDelayed({ watch(seq) }, READY_LIMIT_MS)
         if (seg) main.postDelayed({
             // Rede de segurança: sessão segmentada que nunca termina impediria o desligamento por inatividade.
             if (seq == sessionSeq && listening && sessionSegmented) { cancelOwn(); restart(40) }
@@ -299,6 +301,25 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
 
     private var runGen = 0
     private var sessionSeq = 0
+    private var newsAt = 0L                       // última notícia do reconhecedor nesta sessão (pronto, parcial, nível da voz…)
+
+    /**
+     * O reconhecedor pode ficar mudo: nem abre o microfone, nem dá erro (o app do Google acabou de se atualizar, travou…). Sem
+     * esta conferência a escuta parecia ligada e não ouvia nada: por 90 s no modo segmentado, para sempre no clássico.
+     */
+    private fun watch(seq: Int) {
+        if (seq != sessionSeq || !listening || !active || paused) return
+        val quiet = now() - newsAt
+        val limit = if (sessionReady) QUIET_LIMIT_MS else READY_LIMIT_MS + 2_000L * errorsInRow.coerceAtMost(4)   // lento, e não travado
+        if (sessionSegmented && sessionReady) return            // esta tem a rede de segurança dela (ver listen)
+        if (quiet < limit) { main.postDelayed({ watch(seq) }, limit - quiet + 20); return }
+        cb.onEngine("$STUCK (${if (sessionReady) "sem notícia" else "não abriu o microfone"} há ${quiet / 1000} s, ${engineName()}): começo de novo")
+        // na segunda vez seguida, sem a sessão longa: alguns reconhecedores travam com ela
+        if (sessionSegmented && segmentedOk != true && errorsInRow >= 1) segmentedOk = false
+        cancelOwn()
+        unmuteBeep()
+        hard(-3, 200, recreate = true)
+    }
 
     private fun restart(delay: Long, recreate: Boolean = false) {
         val gen = runGen
@@ -456,7 +477,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             if (!listening) return
-            sessionReady = true
+            sessionReady = true; newsAt = now()
             errorsInRow = 0; busyInRow = 0
             val lat = now() - startCalledAt
             deafSum += lat; deafCount++
@@ -464,14 +485,15 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
             val token = muteToken
             main.postDelayed({ if (token == muteToken) unmuteBeep() }, 250)
         }
-        override fun onBeginningOfSpeech() { lastSpeechAt = now() }
-        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBeginningOfSpeech() { lastSpeechAt = now(); newsAt = lastSpeechAt }
+        override fun onRmsChanged(rmsdB: Float) { newsAt = now() }
         override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
+        override fun onEndOfSpeech() { newsAt = now() }
         override fun onEvent(eventType: Int, params: Bundle?) {}
 
         override fun onPartialResults(partialResults: Bundle?) {
             if (!listening) return
+            newsAt = now()
             val t = first(partialResults) ?: return
             if (speakingText != null) {
                 if (isBargeStop(t)) { stopForBargeIn(t) }
@@ -741,6 +763,11 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         const val IDLE_LIMIT_MS = 5 * 60_000L
         /** Duração mínima pedida para a sessão segmentada (depois dela, a sessão termina e recomeça). */
         const val SEGMENTED_SESSION_MS = 60_000L
+        /** Sem o "pode falar" do reconhecedor por este tempo, ele travou (o normal é menos de 1 s; frio, uns 2 a 3 s). */
+        private const val READY_LIMIT_MS = 4_000L
+        /** Com o microfone aberto e sem notícia nenhuma (no silêncio ele mesmo encerra em uns 5 s). */
+        private const val QUIET_LIMIT_MS = 45_000L
+        const val STUCK = "O reconhecimento de voz não respondeu"
         private const val SEGMENT_STALL_MS = 2_500L
         private const val SEGMENT_SLOW_MS = 1_300L
 

@@ -94,6 +94,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         router.expectsReply = { agent.expectsReply() }
         actions.lastMoveAt = { router.lastAppMoveAt() }
         reader.arriving = { actions.stillOpening(it) }
+        reader.lastChangeAt = { maxOf(router.lastWindowChangeAt(), actions.lastLaunchAt()) }
         Thread({
             // Nomes dos apps instalados (rótulos curtos) → o reconhecedor erra menos "abre o Nubank", "abre o iFood".
             val names = try { actions.installedApps().map { it.label }.filter { it.length in 2..30 }.distinct().take(90) } catch (_: Exception) { emptyList() }
@@ -459,6 +460,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     override fun onEngine(info: String) {
         JLog.i("VOZ", info)
         if (info.startsWith("Pedi o download")) overlay.status(info, 6000)
+        if (info.startsWith(VoiceSession.STUCK)) overlay.status("O reconhecimento de voz não respondeu. Abrindo de novo…", 4000)
     }
 
     override fun onFatal(message: String) {

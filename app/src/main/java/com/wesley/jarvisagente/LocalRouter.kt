@@ -353,6 +353,7 @@ class LocalRouter(
     /** Último comando nosso que troca de tela, e última janela que abriu ou fechou (uptime). */
     @Volatile private var lastNavAt = 0L
     @Volatile private var lastWindowAt = 0L
+    fun lastWindowChangeAt(): Long = maxOf(lastWindowAt, lastNavAt)
 
     private fun navigates(cmd: Cmd): Boolean = cmd is Cmd.OpenApp || cmd is Cmd.OpenUrl || cmd is Cmd.Settings || cmd is Cmd.Tap || cmd is Cmd.Number ||
             cmd is Cmd.WebSearch || cmd is Cmd.MapSearch || cmd is Cmd.Navigate || cmd is Cmd.Camera || cmd is Cmd.Global || cmd is Cmd.CloseApp
@@ -847,19 +848,28 @@ class LocalRouter(
             var tile: AccessibilityNodeInfo? = null
             val t0 = SystemClock.uptimeMillis()
             var lastCount = -1
+            var again = false
             while (true) {
                 val s = scanQs(names); scan = s
                 if (s.tile != null) { tile = s.tile; break }
                 val elapsed = SystemClock.uptimeMillis() - t0
                 // painel já aberto e parado (mesma quantidade de botões) e o pedido não está nesta página
                 if (elapsed >= 450 && s.toggleCount >= 4 && s.toggleCount == lastCount) break
+                // o Android às vezes ignora o pedido (o painel ainda estava fechando): pede de novo, uma vez
+                if (!again && s.toggleCount == 0 && elapsed >= 1200 && !actions.shadeOpen()) { again = true; actions.quickSettings() }
                 if (elapsed >= (if (s.toggleCount == 0) 3000 else 1500)) break      // sem botão nenhum, ele ainda está abrindo
                 lastCount = s.toggleCount
                 Thread.sleep(100)
             }
-            if (tile == null) {
-                val s = scan
-                if (s?.pager != null && nextQsPage(s.pager, s.pagerRect)) tile = waitFor(1000) { scanQs(names).tile }
+            val pager = scan?.pager
+            if (tile == null && pager != null) {
+                if (nextQsPage(pager, scan?.pagerRect)) tile = waitFor(1000) { scanQs(names).tile }
+                // O painel às vezes abre na página em que ficou da última vez: olha também as de trás.
+                var turns = 0
+                while (tile == null && turns++ < 4 && pager.refresh() && actions.canScroll(pager, "left") && actions.scrollNode(pager, "left")) {
+                    Thread.sleep(300)
+                    tile = waitFor(700) { scanQs(names).tile }
+                }
             }
             val found = tile
             val before = found?.let { stateOf(it) }
@@ -868,17 +878,26 @@ class LocalRouter(
                 close(); openSettingsFor(what)
                 return null // o Claude termina na tela de configurações
             }
-            if (before == on) { close(); return "$nice já está $word." to true }
-            // Vale o que o Android guardou; onde ele não conta, o que o botão mostra.
-            fun now(): Boolean? { val shown = if (found.refresh()) stateOf(found) else null; return device.switchState(what) ?: shown }
+            fun shown(): Boolean? = if (found.refresh()) stateOf(found) else null
+            // O que o botão mostra ou o que o Android diz, o que mudar primeiro (o rádio leva um tempo para ligar). No Wi-Fi, só o
+            // Android: em alguns o botão apenas desconecta e já aparece como desligado.
+            fun state(): Boolean? = device.switchState(what).let { if (it == on || what == "wifi" && it != null) it else shown() }
+            fun waitNew(): Boolean? = waitFor(2000) { state()?.takeIf { it == on } } ?: state()
+            if (before == on) {
+                val sure = state() == on          // antes de fechar: depois o botão some
+                close()
+                if (sure) return "$nice já está $word." to true
+                openSettingsFor(what)
+                return null
+            }
             if (!found.performAction(AccessibilityNodeInfo.ACTION_CLICK)) actions.tapNode(found)
             // Alguns botões passam por "ligando…": espera o estado novo (até 2 s) em vez de 800 ms fixos.
-            var after = waitFor(2000) { now()?.takeIf { it == on } } ?: now()
-            if (after != on && found.refresh() && stateOf(found) == before) {
+            var after = waitNew()
+            if (after != on && shown() == before) {
                 // Nem começou a mudar: o painel ignorou o clique da acessibilidade. Um toque de verdade, uma vez só.
                 JLog.i("LOCAL", "Painel rápido: $nice não reagiu ao clique; toco nele")
                 val r = Rect().also { found.getBoundsInScreen(it) }
-                if (!r.isEmpty && actions.tapXY(r.exactCenterX(), r.exactCenterY())) after = waitFor(2000) { now()?.takeIf { it == on } } ?: now()
+                if (!r.isEmpty && actions.tapXY(r.exactCenterX(), r.exactCenterY())) after = waitNew()
             }
             close()
             if (after == on) return "$nice $word." to false
@@ -914,7 +933,8 @@ class LocalRouter(
             val sc = ToggleMatch.score(names, *(labels + child).toTypedArray())
             if (sc >= 90 && sc > bestScore) { best = n; bestScore = sc }
         }
-        val pager = scrollables.filter { (_, r) -> toggles.count { r.contains(it) } >= 2 }
+        // o que rola e tem os botões dentro; na última página pode haver um só
+        val pager = scrollables.filter { (n, r) -> toggles.count { r.contains(it) }.let { it >= 2 || it == 1 && n.className?.contains("Pager") == true } }
             .minByOrNull { (_, r) -> r.width().toLong() * r.height() }
         return QsScan(best, pager?.first, pager?.second, toggles.size, seen)
     }

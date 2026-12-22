@@ -302,6 +302,9 @@ class Actions(private val service: AccessibilityService) {
                       else AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
         val ids = n.actionList.map { it.id }
         if (exact.id in ids) return true
+        // para os lados: quem oferece as direções exatas e não esta já chegou no fim
+        if (direction == "left" || direction == "right") return generic.id in ids &&
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id !in ids && AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id !in ids
         // só "para frente/para trás": pode ser um carrossel deitado; a direção exata existe nas listas que andam nos dois sentidos
         val sideways = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id in ids || AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id in ids ||
                 (n.collectionInfo?.let { it.rowCount == 1 && it.columnCount > 1 } ?: false)
@@ -526,6 +529,8 @@ class Actions(private val service: AccessibilityService) {
      * antigo, e o comando seguinte ("fecha", "volta pro app anterior", "resolve isso") mirava o app errado.
      */
     fun justLaunched(): String? = lastLaunch?.takeIf { SystemClock.uptimeMillis() - it.at < 2_500 }?.pkg
+
+    fun lastLaunchAt(): Long = lastLaunch?.at ?: 0L
 
     /** O app que o Jarvis abriu ainda não apareceu: na frente continua o de antes. */
     fun stillOpening(front: String?): Boolean {

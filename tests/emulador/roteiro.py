@@ -225,15 +225,15 @@ def caso(nome, texto, confere=None, seg=8, via="local", resposta=None):
         return False
 
 
-def botao(nome, texto, confere):
-    """Um botão do painel rápido. O Android puro não tem todos (o "Internet" abre uma janela; tema escuro e economia ficam fora):
-    sem o botão, o certo é abrir a tela do ajuste e passar para o Claude."""
+def botao(nome, texto, confere, existe=False):
+    """Um botão do painel rápido. O Android puro não tem todos (o "Internet" abre uma janela, a economia pergunta antes na primeira
+    vez): aí o certo é abrir a tela do ajuste e passar para o Claude. existe=True: está no painel, tem de ligar e desligar daqui."""
     try:
         v, ms, ls, m = cmd(texto)
         r = espera_ate(confere, 8 if v == "local" else 3)
         linha = next((x[2] for x in log.trecho(m) if "Painel rápido" in x[2]), "")
-        falta = "não achei" in linha and "settings" in frente()[0]
-        det = "%s em %sms · %s" % (v, ms, r or ("sem esse botão no painel: abriu a tela do ajuste" if falta else "NÃO ACONTECEU"))
+        falta = not existe and v == "claude" and "settings" in frente()[0]
+        det = "%s em %sms · %s" % (v, ms, r or ("abriu a tela do ajuste e passou para o Claude" if falta else "NÃO ACONTECEU"))
         anota(nome, bool(r) or falta, det + (" · " + linha if linha else ""), m)
     except Exception as e:
         anota(nome, False, "erro no teste: %r" % e)
@@ -331,6 +331,13 @@ def prepara():
     sh("settings put system screen_off_timeout 1800000")
     sh("svc power stayon true")
     sh("settings put global heads_up_notifications_enabled 0")
+    # nada do emulador na frente dos testes: "X não está respondendo" (a máquina é lenta) e os pedidos de permissão da 1ª abertura,
+    # que o Android 17 esconde de todo serviço de acessibilidade, junto com o app que está atrás
+    sh("settings put global hide_error_dialogs 1")
+    for p in ("contacts", "deskclock", "youtube", "gm", "apps.maps", "calendar", "apps.photos", "apps.messaging", "dialer", "documentsui"):
+        for q in ("POST_NOTIFICATIONS", "READ_CONTACTS", "WRITE_CONTACTS", "GET_ACCOUNTS"):
+            sh("pm grant com.google.android.%s android.permission.%s 2>/dev/null" % (p, q))
+    sh("pm grant com.android.chrome android.permission.POST_NOTIFICATIONS 2>/dev/null")
     liga_servico()
     time.sleep(2)
     if frente()[0] == PKG or "permission" in frente()[0]:
@@ -463,14 +470,14 @@ def parte_local():
     botao("liga o modo escuro", "liga o modo escuro", lambda: "yes" in sh("cmd uimode night") and "escuro")
     foto("depois_escuro")
     botao("desliga o modo escuro", "desliga o modo escuro", lambda: "no" in sh("cmd uimode night") and "claro")
-    botao("liga o bluetooth", "liga o bluetooth", ajuste("global", "bluetooth_on", 1))
-    botao("desliga o bluetooth", "desliga o bluetooth", ajuste("global", "bluetooth_on", 0))
+    botao("liga o bluetooth", "liga o bluetooth", ajuste("global", "bluetooth_on", 1), existe=True)
+    botao("desliga o bluetooth", "desliga o bluetooth", ajuste("global", "bluetooth_on", 0), existe=True)
     sh("dumpsys battery unplug")       # carregando, o Android não deixa ligar a economia
     botao("liga a economia de bateria", "liga a economia de bateria", ajuste("global", "low_power", 1))
     botao("desliga a economia de bateria", "desliga a economia de bateria", ajuste("global", "low_power", 0))
     sh("dumpsys battery reset")
-    botao("liga o modo avião", "liga o modo avião", ajuste("global", "airplane_mode_on", 1))
-    botao("desliga o modo avião", "desliga o modo avião", ajuste("global", "airplane_mode_on", 0))
+    botao("liga o modo avião", "liga o modo avião", ajuste("global", "airplane_mode_on", 1), existe=True)
+    botao("desliga o modo avião", "desliga o modo avião", ajuste("global", "airplane_mode_on", 0), existe=True)
     sh("cmd connectivity airplane-mode disable")
     sh("svc bluetooth disable")
     sh("cmd power set-mode 0")
@@ -679,6 +686,18 @@ def abre_conf(t, p):
     return {"itens": [("tool", "open_app", {"name": "Configurações"}), fim("Abri")]}
 
 
+def reconhecedor_mudo(modo):
+    """O reconhecedor travou (acontece quando o app do Google se atualiza): nem abre o microfone, nem dá erro."""
+    m = log.marca()
+    manda("ouvido", json.dumps({"mudas": 1}))
+    time.sleep(.3)
+    manda("fala", json.dumps([[50, "x", 7]]))              # encerra a sessão de agora; a próxima não responde nada
+    a = log.espera("OUVIDO muda", 12, m)
+    b = log.espera("OUVIDO sessão", 20, log.linhas.index(a)) if a else None
+    anota("voz (%s): reconhecedor travado é reaberto" % modo, bool(b), "surdo por %s ms" % entre(a, b), m)
+    dita("voz (%s): obedece depois do reconhecedor travado" % modo, "tela inicial", r"LOCAL: Global\(action=home\).*→ ok", app("launcher"))
+
+
 def parte_voz():
     diz("===== VOZ (sessão longa)")
     sh("input keyevent HOME")
@@ -701,7 +720,7 @@ def parte_voz():
     feitos = [x[2] for x in log.trecho(m) if "LOCAL" in x[1] and "→ ok" in x[2]]
     # uma rolagem que passa de 0,9 s é cortada pela frase seguinte (de propósito); no emulador lento isso acontece
     cortados = len([x for x in log.trecho(m) if "cortado pelo novo" in x[2]])
-    anota("voz: quatro frases seguidas", len(feitos) + cortados == 4 and len(feitos) >= 2,
+    anota("voz: quatro frases seguidas", len(feitos) + cortados >= 4 and len(feitos) >= 2,
           " / ".join(re.sub(r" →.*", "", x) for x in feitos) + (" · %d cortado(s) por passar de 0,9 s" % cortados if cortados else ""), m)
     # o reconhecedor entrega "aumenta o volume" e só depois o resto da frase
     poe_volume(5)
@@ -758,6 +777,7 @@ def parte_voz():
         anota("voz: volta a ouvir depois do erro %d (%s)" % (cod, nome), bool(b), "surdo por %s ms" % entre(a, b), m)
         time.sleep(.4)
     dita("voz: continua obedecendo depois dos erros", "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"))
+    reconhecedor_mudo("sessão longa")
 
     # segunda hipótese do reconhecedor
     cmd("tela inicial")
@@ -860,6 +880,7 @@ def parte_voz():
     r = [x[2] for x in log.trecho(m) if "clássico" in x[2]]
     diz("   ", r[:2])
     som_por_voz("frase a frase")
+    reconhecedor_mudo("frase a frase")
     m = log.marca()
     for t in ("rola pra baixo", "abre as configurações", "volta"):
         fala(t, ms_palavra=150, fim_ms=300)

@@ -82,7 +82,8 @@ class Device(private val ctx: Context) {
         fun saved(name: String) = Settings.Global.getInt(ctx.contentResolver, name, -1)
         when (what) {
             "wifi" -> saved(Settings.Global.WIFI_ON).let { if (it < 0) null else it == 1 || it == 2 }          // 3 = desligado pelo modo avião
-            "bluetooth" -> saved(Settings.Global.BLUETOOTH_ON).let { if (it < 0) null else it != 0 }
+            // o ajuste guardado continua "ligado" quando o modo avião desliga o rádio: vale o rádio
+            "bluetooth" -> ctx.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled
             "airplane" -> saved(Settings.Global.AIRPLANE_MODE_ON).let { if (it < 0) null else it != 0 }
             "saver" -> ctx.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode
             "location" -> ctx.getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled

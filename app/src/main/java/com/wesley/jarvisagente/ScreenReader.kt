@@ -1,5 +1,6 @@
 package com.wesley.jarvisagente
 
+import android.os.SystemClock
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -85,6 +86,10 @@ class ScreenReader(private val service: AccessibilityService, private val protec
     /** O app que o Jarvis acabou de abrir ainda não apareceu (recebe o pacote que está na frente): ver Actions.stillOpening. */
     @Volatile var arriving: (String?) -> Boolean = { false }
 
+    /** Última janela que abriu ou app que o Jarvis abriu (uptime). */
+    @Volatile var lastChangeAt: () -> Long = { 0L }
+    @Volatile private var gaveUpAt = 0L
+
     /**
      * As janelas para ler agora. Com um app abrindo, por um instante não há janela de app nenhuma (ou ela ainda não tem
      * conteúdo): ler aí mandava para o Claude uma tela sem o app, e ele gastava um passo (e uma captura) à toa. E "abre os
@@ -93,9 +98,12 @@ class ScreenReader(private val service: AccessibilityService, private val protec
     private fun rootsWithApp(): List<Triple<AccessibilityNodeInfo, String, Rect?>> {
         var roots = collectRoots()
         var waited = 0
+        // Já esperei à toa nesta mesma tela (o Android esconde de nós as perguntas de permissão, por exemplo): não espero de novo.
+        val useless = gaveUpAt > 0 && lastChangeAt() < gaveUpAt
         while (true) {
             val none = opening(roots)                  // sem app nenhum na tela não há o que ler: vale esperar mais
-            if (waited >= (if (none) NO_APP_WAIT_MS else APP_WAIT_MS) || !(none || arriving(front()))) break
+            if (!none && !arriving(front())) { gaveUpAt = 0L; break }
+            if (waited >= (if (!none) APP_WAIT_MS else if (useless) 0 else NO_APP_WAIT_MS)) { if (none) gaveUpAt = SystemClock.uptimeMillis(); break }
             Thread.sleep(80); waited += 80
             roots = collectRoots()
         }
@@ -105,13 +113,19 @@ class ScreenReader(private val service: AccessibilityService, private val protec
 
     private fun front(): String? = try { service.rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
 
-    /** Nenhum app na tela, e não é o painel de notificações, a tela do próprio Jarvis nem o aparelho bloqueado. */
+    /**
+     * Nenhum app na tela, e não é o painel de notificações, um aviso do sistema ("X não está respondendo", desligar), a tela do
+     * próprio Jarvis nem o aparelho bloqueado.
+     */
     private fun opening(roots: List<Triple<AccessibilityNodeInfo, String, Rect?>>): Boolean {
         if (roots.any { it.second == "app" }) return false
         val tall = realScreenSize().second * 6 / 10
         if (roots.any { (r, label, b) -> label != "teclado" && b != null && b.height() >= tall && r.childCount > 0 }) return false
         val own = service.packageName
-        if (try { service.windows.any { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName?.toString() == own } } catch (_: Exception) { false }) return false
+        if (try { service.windows.any {
+                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName?.toString() == own ||
+                    it.type == AccessibilityWindowInfo.TYPE_SYSTEM && it.isFocused && (it.root?.childCount ?: 0) > 0
+                } } catch (_: Exception) { false }) return false
         return !locked()
     }
 
