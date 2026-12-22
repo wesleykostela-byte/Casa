@@ -154,7 +154,12 @@ object CameraJanela {
 
     /** O pedido de voz: "câmera da garagem", "mostra a garagem", "quero ver a garagem". */
     internal val VOICE = Regex(
-        "(?i)\\bc[aâ]mera\\s+(?:d[aeo]\\s+)?garagem\\b|\\bmostr[ae]\\s+(?:a\\s+)?garagem\\b|\\b(?:ver|v[eê])\\s+a\\s+garagem\\b"
+        // v126 (registro de 21/12: "imagens da garagem" foi para o Claude, que disse não ter câmera): também "imagem/imagens/
+        // vídeo da garagem", "câmera do portão", "mostra o portão", "ver o portão", "abre a câmera"
+        "(?i)\\b(?:c[aâ]mera|imagem|imagens|v[ií]deo)\\s+(?:d[aeo]\\s+)?(?:garagem|port[aã]o)\\b" +
+            "|\\bmostr(?:[ae]|ar)\\s+(?:a\\s+|o\\s+)?(?:garagem|port[aã]o)\\b" +
+            "|\\b(?:ver|v[eê])\\s+(?:a\\s+|o\\s+)?(?:garagem|port[aã]o)\\b" +
+            "|\\b(?:abr[ae]|abrir|lig[ae]|ligar)\\s+a\\s+c[aâ]mera\\b"
     )
 
     // ---------- abrir e fechar ----------

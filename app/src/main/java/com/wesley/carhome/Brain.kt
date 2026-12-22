@@ -212,7 +212,7 @@ object Brain {
     /** v106: as ferramentas que fazem algo (para contar o que foi feito se a conversa cair no meio). */
     private val ACTIONS = setOf(
         "abrir_portao", "fechar_portao", "controlar_luz", "janelas_do_carro", "ar_do_carro", "porta_malas", "enviar_ao_jarvis",
-        "navegar", "painel_de_instrumentos", "protocolo",
+        "navegar", "painel_de_instrumentos", "protocolo", "camera_da_garagem",
     )
 
     /** "Abrindo o portão. Depois disso, perdi a conexão." */
@@ -1586,6 +1586,11 @@ object Brain {
                     args.optString("data").ifBlank { null },
                 )
                 "trabalho_e_saida" -> SaidaDeCasa.byVoice(ctx, args.optString("acao", "consultar"), args.optString("endereco").ifBlank { null })
+                // v126: a câmera da garagem pelo Claude (qualquer jeito de pedir)
+                "camera_da_garagem" -> CameraJanela.whyNot(ctx) ?: run {
+                    CameraJanela.open(ctx, "voz, pelo Claude")
+                    "Abrindo a câmera da garagem."
+                }
                 else -> "Ferramenta desconhecida: $name"
             }
         } catch (e: Exception) {
@@ -1734,6 +1739,13 @@ object Brain {
                     .put("destino", JSONObject().put("type", "string")
                         .put("description", "Só no de viagem, se ele disser para onde (com a cidade)")),
                 listOf("tipo")
+            ))
+            .put(tool(
+                "camera_da_garagem",
+                "Abre a câmera da garagem de casa ao vivo, numa janelinha por cima dos outros apps (mostra o portão e a frente " +
+                    "da garagem; fora de casa vem pelo Tailscale). Use quando ele pedir para ver a garagem, o portão, as imagens " +
+                    "ou o vídeo da câmera, ou quem está no portão.",
+                JSONObject(), emptyList()
             ))
             .put(tool(
                 "placar_da_economia",
