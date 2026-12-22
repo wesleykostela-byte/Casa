@@ -42,9 +42,9 @@ class LogProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 
     companion object {
-        /** Nome que o app de destino vê (o MainActivity monta content://<pacote>.log/jarvis-log.txt). */
+        /** Nome que o app de destino vê (o LogShare monta content://<pacote>.log/jarvis-log.txt). */
         const val NAME = "jarvis-log.txt"
-        /** Cópia temporária em cacheDir escrita pelo MainActivity.shareLog e apagada no próximo JLog.init. */
+        /** Cópia temporária em cacheDir escrita pelo LogShare.send e apagada no próximo JLog.init. */
         const val SHARE_FILE = "jarvis-log-envio.txt"
     }
 }

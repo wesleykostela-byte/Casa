@@ -2,7 +2,8 @@
 """
 Roda o Jarvis do tablet num Android de verdade (emulador do GitHub Actions) e confere cada comando pelo que aconteceu no
 aparelho, não pelo que o app diz que fez. Usa a versão debug (app/src/debug: porta de teste e ouvido falso) e um Claude de
-mentira (claude_falso.py). Partes: local, voz, compara, claude, macaco (variável PARTES).
+mentira (claude_falso.py). Partes: local, voz, gemini, compara, claude, macaco (variável PARTES). A parte gemini usa a voz em tempo
+real contra um Gemini de mentira (gemini_falso.py), que repete a conversa dos logs do tablet.
 """
 import base64
 import json
@@ -16,12 +17,13 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from claude_falso import Claude, acha, fim  # noqa: E402
+from gemini_falso import Gemini  # noqa: E402
 
 PKG = "com.wesley.jarvisagente"
 REC = PKG + "/.teste.TesteReceiver"
 SVC = PKG + "/" + PKG + ".AgentService"
 APK = os.environ.get("APK", "app/build/outputs/apk/debug/app-debug.apk")
-PARTES = os.environ.get("PARTES", "local,voz,compara,claude,macaco").split(",")
+PARTES = (os.environ.get("PARTES") or "local,voz,gemini,compara,claude,macaco").split(",")
 SDK = 0
 INICIO = time.time()
 
@@ -699,6 +701,17 @@ def reconhecedor_mudo(modo):
     b = log.espera("OUVIDO sessão", 20, log.linhas.index(a)) if a else None
     anota("voz (%s): reconhecedor travado é reaberto" % modo, bool(b), "surdo por %s ms" % entre(a, b), m)
     dita("voz (%s): obedece depois do reconhecedor travado" % modo, "tela inicial", r"LOCAL: Global\(action=home\).*→ ok", app("launcher"))
+    # o que foi reaberto cai logo em seguida: até a v1.0.17 o aviso passava por despedida do anterior, e eram 90 s sem ouvir
+    m = log.marca()
+    manda("ouvido", json.dumps({"mudas": 1}))
+    time.sleep(.3)
+    manda("fala", json.dumps([[50, "x", 7]]))
+    a = log.espera("OUVIDO muda", 12, m)
+    manda("fala", json.dumps([[50, "x", 11]]))             # fica na fila e toca assim que a sessão nova abrir
+    b = log.espera("OUVIDO fala começou", 20, log.linhas.index(a)) if a else None
+    c = log.espera("OUVIDO sessão", 12, log.linhas.index(b)) if b else None
+    anota("voz (%s): reaberto que cai logo em seguida volta" % modo, bool(c), "surdo por %s ms" % entre(b, c), m)
+    dita("voz (%s): e obedece" % modo, "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"))
 
 
 def parte_voz():
@@ -729,7 +742,8 @@ def parte_voz():
     poe_volume(5)
     m = fala("", extra=[[100, "p", "aumenta"], [300, "p", "aumenta o volume"], [820, "p", "aumenta o volume em 20"], [1500, "f", "aumenta o volume em 20"]])
     log.espera("OUVIDO final", 8, m)
-    time.sleep(3)
+    log.espera("LOCAL: Sequência ok", 8, m)
+    time.sleep(1)
     v = vol()
     anota("voz: “aumenta o volume” + pausa + “em 20”", v[0] == 8, "volume %s (certo: 8) · %s" % (v[0], " / ".join(x[2][:60] for x in log.trecho(m) if "LOCAL" in x[1] or "AGENTE" in x[1])), m)
 
@@ -755,9 +769,9 @@ def parte_voz():
         claude.roteiro(lambda t, p: {"antes_ms": 60, "itens": [fim("ok")]})
         m = fala("me conta a curiosidade %d" % (i + 1), ms_palavra=120, fim_ms=530 + i * 8)
         log.espera("OUVIDO final entregue", 10, m)
-        r = log.espera(r"AGENTE: Fim em", 6, m)
+        r = log.espera(r"AGENTE: Fim em|Falha: Estou sem internet", 6, m)      # a rede do emulador cai às vezes, e o app avisa: não sumiu
         ant = any("Começando antes" in x[2] for x in log.trecho(m))
-        det.append(("A" if ant else "-") + ("ok" if r else "SUMIU"))
+        det.append(("A" if ant else "-") + ("SUMIU" if not r else "rede" if "internet" in r[2] else "ok"))
         perdidos += 0 if r else 1
         time.sleep(.3)
     anota("voz: nenhum pedido some no começo antecipado", perdidos == 0, "%d de 12 sumiram · %s" % (perdidos, " ".join(det)), m)
@@ -782,6 +796,32 @@ def parte_voz():
     dita("voz: continua obedecendo depois dos erros", "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"))
     reconhecedor_mudo("sessão longa")
 
+    # a troca da sessão longa (a cada 90 s; aqui, 4) não corta a frase que está no meio
+    cmd("tela inicial")
+    manda("ouvido", json.dumps({"nivel": 0}))               # sem o nível da voz, a sessão parece travada
+    manda("troca_sessao", "4000")
+    m = log.marca()
+    manda("fala", json.dumps([[50, "x", 7]]))               # começa uma sessão nova, já com os 4 s
+    a = log.espera("OUVIDO sessão", 12, m)
+    time.sleep(max(0, 2.6 - (time.time() - a[0])) if a else 0)
+    m = fala("abre o relógio agora mesmo por favor jarvis", ms_palavra=300, fim_ms=600)
+    r = log.espera("LOCAL: OpenApp.*→ ok", 12, m)
+    s = log.espera("OUVIDO sessão", 12, m)
+    perdeu = any("fala perdida" in x[2] for x in log.trecho(m))
+    anota("voz: a troca da sessão longa não corta a frase", bool(r and s) and not perdeu, "%s · sessão nova: %s · fala perdida: %s" % (r and r[2], bool(s), perdeu), m)
+    # ...e a que está viva (o nível da voz continua chegando) nem é trocada: trocar são uns décimos de segundo sem ouvir
+    m = log.marca()
+    manda("ouvido", json.dumps({"nivel": 400}))
+    manda("fala", json.dumps([[50, "x", 7]]))
+    a = log.espera("OUVIDO sessão", 12, m)
+    longa = bool(a and "segmentada=true" in a[2])            # num emulador lento o app já pode ter passado para uma sessão por frase
+    time.sleep(8)
+    trocas = len([x for x in log.trecho(m) if "OUVIDO sessão" in x[2]]) - 1
+    anota("voz: sessão longa viva não é trocada", bool(a) and (trocas == 0 or not longa), "%d troca(s) em 8 s · segmentada: %s" % (trocas, longa), m)
+    manda("troca_sessao", "90000")
+    manda("fala", json.dumps([[50, "x", 7]]))
+    time.sleep(1.5)
+
     # segunda hipótese do reconhecedor
     cmd("tela inicial")
     claude.roteiro(lambda t, p: {"itens": [fim("não achei", False)]})
@@ -803,8 +843,9 @@ def parte_voz():
 
     # ditado (na página inicial: o app reabre na última tela, que pode não ter a busca)
     configuracoes()
+    espera_ate(visivel("pesquis"), 15, 1)
     cmd("toca em pesquisar")
-    time.sleep(2.5)
+    espera_ate(visivel("editável"), 15, 1)
     diz("    campo:", re.findall(r"[^\n]*editável[^\n]*", tela()[1])[:2])
     dita("voz: modo ditado", "modo ditado", r"LOCAL: Dictation.*→ ok")
     time.sleep(.5)
@@ -1231,6 +1272,258 @@ def parte_macaco():
     anota("toques aleatórios: ainda obedece", bool(log.espera(r"LOCAL: Global\(action=home\).*→ ok", 20, m)), "", m)
 
 
+# ---------------------------------------------------------------- voz em tempo real (Gemini)
+
+def campo():
+    """O que está escrito no campo com o cursor."""
+    m = log.marca()
+    manda("campo")
+    r = log.espera("JarvisTeste: CAMPO ", 10, m)
+    return r[2][6:] if r else "?"
+
+
+def marca_calma():
+    """Marca depois de o logcat entregar o que já aconteceu (num emulador lento ele chega aqui com atraso)."""
+    time.sleep(.4)
+    m, ficha = log.marca(), "%d" % (time.time() * 1000)
+    manda("eco", ficha)
+    log.espera("ECO " + ficha, 10, m)
+    return log.marca()
+
+
+def pedidos(m):
+    """Os pedidos do Gemini que o app executou de verdade desde a marca."""
+    return [re.search(r'"(.*)"', x[2]).group(1) for x in log.trecho(m) if x[1] == "Jarvis/COMANDO" and x[2].startswith("Pedido do Gemini")]
+
+
+def parte_gemini():
+    """A conversa do log de 22/12, com um Gemini que se comporta como o de verdade se comportou."""
+    diz("===== VOZ EM TEMPO REAL (GEMINI DE MENTIRA)")
+    g = Gemini()
+    sh("input keyevent HOME")
+    manda("gemini", "ws://10.0.2.2:8798")
+    pref(voiceMode="gemini", geminiKey="AIza-teste-emulador-00000000000000000", speak=True)
+    time.sleep(1)
+    m = log.marca()
+    manda("bolha")
+    r = log.espera(r"GEMINI: Sessão pronta|Voz em tempo real encerrada|Microfone não liberado", 30, m)
+    anota("gemini: conecta", bool(r and "pronta" in r[2]), r[2] if r else "nada", m)
+    if not (r and "pronta" in r[2]):
+        foto("gemini_nao_conectou")
+        return
+    setup = g.setups[-1][1]
+    diz("    setup:", sorted(setup), "| instruções:", len(setup["systemInstruction"]["parts"][0]["text"]), "letras")
+    a0, t0 = g.audio, time.time()
+    espera_ate(lambda: g.audio - a0 > 40000, 15)
+    anota("gemini: o microfone chega lá", g.audio - a0 > 40000, "%d KB em %.1f s (16 kHz mono = 32 KB/s; o emulador sem som entrega menos)" % ((g.audio - a0) / 1000, time.time() - t0), m)
+
+    def calada(r):
+        return bool(r) and r.get("scheduling") == "SILENT" and r["response"].get("falar") is False and "scheduling" not in r["response"]
+
+    # --- ação: o resultado pede silêncio no lugar certo (ao lado de "response")
+    m = log.marca()
+    i = g.pede("Abre o relógio.", "Abre o relógio")
+    r = g.resposta(i)
+    e = espera_ate(app("deskclock"), 8)
+    anota("gemini: ação responde calada", calada(r) and bool(e), "%s · %s" % (json.dumps(r, ensure_ascii=False), e), m)
+
+    # --- o modelo repete a chamada sem ninguém ter falado
+    j = g.chama("Abre o relógio")
+    k = g.chama("Abrir relógio")
+    rj, rk = g.resposta(j), g.resposta(k)
+    time.sleep(.8)
+    anota("gemini: chamada repetida não roda de novo", pedidos(m) == ["Abre o relógio"] and calada(rj) and calada(rk),
+          "rodou %s · respondeu %s / %s" % (pedidos(m), rj and rj["response"], rk and rk["response"]), m)
+
+    # --- e fala sozinho em inglês depois da ação (log de 22/12 12:15:52)
+    m = log.marca()
+    g.diz("I need to wait for the user to make a new request as the previous action has already been completed.")
+    r = log.espera(r"GEMINI: Jarvis", 8, m)
+    anota("gemini: pensamento em inglês não sai", bool(r and "calei" in r[2]), r[2][:110] if r else "nada", m)
+    m = log.marca()
+    g.diz("---")
+    r = log.espera(r"GEMINI: Jarvis", 8, m)
+    anota("gemini: marcação solta não sai", bool(r and "calei" in r[2]), r[2][:80] if r else "nada", m)
+    # ...mas o que é para o usuário sai, com ou sem fala nova
+    m = log.marca()
+    g.diz("Por que o livro de matemática ficou triste? Porque tinha muitos problemas.")
+    r = log.espera(r"GEMINI: Jarvis", 8, m)
+    anota("gemini: resposta em português depois de uma ação sai", bool(r and "calei" not in r[2]), r[2][:90] if r else "nada", m)
+    m = log.marca()
+    g.ouviu("Qual é a capital da Austrália?")
+    g.diz("A capital da Austrália é Camberra.")
+    r = log.espera(r"GEMINI: Jarvis", 8, m)
+    anota("gemini: pergunta de conhecimento é respondida", bool(r and "Camberra" in r[2] and "calei" not in r[2]), r[2][:90] if r else "nada", m)
+    foto("gemini_resposta")
+
+    # --- pergunta que o aparelho responde: o modelo tem de falar
+    m = log.marca()
+    i = g.pede("Que horas são?")
+    r = g.resposta(i)
+    anota("gemini: pergunta pede para falar", bool(r) and r.get("scheduling") == "WHEN_IDLE" and r["response"]["falar"] is True and re.search(r"\d", r["response"]["result"]) is not None,
+          json.dumps(r, ensure_ascii=False), m)
+    g.diz("Agora são dez horas.")
+
+    # --- contrário logo em seguida não é repetição
+    m = marca_calma()
+    g.resposta(g.pede("Abre o relógio"))
+    espera_ate(app("deskclock"), 6)
+    g.resposta(g.pede("Fecha o relógio"))
+    e = espera_ate(app("launcher"), 8)
+    anota("gemini: fecha logo depois de abrir", pedidos(m) == ["Abre o relógio", "Fecha o relógio"] and bool(e), "rodou %s · na frente: %s" % (pedidos(m), frente()[0]), m)
+
+    # --- frase cortada pelas pausas (log de 22/12 12:17:04 a 12:17:11: 3,7 e 3,1 s de um pedaço para o outro)
+    m = marca_calma()
+    i = g.pede("Abre o app do Jarvis e vamos")
+    e = espera_ate(app("jarvisagente.*MainActivity"), 8)
+    r = g.resposta(i)
+    anota("gemini: “abre o app do Jarvis e vamos” abre já", bool(e) and calada(r) and pedidos(m) == ["Abre o app do Jarvis"], "%s · rodou %s" % (e, pedidos(m)), m)
+    m = marca_calma()
+    t0 = time.time()
+    i = g.pede("colocar o log para")
+    time.sleep(1)
+    foto("gemini_frase_no_meio")
+    time.sleep(max(0, 3.2 - (time.time() - t0)))
+    cedo = pedidos(m)
+    j = g.pede("Compartilhar logar.", "Compartilhar logar")
+    e = espera_ate(app("[Cc]hooser|intentresolver|[Rr]esolver"), 10)
+    ri, rj = g.resposta(i, 5), g.resposta(j, 10)
+    anota("gemini: espera o resto da frase e compartilha o log", not cedo and bool(e) and calada(ri) and calada(rj) and len(pedidos(m)) == 1,
+          "antes do resto: %s · depois: %s · na frente: %s" % (cedo, pedidos(m), e or frente()), m)
+    time.sleep(1.5)
+    foto("gemini_compartilhar")
+    sh("input keyevent BACK")
+    time.sleep(1)
+
+    # o resto demora, mas o texto da fala vai chegando: continua esperando e manda a frase inteira ao Claude
+    claude.roteiro(lambda t, p: {"itens": [fim("Certo")]})
+    m = marca_calma()
+    i = g.pede("manda para")
+    time.sleep(2.7)
+    g.ouviu("o Pedro")
+    time.sleep(2.7)
+    g.ouviu(" que eu chego")
+    time.sleep(.6)
+    j = g.chama("o Pedro que eu chego às oito")
+    r = log.espera("AGENTE: Comando para o Claude", 15, m)
+    g.resposta(j, 10)
+    anota("gemini: espera enquanto a pessoa fala e emenda tudo", bool(r) and "manda para o Pedro que eu chego às oito" in r[2] and len(pedidos(m)) == 1,
+          "%s · rodou %s" % (r and r[2], pedidos(m)), m)
+
+    # não veio resto nenhum: faz com o que tem
+    claude.roteiro(lambda t, p: {"itens": [fim("Abrir o quê?", True)]})
+    m = marca_calma()
+    t0 = time.time()
+    i = g.pede("abre a minha")
+    log.espera("Pedido do Gemini", 12, m)
+    d = time.time() - t0
+    g.resposta(i, 25)
+    anota("gemini: sem o resto da frase, segue em uns 4 s", 3.5 <= d <= 6.5 and pedidos(m) == ["abre a minha"], "%.1f s · rodou %s" % (d, pedidos(m)), m)
+
+    # --- digitar e completar (log de 22/12 12:16)
+    configuracoes()
+    espera_ate(visivel("pesquis"), 15, 1)
+    cmd("toca em pesquisar")
+    espera_ate(visivel("editável"), 20, 1)
+    m = marca_calma()
+    # o Gemini monta o texto e o aparelho escreve na hora, sem o Claude
+    g.resposta(g.pede("Digita aí agora que isso é um teste.", "digita: Isso é um teste"))
+    c1 = espera_ate(lambda: campo() == "Isso é um teste" and campo(), 5) or campo()
+    g.resposta(g.pede("Depois disso é um teste, complementa falando que é digitado pelo Jarvis do tablet.", "acrescenta: digitado pelo Jarvis do tablet"))
+    c2 = espera_ate(lambda: "Jarvis" in campo() and campo(), 5) or campo()
+    anota("gemini: digita e completa na hora", c1 == "Isso é um teste" and c2 == "Isso é um teste digitado pelo Jarvis do tablet" and not any("AGENTE" in x[1] for x in log.trecho(m)),
+          "“%s” → “%s”" % (c1, c2), m)
+    # se ele mandar a ordem em vez do texto, quem completa é o Claude, que lê o campo (na v1.0.17 a própria ordem ia para o campo)
+    cmd("apaga o texto")
+    m = marca_calma()
+    g.resposta(g.pede("Digita isso é um teste."))
+    time.sleep(.6)
+    c1 = campo()
+    pedido = []
+
+    def completa(t, p):
+        pedido.append(t)
+        i = acha(t, r"editável")
+        return {"itens": [("tool", "type_text", {"id": i, "text": "Isso é um teste digitado pelo Jarvis do tablet", "submit": False}), fim("Completei")]}
+    claude.roteiro(completa, completa)          # o segundo é para o emulador lento, em que o app recusa um campo que demorou a responder
+    i = g.pede("Depois disso é um teste, complementa falando que é digitado pelo Jarvis do tablet.", "Completa o texto digitado dizendo que é digitado pelo Jarvis do tablet")
+    g.resposta(i, 20)
+    time.sleep(.6)
+    c2 = campo()
+    viu = bool(pedido) and re.search(r'\[\d+\] [^\n]*"isso é um teste"[^\n]*editável', pedido[0], re.I) is not None
+    anota("gemini: completar vai para quem sabe ler o campo", c1.lower() == "isso é um teste" and c2 == "Isso é um teste digitado pelo Jarvis do tablet" and viu,
+          "“%s” → “%s” · o Claude viu o campo: %s" % (c1, c2, viu), m)
+    g.resposta(g.pede("Está funcionando bem.", "acrescenta: Está funcionando bem"))
+    time.sleep(.6)
+    c3 = campo()
+    anota("gemini: a frase seguinte continua o texto", c3 == "Isso é um teste digitado pelo Jarvis do tablet. Está funcionando bem", "“%s”" % c3, m)
+    # ele mesmo pergunta o que escrever e não usa a resposta (log de 22/12 12:16:26 a 12:16:35)
+    cmd("apaga o texto")
+    m = marca_calma()
+    g.ouviu("Continue escrevendo no campo de texto.")
+    g.diz("O que você quer que eu escreva?")
+    g.ouviu("Está sendo digitado pelo Jarvis do tablet.")
+    g.diz("No momento, estou aguardando seu próximo comando.")
+    j = g.chama("digita: Está sendo digitado pelo Jarvis do tablet")          # e se ele chamar atrasado, não escreve duas vezes
+    r = g.resposta(j, 10)
+    c4 = espera_ate(lambda: "Jarvis" in campo() and campo(), 6) or campo()
+    anota("gemini: a resposta à pergunta dele vai para o campo, uma vez só", c4.rstrip(".") == "Está sendo digitado pelo Jarvis do tablet" and calada(r),
+          "“%s” · rodou %s" % (c4, pedidos(m)), m)
+    foto("gemini_digitou")
+    cmd("volta"), cmd("volta"), cmd("tela inicial")
+
+    # --- "para" no meio de uma tarefa longa (a rede do emulador às vezes cai por um segundo: aí o pedido se perde e tenta de novo)
+    for _ in range(2):
+        claude.roteiro(lambda t, p: {"antes_ms": 7000, "itens": [("tool", "open_app", {"name": "Relógio"}), fim("Abri")]})
+        m = marca_calma()
+        i = g.pede("Resolve aquele aplicativo das horas para mim")
+        log.espera("POST stream", 10, m)
+        time.sleep(.8)
+        t0 = time.time()
+        g.pede("Para!", "para")
+        r = g.resposta(i, 5)
+        d = time.time() - t0
+        time.sleep(6.5)
+        if r or not any("Conexão fechada: 1006" in x[2] for x in log.trecho(m)):
+            break
+    anota("gemini: “para” interrompe na hora", bool(r) and "INTERROMPIDO" in r["response"]["result"] and d < 2.5 and "deskclock" not in frente()[0], "em %.1f s · %s" % (d, r and r["response"]), m)
+
+    # --- renovação da conexão no meio da conversa (o servidor avisa antes de fechar)
+    m = marca_calma()
+    n = len(g.setups)
+    g.manda({"sessionResumptionUpdate": {"newHandle": "h-teste-1", "resumable": True}})
+    g.manda({"goAway": {"timeLeft": "8s"}})
+    r = log.espera("Sessão renovada", 12, m)
+    h = g.setups[-1][1].get("sessionResumption", {}).get("handle")
+    i = g.pede("Que horas são?")
+    rr = g.resposta(i, 10)
+    anota("gemini: renova a conexão e continua", bool(r) and len(g.setups) == n + 1 and h == "h-teste-1" and bool(rr), "handle %s · depois: %s" % (h, rr and rr["response"]), m)
+
+    # --- modelo que não aceita o campo: a conexão cai uma vez, o app deixa de mandar e segue
+    m = log.marca()
+    g.resposta(g.pede("Abre o relógio"))
+    g.fecha(1007, "Function response scheduling is not supported for this model")
+    r = log.espera("não aceita o aviso de silêncio", 8, m)
+    v = log.espera("Sessão (pronta|retomada)", 15, m)
+    i = g.pede("Tela inicial")
+    rr = g.resposta(i, 10)
+    anota("gemini: modelo sem esse campo continua funcionando", bool(r and v and rr) and "scheduling" not in rr, json.dumps(rr, ensure_ascii=False), m)
+    m = log.marca()
+    g.diz("The task is already done, waiting for the next command.")
+    r = log.espera(r"GEMINI: Jarvis", 8, m)
+    anota("gemini: e o inglês continua calado", bool(r and "calei" in r[2]), r[2][:90] if r else "nada", m)
+
+    # --- despedida
+    m = log.marca()
+    g.ouviu("Tchau, Jarvis")
+    g.chama("", nome="encerrar_conversa")
+    r = log.espera("Voz em tempo real encerrada", 8, m)
+    time.sleep(1)
+    anota("gemini: tchau desliga", bool(r) and g.vivas == 0, "%s · conexões abertas: %d" % (r[2] if r else "nada", g.vivas), m)
+    pref(voiceMode="classico", geminiKey="", speak=False)
+    sh("input keyevent HOME")
+
+
 # ---------------------------------------------------------------- fim
 
 def mostra_fotos():
@@ -1259,7 +1552,7 @@ def mostra_fotos():
 
 def main():
     prepara()
-    for nome, f in (("local", parte_local), ("voz", parte_voz), ("compara", parte_compara), ("claude", parte_claude), ("macaco", parte_macaco)):
+    for nome, f in (("local", parte_local), ("voz", parte_voz), ("gemini", parte_gemini), ("compara", parte_compara), ("claude", parte_claude), ("macaco", parte_macaco)):
         if nome in PARTES:
             try:
                 f()

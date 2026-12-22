@@ -53,11 +53,11 @@ object Diagnostico {
     private val fmt = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
 
     /** Tira chaves/tokens de qualquer texto antes de mostrar ou gravar. */
-    private val secret = Regex("""sk-ant-[A-Za-z0-9_\-]+|AIza[0-9A-Za-z_\-]{20,}|\b(key|token|api[_-]?key|access_token)=[^&\s"]+""", RegexOption.IGNORE_CASE)
+    private val secret = Regex("""sk-ant-[A-Za-z0-9_\-]+|AIza[0-9A-Za-z_\-]{20,}|\bAQ\.[0-9A-Za-z_\-]{20,}|\b(key|token|api[_-]?key|access_token)=[^&\s"]+""", RegexOption.IGNORE_CASE)
     fun redact(s: String): String = secret.replace(s) { m ->
         when {
             m.value.startsWith("sk-ant", true) -> "[CHAVE]"
-            m.value.startsWith("AIza") -> "[CHAVE-GEMINI]"
+            m.value.startsWith("AIza") || m.value.startsWith("AQ.") -> "[CHAVE-GEMINI]"
             else -> m.groupValues[1] + "=[OCULTO]"
         }
     }
