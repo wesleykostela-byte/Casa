@@ -79,7 +79,7 @@ jobs:
           force-avd-creation: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: ./gradlew -p tv :app:testDebugUnitTest --tests '*NoAparelhoTest*' --no-daemon --console=plain -i | grep -vE "^(Caching|Task|Build cache|file or directory|Resolve|:)" | tail -150
+          script: bash -o pipefail -c "./gradlew -p tv :app:testDebugUnitTest --tests '*NoAparelhoTest*' --no-daemon --console=plain -i | grep -vE '^(Caching|Task|Build cache|file or directory|Resolve|:)' | tail -150"
       - name: Fotos da tela
         if: always()
         run: |

@@ -49,7 +49,7 @@ class NoAparelhoTest {
         sh("am start -n $pkg/.MainActivity"); Thread.sleep(6_000)
         sh("am force-stop $pkg")
         val local = "{&quot;id&quot;:&quot;${ModuloFalso.ID}&quot;,&quot;chave&quot;:&quot;${ModuloFalso.CHAVE}&quot;,&quot;dps&quot;:{&quot;gate1&quot;:1,&quot;gate1_fca&quot;:101,&quot;gate1_fcf&quot;:102},&quot;ip&quot;:&quot;10.0.2.2&quot;,&quot;versao&quot;:&quot;3.3&quot;}"
-        val xml = File.createTempFile("tv", ".xml").apply {
+        val xml = File.createTempFile("ajustes", ".xml").apply {
             writeText(
                 "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n" +
                     mapOf(
