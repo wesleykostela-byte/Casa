@@ -61,6 +61,36 @@ object EarlyStart {
     private fun key(s: String) = CommandParser.norm(s).removePrefix("jarvis ").trim()
 
     /**
+     * O reconhecedor manda a leitura mais provável e, às vezes, outras. Quando a primeira não deu em nada ("abre o relóijo") e
+     * outra quase igual é um comando que existe mesmo neste aparelho ([surely]: app instalado com esse nome, item na tela),
+     * vale a outra. Só leituras parecidas (até 1/4 das letras diferentes): nada de trocar um pedido por outro.
+     */
+    fun otherReading(first: String, others: List<String>, surely: (Cmd) -> Boolean): String? {
+        val a = key(first)
+        if (a.length < 3) return null
+        for (o in others.take(4)) {
+            val b = key(o)
+            if (b.isEmpty() || b == a || distance(a, b) > maxOf(2, maxOf(a.length, b.length) / 4)) continue
+            val c = try { CommandParser.parse(o) } catch (_: Exception) { null } ?: continue
+            if (surely(c)) return o
+        }
+        return null
+    }
+
+    /** Quantas letras é preciso trocar, pôr ou tirar para ir de uma à outra. */
+    fun distance(a: String, b: String): Int {
+        var prev = IntArray(b.length + 1) { it }
+        var cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length)
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (if (a[i - 1] == b[j - 1]) 0 else 1))
+            val t = prev; prev = cur; cur = t
+        }
+        return prev[b.length]
+    }
+
+    /**
      * O alvo é a palavra em que a frase termina? ("abre o Google" com o alvo "Google": pode virar "Google Fotos").
      * Nesse caso a ação espera o fim da frase, mesmo sendo segura.
      */

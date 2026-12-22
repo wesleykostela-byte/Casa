@@ -33,7 +33,7 @@ sealed class Cmd {
     data class Tap(val target: String, val long: Boolean = false) : Cmd()
     data class Highlight(val target: String) : Cmd()
     data class Type(val text: String, val submit: Boolean, val append: Boolean) : Cmd()
-    data class Field(val action: String) : Cmd()           // paste, select_all, clear, enter, send
+    data class Field(val action: String) : Cmd()           // paste, select_all, clear, enter, send, clear_all, del_word, del_sentence, copy, copy_all, cut, newline
     data class Call(val who: String) : Cmd()
     data class Message(val who: String, val text: String) : Cmd()
     data class Phone(val action: String) : Cmd()           // answer, end
@@ -60,6 +60,13 @@ sealed class Cmd {
     /** Apelidos: "salva o apelido esposa para o contato Maria Souza". kind: contato | app | "" */
     data class AliasSet(val nick: String, val target: String, val kind: String) : Cmd()
     data class AliasDel(val nick: String) : Cmd()
+    // --- v1.0.17 ---
+    /** "fecha o YouTube", "sai do WhatsApp": só vale para o app que está na frente (senão o Claude decide). */
+    data class CloseApp(val name: String) : Cmd()
+    /** "aumenta", "abaixa um pouco" sem dizer o quê: o mesmo ajuste de agora há pouco, ou o som se algo está tocando. */
+    data class Level(val up: Boolean, val value: Int = -1) : Cmd()
+    /** Fala que não pede nada: thanks ("obrigado"), ok ("beleza"), wait ("espera"), call ("oi Jarvis"), quiet ("cala a boca"). */
+    data class Nop(val kind: String) : Cmd()
 }
 
 object CommandParser {
@@ -745,9 +752,25 @@ object CommandParser {
     private val STOP_DOING = Regex("""^(?:para|pare|parar)\s+de\s+(\S+)""")
     private val MUSIC_WORDS = Regex("""^(?:a\s+|uma\s+|um\s+|o\s+|as\s+|os\s+|umas\s+|uns\s+)?(?:musica|musicas|cancao|cancoes|playlist|album|podcast|radio|sertanejo|rock|funk|pagode|samba|forro|mpb|gospel|rap|pop|eletronica|jazz|blues|reggae|axe|lofi|clipe|hino|modao|louvor|trilha|som|violao|violino|piano|guitarra|flauta|sanfona|campainha|sino|buzina|tambor|bateria|pandeiro|cavaquinho|ukulele|teclado|barco|telefone|celular|interfone|alarme|despertador)(?:\s|$)""")
 
+    /** "Jarvis", "oi Jarvis", "tá me ouvindo?": só está chamando. */
+    private val CALLING = Regex("""^(?:(?:ei|oi|ola|alo|hey|ok|o|oh|fala|e ai|bom dia|boa tarde)\s+)?jarvis(?:\s+jarvis)*$|^(?:jarvis\s+)?(?:voce\s+)?(?:ta|esta)\s+(?:me\s+)?(?:ouvindo|escutando|ai)(?:\s+(?:ai|jarvis))?$""")
+    /** Reações que não pedem nada. "ok/isso" depois de uma pergunta do Jarvis são resposta: quem decide é o LocalRouter. */
+    private val THANKING = Regex("""^(?:muito\s+)?(?:obrigad[oa]|brigad[oa]|valeu)(?:\s+(?:viu|mesmo|demais|hein|ai|cara|amigo|mano))*$""")
+    private val OKAY = Regex("""^(?:ok|okay|beleza|blz|(?:ta|esta)\s+(?:bom|certo|otimo)|certo|certinho|isso(?:\s+(?:ai|mesmo))?|perfeito|otimo|show(?:\s+de\s+bola)?|legal|massa|maravilha|joia|muito\s+bem|muito\s+bom|entendi|exato|exatamente|bacana|excelente)$""")
+    private val WAITING = Regex("""^(?:per\s*ai|pera(?:\s+ai)?|perai|espera|espere|aguarda|aguarde|calma|segura\s+ai|(?:so\s+)?um\s+(?:minuto|minutinho|momento|momentinho|segundo|segundinho|instante|instantinho))(?:\s+(?:ai|um\s+(?:pouco|pouquinho|minuto|minutinho|momento|segundo|segundinho|instante)))*$""")
+    private val HUSHING = Regex("""^(?:cala\s+(?:a\s+|essa\s+)?boca|quieto|cala\s+te)$""")
+
     fun parse(input: String): Cmd? {
+        val whole = norm(input)
+        if (CALLING.matches(whole)) return Cmd.Nop("call")
         val c = core(input) ?: return null
         val s = c.s
+        when {
+            THANKING.matches(whole) || THANKING.matches(s) -> return Cmd.Nop("thanks")
+            OKAY.matches(whole) || OKAY.matches(s) -> return Cmd.Nop("ok")
+            WAITING.matches(whole) || WAITING.matches(s) -> return Cmd.Nop("wait")
+            HUSHING.matches(s) -> return Cmd.Nop("quiet")
+        }
         fun m(p: String): M? = rx(p).matchEntire(s)?.let { M(c, it) }
         val words = norm(c.raw).split(' ').size
 
@@ -830,6 +853,7 @@ object CommandParser {
         // ---- próxima / anterior (fotos, vídeos) ----
         m("""(?:passa|passar|passe)\s+(?:a|as|o|os)?\s*(?:foto|fotos|imagem|imagens|slide|slides)(?:\s+(?:pra\s+frente|pro\s+lado|seguinte|adiante))?|(?:foto|imagem|slide)\s+seguinte""")?.let { return Cmd.Next(true, "photo") }
         m("""(?:pula|pular|pule|passa|passar)\s+(?:o|esse|este)\s+(?:video|reels|reel|short)""")?.let { return Cmd.Next(true, "video") }
+        m("""(?:passa|passar|passe|vira|virar|vire)\s+(?:a|de|essa)\s+pagina|(?:passa|passar|passe)\s+(?:pro|para\s+o)\s+lado""")?.let { return Cmd.Next(true, "photo") }
         m("""(?:pula|pule|passa)\s+(?:essa|esse)""")?.let { return Cmd.Next(true, "auto") }
         m("""(?:(?:ir|vai|va|passa|passar|pula|pular|mostra|mostrar|abre|abrir)\s+(?:para\s+|pra\s+|pro\s+)?(?:a\s+|o\s+)?)?(?:proxima|proximo|seguinte|avanca|avancar|pula|pular)(?:\s+(foto|imagem|slide|pagina|item|video|story|stories|reels|reel|short|shorts))?""")?.let { mm ->
             val k = mm.s(1)
@@ -849,10 +873,11 @@ object CommandParser {
         }
 
         // ---- volume ----
-        m("""(?:(?:$SETV)(?:\s+(?:o|a))?\s+)?(?:volume|som)(?:\s+(?:da\s+musica|do\s+video|da\s+midia|do\s+celular|do\s+tablet))?(?:\s+(?:no|na|em|pra|para|pro|ao|a|pela|pelo))?(?:\s+(?:o|a))?\s+(maximo|max|minimo|zero|talo|metade|[a-z0-9 ]+?)(?:\s*(?:%|por cento))?""")?.let { mm ->
+        m("""(?:(?:$SETV)(?:\s+(?:o|a))?\s+)?(?:volume|som)(?:\s+(?:da\s+musica|do\s+video|da\s+midia|do\s+celular|do\s+tablet))?(?:\s+(?:no|na|em|pra|para|pro|ao|a|ate|pela|pelo))?(?:\s+(?:o|a))?\s+(maximo|max|minimo|zero|talo|metade|[a-z0-9 ]+?)(?:\s*(?:%|por cento))?""")?.let { mm ->
             when (val v = mm.s(1)) {
                 "maximo", "max", "talo" -> return Cmd.Volume("max")
-                "minimo", "zero" -> return Cmd.Volume("min")
+                "minimo" -> return Cmd.Volume("min")
+                "zero" -> return Cmd.Volume("set", 0)
                 "metade" -> return Cmd.Volume("set", 50)
                 else -> pct(v)?.let { return Cmd.Volume("set", it) }
             }
@@ -890,7 +915,7 @@ object CommandParser {
         m("""(?:(?:coloca|coloque|colocar|poe|bota|deixa|deixar|volta|voltar)$DEV\s+)?modo\s+(?:normal|com\s+som|toque|som)|(?:tira|tirar|desativa|desativar|desliga|desligar|sai|sair)(?:\s+o\s+(?:celular|telefone|tablet|aparelho))?\s+(?:do|o|da)\s+(?:modo\s+)?(?:silencioso|silencio|vibrar|vibracao)|(?:desliga|desligar|desativa|desativar)\s+(?:o\s+)?(?:modo\s+)?(?:silencioso|vibrar|vibracao)""")?.let { return Cmd.Ringer("normal") }
 
         // ---- brilho ----
-        m("""(?:(?:$SETV)(?:\s+(?:o|a))?\s+)?brilho(?:\s+(?:da\s+tela))?(?:\s+(?:no|na|em|pra|para|pro|ao|a|pela|pelo))?(?:\s+(?:o|a))?\s+(maximo|max|minimo|metade|total|automatico|[a-z0-9 ]+?)(?:\s*(?:%|por cento))?""")?.let { mm ->
+        m("""(?:(?:$SETV)(?:\s+(?:o|a))?\s+)?brilho(?:\s+(?:da\s+tela))?(?:\s+(?:no|na|em|pra|para|pro|ao|a|ate|pela|pelo))?(?:\s+(?:o|a))?\s+(maximo|max|minimo|metade|total|automatico|[a-z0-9 ]+?)(?:\s*(?:%|por cento))?""")?.let { mm ->
             when (val v = mm.s(1)) {
                 "maximo", "max", "total" -> return Cmd.Brightness("max")
                 "minimo" -> return Cmd.Brightness("min")
@@ -899,9 +924,15 @@ object CommandParser {
                 else -> pct(v)?.let { return Cmd.Brightness("set", it) }
             }
         }
-        m("""(?:aumenta|aumentar|aumente|sobe|subir|suba|mais)$MORE(?:\s+o)?\s+brilho(?:\s+da\s+tela)?$MORE|tela\s+mais\s+clara|(?:clareia|clarear|clareie)\s+(?:a\s+)?tela""")?.let { return Cmd.Brightness("up") }
-        m("""(?:diminui|diminuir|diminua|abaixa|abaixar|baixa|baixar|reduz|reduzir|desce|descer|menos)$MORE(?:\s+o)?\s+brilho(?:\s+da\s+tela)?$MORE|tela\s+mais\s+escura|(?:escurece|escurecer|escureca)\s+(?:a\s+)?tela""")?.let { return Cmd.Brightness("down") }
+        m("""(?:aumenta|aumentar|aumente|sobe|subir|suba|mais)$MORE(?:\s+o)?\s+brilho(?:\s+da\s+tela)?$MORE|tela\s+mais\s+clara|(?:clareia|clarear|clareie)\s+(?:a\s+)?tela|(?:aumenta|aumentar|aumente|mais)$MORE(?:\s+a)?\s+luz(?:\s+da\s+tela)?$MORE""")?.let { return Cmd.Brightness("up") }
+        m("""(?:diminui|diminuir|diminua|abaixa|abaixar|baixa|baixar|reduz|reduzir|desce|descer|menos)$MORE(?:\s+o)?\s+brilho(?:\s+da\s+tela)?$MORE|tela\s+mais\s+escura|(?:escurece|escurecer|escureca)\s+(?:a\s+)?tela|(?:diminui|diminuir|diminua|abaixa|abaixar|menos)$MORE(?:\s+a)?\s+luz(?:\s+da\s+tela)?$MORE""")?.let { return Cmd.Brightness("down") }
         m("""(?:ativa|ativar|liga|ligar|coloca|colocar|poe|deixa|deixar)?\s*(?:o\s+)?brilho\s+automatico""")?.let { return Cmd.Brightness("auto") }
+
+        m("""(aumenta|aumentar|aumente|diminui|diminuir|diminua|abaixa|abaixar|abaixe|reduz|reduza|reduzir)(?:$MORE|(?:\s+(?:muito|bastante))?)(?:\s+(?:em\s+|mais\s+)?([a-z0-9 ]+?)(?:\s*(?:%|por cento))?)?""")?.let { mm ->
+            val up = mm.s(1).startsWith("aument")
+            if (!mm.has(2)) return Cmd.Level(up)
+            pct(mm.s(2))?.takeIf { it >= 1 }?.let { return Cmd.Level(up, it) }
+        }
 
         // ---- rotação ----
         m("""(?:ativa|ativar|ative|liga|ligar|ligue|habilita|habilitar)(?:\s+(?:a|o))?\s+(?:rotacao|giro)(?:\s+automatic[ao])?(?:\s+da\s+tela)?|gira\s+a\s+tela|girar\s+a\s+tela|rotacao\s+automatica""")?.let { return Cmd.Rotation(true) }
@@ -918,6 +949,14 @@ object CommandParser {
             return when {
                 what.contains("claro") -> Cmd.Toggle("dark", false)
                 else -> keyOf(TOGGLE_KEYS, what)?.let { Cmd.Toggle(it, w == 1) }
+            }
+        }
+
+        m("""(?:modo|tema)\s+(escuro|noturno|claro)|(modo\s+aviao)|((?:modo\s+)?nao\s+perturbe)""")?.let { mm ->
+            return when {
+                mm.has(1) -> Cmd.Toggle("dark", mm.s(1) != "claro")
+                mm.has(2) -> Cmd.Toggle("airplane", true)
+                else -> Cmd.Toggle("dnd", true)
             }
         }
 
@@ -946,6 +985,8 @@ object CommandParser {
             val k = listOf(1, 2, 3).first { mm.has(it) }
             val ts = mm.s(k)
             parseDuration(ts)?.let { return Cmd.Timer(it, "Jarvis") }
+            // "timer 10", "coloca um timer de 15": sem unidade são minutos (a resposta mostra quanto ficou)
+            if (k == 1) strictNumber(norm(ts).split(' '))?.takeIf { it in 1..180 }?.let { return Cmd.Timer(it * 60, "Jarvis") }
             rx("""^(.+?)\s+(?:pro|pra|para\s+o|para\s+a|para|do|da)\s+(.+)$""").matchEntire(ts)?.let { lm ->
                 parseDuration(lm.groupValues[1])?.let { sec ->
                     val g = mm.m.groups[k]!!
@@ -982,7 +1023,7 @@ object CommandParser {
             return Cmd.MapSearch(if (mm.has(1)) mm.g(1) else mm.g(2))
         }
         m("""onde\s+(?:tem|fica|e\s+que\s+tem|que\s+tem|eu\s+acho|acho)\s+(?:um\s+|uma\s+|o\s+|a\s+)?(.+?)\s+(?:aqui\s+)?(?:perto|por\s+perto|perto\s+daqui|perto\s+de\s+mim|mais\s+proxim[oa]s?|proxim[oa]|nas\s+redondezas|na\s+regiao)|(?:o\s+|a\s+|um\s+|uma\s+)?(.+?)\s+mais\s+proxim[oa]s?|((?:\S+\s+){0,2}\S+)\s+(?:perto\s+de\s+mim|aqui\s+perto|perto\s+daqui)""")?.let { mm ->
-            val q = (if (mm.has(1)) mm.g(1) else if (mm.has(2)) mm.g(2) else mm.g(3)).replace(rxi("""^(?:qual|quais|onde\s+fica)(?:\s+e)?(?:\s+(?:o|a|os|as))?\s+"""), "").trim()
+            val q = (if (mm.has(1)) mm.g(1) else if (mm.has(2)) mm.g(2) else mm.g(3)).replace(rxi("""^(?:qual|quais|onde\s+fica|pesquisa|pesquise|pesquisar|procura|procure|procurar|busca|busque|buscar|acha|ache|encontra|encontre|mostra|mostre|ver|tem)(?:\s+(?:e|por))?(?:\s+(?:o|a|os|as|um|uma|algum|alguma))?\s+"""), "").trim()
             if (q.length < 3 || norm(q) in setOf("o", "a", "os", "as", "um", "uma", "ele", "ela")) return null
             if (mm.has(3) && rx("""\b(?:ta|esta|to|estou|fica|mora|vive|sentou|ficou|e|era|foi|tem|vem|vai|chegou|mesmo|sempre|ja)\b""").containsMatchIn(norm(q))) return null
             if (q.split(' ').size <= 5 && !vagueTarget(norm(q)) && !rx("""^(?:abre|toca|liga|clica|manda|envia|volta|vai)\b""").containsMatchIn(norm(q))) return Cmd.MapSearch(q)
@@ -1036,6 +1077,13 @@ object CommandParser {
         m("""(?:cola|colar|cole)(?:\s+(?:o|a))?(?:\s+(?:texto|link|log|isso|aqui|ai|o\s+que\s+copiei|o\s+que\s+eu\s+copiei))*""")?.let { return Cmd.Field("paste") }
         m("""(?:seleciona|selecionar|selecione)\s+(?:todo\s+o\s+texto|tudo)""")?.let { return Cmd.Field("select_all") }
         m("""(?:apaga|apagar|apague|limpa|limpar|limpe)\s+(?:o\s+)?(?:texto|campo(?:\s+de\s+(?:texto|busca|pesquisa))?|que\s+(?:eu\s+)?escrevi|o\s+que\s+(?:eu\s+)?escrevi|o\s+que\s+(?:eu\s+)?digitei|a\s+busca|a\s+pesquisa)""")?.let { return Cmd.Field("clear") }
+        // só valem com o cursor num campo com texto (senão o Claude decide): "apaga tudo" numa lista é outra coisa
+        m("""(?:apaga|apagar|apague|limpa|limpar|limpe|deleta)\s+(?:tudo|tudo\s+(?:isso|que\s+(?:eu\s+)?escrevi)|o\s+texto\s+(?:todo|inteiro)|todo\s+o\s+texto)""")?.let { return Cmd.Field("clear_all") }
+        m("""(?:apaga|apagar|apague|deleta|tira|remove)\s+(?:a\s+)?ultima\s+(palavra|frase|linha)""")?.let { mm -> return Cmd.Field(if (mm.s(1) == "palavra") "del_word" else "del_sentence") }
+        m("""(?:copia|copiar|copie)(?:\s+(?:isso|o\s+texto|esse\s+texto|o\s+que\s+(?:ta|esta)\s+selecionado|a\s+selecao))?""")?.let { return Cmd.Field("copy") }
+        m("""(?:copia|copiar|copie)\s+(?:tudo|o\s+texto\s+todo|todo\s+o\s+texto)""")?.let { return Cmd.Field("copy_all") }
+        m("""(?:recorta|recortar|recorte)(?:\s+(?:isso|o\s+texto|esse\s+texto|a\s+selecao))?""")?.let { return Cmd.Field("cut") }
+        m("""(?:pula|pular|pule|nova|proxima|quebra|quebrar)\s+(?:a\s+|uma\s+|de\s+)?linha""")?.let { return Cmd.Field("newline") }
         m("""(?:aperta|aperte|apertar|pressiona|pressione|pressionar|da|dar|tecla)\s+(?:o\s+)?enter|enter""")?.let { return Cmd.Field("enter") }
         m("""(?:envia|enviar|envie|manda|mandar|mande)(?:\s+(?:a|o))?(?:\s+(?:mensagem|isso|texto|ai|agora|ja|logo))*|pode\s+(?:enviar|mandar)""")?.let { return Cmd.Field("send") }
         m("""(?:digita|digite|digitar|escreve|escreva|escrever|preenche|preencha|insere|insira|inserir)$F\s*:?\s+(.+?)(?:\s+e\s+(envia|enviar|manda|mandar|pesquisa|pesquisar|busca|buscar|confirma|da\s+enter|aperta\s+enter))?""")?.let { mm ->
@@ -1119,12 +1167,18 @@ object CommandParser {
             return Cmd.Tap(t)
         }
 
-        // ---- "fecha o YouTube": sem Cmd próprio nesta versão → Claude (não deixa cair em outra regra) ----
+        m("""(?:sai|sair|saia|fecha|fechar|feche)\s+(?:dessa|desta|essa|esta|a)\s+(?:tela|pagina)""")?.let { return Cmd.Global("back") }
+        // ---- "fecha o YouTube", "sai do WhatsApp": vale se for o app da frente (o LocalRouter confere); senão → Claude ----
+        m("""(?:fecha|fechar|feche|sai|sair|saia|encerra|encerrar)(?:\s+(?:o|a|os|as|do|da|dos|das|de))?(?:\s+(?:app|aplicativo))?(?:\s+(?:do|da|de))?\s+(.+)""")?.let { mm ->
+            val name = mm.g(1); val nn = norm(name)
+            if (name.split(' ').size <= 3 && nn.length >= 2 && nn !in NOT_APPS && nn !in SCREEN_NOUNS && !vagueTarget(nn) &&
+                !COMPOUND.containsMatchIn(" " + mm.s(1)) && !rx("""^(?:de|do|da|dos|das|dess[ea]s?|dest[ea]s?|tela|teclado|sessao|aplicativos?|apps?)\b""").containsMatchIn(nn)) return Cmd.CloseApp(name)
+        }
         if (rx("""^(?:fecha|fechar|feche|sai|sair|saia|encerra|encerrar|mata|matar|finaliza|finalizar)\s""").containsMatchIn(s)) return null
 
         // ---- abrir app (o executor confere se existe; se não, tenta tocar no item com esse nome) ----
-        m("""(abre|abra|abrir|abri|inicia|inicie|iniciar|executa|executar|roda|entra|entre|entrar|vai|va|volta|voltar)$F(?:\s+(?:no|na|pro|pra|para\s+o|para\s+a|para|o|a|os|as|em))?(?:\s+(app|aplicativo))?(?:\s+(?:do|da|de))?\s+(.+)""")?.let { mm ->
-            var name = mm.g(3)
+        m("""(abre|abra|abrir|abri|inicia|inicie|iniciar|executa|executar|roda|entra|entre|entrar|vai|va|volta|voltar|(?:troca|trocar|muda|mudar|passa|passar)(?=\s+(?:para|pra|pro|pras|pros)\s))$F(?:\s+(?:no|na|nos|nas|pro|pra|pros|pras|para\s+os|para\s+as|para\s+o|para\s+a|para|o|a|os|as|em))?(?:\s+(app|aplicativo))?(?:\s+(?:do|da|de))?\s+(.+)""")?.let { mm ->
+            var name = mm.g(3).replace(rxi("""^(?:o|a|os|as)\s+(?=\S{3,})"""), "")
             var nn = norm(name)
             // "abre minhas mensagens" → mensagens
             rx("""^(?:meu|minha|meus|minhas)\s+(?=\S)""").find(nn)?.let { p ->
@@ -1135,7 +1189,7 @@ object CommandParser {
             if (nn in NOT_APPS || nn in SCREEN_NOUNS || nn.split(' ').firstOrNull() in setOf("de", "do", "da", "dos", "das")) return null
             val verb = mm.s(1)
             // "vai pra casa", "volta amanhã", "vai chover": com vai/volta/entra só abre app conhecido ou dito como app
-            if (verb.startsWith("v") || verb.startsWith("entr")) {
+            if (verb.startsWith("v") || verb.startsWith("entr") || verb.startsWith("troc") || verb.startsWith("mud") || verb.startsWith("pass")) {
                 if (!mm.has(2) && !appish(nn)) return null
             }
             return Cmd.OpenApp(name)
@@ -1254,7 +1308,7 @@ object CommandParser {
 
     private fun labelAt(c: Core, restStart: Int, endInRest: Int): String? {
         var l = c.raw.substring(restStart, restStart + endInRest).trim()
-        l = l.replace(rxi("""^(?:de|que|pra|para)\s+"""), "").trim()
+        l = l.replace(rxi("""^(?:de|do|da|dos|das|que|pra|para)\s+"""), "").trim()
         return l.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() }
     }
 
@@ -1278,6 +1332,7 @@ object CommandParser {
         is Cmd.Volume -> c.mode == "up" || c.mode == "down"
         is Cmd.Brightness -> c.mode == "up" || c.mode == "down"
         is Cmd.Zoom -> true
+        is Cmd.Level -> true
         else -> false
     }
 
@@ -1381,7 +1436,7 @@ object CommandParser {
         rx("""^(?:esquece|esqueca|esquecer|apaga|apague|apagar|remove|remova|remover|exclui|exclua|excluir|deleta|tira)\s+(?:o\s+)?atalho\s+(?:do\s+|da\s+|de\s+)?(.+)$""").find(s)?.let { m ->
             return Cmd.MacroDel(c.raw.substring(m.groups[1]!!.range.first).trim().trim('"', '“', '”'))
         }
-        if (rx("""^(?:quais\s+(?:sao\s+)?|lista\s+|listar\s+|mostra\s+|mostre\s+|me\s+diz\s+|fala\s+)(?:os\s+|meus\s+|os\s+meus\s+)?atalhos(?:\s+(?:que\s+)?(?:eu\s+)?(?:tenho|criei|salvos))?$""").matches(s)) return Cmd.MacroList
+        if (rx("""^(?:(?:quais\s+(?:sao\s+)?|lista\s+|listar\s+|mostra\s+|mostre\s+|me\s+diz\s+|fala\s+)(?:os\s+|meus\s+|os\s+meus\s+)?|(?:os\s+)?meus\s+)atalhos(?:\s+(?:que\s+)?(?:eu\s+)?(?:tenho|criei|salvos))?$""").matches(s)) return Cmd.MacroList
         val head = MACRO_HEAD.find(s) ?: return null
         val restStart = head.range.last + 1
         // 1) separador explícito no texto original: vírgula, dois-pontos ou aspas
@@ -1431,7 +1486,7 @@ object CommandParser {
     private fun closed(c: Cmd): Boolean = when (c) {
         is Cmd.Global, is Cmd.Scroll, is Cmd.Next, is Cmd.Media, is Cmd.Volume, is Cmd.Ringer, is Cmd.Brightness,
         is Cmd.Rotation, is Cmd.Torch, is Cmd.Toggle, is Cmd.ShowAlarms, is Cmd.OpenApp, is Cmd.OpenUrl, is Cmd.Settings,
-        is Cmd.Camera, is Cmd.Zoom, is Cmd.Field, is Cmd.Tap, is Cmd.Marks, is Cmd.Undo -> true
+        is Cmd.Camera, is Cmd.Zoom, is Cmd.Field, is Cmd.Tap, is Cmd.Marks, is Cmd.Undo, is Cmd.CloseApp -> true
         is Cmd.Repeat -> closed(c.cmd)
         is Cmd.Timer -> c.label == "Jarvis"
         is Cmd.Alarm -> c.label == null
@@ -1451,7 +1506,7 @@ object CommandParser {
             .filter { k -> !NUMERAL_START.containsMatchIn(c.s.substring(k.range.last + 1)) }   // "1 minuto e 30", "sete e meia"
         if (conns.isEmpty() || conns.size > 6) return null
         fun one(text: String, prev: Cmd?): Cmd? {
-            parse(text)?.let { return if (it is Cmd.Again || it is Cmd.Number || it is Cmd.More || it is Cmd.MacroSet || it is Cmd.MacroDel || it is Cmd.AliasSet || it is Cmd.AliasDel) null else it }
+            parse(text)?.let { return if (it is Cmd.Again || it is Cmd.Number || it is Cmd.More || it is Cmd.MacroSet || it is Cmd.MacroDel || it is Cmd.AliasSet || it is Cmd.AliasDel || it is Cmd.Nop || it is Cmd.Level) null else it }
             if (prev is Cmd.Tap) CARRY_TAP.find(norm(text))?.let {
                 val raw = text.trim().replace(rx("""^\S+\s+"""), "")
                 if (raw.isNotBlank() && raw.split(' ').size <= 6 && !vagueTarget(norm(raw))) return Cmd.Tap(raw, prev.long)

@@ -79,7 +79,7 @@ class TesteReceiver : BroadcastReceiver() {
                 val s = AgentService.instance ?: return@Thread
                 val o = ScreenReader(s).observe(withImage = false)
                 val tocaveis = o.nodes.filter { it.isClickable || it.isCheckable || it.isLongClickable }
-                val mudos = tocaveis.filter { com.wesley.jarvisagente.NodeGuard.pieces(it).isEmpty() && it.hintText.isNullOrBlank() }
+                val mudos = tocaveis.filter { com.wesley.jarvisagente.NodeGuard.texts(it).isEmpty() && it.hintText.isNullOrBlank() }
                 log("MUDOS app=${o.foregroundPackage} tocaveis=${tocaveis.size} sem_rotulo=${mudos.size} com_id=${mudos.count { !it.viewIdResourceName.isNullOrBlank() }}")
                 mudos.take(12).forEach { log("MUDOS| ${it.className?.toString()?.substringAfterLast('.')} ${it.viewIdResourceName ?: "(sem id)"}") }
                 log("MUDOS fim")

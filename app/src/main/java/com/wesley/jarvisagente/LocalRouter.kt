@@ -39,6 +39,11 @@ class LocalRouter(
 
     private val device = Device(svc)
 
+    /** Chamado antes de um comando que lê ou muda o som (o AgentService solta o silêncio do bip: ver VoiceSession.releaseMute). */
+    @Volatile var beforeSound: () -> Unit = {}
+    /** A última resposta do Claude foi uma pergunta e ainda vale? Aí "ok"/"isso" é resposta, não conversa. */
+    @Volatile var expectsReply: () -> Boolean = { false }
+
     /** Quando uma sequência para no meio, o que falta (com o que já foi feito) vai para o Claude. */
     @Volatile private var leftover: String? = null
     fun takeLeftover(): String? { val l = leftover; leftover = null; return l }
@@ -131,7 +136,20 @@ class LocalRouter(
         return r
     }
 
+    /** Hora do comando de navegação ANTERIOR ao que está rodando. */
+    @Volatile private var navBefore = 0L
+
+    private fun touchesSound(cmd: Cmd): Boolean = when (cmd) {
+        is Cmd.Volume, is Cmd.Ringer, is Cmd.Undo, is Cmd.Level, is Cmd.More -> true
+        is Cmd.Toggle -> cmd.what == "dnd"
+        is Cmd.Repeat -> touchesSound(cmd.cmd)
+        else -> false
+    }
+
     private fun run1(cmd: Cmd, fromAgent: Boolean): Pair<String, Boolean>? {
+        if (touchesSound(cmd)) beforeSound()
+        navBefore = lastNavAt
+        if (navigates(cmd)) lastNavAt = SystemClock.uptimeMillis()
         val undoPrep = try { prepareUndo(cmd) } catch (_: Exception) { null }
         val r = try { exec(cmd, fromAgent) } catch (e: SecurityException) {
             JLog.e("LOCAL", "Sem permissão para ${cmd.javaClass.simpleName}", e); null
@@ -212,7 +230,7 @@ class LocalRouter(
             is Cmd.Torch -> undoOf("lanterna") { actions.torch(!cmd.on) }
             is Cmd.Toggle -> undoOf(NICE[cmd.what] ?: cmd.what) { toggle(cmd.what, !cmd.on) }
             is Cmd.Type, is Cmd.Field -> {
-                if (cmd is Cmd.Field && cmd.action !in setOf("paste", "clear")) null
+                if (cmd is Cmd.Field && cmd.action !in setOf("paste", "clear", "clear_all", "del_word", "del_sentence", "cut", "newline")) null
                 else focusedEditable()?.let { f -> val before = currentText(f)
                     undoOf("texto") { if (f.refresh()) setText(f, before) } }
             }
@@ -232,6 +250,8 @@ class LocalRouter(
                 undoOf(inner.label) { repeat(if (stateful) 1 else cmd.times) { inner.action(); Thread.sleep(250) } } }
             is Cmd.OpenApp, is Cmd.Tap, is Cmd.Number, is Cmd.Settings, is Cmd.OpenUrl, is Cmd.Navigate, is Cmd.MapSearch,
             is Cmd.WebSearch, is Cmd.Camera, is Cmd.ShowAlarms -> undoOf("voltei uma tela") { actions.back() }
+            is Cmd.CloseApp -> undoOf("app anterior") { actions.recents(); Thread.sleep(400); actions.recents() }
+            is Cmd.Level -> prepareUndo(levelOf(cmd) ?: return null)
             is Cmd.Global -> when (cmd.action) {
                 "notifications", "quick_settings" -> undoOf("painel") { dismissShade() }
                 "home", "recents" -> undoOf("app anterior") { actions.recents(); Thread.sleep(400); actions.recents() }
@@ -318,7 +338,32 @@ class LocalRouter(
         }
     }
 
+    // ---------- tela ainda abrindo ----------
+
+    /** Último comando nosso que troca de tela, e última janela que abriu ou fechou (uptime). */
+    @Volatile private var lastNavAt = 0L
+    @Volatile private var lastWindowAt = 0L
+
+    private fun navigates(cmd: Cmd): Boolean = cmd is Cmd.OpenApp || cmd is Cmd.OpenUrl || cmd is Cmd.Settings || cmd is Cmd.Tap || cmd is Cmd.Number ||
+            cmd is Cmd.WebSearch || cmd is Cmd.MapSearch || cmd is Cmd.Navigate || cmd is Cmd.Camera || cmd is Cmd.Global || cmd is Cmd.CloseApp
+
+    /** A tela está trocando agora? (comando nosso há pouco ou janela que acabou de abrir) */
+    private fun opening(navAt: Long): Boolean {
+        val now = SystemClock.uptimeMillis()
+        return now - navAt < 2_500 || now - lastWindowAt < 1_200
+    }
+
+    /**
+     * Procura agora; se não achou e a tela ainda está abrindo ("abre as configurações" e logo "toca em pesquisar"), procura de
+     * novo por até 1,5 s em vez de desistir e chamar o Claude (ou responder que não há campo).
+     */
+    private fun <T> whenOpen(navAt: Long, f: () -> T?): T? = f() ?: if (opening(navAt)) waitFor(1500, 150, f) else null
+
     // ---------- eventos de acessibilidade (AgentService.onAccessibilityEvent) ----------
+
+    @Volatile private var lastAppEventAt = 0L
+    /** Última vez (uptime) que algo rolou ou mudou num app (não conta a barra do sistema): ver Actions.swipeOrColumn. */
+    fun lastAppMoveAt(): Long = lastAppEventAt
 
     @Volatile private var lastEventAt = 0L
     private val appHistory = ArrayDeque<String>()            // apps que estiveram na frente, mais recente no fim
@@ -332,7 +377,8 @@ class LocalRouter(
     fun onScreenEvent(type: Int, pkg: String?) {
         if (pkg == null || pkg == svc.packageName) return
         lastEventAt = SystemClock.uptimeMillis()
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) noteApp(pkg)
+        if (pkg != "com.android.systemui") lastAppEventAt = lastEventAt
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { lastWindowAt = lastEventAt; noteApp(pkg) }
         if (marks.isNotEmpty()) scheduleMarksRefresh()
     }
 
@@ -356,7 +402,8 @@ class LocalRouter(
 
     /** App anterior: o último app na frente antes do atual (pelos eventos); sem histórico, dois "recentes" seguidos. */
     private fun prevApp(): Boolean {
-        val cur = foregroundPkg()
+        // App ainda abrindo: por um instante não há janela na frente e o "anterior" saía como o que acabou de abrir (nada mudava).
+        val cur = waitFor(1000) { foregroundPkg() } ?: synchronized(appHistory) { appHistory.lastOrNull() }
         val prev = synchronized(appHistory) { appHistory.lastOrNull { it != cur } }
         if (prev != null && actions.launchPackage(prev)) return true
         if (!actions.recents()) return false
@@ -387,6 +434,9 @@ class LocalRouter(
         is Cmd.Timer -> if (actions.setTimer(cmd.seconds, cmd.label)) ("Timer de ${duration(cmd.seconds)}." to false) else null
         is Cmd.ShowAlarms -> if (actions.openSettings(AlarmClock.ACTION_SHOW_ALARMS)) ("" to false) else null
         is Cmd.OpenApp -> openApp(cmd.name, fromAgent)
+        is Cmd.CloseApp -> closeApp(cmd.name)
+        is Cmd.Level -> levelOf(cmd)?.let { exec(it, fromAgent) }
+        is Cmd.Nop -> if (fromAgent) null else nop(cmd.kind)
         is Cmd.OpenUrl -> if (actions.openUri(cmd.url)) ("" to false) else null
         is Cmd.Navigate -> if (actions.openUri("google.navigation:q=" + Uri.encode(cmd.dest))) ("Rota para ${cmd.dest}." to false) else null
         is Cmd.MapSearch -> if (actions.openUri("geo:0,0?q=" + Uri.encode(cmd.q))) ("" to false) else null
@@ -421,6 +471,56 @@ class LocalRouter(
         is Cmd.AliasSet -> if (fromAgent) null else aliasSet(cmd.nick, cmd.target, cmd.kind)
         is Cmd.AliasDel -> if (fromAgent) null else aliasDel(cmd.nick)
     }
+
+    // ---------- falas que não pedem nada, "aumenta" sozinho, fechar o app da frente ----------
+
+    /** "obrigado", "beleza", "espera", "oi Jarvis": antes cada uma virava um pedido ao Claude (demora, custo e risco de ele agir). */
+    private fun nop(kind: String): Pair<String, Boolean>? = when (kind) {
+        "ok" -> if (expectsReply()) null else done
+        "thanks" -> "De nada." to false
+        "call" -> "Estou ouvindo." to false
+        else -> done                       // "espera", "cala a boca": a frase nova já interrompeu o que estava em andamento
+    }
+
+    /** "aumenta"/"abaixa um pouco": o ajuste de há pouco (volume, brilho, zoom); sem ele, o som, se algo está tocando. */
+    private fun levelOf(c: Cmd.Level): Cmd? {
+        val dir = if (c.up) "up" else "down"
+        val last = lastRepeat?.takeIf { System.currentTimeMillis() - lastRepeatAt < 60_000 }
+        return when {
+            last is Cmd.Brightness -> Cmd.Brightness(dir, c.value)
+            last is Cmd.Zoom && c.value <= 0 -> Cmd.Zoom(c.up)
+            last is Cmd.Volume || device.musicActive -> Cmd.Volume(dir, c.value)
+            else -> null
+        }
+    }
+
+    /** "fecha o YouTube" com o YouTube na frente = sair dele. Outro app, aba, anúncio...: o Claude decide. */
+    private fun closeApp(name: String): Pair<String, Boolean>? = if (isFront(name) && actions.home()) done else null
+
+    private fun isFront(name: String): Boolean {
+        val pkg = foregroundPkg() ?: return false
+        if (isLauncher(pkg)) return false
+        if (actions.findApp(aliasFor(name, "app") ?: name, strict = true)?.pkg == pkg) return true
+        val label = device.appLabel(pkg) ?: return false
+        return CommandParser.matchScore(CommandParser.norm(name), label) >= 88
+    }
+
+    /**
+     * O comando existe mesmo neste aparelho e nesta tela? (app com esse nome, item com esse nome). Usado para aceitar a
+     * segunda leitura do reconhecedor; por isso nada que ligue, envie, digite, apague ou dependa de um número entra aqui.
+     */
+    fun surely(c: Cmd): Boolean = try {
+        when (c) {
+            is Cmd.OpenApp -> actions.findApp(aliasFor(c.name, "app") ?: c.name, strict = true) != null
+            is Cmd.CloseApp -> isFront(c.name)
+            is Cmd.Tap -> !c.long && find(c.target).firstOrNull()?.let { it.score >= 95 && Guard.sensitive(listOf(it.label), agent = true) == null } == true
+            is Cmd.Global -> c.action in setOf("back", "home", "recents", "notifications", "quick_settings", "close_shade", "prev_app", "hide_keyboard")
+            is Cmd.Volume -> c.value <= 0
+            is Cmd.Brightness -> c.value <= 0
+            is Cmd.Scroll, is Cmd.Next, is Cmd.Media, is Cmd.Info, is Cmd.Marks, is Cmd.Torch, is Cmd.Settings, is Cmd.Undo -> true
+            else -> false
+        }
+    } catch (_: Exception) { false }
 
     // ---------- apelidos ----------
 
@@ -537,7 +637,7 @@ class LocalRouter(
      */
     fun goesToClaude(raw: String): Boolean = try {
         !hasPending() && !marksOn() && !dictating && expandMacro(raw) == null &&
-                CommandParser.parse(raw) == null && CommandParser.parseSequence(raw) == null
+                (CommandParser.parse(raw).let { it == null || (it is Cmd.CloseApp && !isFront(it.name)) }) && CommandParser.parseSequence(raw) == null
     } catch (_: Exception) { false }
 
     private fun macroSet(trigger: String, body: String): Pair<String, Boolean> {
@@ -612,25 +712,37 @@ class LocalRouter(
     // ---------- rolagem e gestos ----------
 
     private fun scroll(dir: String, toEnd: Boolean): Pair<String, Boolean> {
-        if (!toEnd) { actions.swipe(dir); return done }
-        var n = 0
-        if (dir == "down" || dir == "up") {
-            biggestScrollable()?.let { node ->
-                val act = if (dir == "down") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                while (n < 40 && node.performAction(act)) { n++; Thread.sleep(90) }
-            }
+        if (!toEnd) { actions.swipeOrColumn(dir); return done }
+        if (dir != "down" && dir != "up") { repeat(8) { actions.swipe(dir) }; return done }
+        // a lista do meio da tela que ainda anda; na tela de duas colunas, se a do meio já acabou, a outra
+        val node = actions.scrollables(dir).firstOrNull()
+        if (node == null) {
+            if (biggestScrollable() == null) repeat(8) { actions.swipe(dir) }   // app que não diz o que rola (jogo, mapa)
+            return done                                                          // senão: já está no fim (ou no topo)
         }
-        if (n == 0) repeat(8) { actions.swipe(dir) }
+        var n = 0
+        while (n < 40 && actions.scrollNode(node, dir)) { n++; Thread.sleep(90) }
         return done
     }
 
+    /** "desce até X": procura na tela; não achou, rola TODAS as colunas que ainda andam e procura de novo. */
     private fun scrollTo(target: String, up: Boolean): Pair<String, Boolean> {
-        repeat(12) {
+        val dir = if (up) "up" else "down"
+        var lists = false
+        for (i in 0..24) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             pick(find(target))?.takeIf { it.score >= 75 }?.let { h ->
                 ui.highlight(h.rect, h.label)
                 return done
             }
-            actions.swipe(if (up) "up" else "down")
+            val cols = actions.scrollables(dir)
+            if (cols.isEmpty()) {
+                if (lists || i >= 12) break                                      // as listas acabaram
+                actions.swipe(dir)                                               // app que não diz o que rola
+            } else {
+                lists = true
+                if (cols.map { actions.scrollNode(it, dir) }.none { it }) break
+            }
             Thread.sleep(350)
         }
         return "Não achei “$target” rolando a tela." to true
@@ -899,7 +1011,8 @@ class LocalRouter(
             if (n != null) return number(n, explicit = true, long = long)
             clearMarks()
         }
-        val hits = find(target)
+        var hits = find(target)
+        if (hits.isEmpty() && !fromAgent) hits = whenOpen(navBefore) { find(target).takeIf { it.isNotEmpty() } } ?: hits
         val h = pick(hits) ?: return if (fromAgent) null else askWhich(hits)
         // [A6b] Lista única de rótulos (Guard). Pedido do modelo (quick) é conferido antes pelo GuardGate.
         if (!fromAgent && prefs.confirmSensitive) Guard.sensitive(listOf(h.label), agent = false)?.let { hit ->
@@ -952,7 +1065,7 @@ class LocalRouter(
     private fun type(text: String, submit: Boolean, append: Boolean): Pair<String, Boolean>? {
         lastTypedAt = System.currentTimeMillis()
         Guard.forbiddenText(text)?.let { throw Guard.Blocked(it) }          // senha/cartão ditado nunca vai para a nuvem
-        val f = focusedEditable() ?: return "Toque no campo onde quer escrever e diga de novo." to true
+        val f = whenOpen(navBefore) { focusedEditable() } ?: return "Toque no campo onde quer escrever e diga de novo." to true
         if (f.isPassword || NodeGuard.isSecretField(f)) throw Guard.Blocked(Guard.SECRET_FIELD_MSG)
         val cur = currentText(f)
         if (cur.isEmpty()) actions.typeText(f, text, false)
@@ -977,6 +1090,7 @@ class LocalRouter(
             return confirm("Envio o que está escrito: “$preview”?") { if (pressSend()) "Enviado." to false else "Não achei o botão de enviar." to true }
         }
         val f = focusedEditable() ?: return null
+        if (a in TEXT_EDITS) return editText(f, a)
         val len = f.text?.length ?: 0
         val ok = when (a) {
             "paste" -> { f.performAction(AccessibilityNodeInfo.ACTION_FOCUS); f.performAction(AccessibilityNodeInfo.ACTION_PASTE) }
@@ -990,6 +1104,36 @@ class LocalRouter(
             else -> enter(f)
         }
         return if (ok) done else null
+    }
+
+    /**
+     * "apaga tudo", "apaga a última palavra", "copia", "recorta", "nova linha": só com o cursor num campo que tem texto (menos a
+     * nova linha). Fora disso devolve null e o Claude decide ("apaga tudo" numa lista de fotos é outra coisa).
+     */
+    private fun editText(f: AccessibilityNodeInfo, a: String): Pair<String, Boolean>? {
+        if (!f.isFocused || f.isPassword || NodeGuard.isSecretField(f)) return null
+        val cur = currentText(f)
+        val sel = f.textSelectionStart in 0 until maxOf(0, f.textSelectionEnd)
+        fun act(id: Int): Pair<String, Boolean>? = if (f.performAction(id)) done else null
+        fun all(): Boolean = f.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cur.length)
+        })
+        if (a == "newline") {
+            if (!f.isMultiLine) return null
+            val (txt, cursor) = Dictation.insert(cur, f.textSelectionStart, f.textSelectionEnd, "\n")
+            return if (setText(f, txt, cursor)) { lastTypedAt = System.currentTimeMillis(); done } else null
+        }
+        if (cur.isEmpty()) return null
+        return when (a) {
+            "clear_all" -> if (setText(f, "")) done else null
+            "del_word" -> if (setText(f, Dictation.deleteLastWord(cur))) done else null
+            "del_sentence" -> if (setText(f, Dictation.deleteLastSentence(cur))) done else null
+            "copy" -> if (sel) act(AccessibilityNodeInfo.ACTION_COPY)?.let { "Copiado." to false } else null
+            "copy_all" -> if (all()) act(AccessibilityNodeInfo.ACTION_COPY)?.let { "Copiado." to false } else null
+            "cut" -> if (sel) act(AccessibilityNodeInfo.ACTION_CUT) else null
+            else -> null
+        }
     }
 
     private fun enter(f: AccessibilityNodeInfo): Boolean =
@@ -1368,6 +1512,13 @@ class LocalRouter(
         return l
     }
 
+    /** Botão só com desenho: "compartilhar" pelo nome interno ("btn_share"). null = tem texto, não é botão ou o nome não diz nada. */
+    private fun iconLabel(n: AccessibilityNodeInfo): String? {
+        if (!(n.isClickable || n.isCheckable) || n.isScrollable || n.isEditable) return null
+        if (NodeGuard.texts(n).isNotEmpty()) return null
+        return IconNames.label(NodeGuard.iconId(n))
+    }
+
     fun find(target: String): List<Hit> {
         val t = CommandParser.cleanTarget(target)
         if (t.isEmpty()) return emptyList()
@@ -1377,8 +1528,12 @@ class LocalRouter(
         var order = 0
         walkAll { n, layer ->
             val labels = labelsOf(n)
-            if (labels.isEmpty()) return@walkAll
-            var sc = 0; var lab = labels[0]
+            var sc = 0; var lab = ""
+            if (labels.isEmpty()) {
+                // nota menor que a de um rótulo escrito: o texto na tela sempre ganha do nome interno
+                val icon = iconLabel(n) ?: return@walkAll
+                sc = CommandParser.matchScore(t, icon) - 6; lab = icon
+            }
             for (l in labels) { val s = CommandParser.matchScore(t, l); if (s > sc) { sc = s; lab = l } }
             if (sc < 60) return@walkAll
             val r = Rect(); n.getBoundsInScreen(r)
@@ -1471,6 +1626,8 @@ class LocalRouter(
     }
 
     companion object {
+        private val TEXT_EDITS = setOf("clear_all", "del_word", "del_sentence", "copy", "copy_all", "cut", "newline")
+
         /** Palavras que param o agente. */
         fun isStop(raw: String): Boolean = CommandParser.isStop(raw)
 

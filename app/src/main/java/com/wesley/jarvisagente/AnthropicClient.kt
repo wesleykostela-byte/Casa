@@ -27,8 +27,11 @@ class AnthropicClient(private val apiKey: () -> String) {
     /** Erro definitivo, com texto pronto para o usuário. */
     class ApiError(msg: String) : Exception(msg)
 
-    /** Falha passageira (429 com retry-after curto, 5xx, 529, rede antes da resposta): pode repetir a MESMA chamada. */
-    class Transient(msg: String, val waitMs: Long) : Exception(msg)
+    /**
+     * Falha passageira (429 com retry-after curto, 5xx, 529, rede antes da resposta): pode repetir a MESMA chamada.
+     * net = nem chegou a falar com a API (sem rede, servidor mudo): insistir muito só deixa o usuário esperando.
+     */
+    class Transient(msg: String, val waitMs: Long, val net: Boolean = false) : Exception(msg)
 
     /** HTTP 400 que cita um recurso que o modelo não aceita ("thinking", "ttl"): repetir sem ele. */
     class Rejected(val feature: String, msg: String) : Exception(msg)
@@ -64,7 +67,7 @@ class AnthropicClient(private val apiKey: () -> String) {
 
     private fun open(path: String, readTimeoutMs: Int): HttpURLConnection =
         (URL(base + path).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
+            connectTimeout = 5_000
             readTimeout = readTimeoutMs
             useCaches = false
             setRequestProperty("x-api-key", apiKey())
@@ -119,7 +122,7 @@ class AnthropicClient(private val apiKey: () -> String) {
         if (token.cancelled) throw Cancelled()
         val t0 = System.currentTimeMillis()
         val conn = try { open("/v1/messages", readTimeoutMs) } catch (e: IOException) {
-            throw Transient("sem conexão (${e.javaClass.simpleName})", 0)
+            throw Transient("sem conexão (${e.javaClass.simpleName})", 0, net = true)
         }
         conn.requestMethod = "POST"
         conn.doOutput = true
@@ -138,7 +141,7 @@ class AnthropicClient(private val apiKey: () -> String) {
                 timing.http = conn.responseCode
             } catch (e: IOException) {
                 if (token.cancelled) throw Cancelled()
-                throw Transient("falha de rede antes da resposta (${e.javaClass.simpleName})", 0)
+                throw Transient("falha de rede antes da resposta (${e.javaClass.simpleName})", 0, net = true)
             }
             timing.headersMs = System.currentTimeMillis() - t0
             timing.requestId = conn.getHeaderField("request-id")

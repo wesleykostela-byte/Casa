@@ -49,6 +49,68 @@ class ScreenReader(private val service: AccessibilityService, private val protec
     private val shotExecutor = Executors.newSingleThreadExecutor()
     private var lastShotAt = 0L
 
+    // ---------- leitura adiantada ----------
+
+    private val warmExec = Executors.newSingleThreadExecutor { r -> Thread(r, "jarvis-le-tela").apply { isDaemon = true } }
+    private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var warmedAt = 0L
+
+    /**
+     * Percorre a tela sem guardar nada, só para o Android deixar os elementos no cache do serviço. A primeira leitura de uma
+     * tela é a cara (cada elemento vem do outro app; 261 ms no Tab S12 Ultra) e a seguinte sai em poucos milissegundos; o que
+     * muda depois o próprio Android tira do cache pelos eventos. Chamada enquanto o usuário fala e enquanto a tela assenta
+     * entre dois passos: quando a leitura de verdade começa, já está quase tudo ali. Não bloqueia; uma por vez.
+     */
+    fun warm(now: Boolean = false) {
+        val t = System.currentTimeMillis()
+        if (!now && t - warmedAt < WARM_EVERY_MS) return
+        if (!warming.compareAndSet(false, true)) return
+        warmedAt = t
+        try { warmExec.execute { try { touchAll() } catch (_: Exception) {} finally { warming.set(false) } } }
+        catch (_: Exception) { warming.set(false) }
+    }
+
+    private fun touchAll() {
+        for ((root, label, _) in collectRoots()) {
+            if (label == "teclado" || (protect() && Guard.isProtectedApp(root.packageName?.toString()))) continue
+            var count = 0
+            fun go(n: AccessibilityNodeInfo, depth: Int) {
+                if (++count > 900 || depth > 40 || !n.isVisibleToUser) return
+                for (i in 0 until n.childCount) n.getChild(i)?.let { go(it, depth + 1) }
+            }
+            go(root, 0)
+        }
+    }
+
+    /**
+     * As janelas para ler agora. Com um app abrindo, por um instante não há janela de app nenhuma (ou ela ainda não tem
+     * conteúdo): ler aí mandava para o Claude uma tela sem o app, e ele gastava um passo (e uma captura) à toa.
+     */
+    private fun rootsWithApp(): List<Triple<AccessibilityNodeInfo, String, Rect?>> {
+        var roots = collectRoots()
+        var waited = 0
+        while (waited < APP_WAIT_MS && opening(roots)) {
+            Thread.sleep(80); waited += 80
+            roots = collectRoots()
+        }
+        if (waited > 0) JLog.i("TELA", "esperei $waited ms a janela do app aparecer")
+        return roots
+    }
+
+    /** Nenhum app na tela, e não é o painel de notificações, a tela do próprio Jarvis nem o aparelho bloqueado. */
+    private fun opening(roots: List<Triple<AccessibilityNodeInfo, String, Rect?>>): Boolean {
+        if (roots.any { it.second == "app" }) return false
+        val tall = realScreenSize().second * 6 / 10
+        if (roots.any { (r, label, b) -> label != "teclado" && b != null && b.height() >= tall && r.childCount > 0 }) return false
+        val own = service.packageName
+        if (try { service.windows.any { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName?.toString() == own } } catch (_: Exception) { false }) return false
+        return !locked()
+    }
+
+    private fun locked(): Boolean = try {
+        service.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+    } catch (_: Exception) { false }
+
     fun observe(withImage: Boolean = true): Observation {
         val (sw, sh) = realScreenSize()
         val nodes = ArrayList<AccessibilityNodeInfo>()
@@ -56,7 +118,7 @@ class ScreenReader(private val service: AccessibilityService, private val protec
         var fgPkg: String? = null
         var protectedApp = false
 
-        val roots = collectRoots()
+        val roots = rootsWithApp()
         val apps = roots.count { it.second == "app" }
         val walkState = Walk(Rect(0, 0, sw, sh))
         for ((root, label, bounds) in roots) {
@@ -199,6 +261,9 @@ class ScreenReader(private val service: AccessibilityService, private val protec
                 if (text.isNotEmpty()) sb.append(" \"").append(clip(text)).append('"')
                 if (desc.isNotEmpty() && desc != text) sb.append(" desc=\"").append(clip(desc)).append('"')
                 if (hint.isNotEmpty() && hint != text) sb.append(" dica=\"").append(clip(hint)).append('"')
+                // Botão só com desenho: o nome interno é a única pista do que ele faz (antes o Claude via só "ImageView").
+                if (folded == null && text.isEmpty() && desc.isEmpty() && hint.isEmpty() && !n.isScrollable && !secret)
+                    IconNames.hint(NodeGuard.iconId(n))?.let { sb.append(" id=").append(it) }
                 val flags = ArrayList<String>()
                 if (n.isClickable) flags.add("clicável")
                 if (n.isLongClickable) flags.add("toque-longo")
@@ -315,6 +380,10 @@ class ScreenReader(private val service: AccessibilityService, private val protec
 
     companion object {
         const val MAX_NODES = 220
+        /** Leitura adiantada: no máximo uma a cada tanto enquanto o usuário fala. */
+        private const val WARM_EVERY_MS = 1_500L
+        /** Quanto esperar a janela do app aparecer (só quando não há nenhuma na tela). */
+        private const val APP_WAIT_MS = 1_200
         /** Menos que isso visível (px) em qualquer direção: não dá para ver nem tocar com segurança. */
         private const val MIN_SIDE = 4
     }

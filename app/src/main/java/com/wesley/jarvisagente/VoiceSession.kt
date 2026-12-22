@@ -39,6 +39,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
     interface Callbacks {
         fun onPartial(text: String)
         fun onFinal(text: String)
+        /** O mesmo, com as outras leituras que o reconhecedor deu para esta fala (da mais provável para a menos). */
+        fun onFinal(text: String, others: List<String>) { onFinal(text) }
         fun onIdleTimeout()
         fun onFatal(message: String)
         /** Comando seguro executado em cima do parcial estável. Padrão: mesmo caminho de [onFinal]. */
@@ -261,7 +263,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
 
     private fun sessionIntent(segmented: Boolean, barge: Boolean): Intent = baseIntent(recOnDevice).apply {
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)       // a 1ª vale; as outras desempatam nomes (ver AgentService.secondHearing)
         if (segmented) {
             // Sessão longa; cada frase vem em onSegmentResults. A doc manda pôr o extra-tipo com valor no mesmo intent.
             putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS)
@@ -321,6 +323,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
     private var earlyText: String? = null
     private val earlyRunnable = Runnable { fireEarly() }
     private var segmentEarlyText: String? = null   // modo segmentado: o que já rodou no parcial desta frase
+    private var lastEarly: String? = null          // último comando que rodou no parcial (o resto da frase pode chegar depois)
+    private var lastEarlyAt = 0L
     private var segmentFiredEarly = false
 
     private fun cancelEarly() { main.removeCallbacks(earlyRunnable); earlyText = null }
@@ -339,9 +343,10 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         earlyText = null
         if (!listening || !active) return
         lastSpeechAt = now()
+        lastEarly = CommandParser.norm(t); lastEarlyAt = now()
         if (sessionSegmented) {
             // Não derruba a sessão segmentada: só marca o que já rodou, para o resultado do segmento não duplicar.
-            segmentEarlyText = CommandParser.norm(t); segmentFiredEarly = true
+            segmentEarlyText = lastEarly; segmentFiredEarly = true
         } else {
             cancelOwn()
             restart(40)
@@ -351,12 +356,17 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
     }
 
     /** Resultado final de uma frase (clássico ou segmento): entrega, sem duplicar o que já rodou no parcial. */
-    private fun deliverFinal(raw: String) {
+    private fun deliverFinal(raw: String, others: List<String> = emptyList()) {
         val t = raw.trim()
         val early = segmentEarlyText
         segmentEarlyText = null; segmentFiredEarly = false
         if (t.length < 2) return
         lastSpeechAt = now()
+        val ran = lastEarly?.takeIf { now() - lastEarlyAt < 3_000 }
+        lastEarly = null
+        // "aumenta o volume" rodou no parcial e a frase era "aumenta o volume em 20": desfaz o pedaço e faz a frase inteira
+        // (sem isto o "em 20" virava um pedido solto ao Claude).
+        if (ran != null) PartialGate.whole(ran, t)?.let { cb.onFinal("desfaz e $it"); return }
         if (early != null) {
             val n = CommandParser.norm(t)
             if (n == early) return                                  // já foi executado no parcial
@@ -365,7 +375,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
                 if (rest.length >= 2 && CommandParser.parse(rest) != null) { cb.onFinal(rest); return }
             }
         }
-        cb.onFinal(t)
+        cb.onFinal(t, others.filter { o -> o.length >= 2 && CommandParser.norm(o) != CommandParser.norm(t) }.distinctBy { CommandParser.norm(it) })
     }
 
     // =====================================================================================================  barge-in
@@ -388,6 +398,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
      * o processo morrer no meio (ver [repairMutedStreams]).
      */
     private fun muteBeepNow() {
+        if (now() < noMuteUntil) return          // um comando de som está rodando agora: não mexe (ver releaseMute)
         val token = ++muteToken
         if (mutedStreams.isEmpty()) {
             val streams = mutableListOf(AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM)
@@ -403,6 +414,22 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
             if (done.isEmpty()) store.edit().remove("muted").apply()
         }
         main.postDelayed({ if (token == muteToken) unmuteBeep() }, 1200)
+    }
+
+    @Volatile private var noMuteUntil = 0L
+
+    /**
+     * Um comando vai ler ou mudar o som agora (volume, mudo, silencioso, desfazer). O silêncio do bip faria o volume ser
+     * lido como 0 ("aumenta em 20" partia do zero), o "desfaz" devolver o aparelho mudo e o "silencia" do usuário ser
+     * desfeito junto com o nosso. Desfaz o silêncio já e não o liga de novo por um instante (no pior caso, ouve-se um bip).
+     * De qualquer thread; espera no máximo 250 ms.
+     */
+    fun releaseMute() {
+        noMuteUntil = now() + 1_500
+        if (Looper.myLooper() == Looper.getMainLooper()) { unmuteBeep(); return }
+        val done = java.util.concurrent.CountDownLatch(1)
+        main.postAtFrontOfQueue { try { unmuteBeep() } finally { done.countDown() } }
+        done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun unmuteBeep() {
@@ -473,7 +500,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
                 }
             }
             val t = first(segmentResults) ?: run { segmentEarlyText = null; segmentFiredEarly = false; return }
-            deliverFinal(t)
+            deliverFinal(t, rest(segmentResults))
         }
 
         override fun onEndOfSegmentedSession() {
@@ -497,7 +524,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
                 restart(30)
                 return
             }
-            if (t != null) deliverFinal(t) else { segmentEarlyText = null; segmentFiredEarly = false }
+            if (t != null) deliverFinal(t, rest(results)) else { segmentEarlyText = null; segmentFiredEarly = false }
             restart(30)
         }
 
@@ -528,6 +555,10 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
 
     private fun first(b: Bundle?): String? =
         b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
+
+    /** As outras leituras da mesma fala (sem a primeira). */
+    private fun rest(b: Bundle?): List<String> =
+        b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.drop(1)?.filter { !it.isNullOrBlank() }?.map { it.trim() }.orEmpty()
 
     private fun engineName() = (if (recOnDevice) "no aparelho" else "padrão") + (if (sessionSegmented) ", segmentado" else "")
 
@@ -664,7 +695,34 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
                 else -> false
             }
             if (!ok) return null
+            // "aumenta o volume" costuma continuar ("em 20", "para 50"): espera mais antes de agir.
+            if (openEnded(c)) return 700
+            if (c is Cmd.Volume || c is Cmd.Brightness) return 500      // "em 20" ainda pode virar "em 25"
             return if (words == 1) 450 else 300
+        }
+
+        /** Volume/brilho sem número: a frase ainda pode trazer o quanto. */
+        private fun openEnded(c: Cmd?) = (c is Cmd.Volume && (c.mode == "up" || c.mode == "down") && c.value <= 0) ||
+                (c is Cmd.Brightness && (c.mode == "up" || c.mode == "down") && c.value <= 0)
+
+        private val TAIL = Regex("""^(?:em|para|pra|ate|mais|menos)?\s*\d+(?:\s*(?:por cento|porcento|%))?$""")
+
+        /**
+         * [ran] já rodou no parcial e agora chegou [arrived] (a frase inteira ou só o resto dela): devolve a frase inteira se
+         * o resto só completa o mesmo comando ("aumenta o volume" + "em 20"). null = não é continuação.
+         */
+        fun whole(ran: String, arrived: String): String? {
+            val a = try { CommandParser.parse(ran) } catch (_: Exception) { null }
+            if (!openEnded(a)) return null
+            val n = CommandParser.norm(arrived)
+            val all = when {
+                n.startsWith("$ran ") -> n
+                TAIL.matches(n) -> "$ran $n"
+                else -> return null
+            }
+            val b = try { CommandParser.parse(all) } catch (_: Exception) { null } ?: return null
+            val same = (a is Cmd.Volume && b is Cmd.Volume) || (a is Cmd.Brightness && b is Cmd.Brightness)
+            return if (same && !openEnded(b)) all else null
         }
 
         private fun numberDelay(c: Cmd.Number, labels: Int, words: Int): Long? {

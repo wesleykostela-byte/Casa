@@ -243,7 +243,65 @@ class Actions(private val service: AccessibilityService) {
                 cur = cur.parent; hops++
             }
         }
-        return swipe(direction)
+        return swipeOrColumn(direction)
+    }
+
+    /** Hora (uptime) do último sinal de que algo rolou ou mudou num app; o AgentService liga aos eventos de acessibilidade. */
+    @Volatile var lastMoveAt: () -> Long = { 0L }
+
+    /**
+     * Desliza no meio do app (o caminho rápido de sempre). Se NADA se mexeu, a coluna do meio não rola: na tela larga do tablet
+     * (Configurações, e-mail, conversas) a lista fica na coluna da esquerda. Aí rola a coluna que ainda pode andar.
+     */
+    fun swipeOrColumn(direction: String): Boolean {
+        val t0 = SystemClock.uptimeMillis()
+        val ok = swipe(direction)
+        if (direction != "down" && direction != "up") return ok
+        val end = SystemClock.uptimeMillis() + 260          // os eventos chegam com até 100 ms de atraso
+        while (SystemClock.uptimeMillis() < end) { if (lastMoveAt() >= t0) return ok; Thread.sleep(20) }
+        val col = scrollables(direction).firstOrNull() ?: return ok
+        return scrollNode(col, direction) || ok
+    }
+
+    /**
+     * Listas da janela do app ativo que ainda andam nessa direção, a que está no meio da tela primeiro e depois da maior para a
+     * menor. Uma lista dentro de outra não entra (rola a de fora).
+     */
+    fun scrollables(direction: String): List<AccessibilityNodeInfo> {
+        val root = service.rootInActiveWindow ?: return emptyList()
+        val scr = screenBounds()
+        val found = ArrayList<Pair<AccessibilityNodeInfo, Rect>>()
+        var count = 0
+        fun go(n: AccessibilityNodeInfo, depth: Int) {
+            if (++count > 1200 || depth > 40 || !n.isVisibleToUser) return
+            if (n.isScrollable && canScroll(n, direction)) {
+                val r = Rect(); n.getBoundsInScreen(r)
+                if (r.intersect(scr) && r.width() >= scr.width() / 8 && r.height() >= scr.height() / 5) { found.add(n to r); return }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { go(it, depth + 1) }
+        }
+        go(root, 0)
+        val b = appBounds()
+        return found.sortedWith(compareByDescending<Pair<AccessibilityNodeInfo, Rect>> { it.second.contains(b.centerX(), b.centerY()) }
+            .thenByDescending { it.second.width().toLong() * it.second.height() }).map { it.first }
+    }
+
+    /** O contêiner diz que ainda anda nessa direção? (as listas do Android só oferecem a ação enquanto há o que ver) */
+    private fun canScroll(n: AccessibilityNodeInfo, direction: String): Boolean {
+        val exact = when (direction) {
+            "down" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+            "up" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+            "right" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
+            else -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT
+        }
+        val generic = if (direction == "down" || direction == "right") AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
+                      else AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
+        val ids = n.actionList.map { it.id }
+        if (exact.id in ids) return true
+        // só "para frente/para trás": pode ser um carrossel deitado; a direção exata existe nas listas que andam nos dois sentidos
+        val sideways = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id in ids || AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id in ids ||
+                (n.collectionInfo?.let { it.rowCount == 1 && it.columnCount > 1 } ?: false)
+        return generic.id in ids && !sideways
     }
 
     /** ACTION_SCROLL_DOWN/UP/LEFT/RIGHT quando o contêiner oferece; senão para frente/para trás. */
@@ -374,10 +432,12 @@ class Actions(private val service: AccessibilityService) {
 
     /** Procura o app pelo nome falado. strict = só aceita casamento quase exato. */
     fun findApp(name: String, strict: Boolean): AppEntry? {
-        val q = normalize(name).removePrefix("app ").removePrefix("aplicativo ").trim()
-        if (q.isEmpty()) return null
+        val whole = normalize(name).removePrefix("app ").removePrefix("aplicativo ").trim()
+        if (whole.isEmpty()) return null
         val apps = installedApps()
         apps.firstOrNull { it.pkg == name.trim() }?.let { return it }
+        apps.firstOrNull { it.norm == whole }?.let { return it }          // "Meu Vivo", "Meus arquivos": o nome é esse mesmo
+        val q = whole.replace(LEAD_ART, "")
         apps.firstOrNull { it.norm == q }?.let { return it }
         ALIASES[q]?.let { alias -> apps.firstOrNull { a -> alias.any { a.pkg == it || a.norm == it } }?.let { return it } }
         if (strict) return null
@@ -463,6 +523,9 @@ class Actions(private val service: AccessibilityService) {
     }
 
     companion object {
+        /** "o YouTube", "as configurações": o artigo não faz parte do nome do app. */
+        private val LEAD_ART = Regex("""^(?:o|a|os|as|meu|minha|meus|minhas)\s+(?=\S{3})""")
+
         fun normalize(s: String): String {
             val n = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
                 .replace("\\p{M}+".toRegex(), "")
