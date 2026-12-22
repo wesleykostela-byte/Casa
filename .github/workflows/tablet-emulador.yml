@@ -26,6 +26,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # a versão publicada (v1.0.16) com a mesma porta de teste, para comparar a velocidade no mesmo aparelho
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          ref: tablet-testes-antes
+          path: antes
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -36,6 +42,14 @@ jobs:
 
       - name: Testes do parser e APK de teste
         run: gradle --no-daemon testDebugUnitTest assembleDebug
+
+      - name: APK da versão antiga (para comparar)
+        run: |
+          (cd antes && gradle --no-daemon assembleDebug)
+          mkdir -p /tmp/antes && cp antes/app/build/outputs/apk/debug/app-debug.apk /tmp/antes/app.apk
+
+      - name: Pillow (fotos do teste)
+        run: python3 -m pip install -q --break-system-packages pillow || pip install -q pillow; python3 -c "import PIL; print('Pillow', PIL.__version__)"
 
       - name: Imagens de sistema que existem
         run: |
@@ -58,4 +72,4 @@ jobs:
           force-avd-creation: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -timezone America/Boa_Vista
           disable-animations: false
-          script: python3 tests/emulador/roteiro.py
+          script: APK_ANTES=/tmp/antes/app.apk python3 tests/emulador/roteiro.py

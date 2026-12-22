@@ -246,7 +246,7 @@ class Actions(private val service: AccessibilityService) {
         return swipeOrColumn(direction)
     }
 
-    /** Hora (uptime) do último sinal de que algo rolou ou mudou num app; o AgentService liga aos eventos de acessibilidade. */
+    /** Hora (uptime) da última vez que algo ROLOU num app; o AgentService liga aos eventos de acessibilidade. */
     @Volatile var lastMoveAt: () -> Long = { 0L }
 
     /**
@@ -287,7 +287,7 @@ class Actions(private val service: AccessibilityService) {
     }
 
     /** O contêiner diz que ainda anda nessa direção? (as listas do Android só oferecem a ação enquanto há o que ver) */
-    private fun canScroll(n: AccessibilityNodeInfo, direction: String): Boolean {
+    fun canScroll(n: AccessibilityNodeInfo, direction: String): Boolean {
         val exact = when (direction) {
             "down" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
             "up" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
@@ -318,6 +318,42 @@ class Actions(private val service: AccessibilityService) {
                       else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         return n.performAction(generic)
     }
+
+    /**
+     * Rola a lista até acabar. Para quando ela não oferece mais a ação OU quando aceita e não sai do lugar: há telas (a das
+     * Configurações, por exemplo) que aceitam "rolar para cima" já no topo, e o app repetia a ação 40 vezes à toa (4 a 11 s).
+     */
+    fun scrollToEnd(n: AccessibilityNodeInfo, direction: String) {
+        var still = 0
+        var sig = childrenSig(n)
+        for (i in 0 until 60) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val t0 = SystemClock.uptimeMillis()
+            if (!scrollNode(n, direction)) return
+            val end = t0 + 260                                     // o evento chega com até 100 ms de atraso
+            while (SystemClock.uptimeMillis() < end && lastMoveAt() < t0) Thread.sleep(15)
+            if (lastMoveAt() >= t0) { still = 0; Thread.sleep(40) }
+            else {
+                val now = childrenSig(n)                           // app que rola sem avisar: olha se os itens mudaram de lugar
+                if (now != sig) still = 0 else if (++still >= 2) return
+                sig = now
+            }
+            try { if (!n.refresh() || !canScroll(n, direction)) return } catch (_: Exception) { return }
+        }
+    }
+
+    /** Onde estão e o que dizem os primeiros itens da lista (lidos de novo no app). */
+    private fun childrenSig(n: AccessibilityNodeInfo): Int = try {
+        var h = n.childCount
+        val r = Rect()
+        for (i in 0 until minOf(3, n.childCount)) {
+            val c = n.getChild(i) ?: continue
+            c.refresh(); c.getBoundsInScreen(r)
+            h = (h * 31 + r.top) * 31 + r.left
+            h = h * 31 + (c.text?.hashCode() ?: c.contentDescription?.hashCode() ?: 0)
+        }
+        h
+    } catch (_: Exception) { 0 }
 
     /** "down" = ver o conteúdo de baixo (o dedo sobe). Feito dentro da janela do app ativo. */
     fun swipe(direction: String): Boolean = swipeIn(appBounds(), direction)
@@ -399,7 +435,10 @@ class Actions(private val service: AccessibilityService) {
     fun global(action: Int): Boolean = service.performGlobalAction(action)
 
     fun back() = global(AccessibilityService.GLOBAL_ACTION_BACK)
-    fun home() = global(AccessibilityService.GLOBAL_ACTION_HOME)
+    fun home(): Boolean {
+        val from = frontPkg()
+        return global(AccessibilityService.GLOBAL_ACTION_HOME).also { if (it) lastLaunch = Launch(HOME, from, SystemClock.uptimeMillis()) }
+    }
     fun recents() = global(AccessibilityService.GLOBAL_ACTION_RECENTS)
     fun notifications() = global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
     fun quickSettings() = global(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
@@ -455,8 +494,31 @@ class Actions(private val service: AccessibilityService) {
     fun launchPackage(pkg: String): Boolean {
         val i = service.packageManager.getLaunchIntentForPackage(pkg) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        return try { service.startActivity(i); true } catch (_: Exception) { false }
+        val from = frontPkg()
+        return try { service.startActivity(i); lastLaunch = Launch(pkg, from, SystemClock.uptimeMillis()); true } catch (_: Exception) { false }
     }
+
+    /** O que o Jarvis acabou de abrir ([pkg]; HOME = tela inicial) e o que estava na frente antes. */
+    class Launch(val pkg: String, val from: String?, val at: Long)
+
+    @Volatile private var lastLaunch: Launch? = null
+
+    /**
+     * App que o Jarvis mandou abrir há menos de 2,5 s. Enquanto a janela dele não aparece, quem está na frente ainda é o app
+     * antigo, e o comando seguinte ("fecha", "volta pro app anterior", "resolve isso") mirava o app errado.
+     */
+    fun justLaunched(): String? = lastLaunch?.takeIf { SystemClock.uptimeMillis() - it.at < 2_500 }?.pkg
+
+    /** O app que o Jarvis abriu ainda não apareceu: na frente continua o de antes. */
+    fun stillOpening(front: String?): Boolean {
+        val l = lastLaunch ?: return false
+        if (SystemClock.uptimeMillis() - l.at >= 2_500 || l.pkg == l.from || l.pkg == HOME) return false
+        return front == null || (front == l.from && front != l.pkg)
+    }
+
+    private fun frontPkg(): String? = try {
+        service.rootInActiveWindow?.packageName?.toString()?.takeIf { it != service.packageName }
+    } catch (_: Exception) { null }
 
     fun openUri(uri: String): Boolean {
         // [A6b] intent:, file:, content:, javascript:, pagamento, tel: com */# etc. nunca abrem, peça quem pedir.
@@ -523,6 +585,9 @@ class Actions(private val service: AccessibilityService) {
     }
 
     companion object {
+        /** Em [Launch]: a tela inicial (o launcher do aparelho). */
+        const val HOME = "(tela inicial)"
+
         /** "o YouTube", "as configurações": o artigo não faz parte do nome do app. */
         private val LEAD_ART = Regex("""^(?:o|a|os|as|meu|minha|meus|minhas)\s+(?=\S{3})""")
 

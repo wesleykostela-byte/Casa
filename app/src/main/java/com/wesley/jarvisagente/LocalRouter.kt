@@ -146,8 +146,18 @@ class LocalRouter(
         else -> false
     }
 
+    /** Comandos que miram o que está na tela. */
+    private fun onScreen(cmd: Cmd): Boolean = cmd is Cmd.Tap || cmd is Cmd.Scroll || cmd is Cmd.ScrollTo || cmd is Cmd.Type || cmd is Cmd.Field ||
+            cmd is Cmd.Highlight || cmd is Cmd.Next || cmd is Cmd.Zoom || (cmd is Cmd.Marks && cmd.mode != "hide")
+
+    /** "abre as configurações" e logo "toca em bateria": espera o app novo aparecer, senão o toque cai no item do app antigo. */
+    private fun awaitLaunch() {
+        if (actions.stillOpening(foregroundPkg())) waitFor(1500, 60) { if (actions.stillOpening(foregroundPkg())) null else true }
+    }
+
     private fun run1(cmd: Cmd, fromAgent: Boolean): Pair<String, Boolean>? {
         if (touchesSound(cmd)) beforeSound()
+        if (onScreen(cmd)) awaitLaunch()
         navBefore = lastNavAt
         if (navigates(cmd)) lastNavAt = SystemClock.uptimeMillis()
         val undoPrep = try { prepareUndo(cmd) } catch (_: Exception) { null }
@@ -251,7 +261,7 @@ class LocalRouter(
             is Cmd.OpenApp, is Cmd.Tap, is Cmd.Number, is Cmd.Settings, is Cmd.OpenUrl, is Cmd.Navigate, is Cmd.MapSearch,
             is Cmd.WebSearch, is Cmd.Camera, is Cmd.ShowAlarms -> undoOf("voltei uma tela") { actions.back() }
             is Cmd.CloseApp -> undoOf("app anterior") { actions.recents(); Thread.sleep(400); actions.recents() }
-            is Cmd.Level -> prepareUndo(levelOf(cmd) ?: return null)
+            is Cmd.Level -> prepareUndo(levelOf(cmd))
             is Cmd.Global -> when (cmd.action) {
                 "notifications", "quick_settings" -> undoOf("painel") { dismissShade() }
                 "home", "recents" -> undoOf("app anterior") { actions.recents(); Thread.sleep(400); actions.recents() }
@@ -361,9 +371,9 @@ class LocalRouter(
 
     // ---------- eventos de acessibilidade (AgentService.onAccessibilityEvent) ----------
 
-    @Volatile private var lastAppEventAt = 0L
-    /** Última vez (uptime) que algo rolou ou mudou num app (não conta a barra do sistema): ver Actions.swipeOrColumn. */
-    fun lastAppMoveAt(): Long = lastAppEventAt
+    @Volatile private var lastScrollAt = 0L
+    /** Última vez (uptime) que algo rolou num app. Só rolagem: conteúdo que muda sozinho (relógio, anúncio, tela carregando) não conta. */
+    fun lastAppMoveAt(): Long = lastScrollAt
 
     @Volatile private var lastEventAt = 0L
     private val appHistory = ArrayDeque<String>()            // apps que estiveram na frente, mais recente no fim
@@ -377,7 +387,7 @@ class LocalRouter(
     fun onScreenEvent(type: Int, pkg: String?) {
         if (pkg == null || pkg == svc.packageName) return
         lastEventAt = SystemClock.uptimeMillis()
-        if (pkg != "com.android.systemui") lastAppEventAt = lastEventAt
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED && pkg != "com.android.systemui") lastScrollAt = lastEventAt
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { lastWindowAt = lastEventAt; noteApp(pkg) }
         if (marks.isNotEmpty()) scheduleMarksRefresh()
     }
@@ -402,8 +412,9 @@ class LocalRouter(
 
     /** App anterior: o último app na frente antes do atual (pelos eventos); sem histórico, dois "recentes" seguidos. */
     private fun prevApp(): Boolean {
-        // App ainda abrindo: por um instante não há janela na frente e o "anterior" saía como o que acabou de abrir (nada mudava).
-        val cur = waitFor(1000) { foregroundPkg() } ?: synchronized(appHistory) { appHistory.lastOrNull() }
+        // App ainda abrindo: o da frente é o antigo (ou nenhum) e o "anterior" saía errado. O que mandamos abrir já é o atual.
+        val cur = actions.justLaunched()?.takeIf { it != Actions.HOME } ?: waitFor(1000) { foregroundPkg() }
+            ?: synchronized(appHistory) { appHistory.lastOrNull() }
         val prev = synchronized(appHistory) { appHistory.lastOrNull { it != cur } }
         if (prev != null && actions.launchPackage(prev)) return true
         if (!actions.recents()) return false
@@ -435,7 +446,7 @@ class LocalRouter(
         is Cmd.ShowAlarms -> if (actions.openSettings(AlarmClock.ACTION_SHOW_ALARMS)) ("" to false) else null
         is Cmd.OpenApp -> openApp(cmd.name, fromAgent)
         is Cmd.CloseApp -> closeApp(cmd.name)
-        is Cmd.Level -> levelOf(cmd)?.let { exec(it, fromAgent) }
+        is Cmd.Level -> exec(levelOf(cmd), fromAgent)
         is Cmd.Nop -> if (fromAgent) null else nop(cmd.kind)
         is Cmd.OpenUrl -> if (actions.openUri(cmd.url)) ("" to false) else null
         is Cmd.Navigate -> if (actions.openUri("google.navigation:q=" + Uri.encode(cmd.dest))) ("Rota para ${cmd.dest}." to false) else null
@@ -482,15 +493,14 @@ class LocalRouter(
         else -> done                       // "espera", "cala a boca": a frase nova já interrompeu o que estava em andamento
     }
 
-    /** "aumenta"/"abaixa um pouco": o ajuste de há pouco (volume, brilho, zoom); sem ele, o som, se algo está tocando. */
-    private fun levelOf(c: Cmd.Level): Cmd? {
+    /** "aumenta"/"abaixa um pouco": o ajuste de há pouco, se foi brilho ou zoom; senão, o som (é o que se quer dizer com "aumenta"). */
+    private fun levelOf(c: Cmd.Level): Cmd {
         val dir = if (c.up) "up" else "down"
         val last = lastRepeat?.takeIf { System.currentTimeMillis() - lastRepeatAt < 60_000 }
         return when {
             last is Cmd.Brightness -> Cmd.Brightness(dir, c.value)
             last is Cmd.Zoom && c.value <= 0 -> Cmd.Zoom(c.up)
-            last is Cmd.Volume || device.musicActive -> Cmd.Volume(dir, c.value)
-            else -> null
+            else -> Cmd.Volume(dir, c.value)
         }
     }
 
@@ -498,7 +508,8 @@ class LocalRouter(
     private fun closeApp(name: String): Pair<String, Boolean>? = if (isFront(name) && actions.home()) done else null
 
     private fun isFront(name: String): Boolean {
-        val pkg = foregroundPkg() ?: return false
+        val pkg = actions.justLaunched() ?: foregroundPkg() ?: return false    // "abre X" e logo "fecha X": X ainda está abrindo
+        if (pkg == Actions.HOME) return false
         if (isLauncher(pkg)) return false
         if (actions.findApp(aliasFor(name, "app") ?: name, strict = true)?.pkg == pkg) return true
         val label = device.appLabel(pkg) ?: return false
@@ -720,8 +731,7 @@ class LocalRouter(
             if (biggestScrollable() == null) repeat(8) { actions.swipe(dir) }   // app que não diz o que rola (jogo, mapa)
             return done                                                          // senão: já está no fim (ou no topo)
         }
-        var n = 0
-        while (n < 40 && actions.scrollNode(node, dir)) { n++; Thread.sleep(90) }
+        actions.scrollToEnd(node, dir)
         return done
     }
 
@@ -731,7 +741,7 @@ class LocalRouter(
         var lists = false
         for (i in 0..24) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            pick(find(target))?.takeIf { it.score >= 75 }?.let { h ->
+            pick(find(target, listsOnly = true))?.takeIf { it.score >= 75 }?.let { h ->
                 ui.highlight(h.rect, h.label)
                 return done
             }
@@ -965,7 +975,7 @@ class LocalRouter(
     private fun smartSearch(q: String): Pair<String, Boolean>? {
         val query = q.replace(Regex("""^(?:o|a|os|as|por|sobre)\s+""", RegexOption.IGNORE_CASE), "")
         val pkg = foregroundPkg()
-        if (pkg != null && !isLauncher(pkg)) {
+        if (pkg != null && !isLauncher(pkg) && actions.justLaunched() != Actions.HOME) {   // "tela inicial" e logo "pesquisa X": é no Google
             searchField()?.let { actions.typeText(it, query, true); return done }
             for (t in listOf("pesquisar", "buscar", "pesquisa", "procurar", "search")) {
                 val h = pick(find(t))?.takeIf { it.score >= 88 } ?: continue
@@ -1519,14 +1529,36 @@ class LocalRouter(
         return IconNames.label(NodeGuard.iconId(n))
     }
 
-    fun find(target: String): List<Hit> {
+    /**
+     * Barras do sistema por cima do app. A de status não tem nada que se toque, mas os ícones dela têm nome: "Notificação do
+     * Sistema Android" fazia o "desce até Sistema" parar antes de rolar e o "toca em Sistema" tocar num ícone que não faz nada.
+     * A de tarefas e a de navegação (embaixo) valem, mas o app ganha o empate.
+     */
+    private fun bars(scr: Rect): Pair<Set<Int>, Set<Int>> {
+        val status = HashSet<Int>(); val bottom = HashSet<Int>()
+        try {
+            val dens = svc.resources.displayMetrics.density
+            for (w in svc.windows) {
+                if (w.type != AccessibilityWindowInfo.TYPE_SYSTEM) continue
+                val r = Rect(); w.getBoundsInScreen(r)
+                if (r.top <= scr.top && r.height() <= 48 * dens) status.add(w.layer)           // aviso que desce (heads-up) é mais alto
+                else if (r.bottom >= scr.bottom && r.height() <= 110 * dens) bottom.add(w.layer)
+            }
+        } catch (_: Exception) {}
+        return status to bottom
+    }
+
+    /** [listsOnly] = "desce até X": o que está nas barras do sistema não conta. */
+    fun find(target: String, listsOnly: Boolean = false): List<Hit> {
         val t = CommandParser.cleanTarget(target)
         if (t.isEmpty()) return emptyList()
         val scr = screen()
         val covers = touchCovers()
+        val (statusBar, bottomBar) = bars(scr)
         val hits = ArrayList<Hit>()
         var order = 0
         walkAll { n, layer ->
+            if (layer in statusBar || (listsOnly && layer in bottomBar)) return@walkAll
             val labels = labelsOf(n)
             var sc = 0; var lab = ""
             if (labels.isEmpty()) {
@@ -1545,7 +1577,7 @@ class LocalRouter(
         // Empate de nota: item tocável (ou dentro de um tocável) antes de texto solto — o "Sim" do diálogo antes da
         // mensagem "Sim" da conversa que ficou atrás dele na mesma janela.
         val act = hits.associateWith { h -> actionable(h.node) }
-        return hits.sortedWith(compareByDescending<Hit> { it.score }.thenByDescending { act[it] == true }
+        return hits.sortedWith(compareByDescending<Hit> { it.score }.thenBy { it.layer in bottomBar }.thenByDescending { act[it] == true }
             .thenByDescending { it.layer }.thenBy { it.order })
     }
 

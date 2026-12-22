@@ -275,6 +275,7 @@ class ClaudeAgent(
             note(r, e.question + doneNote(r).let { if (it.isEmpty()) "" else " ($it)" })
             return e.question to true
         } catch (e: AnthropicClient.ApiError) {
+            JLog.i("API", "Falha: ${e.message} (passo $step, ${System.currentTimeMillis() - t0}ms)")
             note(r, "(falhou: ${e.message}" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")")
             return (e.message ?: "Erro na API.") to true
         } catch (e: AnthropicClient.Cancelled) {

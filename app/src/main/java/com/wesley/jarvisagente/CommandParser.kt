@@ -595,8 +595,13 @@ object CommandParser {
         "bloquear", "denunciar", "desativar", "desligar", "descartar", "desfazer", "silenciar", "arquivar")
 
     /** Apelidos de ícones comuns: o que a pessoa fala → rótulos de acessibilidade usuais. */
+    /** Cada app chama a busca de um jeito: "Pesquisar no YouTube", "Pesquise configurações" (Android 17), "Buscar", "Procurar". */
+    private val SEARCH_WORDS = listOf("pesquisar", "pesquisa", "pesquise", "buscar", "busca", "busque", "procurar", "procure", "search")
+
     private val ICON_ALIASES = mapOf(
-        "lupa" to listOf("pesquisar", "pesquisa", "buscar", "busca", "procurar", "search"),
+        "lupa" to SEARCH_WORDS,
+        "pesquisar" to SEARCH_WORDS, "pesquisa" to SEARCH_WORDS, "buscar" to SEARCH_WORDS, "busca" to SEARCH_WORDS, "procurar" to SEARCH_WORDS,
+        "barra de pesquisa" to SEARCH_WORDS, "campo de pesquisa" to SEARCH_WORDS, "barra de busca" to SEARCH_WORDS, "campo de busca" to SEARCH_WORDS,
         "tres pontinhos" to listOf("mais opcoes", "opcoes", "more options", "menu"),
         "tres pontos" to listOf("mais opcoes", "opcoes", "more options", "menu"),
         "menu" to listOf("mais opcoes", "abrir menu", "menu de navegacao", "abrir gaveta de navegacao"),

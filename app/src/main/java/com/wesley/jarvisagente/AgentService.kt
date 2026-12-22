@@ -93,6 +93,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         router.beforeSound = { voice.releaseMute() }
         router.expectsReply = { agent.expectsReply() }
         actions.lastMoveAt = { router.lastAppMoveAt() }
+        reader.arriving = { actions.stillOpening(it) }
         Thread({
             // Nomes dos apps instalados (rótulos curtos) → o reconhecedor erra menos "abre o Nubank", "abre o iFood".
             val names = try { actions.installedApps().map { it.label }.filter { it.length in 2..30 }.distinct().take(90) } catch (_: Exception) { emptyList() }

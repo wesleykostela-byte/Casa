@@ -82,20 +82,26 @@ class ScreenReader(private val service: AccessibilityService, private val protec
         }
     }
 
+    /** O app que o Jarvis acabou de abrir ainda não apareceu (recebe o pacote que está na frente): ver Actions.stillOpening. */
+    @Volatile var arriving: (String?) -> Boolean = { false }
+
     /**
      * As janelas para ler agora. Com um app abrindo, por um instante não há janela de app nenhuma (ou ela ainda não tem
-     * conteúdo): ler aí mandava para o Claude uma tela sem o app, e ele gastava um passo (e uma captura) à toa.
+     * conteúdo): ler aí mandava para o Claude uma tela sem o app, e ele gastava um passo (e uma captura) à toa. E "abre os
+     * contatos" seguido logo de outro pedido lia ainda o app antigo.
      */
     private fun rootsWithApp(): List<Triple<AccessibilityNodeInfo, String, Rect?>> {
         var roots = collectRoots()
         var waited = 0
-        while (waited < APP_WAIT_MS && opening(roots)) {
+        while (waited < APP_WAIT_MS && (opening(roots) || arriving(front()))) {
             Thread.sleep(80); waited += 80
             roots = collectRoots()
         }
         if (waited > 0) JLog.i("TELA", "esperei $waited ms a janela do app aparecer")
         return roots
     }
+
+    private fun front(): String? = try { service.rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
 
     /** Nenhum app na tela, e não é o painel de notificações, a tela do próprio Jarvis nem o aparelho bloqueado. */
     private fun opening(roots: List<Triple<AccessibilityNodeInfo, String, Rect?>>): Boolean {
