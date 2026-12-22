@@ -15,7 +15,8 @@ concurrency:
 
 env:
   # "[gemini]" na mensagem do commit: só a parte da voz em tempo real (uns 10 minutos, em vez de 40). "[voz]": as duas escutas.
-  PARTES: ${{ contains(github.event.head_commit.message, '[gemini]') && 'gemini' || contains(github.event.head_commit.message, '[voz]') && 'voz,gemini' || '' }}
+  # "[macaco]": os toques aleatórios.
+  PARTES: ${{ contains(github.event.head_commit.message, '[gemini]') && 'gemini' || contains(github.event.head_commit.message, '[voz]') && 'voz,gemini' || contains(github.event.head_commit.message, '[macaco]') && 'macaco' || '' }}
 
 jobs:
   emulador:
