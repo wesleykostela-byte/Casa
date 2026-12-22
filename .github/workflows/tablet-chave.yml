@@ -61,3 +61,33 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: bash tests/emulador-chave.sh
+
+  # O mesmo passo da publicação, com a chave de verdade (o segredo ASSINATURA_SENHA): confere que o APK sai com ela. Não publica
+  # nem guarda o APK.
+  chave-de-verdade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Assinar e conferir
+        env:
+          ASSINATURA_SENHA: ${{ secrets.ASSINATURA_SENHA }}
+        run: |
+          SENHA=$(grep -oP 'KEYSTORE_PASSWORD: "\K[^"]+' .github/workflows/jarvis-agente-apk.yml | head -1)
+          echo "::add-mask::$SENHA"
+          KEYSTORE_FILE="$PWD/app/jarvis-release.keystore" KEYSTORE_PASSWORD="$SENHA" KEY_ALIAS=jarvis GITHUB_RUN_NUMBER=17 gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk JarvisAgente.apk
+          KEYSTORE_PASSWORD="$SENHA" bash tools/assinar.sh JarvisAgente.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --min-sdk-version 30 --print-certs JarvisAgente.apk | tee certs.txt
+          grep -q "SHA-256 digest: 244d7cc23c13434fe614e41e677cf4702aff22406999f52ac460358cdae70108" certs.txt
+          echo "CHAVE CERTA: a mesma do app do carro"
