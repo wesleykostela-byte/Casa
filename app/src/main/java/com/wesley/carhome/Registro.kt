@@ -484,6 +484,8 @@ class JarvisApp : Application() {
             } catch (e: Throwable) { }
             // v125: o Tailscale (a VPN de casa, para a câmera fora de casa) liga junto
             try { TailscaleVpn.ensure(this, "o app abriu") } catch (e: Throwable) { }
+            // v128: e a conversa com a TV de casa sobre o portão, para ela já estar pronta no primeiro comando
+            try { PortaoCasa.ensure(this, Config(this)) } catch (e: Throwable) { }
         }, 3_000L)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->

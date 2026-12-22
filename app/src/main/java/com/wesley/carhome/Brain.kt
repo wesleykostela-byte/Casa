@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.wesley.nuvem.PortaoFio
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -63,6 +64,8 @@ object Brain {
         val key = cfg.anthropicKey
         claude = if (key.isBlank()) null
         else claude?.takeIf { it.sameConfig(key, cfg.model) } ?: ClaudeClient(key, cfg.model)
+        // v128: o portão pela TV de casa (liga a conversa, se já não estiver ligada)
+        try { PortaoCasa.ensure(ctx, cfg) } catch (e: Exception) { Registro.w("portão", "TV de casa: ${e.message}") }
     }
 
     fun statusLine(): String = when {
@@ -390,37 +393,44 @@ object Brain {
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
         var close = false
-        try {
-            t.userCommand()
-            val p = t.profile(id)
-            val state = readForPress(t, id, garenTrigger(p))
-            val trigger = garenTrigger(p)
-            if (trigger == null) {
-                // outro módulo (sem o botão único do Garen): o caminho da voz, na direção que o sensor indicar
-                val sensor = state.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
-                val close = (sensor?.value as? Boolean) ?: (!lastCommandClose && System.currentTimeMillis() - lastCommandAt in 0 until 10 * 60_000L)
-                return doGateLocked(close, origin)
-            }
+        // o toque, por onde for ([via]): a direção vai só para o histórico
+        fun touch(via: GateVia, trigger: String, state: Map<String, Any?>): String {
             val fca = state["${trigger}_fca"] as? Boolean
             val fcf = state["${trigger}_fcf"] as? Boolean
             val pos = manualPos(fca) ?: gatePos(fca, fcf)
             // aberto ou no meio: o toque deve fechar; fechado ou sem saber: abrir (só para o histórico)
             close = pos == Pos.OPEN || pos == Pos.MIDDLE
             Registro.i("portão", "controle no sinal de luz: aperto o botão $trigger (fca=$fca fcf=$fcf)")
-            press(t, id, trigger, state)
+            press(via, trigger, state)
             markCommand(close)
-            watchGate(t, id, trigger, null, close)
+            watchGate(via, trigger, null, close)
             return "Portão acionado."
+        }
+        try {
+            t.userCommand()
+            byHouse(::touch)?.let { return it }
+            val p = t.profile(id)
+            val trigger = garenTrigger(p)
+            val state = readForPress(t, id, trigger)
+            if (trigger == null) {
+                // outro módulo (sem o botão único do Garen): o caminho da voz, na direção que o sensor indicar
+                val sensor = state.entries.firstOrNull { (k, v) -> v is Boolean && k.lowercase() in SENSOR_CODES }
+                val close = (sensor?.value as? Boolean) ?: (!lastCommandClose && System.currentTimeMillis() - lastCommandAt in 0 until 10 * 60_000L)
+                return doGateLocked(close, origin)
+            }
+            return touch(CloudVia(t, id), trigger, state)
         } catch (e: Exception) {
+            lateHouse(e, { close }, ::touch)?.let { return it }
             val msg = e.message.orEmpty()
+            if (e is GateMoved) return GATE_MOVED
             if (planExpired(e)) return PLAN_EXPIRED
             if (msg.contains("offline", true) || msg.contains("2001")) return "O módulo do portão está desconectado da internet."
             if (commandSent && e is java.io.InterruptedIOException) {
-                Registro.w("portão", "mandei o comando do sinal de luz, mas a Tuya não respondeu a tempo")
+                Registro.w("portão", "mandei o comando do sinal de luz, mas não veio a confirmação (${e.message})")
                 // v116 (auditoria USO2-02): pode ter acionado: conta como comando, como no doGate (as perguntas da chegada
                 // e da saída, a voz e outro par de sinais sabem que o portão acabou de ser mexido)
                 markCommand(close)
-                return "Mandei o comando, mas a Tuya não confirmou. Confira o portão."
+                return "Mandei o comando, mas não veio a confirmação. Confira o portão."
             }
             if (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException) {
                 return "Estou sem internet para falar com o portão agora."
@@ -429,6 +439,99 @@ object Brain {
             return "Não consegui acionar o portão agora."
         }
     }
+
+    // ---------- v128: por onde o portão é lido e acionado ----------
+
+    /** A TV de casa ([PortaoCasa]) ou a nuvem da Tuya: o resto (os sensores, as recusas, o histórico) é igual para as duas. */
+    private interface GateVia {
+        /** O portão agora, para acompanhar o que houve depois de um comando. */
+        fun follow(): Map<String, TuyaClient.Reading>
+        /** Um pulso. Não volta se o comando não foi confirmado: lança o motivo. */
+        fun send(code: String, value: Boolean)
+        /** De quanto em quanto tempo dá para ler sem pesar. */
+        val everyMs: Long
+    }
+
+    private class CloudVia(private val t: TuyaClient, private val id: String) : GateVia {
+        override fun follow() = t.shadowTimed(id, log = false)
+        override fun send(code: String, value: Boolean) {
+            commandSent = true
+            t.send(id, code, value)
+        }
+        override val everyMs = 2_500L
+    }
+
+    private class HouseVia(private val cloud: CloudVia) : GateVia {
+        override fun follow() = PortaoCasa.timed() ?: cloud.follow()
+        override fun send(code: String, value: Boolean) {
+            val r = PortaoCasa.press(code, value)
+            when (r.houve) {
+                PortaoFio.Houve.CONFIRMOU -> commandSent = true
+                PortaoFio.Houve.MUDOU -> throw GateMoved()
+                PortaoFio.Houve.NAO_SAIU -> throw HouseDown(r.porque)
+                PortaoFio.Houve.SEM_CONFIRMAR, PortaoFio.Houve.SUMIU -> {
+                    commandSent = true
+                    throw java.io.InterruptedIOException("pela TV de casa: ${r.porque}")
+                }
+            }
+        }
+        // a TV conta cada mudança: ler o que ela já contou não custa nada
+        override val everyMs get() = if (PortaoCasa.ready) 400L else 2_500L
+    }
+
+    /** A TV de casa não acionou, com certeza: dá para ir pela nuvem. */
+    private class HouseDown(why: String) : java.io.IOException(why)
+
+    /** O portão foi acionado por outro (o controle, a TV) entre a leitura e o comando: não mandei. */
+    private class GateMoved : java.io.IOException("o portão acabou de ser acionado por outro")
+    private const val GATE_MOVED = "O portão foi acionado agora mesmo por outro controle. Olhe como ele está e peça de novo."
+
+    /** O botão do portão pelo que a TV de casa mostra (sem a lista de comandos, que é da nuvem). */
+    private fun houseTrigger(state: Map<String, Any?>): String? =
+        listOf(cfg.gateCode, "gate1").firstOrNull { g -> Regex("^gate\\d+$").matches(g) && state[g] is Boolean && state["${g}_fca"] is Boolean }
+
+    /**
+     * Pela TV de casa, se ela está respondendo. Devolve null se não deu E o comando com certeza não saiu (segue pela nuvem); a
+     * dúvida sobe como erro, e ninguém repete o comando.
+     */
+    private fun byHouse(block: (GateVia, String, Map<String, Any?>) -> String): String? {
+        val t = tuya ?: return null
+        if (!PortaoCasa.ready) return null
+        val refusal = lastRefusal
+        try {
+            val state = PortaoCasa.ask() ?: throw HouseDown("ela não respondeu")
+            val trigger = houseTrigger(state) ?: throw HouseDown("ela não disse o estado do portão")
+            return block(HouseVia(CloudVia(t, cfg.gateDeviceId)), trigger, state)
+        } catch (e: HouseDown) {
+            lastRefusal = refusal
+            Registro.w("portão", "a TV de casa não acionou (${e.message}): vou pela nuvem da Tuya")
+            return null
+        }
+    }
+
+    /**
+     * A nuvem falhou ([e]) antes de o comando sair (sem internet até ela, o plano grátis vencido): se a TV de casa ficar de pé
+     * em poucos segundos (o Tailscale ainda ligando), o portão obedece por ela. null = não deu: vale o erro da nuvem.
+     * [close] = a direção do comando, para o histórico quando a confirmação não vem.
+     */
+    private fun lateHouse(e: Exception, close: () -> Boolean, block: (GateVia, String, Map<String, Any?>) -> String): String? {
+        if (!PortaoCasa.configured || e is GateMoved) return null
+        if (commandSent && e !is TuyaClient.TuyaException) return null      // pode ter saído: nunca por outro caminho
+        if (!PortaoCasa.waitReady(LATE_HOUSE_MS)) return null
+        Registro.i("portão", "a nuvem da Tuya falhou (${e.message}): tento pela TV de casa")
+        commandSent = false
+        return try {
+            byHouse(block)
+        } catch (x: java.io.InterruptedIOException) {
+            Registro.w("portão", "mandei o comando pela TV de casa, mas não veio a confirmação (${x.message})")
+            markCommand(close())
+            "Mandei o comando, mas não veio a confirmação. Confira o portão antes de pedir de novo."
+        } catch (x: GateMoved) {
+            GATE_MOVED
+        }
+    }
+
+    private const val LATE_HOUSE_MS = 4_000L
 
     private fun doGateLocked(close: Boolean, origin: String): String {
         farCommand = false
@@ -442,6 +545,7 @@ object Brain {
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
         val done = if (close) "Fechando o portão." else "Abrindo o portão."
+        val viaHouse = { via: GateVia, trigger: String, state: Map<String, Any?> -> garenGate(via, trigger, state, close, done) }
         try {
             t.userCommand()
             // valores exatos configurados (portao_valor_abrir / portao_valor_fechar): manda e pronto
@@ -453,6 +557,8 @@ object Brain {
                 markCommand(close)
                 return done
             }
+            // v128: pela TV de casa, se ela está de pé
+            byHouse(viaHouse)?.let { return it }
             // como falar com o módulo (modo padrão ou por DP), guardado por 10 minutos
             val p = t.profile(id)
             val state = readForPress(t, id, garenTrigger(p))
@@ -465,7 +571,7 @@ object Brain {
             // Módulo Garen: "gate1" é o botão do portão 1 (um pulso, igual ao controle: o mesmo toque
             // abre e fecha) e gate1_fca / gate1_fcf são os fins de curso.
             val trigger = garenTrigger(p)
-            if (trigger != null) return garenGate(t, id, trigger, state, close, done)
+            if (trigger != null) return garenGate(CloudVia(t, id), trigger, state, close, done)
 
             // Se o módulo tem sensor de portão aberto/fechado, não aciona à toa
             // (o mesmo pulso abre e fecha: acionar "abrir" com o portão aberto fecharia).
@@ -509,6 +615,8 @@ object Brain {
             markCommand(close)
             return done
         } catch (e: Exception) {
+            if (e is GateMoved) return GATE_MOVED
+            lateHouse(e, { close }, viaHouse)?.let { return it }
             val msg = e.message.orEmpty()
             if (planExpired(e)) return PLAN_EXPIRED
             if (msg.contains("permission", true) || msg.contains("1106")) {
@@ -520,9 +628,9 @@ object Brain {
             // v85: o comando saiu e a resposta não veio (tempo esgotado no meio): pode ter acionado. Conta como comando,
             // para um "abre" repetido logo em seguida não apertar o botão de novo (o mesmo botão abre e fecha).
             if (commandSent && e is java.io.InterruptedIOException) {
-                Registro.w("portão", "mandei o comando, mas a Tuya não respondeu a tempo (${e.javaClass.simpleName})")
+                Registro.w("portão", "mandei o comando, mas não veio a confirmação (${e.javaClass.simpleName}: ${e.message})")
                 markCommand(close)
-                return "Mandei o comando, mas a Tuya não confirmou. Confira o portão antes de pedir de novo."
+                return "Mandei o comando, mas não veio a confirmação. Confira o portão antes de pedir de novo."
             }
             if (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException) {
                 return "Estou sem internet para falar com o portão agora."
@@ -546,7 +654,7 @@ object Brain {
      * Se o app disser "já está aberto" e você pedir de novo em até 3 minutos, ele acredita em você:
      * corrige a leitura dos sensores (se ela estava ao contrário) e aciona.
      */
-    private fun garenGate(t: TuyaClient, id: String, trigger: String, state: Map<String, Any?>, close: Boolean, done: String): String {
+    private fun garenGate(via: GateVia, trigger: String, state: Map<String, Any?>, close: Boolean, done: String): String {
         val fca = state["${trigger}_fca"] as? Boolean
         val fcf = state["${trigger}_fcf"] as? Boolean
         // marcado à mão na tela vale mais que o sensor (o módulo nem sempre avisa o fim de curso)
@@ -574,9 +682,9 @@ object Brain {
                 } else {
                     Registro.i("portão", "você pediu de novo: aciono mesmo assim")
                 }
-                press(t, id, trigger, state)
+                press(via, trigger, state)
                 markCommand(close)
-                watchGate(t, id, trigger, null, close)
+                watchGate(via, trigger, null, close)
                 return if (wrongReading) "Entendi, eu estava lendo os sensores ao contrário. Já corrigi e estou ${if (close) "fechando" else "abrindo"} o portão."
                 else done
             }
@@ -601,9 +709,9 @@ object Brain {
         lastRefusal = null
         if (pos == null) Registro.i("portão", "ainda não sei ler os sensores (${sensorDescription()}): aciono como o controle")
         val learnFrom = if (pos == null && cfg.gateSensor == "auto" && fca != null && fcf != null) fca to fcf else null
-        press(t, id, trigger, state)
+        press(via, trigger, state)
         markCommand(close)
-        watchGate(t, id, trigger, learnFrom, close)
+        watchGate(via, trigger, learnFrom, close)
         return done
     }
 
@@ -664,12 +772,11 @@ object Brain {
      * Garen cada mudança no gate1 já é um pulso; ligar e depois desligar dava dois pulsos (o portão
      * começava a abrir e parava).
      */
-    private fun press(t: TuyaClient, id: String, code: String, state: Map<String, Any?>) {
+    private fun press(via: GateVia, code: String, state: Map<String, Any?>) {
         val cur = state[code]
         val on = cur == true || cur?.toString().equals("true", ignoreCase = true)
         Registro.i("portão", "acionando $code: $cur -> ${!on} (um comando só)")
-        commandSent = true
-        t.send(id, code, !on)
+        via.send(code, !on)
     }
 
     private enum class Pos { OPEN, CLOSED, MIDDLE }
@@ -740,9 +847,9 @@ object Brain {
         val t = tuya ?: return "O portão não está configurado na Tuya."
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
-        val p = t.profile(id)
-        val trigger = garenTrigger(p) ?: return "Este módulo não tem os sensores de fim de curso que eu sei ler."
-        val st = t.readState(id)
+        val house = houseState()
+        val trigger = house?.let(::houseTrigger) ?: garenTrigger(t.profile(id)) ?: return "Este módulo não tem os sensores de fim de curso que eu sei ler."
+        val st = house ?: t.readState(id)
         val fca = st["${trigger}_fca"] as? Boolean
         val fcf = st["${trigger}_fcf"] as? Boolean
         if (fca == null || fcf == null) return "O módulo não informou os sensores do portão."
@@ -838,8 +945,9 @@ object Brain {
         val id = cfg.gateDeviceId
         if (t != null && id.isNotBlank()) {
             try {
-                val trigger = garenTrigger(t.profile(id))
-                if (trigger != null) fca = t.readStateTimed(id, log = false)["${trigger}_fca"]?.value as? Boolean
+                val house = houseState()
+                val trigger = house?.let(::houseTrigger) ?: garenTrigger(t.profile(id))
+                if (trigger != null) fca = (house ?: t.readStateTimed(id, log = false).mapValues { it.value.value })["${trigger}_fca"] as? Boolean
             } catch (e: Exception) { }
         }
         val now = System.currentTimeMillis()
@@ -888,7 +996,7 @@ object Brain {
      * avisa a tela e, se ainda não sabe ler os sensores, aprende com o pedido. `learnFrom` = (fca, fcf)
      * antes do comando, quando a leitura ainda era desconhecida.
      */
-    private fun watchGate(t: TuyaClient, id: String, trigger: String, learnFrom: Pair<Boolean, Boolean>?, close: Boolean) {
+    private fun watchGate(via: GateVia, trigger: String, learnFrom: Pair<Boolean, Boolean>?, close: Boolean) {
         val keys = listOf(trigger, "${trigger}_fca", "${trigger}_fcf", "${trigger}_status")
         val mine = ++watchSeq
         watching = true
@@ -902,13 +1010,15 @@ object Brain {
             var leftClosedAfter: Long? = null
             var lastFca: Boolean? = null
             var lastSt: Map<String, TuyaClient.Reading>? = null
+            var shownAt = 0L
             val end = System.currentTimeMillis() + 60_000
             try {
                 while (System.currentTimeMillis() < end && watchSeq == mine) {
                     try {
-                        val st = t.shadowTimed(id, log = false)
+                        val st = via.follow()
                         val now = keys.joinToString(" ") { k -> "$k=${st[k]?.value}" }
-                        if (now != last) { Registro.i("portão", "acompanhando: $now"); last = now }
+                        val moved = now != last
+                        if (moved) { Registro.i("portão", "acompanhando: $now"); last = now }
                         val fca = st["${trigger}_fca"]?.value as? Boolean
                         val fcf = st["${trigger}_fcf"]?.value as? Boolean
                         lastSt = st
@@ -934,11 +1044,15 @@ object Brain {
                                 from = null
                             }
                         }
-                        gateListener?.invoke(infoFrom(st, trigger))
+                        // v128: pela TV de casa lê várias vezes por segundo; a tela só redesenha se mudou, ou a cada 2,5 s
+                        if (moved || System.currentTimeMillis() - shownAt >= 2_500L) {
+                            shownAt = System.currentTimeMillis()
+                            gateListener?.invoke(infoFrom(st, trigger))
+                        }
                     } catch (e: Exception) {
                         Registro.w("portão", "acompanhando: ${e.message}")
                     }
-                    try { Thread.sleep(2500) } catch (e: InterruptedException) { break }
+                    try { Thread.sleep(via.everyMs) } catch (e: InterruptedException) { break }
                 }
                 // o histórico do portão: o que o sensor disse no primeiro minuto
                 if (watchSeq == mine && logAt > 0L && sensorMapping().isNotEmpty()) {
@@ -959,7 +1073,7 @@ object Brain {
                     lastSt?.let { st -> parte("tela do portão") { gateListener?.invoke(infoFrom(st, trigger)) } }
                     // a tela volta a ler o portão sozinha enquanto esta conferência espera
                     if (watchSeq == mine) watching = false
-                    recheckClosed(t, id, trigger, mine, closedAt, logAt)
+                    recheckClosed(via, trigger, mine, closedAt, logAt)
                 }
             } finally {
                 if (watchSeq == mine) watching = false
@@ -973,13 +1087,13 @@ object Brain {
      * abertura seguinte: sem esta conferência, a tela (e a pergunta de portão aberto) ficavam com a dúvida.
      * Para se o Jarvis acionar o portão de novo, se a marcação à mão ou o sensor já tirarem a dúvida.
      */
-    private fun recheckClosed(t: TuyaClient, id: String, trigger: String, mine: Int, closedAt: Long, logAt: Long) {
+    private fun recheckClosed(via: GateVia, trigger: String, mine: Int, closedAt: Long, logAt: Long) {
         for (min in RECHECK_MIN) {
             val wait = closedAt + min * 60_000L - System.currentTimeMillis()
             if (wait > 0) try { Thread.sleep(wait) } catch (e: InterruptedException) { return }
             if (watchSeq != mine || unconfirmedClose != closedAt) return
             try {
-                val st = t.shadowTimed(id, log = false)
+                val st = via.follow()
                 val fca = st["${trigger}_fca"]?.value as? Boolean
                 val fcf = st["${trigger}_fcf"]?.value as? Boolean
                 if (gatePos(fca, fcf) == Pos.CLOSED) {
@@ -1053,6 +1167,21 @@ object Brain {
         return GateInfo(state, if (recentCommand) lastCommandAt else since)
     }
 
+    /** v128: o último estado que a TV de casa contou, se dá para usar (senão null: vale a nuvem). */
+    private fun houseState(): Map<String, Any?>? = PortaoCasa.timed()?.mapValues { it.value.value }?.takeIf { houseTrigger(it) != null }
+
+    private fun houseInfo(): GateInfo? {
+        val st = PortaoCasa.timed() ?: return null
+        return houseTrigger(st.mapValues { it.value.value })?.let { infoFrom(st, it) }
+    }
+
+    /** v128: a TV de casa avisou que o portão mudou: a tela mostra na hora (depois de um comando, quem avisa é o [watchGate]). */
+    fun houseMoved() {
+        if (watching) return
+        val show = gateListener ?: return
+        houseInfo()?.let(show)
+    }
+
     /** Lê a posição do portão para a tela, sem encher o registro. Bloqueia: chame fora da thread da tela. */
     fun gateInfo(): GateInfo {
         val t = tuya
@@ -1060,6 +1189,8 @@ object Brain {
         if (t == null || id.isBlank()) {
             return GateInfo(GateInfo.State.NOT_SET, note = "Configure o portão em Configurações.")
         }
+        // v128: pela TV de casa, sem internet e sem gastar consulta da Tuya
+        houseInfo()?.let { return it }
         return try {
             val now = System.currentTimeMillis()
             if (now - onlineAt !in 0..5 * 60_000L) {
@@ -1098,9 +1229,9 @@ object Brain {
         val t = tuya ?: return "O portão não está configurado na Tuya."
         val id = cfg.gateDeviceId
         if (id.isBlank()) return "O ID do portão não está configurado."
-        val p = t.profile(id)
-        val st = t.readState(id)
-        val trigger = garenTrigger(p)
+        val house = houseState()
+        val st = house ?: t.readState(id)
+        val trigger = house?.let(::houseTrigger) ?: garenTrigger(t.profile(id))
         val answer = if (trigger != null) {
             val fca = st["${trigger}_fca"] as? Boolean
             val fcf = st["${trigger}_fcf"] as? Boolean

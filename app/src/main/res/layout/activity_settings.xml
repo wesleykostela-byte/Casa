@@ -446,6 +446,15 @@
             android:hint="ponte no Fire Stick: o endereço 100.x do Tailscale (opcional)"
             android:inputType="textUri|textNoSuggestions"
             android:textColorHint="@color/muted" />
+        <!-- v128: o portão pelo mesmo Fire Stick, sem a nuvem da Tuya -->
+        <CheckBox
+            android:id="@+id/cbGateHouse"
+            style="@style/Check"
+            android:text="Portão pela TV de casa (pela ponte acima, sem a nuvem da Tuya; ela fica de reserva)" />
+        <TextView
+            android:id="@+id/tvGateHouse"
+            style="@style/Label"
+            android:text="" />
         <Button
             android:id="@+id/btnCameraTest"
             android:layout_width="match_parent"

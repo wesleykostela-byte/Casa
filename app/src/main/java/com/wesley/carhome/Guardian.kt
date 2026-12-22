@@ -66,6 +66,8 @@ class BootReceiver : BroadcastReceiver() {
             if (reason == CAR_ON) CarLocation.onCarStart(context)
             // v125: o Tailscale (a VPN de casa, para a câmera fora de casa) liga junto com o carro
             if (reason == CAR_ON) try { TailscaleVpn.ensure(context, "o carro ligou") } catch (e: Exception) { }
+            // v128: e o portão pela TV de casa: tenta já, sem esperar a próxima tentativa
+            if (reason == CAR_ON) try { PortaoCasa.ensure(context, Config(context)); PortaoCasa.wake() } catch (e: Exception) { }
             // v106 (auditoria EST-07): o vigia lê devagar com o carro desligado; na partida, confere já
             if (reason == CAR_ON) try { CarWatch.checkNow(context) } catch (e: Exception) { }
             // a voz carrega uns 20 s depois de o carro ligar ou de o volante destravar (v73): na partida de 13/12 ela só

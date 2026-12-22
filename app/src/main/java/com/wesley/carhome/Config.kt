@@ -290,6 +290,11 @@ class Config(ctx: Context) {
         get() = s("camera_ponte")
         set(v) = put("camera_ponte", v.trim())
 
+    /** v128: o portão pela TV de casa (o Fire Stick, no endereço da ponte da câmera), com a nuvem da Tuya de reserva. */
+    var gateByHouse: Boolean
+        get() = flag("portao_casa", true)
+        set(v) = putFlag("portao_casa", v)
+
     /** v125: a câmera da garagem abre sozinha quando o portão é acionado pelo carro (pedido do Wesley em 20/12). */
     var cameraOnGate: Boolean
         get() = flag("camera_no_portao", true)
