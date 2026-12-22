@@ -963,7 +963,8 @@ class LocalRouter(
                     (n.isClickable && ToggleMatch.stateFromText(labels.joinToString(" ") + " " + child) != null)
             if (!looksToggle) return@walkAll
             toggles.add(Rect().also { n.getBoundsInScreen(it) })
-            if (seen.size < 24) seen.add((labels.firstOrNull() ?: child).trim().take(28))
+            // para o registro: só o nome do botão ("Wi-Fi, MinhaRede, Ligado" traz a rede de casa)
+            if (seen.size < 24) seen.add((labels.firstOrNull() ?: child).substringBefore(',').trim().take(28))
             val sc = ToggleMatch.score(names, *(labels + child).toTypedArray())
             if (sc >= 90 && sc > bestScore) { best = n; bestScore = sc }
         }
