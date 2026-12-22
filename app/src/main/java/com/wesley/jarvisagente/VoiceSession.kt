@@ -66,6 +66,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
     private var startCalledAt = 0L
     private var cancelAt = 0L                     // último cancelamento NOSSO (para ignorar o ERROR_CLIENT que vem depois)
     private var swapAt = 0L                       // última troca de reconhecedor
+    private var swapDeaths = 0                    // quantos seguidos caíram junto com o antigo
     private var errorsInRow = 0
     private var busyInRow = 0
     @Volatile private var lastSpeechAt = 0L
@@ -490,7 +491,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         override fun onReadyForSpeech(params: Bundle?) {
             if (old || !listening) return
             sessionReady = true; newsAt = now()
-            errorsInRow = 0; busyInRow = 0
+            errorsInRow = 0; busyInRow = 0; swapDeaths = 0
             val lat = now() - startCalledAt
             deafSum += lat; deafCount++
             if (lat > 900 || deafCount == 1) JLog.i("VOZ", "Microfone pronto em $lat ms (${engineName()})")
@@ -612,11 +613,22 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
      */
     private fun onRecognizerError(error: Int) {
         val t = now()
-        // Eco do que nós fizemos: o cancel() dá "cliente", e desligar o reconhecedor antigo dá "caiu" no novo, que continua bom (se
-        // não estiver, o watch o reabre). Com o microfone novo já aberto não é mais eco: ignorar deixava a escuta surda por 90 s.
+        // Eco do nosso cancel(). Com o microfone já aberto não é mais eco: ignorar deixava a escuta surda por 90 s.
         val open = listening && sessionReady
         if (error == SpeechRecognizer.ERROR_CLIENT && t - cancelAt < 800 && !open) return
-        if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && t - maxOf(cancelAt, swapAt) < 1_500 && !open) return
+        // Desligar o reconhecedor antigo costuma dar "caiu" no novo. Às vezes ele continua bom, às vezes caiu mesmo: quem diz é o
+        // microfone. Se não abrir logo, reabre; se abrir, segue (reabrir à toa engolia a frase que já estava sendo dita).
+        if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && t - maxOf(cancelAt, swapAt) < 1_500 && !open) {
+            val seq = sessionSeq
+            if (listening) main.postDelayed({
+                if (seq == sessionSeq && listening && !sessionReady && active && !paused) {
+                    listening = false; swapDeaths++
+                    cancelEarly()
+                    hard(error, 60, recreate = true)
+                }
+            }, 600L * (1 + swapDeaths.coerceAtMost(4)))
+            return
+        }
         if (!listening && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) return
         listening = false
         cancelEarly(); main.removeCallbacks(segmentStall)

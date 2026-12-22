@@ -293,6 +293,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         spec = sp
         JLog.i("ANTECIPADO", "Começando antes do fim da frase (${cmd.split(' ').size} palavras, tentativa $specTries)")
         busy = true; refreshBubble()
+        turn = null
         current = worker.submit { runSpec(sp) }
     }
 
@@ -478,6 +479,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     /** Modo ditado: cada frase vira texto no campo focado, em ordem (sem cancelar a anterior). */
     private fun runDictation(heard: String) {
         JLog.i("DITADO", "Frase com ${heard.length} letras")
+        turn = null
         current = worker.submit {
             try {
                 val (msg, speak) = router.dictate(heard)
@@ -510,9 +512,15 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
      */
     private fun letLocalFinish(prev: Future<*>?) {
         if (prev == null || prev.isDone) return
+        // comando do aparelho que ainda nem saiu da fila (o de antes está acabando): roda na vez dele, senão a frase sumia
+        if (turn?.let { it.local && !it.started } == true) return
         if (!localRunning) { prev.cancel(true); return }
         main.postDelayed({ if (!prev.isDone) { JLog.i("LOCAL", "O comando anterior passou de $LOCAL_FINISH_MS ms: cortado pelo novo"); prev.cancel(true) } }, LOCAL_FINISH_MS)
     }
+
+    /** O último pedido posto na fila: é comando do aparelho (não precisa do Claude)? Já começou? */
+    private class Turn(val local: Boolean) { @Volatile var started = false }
+    @Volatile private var turn: Turn? = null
 
     /** Outra leitura do reconhecedor que vira um comando do aparelho de verdade (ver [EarlyStart.otherReading]). */
     private fun secondHearing(text: String, others: List<String>): String? {
@@ -533,7 +541,10 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         letLocalFinish(current)
         agent.cancel()
         overlay.status("“$text”")
+        val me = Turn(CommandParser.parse(text) != null)
+        turn = me
         current = worker.submit {
+            me.started = true
             busy = true
             main.post { refreshBubble() }
             try {
