@@ -564,6 +564,10 @@ class Config(ctx: Context) {
     var beepOnHeard: Boolean
         get() = flag("beep_on_heard", true)
         set(v) = putFlag("beep_on_heard", v)
+    /** v127: um bipe bem curto quando o microfone abre (dá para saber sem olhar a tela que já pode falar). */
+    var beepOnMic: Boolean
+        get() = flag("beep_on_mic", false)
+        set(v) = putFlag("beep_on_mic", v)
     /** O registro enviado tira posição, endereço, números de telefone e ids dos aparelhos. */
     var logPrivate: Boolean
         get() = flag("log_private", false)

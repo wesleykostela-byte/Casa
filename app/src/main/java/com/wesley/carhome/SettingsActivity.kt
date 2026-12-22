@@ -52,6 +52,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cbWarnFuel: CheckBox
     private lateinit var cbWarnTyres: CheckBox
     private lateinit var cbBeep: CheckBox
+    private lateinit var cbBeepMic: CheckBox
     private lateinit var cbLogPrivate: CheckBox
     private lateinit var cbCarBubble: CheckBox
     private lateinit var btnAutoApp: Button
@@ -160,6 +161,7 @@ class SettingsActivity : AppCompatActivity() {
         cbWarnFuel = findViewById(R.id.cbWarnFuel)
         cbWarnTyres = findViewById(R.id.cbWarnTyres)
         cbBeep = findViewById(R.id.cbBeep)
+        cbBeepMic = findViewById(R.id.cbBeepMic)
         cbLogPrivate = findViewById(R.id.cbLogPrivate)
         cbCarBubble = findViewById(R.id.cbCarBubble)
         btnAutoApp = findViewById(R.id.btnAutoApp)
@@ -909,6 +911,7 @@ class SettingsActivity : AppCompatActivity() {
         showFbStatus()
         cbWarnTyres.isChecked = cfg.warnTyres
         cbBeep.isChecked = cfg.beepOnHeard
+        cbBeepMic.isChecked = cfg.beepOnMic
         cbLogPrivate.isChecked = cfg.logPrivate
         cbCarBubble.isChecked = cfg.carBubble
         etLights.setText(cfg.lightsText)
@@ -1221,6 +1224,7 @@ class SettingsActivity : AppCompatActivity() {
         saveFb()
         cfg.warnTyres = cbWarnTyres.isChecked
         cfg.beepOnHeard = cbBeep.isChecked
+        cfg.beepOnMic = cbBeepMic.isChecked
         cfg.logPrivate = cbLogPrivate.isChecked
         val bubbleBefore = cfg.carBubble
         cfg.carBubble = cbCarBubble.isChecked

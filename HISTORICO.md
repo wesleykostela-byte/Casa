@@ -2,6 +2,43 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 127: o portão obedece na hora, e "Ouvindo" só com o microfone aberto
+
+Revisão do app em 21/12: o código do portão rodado fora da central, contra um portão, uma internet e um GPS de mentira, e o da
+voz lido de ponta a ponta. Falta o teste no carro.
+
+**Portão**
+- **Os dois sinais logo ao ligar, antes de o GPS pegar.** A v121 era para isso e não fazia nada: a posição guardada de casa é da
+  noite anterior, e a regra dos 2 minutos valia também para ela. Agora ela vale pelo hodômetro (o carro não saiu dali), com o
+  carro parado ou até 15 km/h. Já andando na rua sem GPS, os sinais não mexem no portão.
+- **Sem esperar o GPS à toa.** Na garagem coberta, o sinal, o botão e a voz esperavam 6 s por ele a cada comando. Parado ou
+  manobrando, a posição boa de até 2 minutos, ou a guardada, responde na hora; andando, espera como antes.
+- **"Portão acionado" só se acionou.** Cada mudança do botão do módulo é um pulso, então o app precisa saber como ele está para
+  mandar o contrário. Quando essa leitura falhava, ele mandava "ligado" às cegas: em metade dos casos o portão não mexia e a voz
+  dizia que sim. Agora lê de novo e, se não der, diz que não conseguiu.
+- **Depois de uma falha (sem internet), os sinais valem de novo na hora.** Antes ficavam 10 s ignorados, sem aviso. E quando o
+  portão ainda está andando, a voz diz por que não apertou de novo.
+- **"Abre o portão" e "fecha o portão" por voz não dependem mais do Claude:** a frase inteira vai direto, funciona sem crédito
+  ou com ele fora do ar, e responde em menos de 1 s (eram uns 3). O que nega, pergunta ou pede mais coisa continua com ele, que
+  fica sabendo do que foi feito ("agora fecha" faz sentido depois).
+- **O plano grátis da Tuya vencido é dito pelo nome** (voz, sinal e tela), com onde estender. Antes aparecia como falta de
+  permissão.
+- Por dentro: o primeiro comando do dia usa o perfil guardado do módulo e o confere depois (eram três consultas antes de o
+  portão mexer); um pedido de acesso à Tuya que falhou não segura mais os seus comandos por 20 s; com o ajudante do carro
+  reaberto, os sinais dados logo em seguida não se perdem mais (eram até 25 s).
+- Segue igual: longe de casa, com o hodômetro andado, com a posição imprecisa ou de GPS falso, o portão fica travado.
+
+**Voz**
+- **"Ouvindo" só com o microfone aberto.** A palavra aparecia antes de o Google abrir o microfone, e quem falava na hora perdia o
+  começo da frase. Agora aparece "Abrindo o microfone…" e, com ele aberto, "Ouvindo". Em Configurações > Voz há um bipe para
+  essa hora, que vem desligado (o microfone já está aberto e ouve o próprio bipe: só no carro dá para saber se atrapalha).
+- **"Não entendi. Pode repetir?" toca gravado,** sem 1 a 2 s gerando a voz.
+- **A tela principal ouve como a janelinha:** pede para repetir (até 2 vezes; se ninguém falou, 1), usa o que apareceu no meio
+  quando o Google não fecha a frase, e anota no registro quanto o microfone levou para abrir.
+- Com o modo live ligado, a janelinha não diz mais "Não ouvi. Pode falar." no fim de toda conversa.
+- **O Claude responde com o esforço baixo,** o indicado para quem espera a resposta na hora (sem dizer nada, ele trabalha no
+  médio). Se o modelo escolhido em Configurações não aceitar, o app segue sem isso.
+
 ## Versão 126: o modo voz pede para repetir em vez de fechar
 
 Registro do Wesley de 21/12 ("falo as coisas e ele fecha, falo e não entende"): 18 tentativas pela janelinha, 9 voltaram

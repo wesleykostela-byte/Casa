@@ -57,6 +57,9 @@ class TuyaClient(
 
     fun sameConfig(url: String, id: String, sec: String) = url == baseUrl && id == clientId && sec == secret
 
+    /** v127: um comando seu tenta de novo na hora, mesmo com o pedido de token tendo falhado há pouco. */
+    fun userCommand() { tokenFailAt = 0L }
+
     private fun sha256Hex(s: String): String =
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
             .joinToString("") { "%02x".format(it) }
@@ -387,12 +390,41 @@ class TuyaClient(
     fun profile(deviceId: String): Profile {
         val now = System.currentTimeMillis()
         profiles[deviceId]?.let { if (fresh(it, now)) return it }
-        keep?.get(KEEP_PROFILE + deviceId)?.let(Profile::fromJson)?.let {
-            if (fresh(it, now)) {
-                profiles[deviceId] = it
-                return it
-            }
+        val old = keep?.get(KEEP_PROFILE + deviceId)?.let(Profile::fromJson) ?: return loadProfile(deviceId)
+        if (fresh(old, now)) {
+            profiles[deviceId] = old
+            return old
         }
+        // v127: vencido (24 h), mas o módulo é o mesmo: usa o guardado já e confere em segundo plano (o primeiro comando do dia
+        // fazia mais três consultas antes de mexer o portão)
+        refreshLater(deviceId)
+        return old
+    }
+
+    /** v127: quando o perfil vencido de cada aparelho foi conferido por último (relógio desde que a central ligou). */
+    private val refreshedAt = HashMap<String, Long>()
+
+    /**
+     * v127: confere o perfil em segundo plano, no máximo uma vez a cada 10 minutos por aparelho (cada conferência são três
+     * consultas à Tuya) e 5 s depois, para não disputar a internet com o comando que está saindo.
+     */
+    private fun refreshLater(deviceId: String) {
+        val mono = android.os.SystemClock.elapsedRealtime()
+        synchronized(refreshedAt) {
+            val last = refreshedAt[deviceId]
+            if (last != null && mono - last in 0 until PROFILE_SHORT_MS) return
+            refreshedAt[deviceId] = mono
+        }
+        Thread({
+            try {
+                Thread.sleep(5_000L)
+                loadProfile(deviceId, background = true)
+            } catch (e: Exception) { }
+        }, "tuya-perfil").apply { isDaemon = true }.start()
+    }
+
+    /** [background] (v127): só troca o que já se usa se a Tuya respondeu tudo (uma falha não apaga o perfil que funciona). */
+    private fun loadProfile(deviceId: String, background: Boolean = false): Profile {
         var failures = 0
         val std = try { functions(deviceId, log = false) } catch (e: Exception) { failures++; emptyList() }
         val props = if (std.isEmpty()) (try { model(deviceId, log = false) } catch (e: Exception) { failures++; emptyList() }) else emptyList()
@@ -402,13 +434,17 @@ class TuyaClient(
         val category = try { details(deviceId, log = false).category } catch (e: Exception) { failures++; "" }
         val p = Profile(byDp, funcs, props, category, System.currentTimeMillis(), durable = failures == 0)
         // só guarda se a Tuya respondeu (um erro de rede não pode "decidir" o modo por 10 minutos)
-        if (failures < 2) profiles[deviceId] = p
+        if (failures == 0 || (failures < 2 && !background)) profiles[deviceId] = p
         if (failures == 0) try { keep?.put(KEEP_PROFILE + deviceId, p.toJson()) } catch (e: Exception) { }
         Registro.i(
             "tuya",
             "aparelho …${deviceId.takeLast(4)}: ${if (byDp) "por DP" else "modo padrão"}, comandos " +
                 funcs.joinToString(" ") { it.code }.take(240).ifBlank { "nenhum" } + ", categoria ${category.ifBlank { "?" }}" +
-                if (failures == 0) " (guardado por 24 h)" else " ($failures consultas falharam; vale só 10 min)",
+                when {
+                    failures == 0 -> " (guardado por 24 h)"
+                    background -> " ($failures consultas falharam; sigo com o guardado)"
+                    else -> " ($failures consultas falharam; vale só 10 min)"
+                },
         )
         return p
     }

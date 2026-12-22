@@ -455,7 +455,12 @@ class MainActivity : AppCompatActivity() {
         if (listenRequested) { firstOpen = false; startRequestedListen() }
         if (firstOpen) {
             firstOpen = false
-            if (Brain.cfg.listenOnOpen && Brain.claude != null) handler.postDelayed({ if (resumed) listen(forWork = false) }, 900)
+            if (Brain.cfg.listenOnOpen && Brain.claude != null) handler.postDelayed({
+                if (resumed) {
+                    listen(forWork = false)
+                    openedAlone = listening
+                }
+            }, 900)
         }
     }
 
@@ -531,7 +536,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun orbHint(): String = when (orbMode) {
-        OrbView.Mode.LISTENING -> if (listenForWork) "Fale o recado para o\nJarvis do trabalho" else "Ouvindo…\ntoque para parar"
+        OrbView.Mode.LISTENING -> when {
+            // v127: "Ouvindo" só com o microfone aberto (veja [micOpened])
+            !micOpen -> "Abrindo o microfone…\ntoque para parar"
+            listenForWork -> "Fale o recado para o\nJarvis do trabalho"
+            else -> "Ouvindo…\ntoque para parar"
+        }
         OrbView.Mode.THINKING -> "Pensando…\ntoque para cancelar"
         OrbView.Mode.SPEAKING -> "Falando…\ntoque para parar"
         OrbView.Mode.IDLE -> "Toque para falar\nou dois toques no mudo"
@@ -939,8 +949,47 @@ class MainActivity : AppCompatActivity() {
     /** v117: a última resposta terminou perguntando (a despedida fica mais estrita na volta, veja [Conversa.goodbye]). */
     private var lastAskedBack = false
 
+    // v127: a tela principal ouve como a janelinha desde a v126: "Ouvindo" só com o microfone aberto, o que apareceu no meio vale
+    // quando o Google não fecha a frase, e ela pede para repetir em vez de encerrar
+
+    /** O Google já abriu o microfone desta vez? */
+    private var micOpen = false
+    private val micLate = Runnable { micOpened() }
+    /** O que o reconhecedor já mostrou enquanto você falava. */
+    private var lastPartial = ""
+    /** Quantas vezes seguidas ela já pediu para repetir. */
+    private var misses = 0
+    /** Esta escuta começou sozinha, ao abrir o app: o silêncio a encerra sem falar nada. */
+    private var openedAlone = false
+    /** A fala que está tocando é o pedido para repetir: depois dela, ouve a mesma vez de novo (com o [continued] de antes). */
+    private var retrying = false
+    private var retryContinued = false
+    /** As medidas desta vez de ouvir, para o registro (veja [OverlayService.micLine]). */
+    private var listenAt = 0L
+    private var readyAt = 0L
+    private var speechAt = 0L
+    private var peakDb = -100f
+
+    /** O microfone abriu (o Google avisou, ou já mede a sua voz): agora sim "Ouvindo". */
+    private fun micOpened() {
+        if (micOpen || !listening) return
+        micOpen = true
+        handler.removeCallbacks(micLate)
+        setOrb(OrbView.Mode.LISTENING)
+        Bipe.micOpen(this)
+    }
+
+    private fun logMic(how: String) {
+        if (listenAt == 0L) return
+        Registro.i("tela", OverlayService.micLine(how, listenAt, readyAt, speechAt, peakDb))
+        listenAt = 0L
+    }
+
     private fun listen(forWork: Boolean, continuation: Boolean = false) {
         continued = false
+        openedAlone = false
+        retrying = false
+        if (!continuation) misses = 0
         if (!continuation) lastAskedBack = false
         // v115: escuta nova (não a que continua depois de uma resposta) é outra conversa: o recado pendente acaba
         if (!continuation) Brain.forgetWorkAsk()
@@ -960,10 +1009,18 @@ class MainActivity : AppCompatActivity() {
             recognizer = it
         }
         try {
+            micOpen = false
+            lastPartial = ""
+            listenAt = android.os.SystemClock.elapsedRealtime()
+            readyAt = 0L
+            speechAt = 0L
+            peakDb = -100f
             // v112 (auditoria COD-11): o texto aparece enquanto a pessoa fala, como na janelinha
             rec.startListening(speechIntent(this).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
             listening = true
             setOrb(OrbView.Mode.LISTENING)
+            handler.removeCallbacks(micLate)
+            handler.postDelayed(micLate, OverlayService.MIC_LATE_MS)
         } catch (e: Exception) {
             listening = false
             setOrb(OrbView.Mode.IDLE)
@@ -973,6 +1030,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopListening() {
         listening = false
+        handler.removeCallbacks(micLate)
         // v115: parar de ouvir (toque, saída da tela, resposta do Jarvis do trabalho chegando) encerra o recado pendente
         Brain.forgetWorkAsk()
         recognizer?.cancel()
@@ -998,50 +1056,119 @@ class MainActivity : AppCompatActivity() {
             listening = false
             setOrb(OrbView.Mode.IDLE)
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (text.isNullOrBlank()) {
-                Registro.i("tela", "reconhecimento de voz: voltou sem texto")
-                Brain.forgetWorkAsk()
-                showExchange(null, "Não entendi. Toque no círculo para tentar de novo.", muted = true)
-            } else if (continued && !listenForWork && !Brain.hasQuestion() && Conversa.goodbye(text, lastAskedBack) && !Conversa.bareClose(text)) {
-                // v112 (auditoria COD-11): na conversa que continuou sozinha (a resposta perguntou de volta, ou o modo
-                // conversa), "tchau", "valeu" ou "pode fechar" encerram, como na janelinha (antes iam para o Claude)
-                Registro.i("tela", "despedida: \"$text\"")
-                Brain.forgetWorkAsk()
-                showExchange("Você disse: $text", "Até mais.", muted = false)
-                speak("Até mais.", reopen = false)
-            } else {
-                Bipe.heard(this@MainActivity)
-                heard(text)
+            logMic("entendeu")
+            if (!text.isNullOrBlank()) {
+                understood(text)
+                return
             }
-            continued = false
+            Registro.i("tela", "reconhecimento de voz: voltou sem texto")
+            if (!usedPartial()) notHeard(SpeechRecognizer.ERROR_NO_MATCH)
         }
 
         override fun onError(error: Int) {
             if (!listening) return   // fui eu que parei
             listening = false
-            // v115 (auditoria USO2-03): a escuta acabou sem fala: a conversa acabou, e o recado pendente junto
-            Brain.forgetWorkAsk()
             setOrb(OrbView.Mode.IDLE)
             Registro.i("tela", "reconhecimento de voz: ${OverlayService.errorName(error)}")
-            val msg = when (error) {
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Não ouvi nada. Toque no círculo quando quiser falar."
-                SpeechRecognizer.ERROR_NO_MATCH -> "Não entendi. Toque no círculo para tentar de novo."
-                else -> speechError(error)
+            logMic("não entendeu")
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                if (!usedPartial()) notHeard(error)
+                return
             }
-            showExchange(null, msg, muted = true)
+            // v115 (auditoria USO2-03): a escuta acabou sem fala: a conversa acabou, e o recado pendente junto
+            Brain.forgetWorkAsk()
+            showExchange(null, speechError(error), muted = true)
         }
 
-        override fun onRmsChanged(rmsdB: Float) { ui.orb.setLevel(rmsdB) }
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {
+            micOpened()
+            if (rmsdB > peakDb) peakDb = rmsdB
+            ui.orb.setLevel(rmsdB)
+        }
+        override fun onReadyForSpeech(params: Bundle?) {
+            readyAt = android.os.SystemClock.elapsedRealtime()
+            micOpened()
+        }
+        override fun onBeginningOfSpeech() {
+            speechAt = android.os.SystemClock.elapsedRealtime()
+            micOpened()
+        }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onPartialResults(partialResults: Bundle?) {
             if (!listening) return
             val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-            if (!heard.isNullOrBlank()) showExchange("Você disse: $heard", "…", muted = true)
+            if (!heard.isNullOrBlank()) {
+                micOpened()
+                lastPartial = heard
+                showExchange("Você disse: $heard", "…", muted = true)
+            }
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    /** O que foi ouvido (o resultado final, ou o do meio quando o final não veio): despedida ou pedido. */
+    private fun understood(text: String) {
+        misses = 0
+        if (continued && !listenForWork && !Brain.hasQuestion() && Conversa.goodbye(text, lastAskedBack) && !Conversa.bareClose(text)) {
+            // v112 (auditoria COD-11): na conversa que continuou sozinha (a resposta perguntou de volta, ou o modo
+            // conversa), "tchau", "valeu" ou "pode fechar" encerram, como na janelinha (antes iam para o Claude)
+            Registro.i("tela", "despedida: \"$text\"")
+            Brain.forgetWorkAsk()
+            showExchange("Você disse: $text", "Até mais.", muted = false)
+            speak("Até mais.", reopen = false)
+        } else {
+            Bipe.heard(this)
+            heard(text)
+        }
+        continued = false
+    }
+
+    /** O Google não fechou a frase, mas já tinha mostrado o que ouviu no meio: vale isso. */
+    private fun usedPartial(): Boolean {
+        val p = OverlayService.usablePartial(lastPartial) ?: return false
+        Registro.i("tela", "o reconhecedor não fechou a frase; usei o que ouviu no meio: \"$p\"")
+        understood(p)
+        return true
+    }
+
+    /**
+     * Não entendeu, ou ninguém falou: pede para repetir e ouve de novo, como a janelinha. A escuta que começou sozinha (ao
+     * abrir o app, ou o modo conversa depois de uma resposta que não perguntou nada) acaba calada, como antes.
+     */
+    private fun notHeard(error: Int) {
+        val alone = openedAlone || (continued && !lastAskedBack)
+        val prompt = if (alone) null else OverlayService.retryPrompt(error, misses)
+        if (prompt == null) {
+            // v115 (auditoria USO2-03): a escuta acabou sem fala: a conversa acabou, e o recado pendente junto
+            Brain.forgetWorkAsk()
+            showExchange(
+                null,
+                if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "Não ouvi nada. Toque no círculo quando quiser falar."
+                else "Não entendi. Toque no círculo para tentar de novo.",
+                muted = true,
+            )
+            continued = false
+            return
+        }
+        misses++
+        Registro.i("tela", "pedi para repetir ($misses): \"$prompt\"")
+        showExchange(null, prompt, muted = false)
+        speak(prompt, reopen = true)
+        retrying = true
+        retryContinued = continued
+        // a central sem voz: ouve de novo assim mesmo
+        if (!speaking) handler.postDelayed({ if (retrying) reopen() }, 900)
+    }
+
+    /** Volta a ouvir depois de uma fala: a conversa que continua ou, depois do pedido para repetir, a mesma vez de novo. */
+    private fun reopen() {
+        if (!reopenAfter || !resumed || listening || thinking) return
+        reopenAfter = false
+        val again = retrying
+        val before = retryContinued
+        listen(forWork = again && listenForWork, continuation = true)
+        continued = listening && (!again || before)
     }
 
     /** v112: esta escuta é a da conversa que continuou sozinha depois de uma resposta (não um toque no círculo). */
@@ -1132,6 +1259,7 @@ class MainActivity : AppCompatActivity() {
     /** Fala uma resposta; no modo conversa, volta a ouvir quando terminar. */
     private fun speak(text: String, reopen: Boolean) {
         reopenAfter = reopen
+        retrying = false
         val ok = voice.speak(text, UTT_ANSWER, flush = true)
         if (ok) {
             speaking = true
@@ -1155,11 +1283,7 @@ class MainActivity : AppCompatActivity() {
         if (id != UTT_ANSWER && id != UTT_PLAIN) return   // pedaços intermediários da fala em fluxo
         speaking = false
         if (orbMode == OrbView.Mode.SPEAKING) setOrb(OrbView.Mode.IDLE)
-        if (id == UTT_ANSWER && reopenAfter && resumed && !listening && voice.ready) {
-            reopenAfter = false
-            listen(forWork = false, continuation = true)
-            continued = listening
-        }
+        if (id == UTT_ANSWER && voice.ready) reopen()
     }
 
     /** Avisa uma vez, na tela, que a central não tem voz e o que fazer. */

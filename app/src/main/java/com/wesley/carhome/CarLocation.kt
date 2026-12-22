@@ -553,7 +553,11 @@ object CarLocation {
     }
 
     /** Posição com precisão (metros), idade e provedor: para decidir se o portão pode ser acionado. */
-    data class Fix(val lat: Double, val lon: Double, val accuracy: Float, val ageMs: Long, val provider: String)
+    data class Fix(
+        val lat: Double, val lon: Double, val accuracy: Float, val ageMs: Long, val provider: String,
+        /** v127: a guardada, conferida pelo hodômetro ([stillHere]): o carro não saiu dali, então a idade não importa. */
+        val parked: Boolean = false,
+    )
 
     // ---------- trava do portão sem GPS (v77) ----------
 
@@ -717,7 +721,10 @@ object CarLocation {
         if (moved(app)) return null
         val saved = parseSaved(Config(app).savedFix) ?: return null
         if (!trust(saved, liveOdo())) return null
-        return Fix(saved.lat, saved.lon, saved.accuracy, (System.currentTimeMillis() - saved.at).coerceAtLeast(0L), "guardada (carro parado desde então)")
+        return Fix(
+            saved.lat, saved.lon, saved.accuracy, (System.currentTimeMillis() - saved.at).coerceAtLeast(0L),
+            "guardada (carro parado desde então)", parked = true,
+        )
     }
 
     /**
@@ -732,6 +739,20 @@ object CarLocation {
         try { CarLink.request(app, "ler", timeoutMs) } catch (e: Exception) { return null }
         return stillHere(app)
     }
+
+    /** v127: a posição é de agora (perto de casa o GPS entrega uma por segundo); mais velha, o GPS pode ter parado. */
+    const val NOW_MS = 10_000L
+
+    /** v127: até esta velocidade o carro está parado ou manobrando (saindo da garagem), e a posição de há pouco ainda vale. */
+    const val SLOW_KMH = 15.0
+
+    internal fun slow(speedKmh: Double?): Boolean = speedKmh != null && speedKmh <= SLOW_KMH
+
+    /**
+     * v127: a velocidade do carro agora: a lida há até 3 s ou, sem ela, uma leitura nova. Null = não deu para ler. Faz uma
+     * leitura: fora da linha da tela.
+     */
+    internal fun speedNow(app: Context): Double? = CarNow.fresh(3_000L)?.speed ?: CarNow.readNow(app)?.speed
 
     /** v85: a marca de que o carro andou sem posição boa desde a guardada. */
     internal fun moved(ctx: Context): Boolean = try {
@@ -753,7 +774,12 @@ object CarLocation {
             val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             val providers = try { lm.getProviders(true) } catch (e: Exception) { emptyList<String>() }
             var best = newestGood(lm, providers)
-            if (best == null || ageMs(best) > 10_000L) {
+            if (best == null || ageMs(best) > NOW_MS) {
+                // v127: na garagem coberta o GPS não vem, e cada comando do portão esperava 6 s por ele à toa. Parado ou
+                // manobrando (a velocidade lida do carro agora), a posição boa de até 2 minutos, ou a guardada que o hodômetro
+                // confirma, já responde; andando, espera o GPS como antes
+                val known = if (best != null && ageMs(best) <= FRESH_GATE_MS) toFix(best) else stillHere(app)
+                if (known != null && slow(speedNow(app))) return known
                 val fresh = current(lm, providers.filter { it != LocationManager.NETWORK_PROVIDER }, maxWaitMs) { gateGood(it) }
                 if (fresh != null) {
                     offer(fresh)

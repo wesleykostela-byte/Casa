@@ -139,6 +139,16 @@ object LocalTts {
         Abertura.LINE,
         // v106: a confirmação do portão pelo sinal de luz
         "Portão acionado.",
+        // v127: o pedido para repetir (v126) era gerado na hora: 1 a 2 s a mais até o microfone abrir de novo. "Não entendi.
+        // Pode repetir?" toca como duas frases (veja [split])
+        "Não entendi.",
+        "Pode repetir?",
+        "Não ouvi.",
+        "Pode falar.",
+        // v127: os avisos do portão pelo sinal de luz, que você ouve esperando ele mexer
+        GateFlash.SAY_JUST_DONE,
+        "Estou sem internet para falar com o portão agora.",
+        "Não consegui acionar o portão agora.",
     )
 
     /** Fala o texto inteiro sem pausas entre as frases. */

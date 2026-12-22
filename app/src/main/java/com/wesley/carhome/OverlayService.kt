@@ -78,6 +78,9 @@ class OverlayService : Service() {
     private var readyAt = 0L
     private var speechAt = 0L
     private var peakDb = -100f
+    /** v127: o Google já abriu o microfone desta vez? Só então a janelinha diz "Ouvindo" (veja [micOpened]). */
+    private var micOpen = false
+    private val micLate = Runnable { micOpened() }
     /** v92: o "fechar" ouvido sozinho, esperando o resto da frase ("portão"); null = nada esperando. */
     private var pendingClose: String? = null
     private var pendingCloseUntil = 0L
@@ -149,6 +152,7 @@ class OverlayService : Service() {
         busy = true
         lastActivity = System.currentTimeMillis()
         misses = 0
+        beepNext = true
         holdAudio()
         if (question != null) {
             // o app pergunta (ex.: chegando em casa): fala a pergunta e depois ouve a resposta
@@ -210,13 +214,9 @@ class OverlayService : Service() {
         // chegou resposta do Jarvis do trabalho enquanto ela falava ou pensava: fala antes de ouvir (v93: menos com uma
         // pergunta do app esperando a resposta: aí ouve a resposta primeiro)
         if (externalReady()) { speakExternal(); return }
-        // v100: "Ouvindo" com a bolinha (antes "🎤 Pode falar"); o "fechar" sozinho continua perguntando "fechar o quê?"
-        show(
-            if (pendingClose != null) "Fechar o quê?" else "Ouvindo",
-            if (pendingClose != null) "Fale o resto, ou fique em silêncio para encerrar."
-            else if (askingNow()) answerHint() else if (live) "Toque aqui para encerrar." else if (System.currentTimeMillis() < followUpUntil) "Pode responder." else "",
-            OrbArt.Mode.LISTENING,
-        )
+        // v127: "Ouvindo" só quando o microfone abrir (veja [micOpened]); até lá, a janelinha diz que ele está abrindo
+        micOpen = false
+        showListening(open = false)
         voice?.stop()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             show("Sem reconhecimento de voz", "Esta central não tem reconhecimento de voz.", OrbArt.Mode.IDLE)
@@ -237,10 +237,47 @@ class OverlayService : Service() {
             // v100: com o que você vai falando aparecendo na janelinha, como no vídeo
             rec.startListening(MainActivity.speechIntent(this).putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
             listeningNow = true
+            main.removeCallbacks(micLate)
+            main.postDelayed(micLate, MIC_LATE_MS)
         } catch (e: Exception) {
             show("Microfone", "Não consegui ligar o microfone: ${e.message}", OrbArt.Mode.IDLE)
             main.postDelayed(hide, 3000)
         }
+    }
+
+    /**
+     * v127: o microfone abriu (o Google avisou, ou já mede a sua voz): agora sim "Ouvindo". Até a v126 "Ouvindo" aparecia antes,
+     * enquanto ele ainda abria, e quem falava na hora perdia o começo da frase (21/12, 18:38: "na br-364 na data de hoje").
+     */
+    private fun micOpened() {
+        if (micOpen || !listeningNow || !busy) return
+        micOpen = true
+        main.removeCallbacks(micLate)
+        showListening(open = true)
+        if (beepNext) {
+            beepNext = false
+            Bipe.micOpen(this)
+        }
+    }
+
+    /** v127: o próximo microfone aberto é uma vez nova de falar (não a janelinha voltando a ouvir sozinha no silêncio). */
+    private var beepNext = true
+
+    /** O que a janelinha mostra ouvindo ([open]) ou, antes disso, com o microfone ainda abrindo (v127). */
+    private fun showListening(open: Boolean) {
+        // v100: "Ouvindo" com a bolinha (antes "🎤 Pode falar"); o "fechar" sozinho continua perguntando "fechar o quê?"
+        val closing = pendingClose != null
+        show(
+            if (closing) "Fechar o quê?" else if (open) "Ouvindo" else "Abrindo o microfone…",
+            when {
+                closing -> "Fale o resto, ou fique em silêncio para encerrar."
+                askingNow() -> answerHint()
+                live -> "Toque aqui para encerrar."
+                open && System.currentTimeMillis() < followUpUntil -> "Pode responder."
+                else -> ""
+            },
+            if (open) OrbArt.Mode.LISTENING else OrbArt.Mode.IDLE,
+        )
     }
 
     private val listener = object : RecognitionListener {
@@ -331,13 +368,18 @@ class OverlayService : Service() {
             think(said)
         }
 
-        override fun onReadyForSpeech(params: Bundle?) { readyAt = SystemClock.elapsedRealtime() }
+        override fun onReadyForSpeech(params: Bundle?) {
+            readyAt = SystemClock.elapsedRealtime()
+            micOpened()
+        }
         override fun onBeginningOfSpeech() {
             lastActivity = System.currentTimeMillis()
             speechAt = SystemClock.elapsedRealtime()
+            micOpened()
         }
         // v100: a bolinha cresce com a sua voz (v126: e o pico vai para o registro)
         override fun onRmsChanged(rmsdB: Float) {
+            micOpened()
             orb?.setLevel(rmsdB)
             if (rmsdB > peakDb) peakDb = rmsdB
         }
@@ -351,6 +393,7 @@ class OverlayService : Service() {
             if (!listeningNow || !busy) return
             val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
             if (!heard.isNullOrBlank()) {
+                micOpened()
                 lastPartial = heard
                 body?.let { it.text = "“$heard”"; it.visibility = android.view.View.VISIBLE }
             }
@@ -405,7 +448,9 @@ class OverlayService : Service() {
             main.postDelayed({ if (canListen()) listen() }, 400)
         } else {
             // v126: antes de se despedir, pede para repetir (até 2 vezes quando não entendeu, 1 quando ninguém falou)
-            val prompt = retryPrompt(error, misses)
+            // v127: com o modo live ligado não pede: ela já ouviu até o fim do tempo de silêncio, e o "Não ouvi. Pode falar."
+            // vinha no fim de toda conversa e recomeçava a espera
+            val prompt = if (live) null else retryPrompt(error, misses)
             if (prompt != null) {
                 misses++
                 Registro.i("janelinha", "pedi para repetir ($misses): \"$prompt\"")
@@ -524,6 +569,7 @@ class OverlayService : Service() {
         speakingNow = false
         gate?.stop()
         if (!busy) return
+        beepNext = true
         orb?.mode = OrbArt.Mode.IDLE
         lastActivity = System.currentTimeMillis()
         // v93: logo depois de falar uma pergunta do app, ouve a resposta antes dos avisos que chegaram no meio
@@ -540,6 +586,7 @@ class OverlayService : Service() {
     /** Você falou por cima (ou deu dois toques): a voz para, a resposta em andamento é cancelada, e ela ouve. */
     private fun interruptAndListen() {
         Registro.i("janelinha", "interrompida para ouvir de novo")
+        beepNext = true
         speakingNow = false
         thinkingNow = false
         turn++
@@ -732,6 +779,9 @@ class OverlayService : Service() {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     companion object {
+        /** v127: sem nenhum aviso do reconhecedor em tanto tempo, a janelinha diz "Ouvindo" assim mesmo (nem todo aparelho avisa). */
+        internal const val MIC_LATE_MS = 4_000L
+
         /** v126: quantas vezes ela pede para repetir quando não entendeu (e quando ninguém falou) antes de se despedir. */
         const val MAX_MISSES = 2
         const val MAX_SILENT = 1

@@ -72,7 +72,9 @@ internal class FlashDetector(private val read: () -> Int?) {
                 unreadable = false
                 thread = Thread({ loop() }, "farol").apply { isDaemon = true }.also { it.start() }
             }
-            while (events <= since && !unreadable) {
+            // v127: o app pede a partir de um número que este ajudante ainda não chegou: o ajudante foi reaberto e a conta dele
+            // recomeçou. Responde já com a conta de agora (antes esperava os 25 s, e os sinais dados nesse tempo se perdiam)
+            while (events == since && !unreadable) {
                 val left = end - android.os.SystemClock.elapsedRealtime()
                 if (left <= 0) break
                 changed.await(left, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -128,6 +130,9 @@ internal class FlashDetector(private val read: () -> Int?) {
  * - um bipe na hora em que os sinais são aceitos; outro par com o comando em andamento ou até 30 s depois não aperta de
  *   novo (o portão ainda anda).
  *
+ * v127: sem GPS (logo ao ligar, na garagem coberta), vale a posição guardada que o hodômetro confirma, de qualquer idade, com o
+ * carro parado ou até 15 km/h ([CarLocation.SLOW_KMH]); e uma falha não segura mais os sinais seguintes.
+ *
  * v119 (pedido do Wesley em 18/12): as condições de USO2-01 abaixo saíram. Fica: dois sinais a até 200 m de casa, com
  * posição boa do GPS, acionam o portão como o controle; e não aperta de novo em 10 s (USO2-02; v120: eram 30 s).
  *
@@ -153,13 +158,18 @@ object GateFlash {
      * recusado; 10 s seguram os repetidos e deixam o abre, entra e fecha funcionar, como no controle.
      */
     const val QUIET_MS = 10_000L
+    /** O aviso de que os sinais foram vistos, mas o portão ainda está andando. */
+    const val SAY_JUST_DONE = "O portão acabou de ser acionado, então não apertei de novo."
+
+    /** v127: outro par de sinais logo em seguida (até aqui) é o mesmo gesto: não precisa de aviso. */
+    private const val SAME_GESTURE_MS = 3_000L
     private const val TAG = "sinal de luz"
     @Volatile private var busy = false
     @Volatile private var doneAt = 0L
 
     /** Os sinais valem para o portão? (ligado, casa salva, a posição recente e a até 200 m) */
-    internal fun near(enabled: Boolean, distanceM: Float?, fixAgeMs: Long?): Boolean =
-        enabled && distanceM != null && fixAgeMs != null && fixAgeMs <= FIX_MS && distanceM <= RADIUS_M
+    internal fun near(enabled: Boolean, distanceM: Float?, fixAgeMs: Long?, parked: Boolean = false): Boolean =
+        enabled && distanceM != null && fixAgeMs != null && (parked || fixAgeMs <= FIX_MS) && distanceM <= RADIUS_M
 
     /**
      * Pode acionar agora, pelo tempo? (nenhum comando em andamento e nenhum nos últimos 30 s)
@@ -171,9 +181,9 @@ object GateFlash {
 
     /**
      * Os dois sinais acabaram de acontecer: perto de casa trata do portão (aciona, ou explica por que não) e devolve true;
-     * longe, devolve false (aí os sinais podem abrir o Jarvis). [st]: a leitura do carro feita agora.
+     * longe, devolve false (aí os sinais podem abrir o Jarvis).
      */
-    fun handle(ctx: Context, st: CarState?): Boolean {
+    fun handle(ctx: Context): Boolean {
         val app = ctx.applicationContext
         val cfg = Config(app)
         if (!cfg.gateFlash) return false
@@ -182,7 +192,9 @@ object GateFlash {
         // parado desde ela) é conferida na hora, com uma leitura do hodômetro (antes esperava a leitura completa do vigia)
         val fix = CarLocation.gateNow(app) ?: CarLocation.stillHereNow(app)
         val dist = fix?.let { CarLocation.distanceM(it.lat, it.lon, home.first, home.second) }
-        if (dist == null || !near(true, dist, fix?.ageMs)) {
+        // v127: a guardada é da noite anterior (o carro dormiu na garagem): vale pelo hodômetro, não pela idade. Até a v126 os
+        // 2 minutos valiam também para ela, e os dois sinais logo ao ligar, antes de o GPS pegar, não faziam nada
+        if (dist == null || !near(true, dist, fix?.ageMs, fix?.parked == true)) {
             // pelo último palpite (até da rede) está perto de casa, mas sem posição boa: o portão fica travado, e os sinais
             // não abrem o Jarvis por cima da câmera de ré (era o que acontecia logo depois de ligar, com o GPS demorando)
             val rough = CarLocation.lastFix(app)?.let { CarLocation.distanceM(it.lat, it.lon, home.first, home.second) }
@@ -195,16 +207,41 @@ object GateFlash {
             }
             return false
         }
+        // v127: sem uma posição de agora (garagem coberta), a velocidade diz se o carro ainda está ali. Pela guardada, só parado ou
+        // manobrando: já andando na rua, um sinal para outro motorista não mexe no portão (ela ainda diria "em casa" por uns 45 s)
+        var known: CarLocation.Fix? = fix
+        if (fix.parked || fix.ageMs > CarLocation.NOW_MS) {
+            val speed = CarLocation.speedNow(app)
+            if (!CarLocation.slow(speed)) {
+                if (fix.parked && speed != null) {
+                    Registro.i(TAG, "dois sinais sem GPS e já a ${speed.toInt()} km/h: a posição guardada de casa não vale mais para o portão")
+                    return false
+                }
+                if (fix.parked) {
+                    Registro.i(TAG, "dois sinais sem GPS e sem a velocidade do carro: o portão fica travado")
+                    Handler(Looper.getMainLooper()).post {
+                        OverlayService.notice(app, "Estou sem GPS e sem a velocidade do carro agora, então o portão fica travado. Tente de novo em instantes.")
+                    }
+                    return true
+                }
+                // andando com uma posição de mais de 10 s: o comando procura uma nova antes, como até a v126
+                known = null
+            }
+        }
         val now = android.os.SystemClock.elapsedRealtime()
         if (!quiet(busy, doneAt, now)) {
             Registro.i(TAG, "dois sinais de novo com o portão ainda andando: não aciono de novo")
+            // v127: diz por quê (antes ficava calado, e parecia que os sinais não tinham sido vistos)
+            if (!busy && now - doneAt > SAME_GESTURE_MS) {
+                Handler(Looper.getMainLooper()).post { OverlayService.notice(app, SAY_JUST_DONE) }
+            }
             return true
         }
         // v116 (auditoria USO2-02): o portão foi acionado há pouco por outro caminho (o "sim" da pergunta, a tela, a voz)
         val ago = Brain.lastCommandAt.takeIf { it > 0L }?.let { System.currentTimeMillis() - it }
         if (!quiet(false, 0L, now, ago)) {
             Registro.i(TAG, "dois sinais ${(ago ?: 0L) / 1000} s depois de um comando do portão: não aperto de novo (ele ainda anda)")
-            Handler(Looper.getMainLooper()).post { OverlayService.notice(app, "O portão acabou de ser acionado, então não apertei de novo.") }
+            Handler(Looper.getMainLooper()).post { OverlayService.notice(app, SAY_JUST_DONE) }
             return true
         }
         if (Brain.hasQuestion()) Brain.cancelPending("dois sinais de luz alta: o portão foi pelo sinal")
@@ -213,14 +250,17 @@ object GateFlash {
         // saindo só de ré ou parado em casa há 2 minutos, até 15 km/h na frente, sem a velocidade nada) recusavam os sinais
         // dele em silêncio
         busy = true
+        val before = Brain.lastCommandAt
         try {
             beep()
             Registro.i(TAG, "dois sinais de luz alta a ${dist.roundToInt()} m de casa: acionando o portão")
-            val text = try { Brain.reload(app); Brain.doGateRemote("sinal de luz") } catch (e: Exception) { "Não consegui acionar o portão agora." }
+            val text = try { Brain.reload(app); Brain.doGateRemote("sinal de luz", known) } catch (e: Exception) { "Não consegui acionar o portão agora." }
             Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
         } finally {
             busy = false
-            doneAt = android.os.SystemClock.elapsedRealtime()
+            // v127: só conta como "o portão está andando" se o comando saiu mesmo; numa falha (sem internet), outro par de
+            // sinais tenta de novo na hora (antes ficava 10 s ignorado, em silêncio)
+            if (Brain.lastCommandAt != before) doneAt = android.os.SystemClock.elapsedRealtime()
         }
         return true
     }
@@ -301,11 +341,12 @@ object FlashWatch {
             Registro.i(TAG, "dois sinais de luz alta logo depois de responder uma pergunta: não faço mais nada")
             return
         }
-        // v106: a marcha e a velocidade de agora, lidas na hora (a leitura guardada pode ter segundos)
-        val st = CarNow.readNow(app)
         // v103: perto de casa (até 200 m), os dois sinais são o controle do portão.
         // v119: mesmo com uma pergunta no ar (antes ela engolia os sinais: o portão não mexia e a pergunta ficava falando)
-        if (GateFlash.handle(app, st)) return
+        // v127: antes de ler o carro (o portão não usa mais a marcha nem a velocidade desde a v119, e a leitura custava até 2,5 s)
+        if (GateFlash.handle(app)) return
+        // v106: a marcha e a velocidade de agora, lidas na hora (a leitura guardada pode ter segundos)
+        val st = CarNow.readNow(app)
         if (Brain.hasQuestion()) {
             Registro.i(TAG, "dois sinais de luz alta com uma pergunta no ar: não abro o Jarvis")
             return

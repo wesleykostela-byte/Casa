@@ -141,6 +141,19 @@ object Brain {
             CameraJanela.open(ctx, "voz")
             return Answer("Abrindo a câmera da garagem.", false)
         }
+        // v127: "abre o portão" e "fecha o portão", a frase inteira: direto, sem esperar (nem depender) do Claude
+        gateOrder(text)?.let { close ->
+            if (stop()) return Answer("Tudo bem, parei.", false)
+            Registro.i("portão", "pedido direto por voz, sem passar pelo Claude")
+            var acted = true
+            val r = try { doGate(close) } catch (e: Exception) {
+                Registro.e("portão", "o pedido direto por voz falhou", e)
+                acted = false
+                "Não consegui acionar o portão agora."
+            }
+            claude?.note(text, if (close) "fechar_portao" else "abrir_portao", r)
+            return Answer(r, false, acted = acted)
+        }
         // "próxima música", "volta a música", "pausa a música": direto, sem esperar o Claude
         Musica.parse(text)?.let { action -> return Answer(Musica.run(ctx, action), false) }
         // v87: "marca carro na frente" com a captura do ACC rodando: uma linha no arquivo dela, sem o Claude
@@ -205,6 +218,23 @@ object Brain {
         val a = splitAnswer(reply, leftApp)
         return if (acted.isEmpty()) a else Answer(a.text, a.leftApp, a.screen, acted = true)
     }
+
+    /**
+     * v127: a fala inteira é uma ordem para o portão ("abre o portão", "Jarvis, fecha o portão por favor")? true = fechar,
+     * false = abrir, null = outra coisa, que segue para o Claude ("não abre o portão", "o portão fechou?", "abre o portão e
+     * a janela"). "Abrindo" e "fechando" ficam de fora: são as palavras do próprio Jarvis, que o microfone pode pegar.
+     */
+    internal fun gateOrder(text: String): Boolean? {
+        val w = plainWords(text).filter { it !in ORDER_FILLER }
+        if (w.size != 2 || "portao" !in w) return null
+        return when ((w - "portao").singleOrNull()) {
+            "abre", "abra", "abrir" -> false
+            "fecha", "feche", "fechar" -> true
+            else -> null
+        }
+    }
+
+    private val ORDER_FILLER = setOf("por", "favor", "o", "a", "de", "da", "casa", "garagem", "ai", "la", "agora", "logo", "pra", "para", "mim", "pode")
 
     /** v106: sem notificação do Jarvis para responder, e o WhatsApp não pode abrir agora (carro andando). */
     const val NO_REPLY_YET = "Sem notificação do Jarvis para responder agora."
@@ -344,13 +374,15 @@ object Brain {
      * sem recusar pelo sensor (o sensor erra quando o portão é mexido pelo controle, e quem vê o portão é você). O mesmo
      * toque abre ou fecha. A direção vai só para o histórico, pelo que o sensor acha.
      */
-    fun doGateRemote(origin: String = "sinal de luz"): String = synchronized(gateLock) { doGateRemoteLocked(origin) }
+    fun doGateRemote(origin: String = "sinal de luz", known: CarLocation.Fix? = null): String =
+        synchronized(gateLock) { doGateRemoteLocked(origin, known) }
 
-    private fun doGateRemoteLocked(origin: String): String {
+    /** [known] (v127): a posição que quem chamou acabou de conferir (não procura outra). */
+    private fun doGateRemoteLocked(origin: String, known: CarLocation.Fix?): String {
         farCommand = false
         commandSent = false
         cmdOrigin = origin
-        homeCheck(false)?.let { why ->
+        homeCheck(false, known)?.let { why ->
             PortaoLog.refused(false, origin, if (why.contains("localização")) "sem a localização do carro" else "longe de casa")
             return why
         }
@@ -359,8 +391,9 @@ object Brain {
         if (id.isBlank()) return "O ID do portão não está configurado."
         var close = false
         try {
+            t.userCommand()
             val p = t.profile(id)
-            val state = try { t.readState(id) } catch (e: Exception) { emptyMap() }
+            val state = readForPress(t, id, garenTrigger(p))
             val trigger = garenTrigger(p)
             if (trigger == null) {
                 // outro módulo (sem o botão único do Garen): o caminho da voz, na direção que o sensor indicar
@@ -380,6 +413,7 @@ object Brain {
             return "Portão acionado."
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
+            if (planExpired(e)) return PLAN_EXPIRED
             if (msg.contains("offline", true) || msg.contains("2001")) return "O módulo do portão está desconectado da internet."
             if (commandSent && e is java.io.InterruptedIOException) {
                 Registro.w("portão", "mandei o comando do sinal de luz, mas a Tuya não respondeu a tempo")
@@ -409,6 +443,7 @@ object Brain {
         if (id.isBlank()) return "O ID do portão não está configurado."
         val done = if (close) "Fechando o portão." else "Abrindo o portão."
         try {
+            t.userCommand()
             // valores exatos configurados (portao_valor_abrir / portao_valor_fechar): manda e pronto
             val exact = if (close) cfg.gateCloseValue else cfg.gateOpenValue
             if (exact.isNotBlank()) {
@@ -420,7 +455,7 @@ object Brain {
             }
             // como falar com o módulo (modo padrão ou por DP), guardado por 10 minutos
             val p = t.profile(id)
-            val state = try { t.readState(id) } catch (e: Exception) { emptyMap() }
+            val state = readForPress(t, id, garenTrigger(p))
             Registro.i(
                 "portão",
                 "${if (close) "fechar" else "abrir"} · ${if (p.byDp) "por DP" else "modo padrão"} · categoria ${p.category} · " +
@@ -475,6 +510,7 @@ object Brain {
             return done
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
+            if (planExpired(e)) return PLAN_EXPIRED
             if (msg.contains("permission", true) || msg.contains("1106")) {
                 return "A Tuya não deu permissão para comandar o portão. Na plataforma da Tuya, deixe o portão como Controllable."
             }
@@ -575,12 +611,12 @@ object Brain {
      * Trava de distância: com a casa salva, o portão só é acionado com o carro a até homeRadius metros dela.
      * Devolve null quando pode acionar; senão, a frase dizendo por que não acionou.
      */
-    private fun homeCheck(close: Boolean): String? {
+    private fun homeCheck(close: Boolean, known: CarLocation.Fix? = null): String? {
         val home = cfg.home()
         // posição de até 10 s (perto de casa o GPS entrega uma por segundo); mais velha, pede uma nova. Sem sinal, só vale a
         // última posição se o carro não andou desde ela, pelo hodômetro (v77: num estacionamento coberto, longe de casa,
         // a tela liberou os botões sem posição nenhuma). Sem a casa salva, nem pede a posição.
-        val fix = if (home == null) null else try { CarLocation.gateFix(ctx, 6000) } catch (e: Throwable) { null }
+        val fix = if (home == null) null else known ?: try { CarLocation.gateFix(ctx, 6000) } catch (e: Throwable) { null }
         val v = Portao.gateDecision(close, home, fix, cfg.homeRadius, remoteLeft(), " até ${Fmt.clock(cfg.gateRemoteUntil)}")
         if (v.warn) Registro.w("portão", v.log) else Registro.i("portão", v.log)
         if (v.remote) farCommand = true
@@ -604,6 +640,24 @@ object Brain {
         if (cfg.gateCode in bools && Regex("^gate\\d+$").matches(cfg.gateCode)) return cfg.gateCode
         return if ("gate1" in bools) "gate1" else null
     }
+
+    /**
+     * v127: o valor atual do botão ([trigger]) é o que diz qual valor é um pulso. Sem ele (a leitura falhou), o app mandava
+     * "ligado" às cegas: se já estava ligado, o portão não mexia e o Jarvis dizia "Portão acionado". Lê de novo uma vez; se
+     * falhar outra vez, o erro sobe e a frase diz que não deu.
+     */
+    private fun readForPress(t: TuyaClient, id: String, trigger: String?): Map<String, Any?> {
+        val first = try { t.readState(id) } catch (e: Exception) { emptyMap() }
+        if (trigger == null || first[trigger] != null) return first
+        return t.readState(id)
+    }
+
+    /** v127: o plano grátis da Tuya (IoT Core) vale 1 mês e precisa ser estendido no site; vencido, ela recusa tudo. */
+    internal fun planExpired(e: Exception): Boolean =
+        (e as? TuyaClient.TuyaException)?.code == 28841002 || e.message.orEmpty().contains("has expired", true)
+
+    private const val PLAN_EXPIRED =
+        "O plano grátis da Tuya venceu, e por isso o portão não obedece ao Jarvis. Estenda no site da Tuya, em IoT Core, Extend Trial Period."
 
     /**
      * Aciona o "botão" do módulo com UM comando só: manda o contrário do valor atual. No módulo da
@@ -1030,6 +1084,8 @@ object Brain {
                 note = when {
                     e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException ->
                         "Sem internet para ler o portão agora."
+                    // v127: antes de "sem permissão" e do texto em inglês da Tuya
+                    planExpired(e) -> "O plano grátis da Tuya venceu. Estenda no site dela, em IoT Core."
                     m.contains("offline", true) || m.contains("2001") -> "O módulo do portão está sem internet."
                     else -> "A Tuya não respondeu ($m)."
                 },

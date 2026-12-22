@@ -51,7 +51,7 @@ segura). O que mudou em cada versão está no [HISTORICO.md](HISTORICO.md).
 4. Os aparelhos aparecem na lista. Copie o **Device ID** de cada um (relé e lâmpadas).
 5. Em **Service API**, confirme que *IoT Core* está autorizado (vem por padrão).
 
-> A conta de desenvolvedor da Tuya é gratuita, mas o período de teste do IoT Core precisa ser renovado de tempos em tempos no próprio site (é grátis; eles pedem a renovação).
+> A conta de desenvolvedor da Tuya é gratuita, mas o plano de teste do IoT Core vale 1 mês e precisa ser estendido no próprio site (é grátis): **Cloud → Cloud Services → IoT Core → My Subscriptions → Extend Trial Period**. Vencido, o Jarvis não abre o portão nem mexe nas luzes, e diz "O plano grátis da Tuya venceu".
 
 ## 4. Gerar o APK e o link de download
 
@@ -86,11 +86,11 @@ O diagnóstico é **somente leitura**: lê o ajudante do carro, as funções que
 
 ## Como usar (por voz)
 
-O microfone só abre quando você chama: dois toques no mudo do volante ou o botão **Falar**. Ele ouve um pedido e desliga. (Nas Configurações dá para ligar "começar a ouvir quando o app abre" e "continuar ouvindo depois de cada resposta", que vêm desligados.)
+O microfone só abre quando você chama: dois toques no mudo do volante ou o botão **Falar**. Ele ouve um pedido e desliga. A tela mostra "Abrindo o microfone…" e depois "Ouvindo": fale a partir daí. Em **Configurações → Voz** dá para ligar um bipe para essa hora. (Nas Configurações dá para ligar "começar a ouvir quando o app abre" e "continuar ouvindo depois de cada resposta", que vêm desligados.)
 
 | Você fala | O que acontece |
 |---|---|
-| "Abre o portão" / "Fecha o portão" | Aciona o portão |
+| "Abre o portão" / "Fecha o portão" | Aciona o portão (direto, mesmo com o Claude fora do ar) |
 | "Acende a luz da varanda" / "Desliga todas as luzes" | Liga/desliga pela Tuya |
 | "Me leva para o aeroporto" | Abre o Waze (ou Maps) com a rota |
 | "Jarvis, abre o portão" | É com o próprio carro (o app se chama Jarvis) |

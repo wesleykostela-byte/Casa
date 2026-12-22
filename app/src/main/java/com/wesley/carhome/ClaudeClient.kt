@@ -26,6 +26,10 @@ class ClaudeClient(val apiKey: String, val model: String) {
     @Volatile var cacheRefused = false
         private set
 
+    /** v127: vira true se o modelo configurado não aceitar o esforço (os mais antigos): segue sem ele nesta sessão. */
+    @Volatile var effortRefused = false
+        private set
+
     /** Pedido em andamento, para poder cancelar quando o usuário interrompe. */
     @Volatile private var currentCall: okhttp3.Call? = null
     @Volatile private var cancelled = false
@@ -55,6 +59,19 @@ class ClaudeClient(val apiKey: String, val model: String) {
 
     fun reset() {
         resetPending = true
+        notes.clear()
+    }
+
+    /** v127: o que o app resolveu sozinho desde a última conversa, esperando para entrar nela (veja [note]). */
+    private val notes = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
+
+    /**
+     * v127: um pedido que o app resolveu sem o Claude ("abre o portão"). Entra na conversa do mesmo jeito que uma ação dele,
+     * para o "agora fecha" de depois fazer sentido. Só guarda: quem põe no histórico é o próximo [chat].
+     */
+    fun note(userText: String, tool: String, result: String) {
+        notes.add(userText to "$ACTIONS_MARK $tool: $result] $result")
+        while (notes.size > 6) notes.poll()
     }
 
     @Synchronized
@@ -70,6 +87,11 @@ class ClaudeClient(val apiKey: String, val model: String) {
         if (resetPending) {
             resetPending = false
             history.clear()
+        }
+        while (true) {
+            val (said, done) = notes.poll() ?: break
+            history.add(JSONObject().put("role", "user").put("content", said))
+            history.add(JSONObject().put("role", "assistant").put("content", done))
         }
         cancelled = false
         stopCheck = stop
@@ -254,6 +276,7 @@ class ClaudeClient(val apiKey: String, val model: String) {
             .put("system", systemBlocks(system, cache))
             .put("tools", all)
             .put("messages", JSONArray(history))
+        if (!effortRefused) body.put("output_config", JSONObject().put("effort", EFFORT))
         if (noTools) body.put("tool_choice", JSONObject().put("type", "none"))
         return body
     }
@@ -302,6 +325,16 @@ class ClaudeClient(val apiKey: String, val model: String) {
         /** Cache de 1 hora: entre um pedido e outro no carro costuma passar mais de 5 minutos. */
         private val CACHE: JSONObject get() = JSONObject().put("type", "ephemeral").put("ttl", "1h")
 
+        /**
+         * v127: o esforço do modelo. Sem dizer nada, o Haiku 5.5 trabalha no médio; para respostas em que o tempo conta, a
+         * Anthropic indica o baixo (pensa menos antes de falar ou de usar uma ferramenta).
+         */
+        const val EFFORT = "low"
+
+        /** v127: a API recusou o esforço neste modelo? */
+        internal fun refusedEffort(message: String): Boolean =
+            message.startsWith("API 400") && (message.contains("effort", ignoreCase = true) || message.contains("output_config", ignoreCase = true))
+
         /** O mesmo pedido sem as marcas de cache (se a API recusar). */
         internal fun withoutCache(body: JSONObject): JSONObject {
             val b = JSONObject(body.toString())
@@ -325,8 +358,14 @@ class ClaudeClient(val apiKey: String, val model: String) {
         try {
             return sendOnce(body, onText)
         } catch (e: IOException) {
-            // a API recusou a marca do cache (ex.: formato mudou): segue sem cache nesta sessão, sem perder o pedido
             val m = e.message.orEmpty()
+            // v127: o modelo configurado não tem o esforço: o mesmo pedido, sem ele (e sem ele no resto da sessão)
+            if (!effortRefused && !stopped() && refusedEffort(m)) {
+                effortRefused = true
+                Registro.w("claude", "o modelo $model não aceita o esforço ($m); sigo sem ele")
+                return send(JSONObject(body.toString()).apply { remove("output_config") }, onText)
+            }
+            // a API recusou a marca do cache (ex.: formato mudou): segue sem cache nesta sessão, sem perder o pedido
             if (cacheRefused || stopped() || !m.startsWith("API 400") || !m.contains("cache", ignoreCase = true)) throw e
             cacheRefused = true
             Registro.w("claude", "a API recusou o cache ($m); sigo sem ele")

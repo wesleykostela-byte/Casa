@@ -80,6 +80,10 @@
             android:id="@+id/cbBeep"
             style="@style/Check"
             android:text="Bipe curto quando o Jarvis entender o pedido (antes da resposta)" />
+        <CheckBox
+            android:id="@+id/cbBeepMic"
+            style="@style/Check"
+            android:text="Bipe quando o microfone abrir (já pode falar)" />
         <TextView
             android:id="@+id/tvVoice"
             style="@style/Label"

@@ -60,12 +60,17 @@ class MelhoriasTest {
         val c = TuyaClient(offline, "id", "segredo", keep)
         assertEquals(p, c.profile("dev1"))
 
-        // guardado há mais de 24 h: não vale; sem a Tuya responder, o novo não é guardado e vale só 10 min
+        // v127: guardado há mais de 24 h: vale na hora (o módulo é o mesmo) e é conferido em segundo plano; sem a Tuya
+        // responder, continua o guardado
         val old = p.copy(at = System.currentTimeMillis() - 25 * 60 * 60_000L)
         keep.map["perfil_dev2"] = old.toJson()
-        val fresh = TuyaClient(offline, "id", "segredo", keep).profile("dev2")
-        assertFalse(fresh.durable)
+        assertEquals(old, TuyaClient(offline, "id", "segredo", keep).profile("dev2"))
         assertEquals(old.toJson(), keep.map["perfil_dev2"])
+
+        // nunca lido, e a Tuya não responde: vale só agora, e não é guardado
+        val fresh = TuyaClient(offline, "id", "segredo", keep).profile("dev3")
+        assertFalse(fresh.durable)
+        assertNull(keep.map["perfil_dev3"])
 
         // "Ler o portão" em Configurações esquece o guardado
         c.forget("dev1")
