@@ -76,6 +76,9 @@ class Portao(private val aj: Ajustes) {
 
     private fun lerDireto(): Info? = direto()?.let { (g, st) -> Info(posDireta(g, st)) }
 
+    /** v17: onde o portão está pela ligação direta, sem nunca ir à nuvem (o carro está esperando). */
+    fun ondeEsta(): Pos = lerDireto()?.pos ?: Pos.DESCONHECIDO
+
     private fun lerDaTuya(): Info {
         val t = tuya() ?: return Info(Pos.DESCONHECIDO, "O portão ainda não foi configurado.")
         val id = aj.portaoId

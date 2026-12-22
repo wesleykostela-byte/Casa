@@ -49,7 +49,7 @@ class PortaoDoCarro(private val aj: Ajustes, private val relogio: () -> Long, po
     }
 
     override fun mandar(codigo: String, valor: Boolean): PortaoFio.Resposta {
-        val antes = portao.ler().pos
+        val antes = portao.ondeEsta()
         val r = portao.pulsarPeloCarro(codigo, valor)
         // nas "últimas ações" da tela do portão, junto com as da TV e do celular
         if (!r.naoFoi) aj.anotar(
