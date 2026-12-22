@@ -79,7 +79,7 @@ class MainActivity : Activity() {
             val agora = SystemClock.elapsedRealtime()
             if (mostraPortao()) {
                 // direto pela rede de casa não gasta nada; pela nuvem, conforme a cota
-                val cada = if (Direto.vivo) Cota.RAPIDO_MS else Cota.intervalo(agora - ultimaTecla, aj.tuyaUsadas)
+                val cada = if (portao.temDireto()) Cota.RAPIDO_MS else Cota.intervalo(agora - ultimaTecla, aj.tuyaUsadas)
                 if (cada != null && agora - ultimaLeituraPortao >= cada - 1_000L) lerPortao()
             }
             if ((tela == Tela.INICIO || tela == Tela.CARRO) && aj.carroPronto && System.currentTimeMillis() - ultimaLeituraCarro > 30_000L) lerCarro()
@@ -91,7 +91,7 @@ class MainActivity : Activity() {
     private val esconderAviso = Runnable { aviso.visibility = View.GONE }
 
     /** v15: com a ligação direta, a tela muda na hora em que o portão muda. */
-    private val portaoMudou: () -> Unit = { main.post { if (ativo) { if (mostraPortao()) lerPortao() else atualizar?.invoke() } } }
+    private val portaoMudou: () -> Unit = { main.post { if (ativo) { if (mostraPortao() && portao.temDireto()) lerPortao() else atualizar?.invoke() } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -955,7 +955,7 @@ class MainActivity : Activity() {
             relogio.text = hora()
             status.removeAllViews()
             val linhas = listOf(
-                aj.portaoPronto to (if (aj.portaoPronto) "Portão: ${Direto.texto()}" else "Portão: falta configurar a Tuya"),
+                aj.portaoPronto to (if (aj.portaoPronto) "Portão: ${Direto.texto(portao.temDireto())}" else "Portão: falta configurar a Tuya"),
                 aj.cameraPronta to (if (aj.cameraPronta) "Câmera: ${aj.camIp}" else "Câmera: falta o login e a senha"),
                 aj.carroPronto to (if (aj.carroPronto) "Carro: entrou como ${aj.fbEmail.ifBlank { "o seu login" }}" else "Carro: falta entrar no Firebase"),
             )

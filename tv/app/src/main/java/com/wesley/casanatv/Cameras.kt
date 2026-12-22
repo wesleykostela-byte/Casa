@@ -570,7 +570,7 @@ class Cameras(private val app: Context) {
         val hora = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         madrugada = ajuste.madrugada && ajuste.naJanela(hora)
         if (!aj.portaoPronto) return
-        if (!Direto.vivo) {
+        if (!portao.temDireto()) {
             // pela nuvem cada leitura conta na cota do mês: bem espaçado
             val cada = Cota.vigia(aj.tuyaUsadas, madrugada)
             if (cada == null || agora - portaoNuvemEm < cada - 5_000L) {
@@ -620,12 +620,13 @@ class Cameras(private val app: Context) {
     private fun camposPortao(o: JSONObject): JSONObject {
         if (portaoTexto.isNotBlank()) o.put("portao", portaoTexto).put("portao_t", portaoEm)
         return o.put("portao_desde", regra.abertoDesde).put("portao_quieto", regra.quieto)
-            .put("portao_via", if (Direto.vivo) "casa" else "nuvem").put("portao_ligacao", Direto.texto()).put("tuya_mes", aj.tuyaUsadas)
+            .put("portao_via", if (portao.temDireto()) "casa" else "nuvem").put("portao_ligacao", Direto.texto(portao.temDireto()))
+            .put("tuya_mes", aj.tuyaUsadas)
     }
 
     /** Mudou: o site mostra na hora, sem esperar o status do minuto. */
     private fun publicarPortao() {
-        val chave = listOf(portaoTexto, regra.abertoDesde, regra.quieto, Direto.vivo).joinToString("|")
+        val chave = listOf(portaoTexto, regra.abertoDesde, regra.quieto, portao.temDireto()).joinToString("|")
         if (chave == portaoPublicado) return
         banco.patch("status", camposPortao(JSONObject()).toString())
         portaoPublicado = chave
@@ -680,7 +681,7 @@ class Cameras(private val app: Context) {
         // só vale como fechado quando o sensor disser
         val ate = System.currentTimeMillis() + 45_000L
         while (System.currentTimeMillis() < ate) {
-            dormir(if (Direto.vivo) 500L else 5_000L)
+            dormir(if (portao.temDireto()) 500L else 5_000L)
             if (portao.ler().pos == Portao.Pos.FECHADO) {
                 responder(true, "Portão fechado.", true)
                 portaoNuvemEm = 0L

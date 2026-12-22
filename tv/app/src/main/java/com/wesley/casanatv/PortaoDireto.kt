@@ -57,6 +57,8 @@ class PortaoDireto(private val casa: Casa, private val porta: Int = TuyaLocal.PO
         var recusado = false
     }
     private var espera: Espera? = null
+    /** Quantas consultas o módulo já respondeu nesta ligação. */
+    private var respondidas = 0
 
     private val ouvintes = CopyOnWriteArrayList<() -> Unit>()
 
@@ -105,6 +107,29 @@ class PortaoDireto(private val casa: Casa, private val porta: Int = TuyaLocal.PO
         if (!vivo) return null
         val v = valores
         return m.dps.filterValues { it in v }.mapValues { v[it.value] }
+    }
+
+    /**
+     * Pergunta o estado ao módulo e espera a resposta: antes de um comando não basta o que ele avisou por último. false =
+     * não respondeu.
+     */
+    fun atualizar(esperaMs: Long = 2_000L): Boolean {
+        val t = ligacao?.takeIf { vivo } ?: return false
+        val antes = synchronized(trava) { respondidas }
+        try {
+            t.consultar()
+        } catch (e: Exception) {
+            return false
+        }
+        val ate = System.nanoTime() + esperaMs * 1_000_000L
+        synchronized(trava) {
+            while (respondidas == antes) {
+                val falta = (ate - System.nanoTime()) / 1_000_000L
+                if (falta <= 0 || !vivo) return false
+                trava.wait(falta)
+            }
+        }
+        return true
     }
 
     /**
@@ -291,7 +316,7 @@ class PortaoDireto(private val casa: Casa, private val porta: Int = TuyaLocal.PO
                 saiu = agora()
                 t.sinal()
             }
-            // confere tudo de tempos em tempos, caso alguma mudança tenha se perdido
+            // confere tudo de tempos em tempos (não custa nada na rede de casa), caso ele não avise alguma mudança
             if (agora() - consultou >= CONFERIR_MS) {
                 consultou = agora()
                 t.consultar()
@@ -310,6 +335,10 @@ class PortaoDireto(private val casa: Casa, private val porta: Int = TuyaLocal.PO
                     mudou = true
                 }
                 valores = novos
+                if (r.cmd != TuyaQuadro.ESTADO) {
+                    respondidas++
+                    trava.notifyAll()
+                }
             }
             espera?.let { e ->
                 // a resposta de um comando vem sem valores (com valores, é a de uma consulta)
@@ -328,6 +357,6 @@ class PortaoDireto(private val casa: Casa, private val porta: Int = TuyaLocal.PO
         private val ESPERAS_PROCURANDO = longArrayOf(5_000L, 15_000L, 60_000L, 120_000L, 300_000L)
         private const val SINAL_MS = 10_000L
         private const val SILENCIO_MS = 35_000L
-        private const val CONFERIR_MS = 10 * 60_000L
+        private const val CONFERIR_MS = 30_000L
     }
 }

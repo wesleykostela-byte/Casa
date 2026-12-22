@@ -67,6 +67,9 @@ class Portao(private val aj: Ajustes) {
     private fun posDireta(g: String, st: Map<String, Any?>): Pos =
         posGaren(asBool(st["${g}_fca"]), asBool(st["${g}_fcf"]) ?: (if (aj.portaoSensor == "normal") null else false))
 
+    /** O módulo está respondendo pela rede de casa e diz tudo o que preciso: ler não gasta consulta da nuvem. */
+    fun temDireto(): Boolean = direto() != null
+
     private fun lerDireto(): Info? = direto()?.let { (g, st) -> Info(posDireta(g, st)) }
 
     private fun lerDaTuya(): Info {
@@ -142,6 +145,7 @@ class Portao(private val aj: Ajustes) {
 
     /** Pela rede de casa. null = a ligação não está de pé, ou caiu antes de o comando sair: aí vai pela nuvem. */
     private fun acionarDireto(mostrado: Pos?): String? {
+        if (direto() == null || Direto.portao?.atualizar() != true) return null
         val (g, st) = direto() ?: return null
         val pos = posDireta(g, st)
         if (pos != Pos.DESCONHECIDO) ultima = Info(pos)

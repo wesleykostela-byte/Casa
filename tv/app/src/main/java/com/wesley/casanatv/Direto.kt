@@ -52,10 +52,14 @@ object Direto {
         portao?.recomecar()
     }
 
-    /** Uma linha para a tela Configurar e para o site. */
-    fun texto(): String {
+    /** Uma linha para a tela Configurar e para o site. [serve] = [Portao.temDireto]. */
+    fun texto(serve: Boolean): String {
         val p = portao ?: return "pela nuvem da Tuya"
-        return if (p.vivo) "direto pela rede de casa (${p.ip})" else "pela nuvem da Tuya (direto: ${p.motivo})"
+        return when {
+            serve -> "direto pela rede de casa (${p.ip})"
+            p.vivo -> "pela nuvem da Tuya (o módulo em ${p.ip} atende, mas não diz o estado do portão)"
+            else -> "pela nuvem da Tuya (direto: ${p.motivo})"
+        }
     }
 
     private class CasaDeVerdade(private val app: Context, private val aj: Ajustes) : PortaoDireto.Casa {
