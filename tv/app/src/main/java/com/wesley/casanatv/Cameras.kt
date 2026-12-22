@@ -37,8 +37,8 @@ import java.util.concurrent.TimeUnit
  * - fotos/<id>: as 3 fotos (640 de largura);
  * - agora: a foto de agora (só enquanto o site pede); pedidos: o que o site pede (agora, perguntas, comparar, ajustes);
  * - perguntas/<id>: a pergunta e a resposta; resumo/<aaaa-mm-dd>; status: como está o vigia;
- * - ajustes/avisos: o que avisar; ajustes/claude: quem olha as fotos (v10); ajustes/veiculos: os da casa (v10, [Veiculos]);
- *   ajustes/ignorar: o que o Wesley marcou como "não é útil" (v10, [Ignorar]);
+ * - ajustes/avisos: o que avisar; ajustes/claude: quem olha as fotos (v11); ajustes/veiculos: os da casa (v11, [Veiculos]);
+ *   ajustes/ignorar: o que o Wesley marcou como "não é útil" (v11, [Ignorar]);
  * - push: a chave pública dos avisos e as inscrições dos celulares.
  * A chave do Claude, a chave privada dos avisos e as senhas nunca vão para o banco.
  */
@@ -88,7 +88,7 @@ class Cameras(private val app: Context) {
     @Volatile private var ultimaLimpeza = 0L
     @Volatile private var ultimaSincronia = 0L
     @Volatile private var avisos: Pair<Long, Map<String, Boolean>>? = null
-    /** v10: as escolhas do site: quem olha as fotos, o teto do Sonnet no mês (dólar) e o que não interessa guardar. */
+    /** v11: as escolhas do site: quem olha as fotos, o teto do Sonnet no mês (dólar) e o que não interessa guardar. */
     private class Escolha(val em: Long, val modo: String, val teto: Double, val ignorar: List<String>)
     @Volatile private var escolhido: Escolha? = null
     /** Por que o Sonnet não respondeu na última vez (vazio = tudo certo). */
@@ -233,7 +233,7 @@ class Cameras(private val app: Context) {
         guardar(b, fotos, tempos, a, semAnalise, contexto)
     }
 
-    // ---------- quem olha as fotos (v10) ----------
+    // ---------- quem olha as fotos (v11) ----------
 
     /** As escolhas do site, relidas a cada 5 min (ou na hora, quando ele muda algo); sem internet, valem as últimas. */
     private fun escolha(): Escolha {
@@ -578,7 +578,7 @@ class Cameras(private val app: Context) {
                 }
             }
         }
-        // v10: algo mudou nos Ajustes do site (os avisos, quem olha as fotos, os veículos da casa): vale na hora
+        // v11: algo mudou nos Ajustes do site (os avisos, quem olha as fotos, os veículos da casa): vale na hora
         val mudou = o.optLong("ajustes", 0L)
         if (mudou != 0L && mudou != ajustesValor) {
             ajustesValor = mudou
@@ -727,7 +727,7 @@ class Cameras(private val app: Context) {
                     Visao.nuvem = motivo(e)
                 }
             }
-            // v10: a foto dos veículos da casa pronta antes do primeiro movimento
+            // v11: a foto dos veículos da casa pronta antes do primeiro movimento
             if (aj.claudeChave.isNotBlank() && agora - veiculosEm > 10 * 60_000L) {
                 veiculosEm = agora
                 perguntas.execute { veiculos.referencia() }
@@ -787,7 +787,7 @@ class Cameras(private val app: Context) {
             .put("pausas_24h", Diario.pausasDesde(aj, System.currentTimeMillis() - DIA_MS))
             .put("ultimo_movimento", Visao.ultimoMovimento)
         if (portaoTexto.isNotBlank()) o.put("portao", portaoTexto).put("portao_t", portaoEm)
-        // v10: quem olha as fotos e o que dá para estimar com o uso de verdade
+        // v11: quem olha as fotos e o que dá para estimar com o uso de verdade
         val e = escolha()
         o.put("modo", e.modo).put("teto_sonnet", e.teto).put("sonnet_mes", contas.float("c_sonnet_custo").toDouble()).put("sonnet_erro", sonnetErro)
             .put("movimentos_hoje", contas.int("c_mov_dia")).put("duvidas_mes", contas.int("c_duvidas_mes")).put("haiku_n", contas.int("c_haiku_n"))
@@ -867,7 +867,7 @@ class Cameras(private val app: Context) {
             val d = hoje()
             val antes = p.getString("c_dia", "").orEmpty()
             if (antes != d) {
-                // v10: só dias inteiros entram no ritmo (o app já contava quando o dia começou)
+                // v11: só dias inteiros entram no ritmo (o app já contava quando o dia começou)
                 if (p.getBoolean("c_dia_inteiro", false)) {
                     e.putString("c_historico", Regras.guardarDia(p.getString("c_historico", "").orEmpty(), p.getInt("c_mov_dia", 0)))
                 }
@@ -903,7 +903,7 @@ class Cameras(private val app: Context) {
             e.apply()
         }
 
-        /** v10: uma análise de fotos feita: entra nas contagens e na média de custo de cada modelo. */
+        /** v11: uma análise de fotos feita: entra nas contagens e na média de custo de cada modelo. */
         @Synchronized
         fun analise(modelo: Modelo, v: Double) {
             somar("c_analises_dia")
@@ -948,7 +948,7 @@ class Cameras(private val app: Context) {
         private const val MAX_AVISO = 3_900
         private const val MAX_FOTO_AVISO = 2_600
 
-        /** v10: a resposta e o que o Claude pensa antes dela (só se paga o que usar). */
+        /** v11: a resposta e o que o Claude pensa antes dela (só se paga o que usar). */
         private const val MAX_TOKENS = 3_000
         /** Quem olha as fotos: só o Haiku; o Haiku e, na dúvida, o Sonnet; ou o Sonnet em tudo. */
         private val MODOS = listOf("haiku", "duvida", "sonnet")

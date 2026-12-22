@@ -70,6 +70,6 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     // v5: o teste da ponte (vindo do Casa na TV), no computador
     testImplementation("junit:junit:4.13.2")
-    // v10: o JSON de verdade nos testes do pedido ao Claude (o do Android, no computador, é só um molde vazio)
+    // v11: o JSON de verdade nos testes do pedido ao Claude (o do Android, no computador, é só um molde vazio)
     testImplementation("org.json:json:20240303")
 }

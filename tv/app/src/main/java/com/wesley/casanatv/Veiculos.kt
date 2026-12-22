@@ -9,7 +9,7 @@ import java.io.File
 import java.util.Base64
 
 /**
- * v10: os veículos da casa (o BYD King e a moto). O Wesley escolhe uma foto em que os dois aparecem; aqui ela fica só com a
+ * v11: os veículos da casa (o BYD King e a moto). O Wesley escolhe uma foto em que os dois aparecem; aqui ela fica só com a
  * lente da garagem, o Claude diz em poucas palavras como é cada um e o resultado volta para o banco (ajustes/veiculos), onde
  * o site mostra. Cada análise leva essa foto junto: assim o carro e a moto da casa não viram "carro estranho".
  */

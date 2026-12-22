@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * v10: os modelos do Claude que o vigia usa, com o preço em dólar por milhão de tokens (tabela da Anthropic de dezembro de
+ * v11: os modelos do Claude que o vigia usa, com o preço em dólar por milhão de tokens (tabela da Anthropic de dezembro de
  * 2026; no Haiku, para pedidos de até 100 mil tokens, bem acima dos daqui) e o quanto cada um pensa antes de responder.
  */
 enum class Modelo(val id: String, val nome: String, val chave: String, val entrada: Double, val saida: Double, val esforco: String) {
@@ -15,7 +15,7 @@ enum class Modelo(val id: String, val nome: String, val chave: String, val entra
 }
 
 /**
- * v10: monta o pedido e lê a resposta da API do Claude (sem Android nem internet: os testes rodam no computador).
+ * v11: monta o pedido e lê a resposta da API do Claude (sem Android nem internet: os testes rodam no computador).
  *
  * A resposta vem num JSON com o formato combinado ("structured outputs"), em vez da ferramenta obrigatória de antes: com
  * ela o Haiku respondia sem pensar, e o Sonnet 5.6 nem aceita. Agora os dois podem pensar antes de responder.
@@ -127,7 +127,7 @@ object Pedido {
 }
 
 /**
- * v10: o que o Wesley marcou no site como "não é útil": um exemplo (o título e a descrição do evento) e, se ele quis, o
+ * v11: o que o Wesley marcou no site como "não é útil": um exemplo (o título e a descrição do evento) e, se ele quis, o
  * porquê nas palavras dele. Entra no pedido, para movimentos parecidos não serem guardados.
  */
 object Ignorar {
@@ -162,7 +162,7 @@ object Ignorar {
             "alguém forçando ou pulando o portão, nem desconhecido mexendo nos veículos."
 }
 
-/** v10: o que o Claude viu num movimento. */
+/** v11: o que o Claude viu num movimento. */
 class Analise(
     val titulo: String,
     val descricao: String,

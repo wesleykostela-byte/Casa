@@ -114,17 +114,17 @@ object Regras {
     }
 
     /**
-     * v10: vale uma segunda olhada com o Sonnet? Quando o Haiku disse que as fotos não deixam claro o que houve, ou quando há
+     * v11: vale uma segunda olhada com o Sonnet? Quando o Haiku disse que as fotos não deixam claro o que houve, ou quando há
      * gente, carro ou moto de fora de madrugada (das 22h às 6h). O BYD e a moto da casa sozinhos não pedem.
      */
     fun duvida(certeza: String, relevante: Boolean, etiquetas: Collection<String>, hora: Int): Boolean =
         certeza == "baixa" || (hora !in 6..21 && relevante && etiquetas.any { it == "pessoa" || it == "carro" || it == "moto" })
 
-    /** v10: os últimos 7 dias inteiros de movimentos ("12,30,25"), com o de ontem no fim. */
+    /** v11: os últimos 7 dias inteiros de movimentos ("12,30,25"), com o de ontem no fim. */
     fun guardarDia(historico: String, movimentos: Int): String =
         (historico.split(',').filter { it.isNotBlank() } + movimentos.toString()).takeLast(7).joinToString(",")
 
-    /** v10: a média de movimentos por dia; null = ainda não houve um dia inteiro. */
+    /** v11: a média de movimentos por dia; null = ainda não houve um dia inteiro. */
     fun ritmo(historico: String): Double? {
         val n = historico.split(',').mapNotNull { it.trim().toIntOrNull() }
         return if (n.isEmpty()) null else n.average()

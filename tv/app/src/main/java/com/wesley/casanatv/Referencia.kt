@@ -3,11 +3,11 @@ package com.wesley.casanatv
 import org.json.JSONObject
 import java.util.Base64
 
-/** v10: um veículo da casa: a etiqueta que o Claude usa, o nome no site e como ele é (uma frase curta, sem a placa). */
+/** v11: um veículo da casa: a etiqueta que o Claude usa, o nome no site e como ele é (uma frase curta, sem a placa). */
 class Veiculo(val etiqueta: String, val nome: String, val como: String, val aparece: Boolean)
 
 /**
- * v10: os veículos da casa: uma foto da garagem em que eles aparecem e como é cada um (sem Android, para testar). Fica em
+ * v11: os veículos da casa: uma foto da garagem em que eles aparecem e como é cada um (sem Android, para testar). Fica em
  * cameras/ajustes/veiculos, no Firebase do Wesley, e numa cópia no Fire Stick; nada disso vai para o GitHub.
  */
 class Referencia(val t: Long, val foto: ByteArray?, val veiculos: List<Veiculo>, val pronta: Boolean) {

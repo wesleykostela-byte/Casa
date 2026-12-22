@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * v6: o Claude pela API do Wesley (a chave fica só no Fire Stick, digitada na página de configuração da TV). Olha as fotos
- * de cada movimento, responde as perguntas do site e escreve o resumo do dia. v10: o Haiku ou o Sonnet ([Modelo]), com o
+ * de cada movimento, responde as perguntas do site e escreve o resumo do dia. v11: o Haiku ou o Sonnet ([Modelo]), com o
  * pedido montado e lido em [Pedido].
  */
 class Claude(private val http: OkHttpClient, private val chave: () -> String) {

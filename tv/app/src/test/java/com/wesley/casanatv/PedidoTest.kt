@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
-/** v10: o pedido ao Claude (Haiku ou Sonnet), a leitura da resposta, os veículos da casa e o "não é útil". */
+/** v11: o pedido ao Claude (Haiku ou Sonnet), a leitura da resposta, os veículos da casa e o "não é útil". */
 class PedidoTest {
     private val conteudo = JSONArray().put(JSONObject().put("type", "text").put("text", "oi"))
 
@@ -40,7 +40,7 @@ class PedidoTest {
                 assertEquals(false, e.getBoolean("additionalProperties"))
                 val p = e.getJSONObject("properties")
                 val r = e.getJSONArray("required")
-                assertEquals(p.keySet(), (0 until r.length()).map { r.getString(it) }.toSet())
+                assertEquals(p.keys().asSequence().toSet(), (0 until r.length()).map { r.getString(it) }.toSet())
                 for (k in p.keys()) conferirEsquema(p.getJSONObject(k))
             }
             "array" -> conferirEsquema(e.getJSONObject("items"))
