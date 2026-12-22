@@ -1596,19 +1596,22 @@ VÁRIOS COMANDOS NUMA FRASE
 • toca em Conexões e depois em Wi‑Fi • volume 30 e brilho 50 • pesquisa pizza no iFood (abre o app e pesquisa)
 
 TOCAR E DIGITAR (procura o item pelo nome na tela, sem chamar a IA)
-• toca em Enviar / clica em Configurações / seleciona Wi‑Fi • segura a mensagem
+• toca em Enviar / clica em Configurações / seleciona Wi‑Fi • toca na lupa / toca em pesquisar • segura a mensagem
 • mostra onde fica o NFC / onde está o botão de pagar / cadê o Wi‑Fi
 • digita bom dia / escreve oi tudo bem e envia • acrescenta obrigado
 • cola / seleciona tudo / apaga o texto / aperta enter / envia / pode mandar
+• com o cursor no texto: copia / copia tudo / recorta / apaga a última palavra / apaga a última frase / nova linha
 
 APPS, SITES E BUSCAS
-• abre o WhatsApp / abre a calculadora / volta pro Chrome • abre youtube.com
+• abre o WhatsApp / abre a calculadora / volta pro Chrome / troca pro WhatsApp • abre youtube.com
+• fecha o YouTube (com ele na tela) • vai para as configurações
 • pesquisa receita de bolo • pesquisa no Google X • pesquisa X no YouTube • toca Legião no Spotify
 • me leva até Cuiabá • pesquisa posto no Maps • farmácia mais próxima
 
 MÍDIA E SOM
 • pausa / continua / próxima música / música anterior • volume 50 / volume máximo / mais alto / mais baixo
-• aumenta o volume em 10 • silencia / tira o mudo • modo silencioso / vibrar / normal
+• aumenta o volume em 10 • volume zero • só "aumenta" ou "abaixa um pouco" (o som, ou o que você acabou de ajustar)
+• silencia / tira o mudo • modo silencioso / vibrar / normal
 
 TELA E CONEXÕES
 • brilho 70 / brilho máximo / mais brilho / brilho automático • ativa ou trava a rotação
@@ -1641,10 +1644,11 @@ APELIDOS
 • salva o apelido esposa para o contato Maria Souza → "liga pra esposa" • apelido banco é o app Itaú → "abre o banco"
 
 ATALHOS SEUS
-• quando eu disser bom dia, abre o Spotify e volume 30 • quais são meus atalhos • esquece o atalho bom dia
+• quando eu disser bom dia, abre o Spotify e volume 30 • meus atalhos • esquece o atalho bom dia
 
 REPETIR E PARAR
 • de novo / repete • parar (interrompe) • tchau (desliga a escuta)
+• "obrigado", "beleza" e "espera" não atrapalham o que ele está fazendo nem gastam a IA
 
 Frases com "não" na frente ("não volta", "não precisa fechar") não executam nada.
 Tudo que não estiver aqui vai para o Claude, que vê a tela e resolve em vários passos.
