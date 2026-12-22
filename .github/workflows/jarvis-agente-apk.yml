@@ -41,17 +41,37 @@ jobs:
           KEYSTORE_PASSWORD: "V63AauPlJBPro7UVEv8HKvi6"
           KEY_ALIAS: jarvis
         run: gradle --no-daemon assembleRelease
+      # A chave antiga está neste repositório público com a senha ao lado: só com ela, qualquer um geraria um APK que o tablet
+      # aceitaria como atualização. Daqui em diante vale a chave nova (a mesma do app do carro), trocada por rotação: instala por
+      # cima sem perder nada (testado no emulador: tablet-chave.yml). Sem o segredo, ou com outra chave, não publica.
+      - name: Assinar com a chave nova
+        env:
+          KEYSTORE_PASSWORD: "V63AauPlJBPro7UVEv8HKvi6"
+          ASSINATURA_SENHA: ${{ secrets.ASSINATURA_SENHA }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk JarvisAgente.apk
+          bash tools/assinar.sh JarvisAgente.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --min-sdk-version 30 --print-certs JarvisAgente.apk | tee certs.txt
+          grep -q "SHA-256 digest: 244d7cc23c13434fe614e41e677cf4702aff22406999f52ac460358cdae70108" certs.txt \
+            || { echo "::error::a assinatura não é a da chave nova: nada foi publicado"; exit 1; }
       - name: Publicar release (sem virar a latest)
         env:
           GH_TOKEN: ${{ github.token }}
           N: ${{ github.run_number }}
         run: |
           APK="JarvisAgente-v1.0.$N.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK"
-          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          mv JarvisAgente.apk "$APK"
+          {
+            echo "Agente de voz para o S24 Ultra e o Tab S12 Ultra. Não é o app do carro."
+            echo
+            git log -1 --format=%b          # o que mudou, do commit desta versão
+            echo
+            echo "SHA-256: $(sha256sum "$APK" | cut -d' ' -f1)"
+          } > notas.txt
           gh release create "jarvis-agente-v1.0.$N" "$APK" \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "Jarvis Agente v1.0.$N (celular/tablet)" \
-            --notes "Agente de voz para o S24 Ultra e o Tab S12 Ultra. Não é o app do carro. SHA-256: $SHA" \
+            --notes-file notas.txt \
             --latest=false

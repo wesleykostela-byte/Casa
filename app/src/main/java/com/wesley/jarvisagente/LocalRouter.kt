@@ -39,6 +39,11 @@ class LocalRouter(
 
     private val device = Device(svc)
 
+    /** Chamado antes de um comando que lê ou muda o som (o AgentService solta o silêncio do bip: ver VoiceSession.releaseMute). */
+    @Volatile var beforeSound: () -> Unit = {}
+    /** A última resposta do Claude foi uma pergunta e ainda vale? Aí "ok"/"isso" é resposta, não conversa. */
+    @Volatile var expectsReply: () -> Boolean = { false }
+
     /** Quando uma sequência para no meio, o que falta (com o que já foi feito) vai para o Claude. */
     @Volatile private var leftover: String? = null
     fun takeLeftover(): String? { val l = leftover; leftover = null; return l }
@@ -131,7 +136,30 @@ class LocalRouter(
         return r
     }
 
+    /** Hora do comando de navegação ANTERIOR ao que está rodando. */
+    @Volatile private var navBefore = 0L
+
+    private fun touchesSound(cmd: Cmd): Boolean = when (cmd) {
+        is Cmd.Volume, is Cmd.Ringer, is Cmd.Undo, is Cmd.Level, is Cmd.More -> true
+        is Cmd.Toggle -> cmd.what == "dnd"
+        is Cmd.Repeat -> touchesSound(cmd.cmd)
+        else -> false
+    }
+
+    /** Comandos que miram o que está na tela. */
+    private fun onScreen(cmd: Cmd): Boolean = cmd is Cmd.Tap || cmd is Cmd.Scroll || cmd is Cmd.ScrollTo || cmd is Cmd.Type || cmd is Cmd.Field ||
+            cmd is Cmd.Highlight || cmd is Cmd.Next || cmd is Cmd.Zoom || (cmd is Cmd.Marks && cmd.mode != "hide")
+
+    /** "abre as configurações" e logo "toca em bateria": espera o app novo aparecer, senão o toque cai no item do app antigo. */
+    private fun awaitLaunch() {
+        if (actions.stillOpening(foregroundPkg())) waitFor(1500, 60) { if (actions.stillOpening(foregroundPkg())) null else true }
+    }
+
     private fun run1(cmd: Cmd, fromAgent: Boolean): Pair<String, Boolean>? {
+        if (touchesSound(cmd)) beforeSound()
+        if (onScreen(cmd)) awaitLaunch()
+        navBefore = lastNavAt
+        if (navigates(cmd)) lastNavAt = SystemClock.uptimeMillis()
         val undoPrep = try { prepareUndo(cmd) } catch (_: Exception) { null }
         val r = try { exec(cmd, fromAgent) } catch (e: SecurityException) {
             JLog.e("LOCAL", "Sem permissão para ${cmd.javaClass.simpleName}", e); null
@@ -212,7 +240,7 @@ class LocalRouter(
             is Cmd.Torch -> undoOf("lanterna") { actions.torch(!cmd.on) }
             is Cmd.Toggle -> undoOf(NICE[cmd.what] ?: cmd.what) { toggle(cmd.what, !cmd.on) }
             is Cmd.Type, is Cmd.Field -> {
-                if (cmd is Cmd.Field && cmd.action !in setOf("paste", "clear")) null
+                if (cmd is Cmd.Field && cmd.action !in setOf("paste", "clear", "clear_all", "del_word", "del_sentence", "cut", "newline")) null
                 else focusedEditable()?.let { f -> val before = currentText(f)
                     undoOf("texto") { if (f.refresh()) setText(f, before) } }
             }
@@ -232,6 +260,8 @@ class LocalRouter(
                 undoOf(inner.label) { repeat(if (stateful) 1 else cmd.times) { inner.action(); Thread.sleep(250) } } }
             is Cmd.OpenApp, is Cmd.Tap, is Cmd.Number, is Cmd.Settings, is Cmd.OpenUrl, is Cmd.Navigate, is Cmd.MapSearch,
             is Cmd.WebSearch, is Cmd.Camera, is Cmd.ShowAlarms -> undoOf("voltei uma tela") { actions.back() }
+            is Cmd.CloseApp -> undoOf("app anterior") { actions.recents(); Thread.sleep(400); actions.recents() }
+            is Cmd.Level -> prepareUndo(levelOf(cmd))
             is Cmd.Global -> when (cmd.action) {
                 "notifications", "quick_settings" -> undoOf("painel") { dismissShade() }
                 "home", "recents" -> undoOf("app anterior") { actions.recents(); Thread.sleep(400); actions.recents() }
@@ -318,7 +348,33 @@ class LocalRouter(
         }
     }
 
+    // ---------- tela ainda abrindo ----------
+
+    /** Último comando nosso que troca de tela, e última janela que abriu ou fechou (uptime). */
+    @Volatile private var lastNavAt = 0L
+    @Volatile private var lastWindowAt = 0L
+    fun lastWindowChangeAt(): Long = maxOf(lastWindowAt, lastNavAt)
+
+    private fun navigates(cmd: Cmd): Boolean = cmd is Cmd.OpenApp || cmd is Cmd.OpenUrl || cmd is Cmd.Settings || cmd is Cmd.Tap || cmd is Cmd.Number ||
+            cmd is Cmd.WebSearch || cmd is Cmd.MapSearch || cmd is Cmd.Navigate || cmd is Cmd.Camera || cmd is Cmd.Global || cmd is Cmd.CloseApp
+
+    /** A tela está trocando agora? (comando nosso há pouco ou janela que acabou de abrir) */
+    private fun opening(navAt: Long): Boolean {
+        val now = SystemClock.uptimeMillis()
+        return now - navAt < 2_500 || now - lastWindowAt < 1_200
+    }
+
+    /**
+     * Procura agora; se não achou e a tela ainda está abrindo ("abre as configurações" e logo "toca em pesquisar"), procura de
+     * novo por até 1,5 s em vez de desistir e chamar o Claude (ou responder que não há campo).
+     */
+    private fun <T> whenOpen(navAt: Long, f: () -> T?): T? = f() ?: if (opening(navAt)) waitFor(1500, 150, f) else null
+
     // ---------- eventos de acessibilidade (AgentService.onAccessibilityEvent) ----------
+
+    @Volatile private var lastScrollAt = 0L
+    /** Última vez (uptime) que algo rolou num app. Só rolagem: conteúdo que muda sozinho (relógio, anúncio, tela carregando) não conta. */
+    fun lastAppMoveAt(): Long = lastScrollAt
 
     @Volatile private var lastEventAt = 0L
     private val appHistory = ArrayDeque<String>()            // apps que estiveram na frente, mais recente no fim
@@ -329,14 +385,15 @@ class LocalRouter(
      * Chamado na thread principal a cada evento (tem de ser barato): guarda a hora do último evento (settle), o
      * histórico de apps ("app anterior") e, com números/grade na tela, agenda refazer os rótulos fora da thread principal.
      */
-    fun onScreenEvent(type: Int, pkg: String?) {
+    fun onScreenEvent(type: Int, pkg: String?, cls: String? = null) {
         if (pkg == null || pkg == svc.packageName) return
         lastEventAt = SystemClock.uptimeMillis()
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) noteApp(pkg)
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED && pkg != "com.android.systemui") lastScrollAt = lastEventAt
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { lastWindowAt = lastEventAt; noteApp(pkg, cls) }
         if (marks.isNotEmpty()) scheduleMarksRefresh()
     }
 
-    private fun noteApp(pkg: String) {
+    private fun noteApp(pkg: String, cls: String?) {
         if (pkg == "com.android.systemui") return
         var home = homePkg
         if (home == null) {
@@ -347,16 +404,39 @@ class LocalRouter(
         }
         if (pkg == home || pkg == "com.sec.android.app.launcher") return
         // só apps com ícone (teclado, diálogos de permissão e telas do sistema não entram)
-        if (!launchable.getOrPut(pkg) { try { svc.packageManager.getLaunchIntentForPackage(pkg) != null } catch (_: Exception) { false } }) return
+        if (!hasIcon(pkg)) return
+        // o Discover e outros painéis da tela inicial avisam com o pacote deles sem o app ter sido aberto
+        if (synchronized(appHistory) { appHistory.lastOrNull() } == pkg) return
+        if (!isScreen(pkg, cls) && foregroundPkg() != pkg) return
         synchronized(appHistory) {
             appHistory.remove(pkg); appHistory.addLast(pkg)
             while (appHistory.size > 6) appHistory.removeFirst()
         }
     }
 
+    /** App que o próprio Jarvis abriu: entra no histórico já, sem depender do aviso da janela. */
+    fun noteLaunch(pkg: String) {
+        if (!hasIcon(pkg) || isLauncher(pkg)) return
+        synchronized(appHistory) { appHistory.remove(pkg); appHistory.addLast(pkg); while (appHistory.size > 6) appHistory.removeFirst() }
+    }
+
+    private val screens = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** A janela que abriu é uma tela do app (Activity), e não um painel ou aviso? */
+    private fun isScreen(pkg: String, cls: String?): Boolean = !cls.isNullOrBlank() && screens.getOrPut("$pkg/$cls") {
+        try { svc.packageManager.getActivityInfo(android.content.ComponentName(pkg, cls), 0); true } catch (_: Exception) { false }
+    }
+
+    private fun hasIcon(pkg: String): Boolean =
+        launchable.getOrPut(pkg) { try { svc.packageManager.getLaunchIntentForPackage(pkg) != null } catch (_: Exception) { false } }
+
     /** App anterior: o último app na frente antes do atual (pelos eventos); sem histórico, dois "recentes" seguidos. */
     private fun prevApp(): Boolean {
-        val cur = foregroundPkg()
+        // App ainda abrindo: o da frente é o antigo (ou nenhum) e o "anterior" saía errado. O que mandamos abrir já é o atual.
+        // E uma pergunta por cima ("Permitir que o app Contatos…") não é um app: o atual é o que está embaixo dela.
+        val cur = actions.justLaunched()?.takeIf { it != Actions.HOME }
+            ?: waitFor(1000) { foregroundPkg() }?.takeIf { isLauncher(it) || hasIcon(it) }
+            ?: synchronized(appHistory) { appHistory.lastOrNull() }
         val prev = synchronized(appHistory) { appHistory.lastOrNull { it != cur } }
         if (prev != null && actions.launchPackage(prev)) return true
         if (!actions.recents()) return false
@@ -387,6 +467,9 @@ class LocalRouter(
         is Cmd.Timer -> if (actions.setTimer(cmd.seconds, cmd.label)) ("Timer de ${duration(cmd.seconds)}." to false) else null
         is Cmd.ShowAlarms -> if (actions.openSettings(AlarmClock.ACTION_SHOW_ALARMS)) ("" to false) else null
         is Cmd.OpenApp -> openApp(cmd.name, fromAgent)
+        is Cmd.CloseApp -> closeApp(cmd.name)
+        is Cmd.Level -> exec(levelOf(cmd), fromAgent)
+        is Cmd.Nop -> if (fromAgent) null else nop(cmd.kind)
         is Cmd.OpenUrl -> if (actions.openUri(cmd.url)) ("" to false) else null
         is Cmd.Navigate -> if (actions.openUri("google.navigation:q=" + Uri.encode(cmd.dest))) ("Rota para ${cmd.dest}." to false) else null
         is Cmd.MapSearch -> if (actions.openUri("geo:0,0?q=" + Uri.encode(cmd.q))) ("" to false) else null
@@ -421,6 +504,56 @@ class LocalRouter(
         is Cmd.AliasSet -> if (fromAgent) null else aliasSet(cmd.nick, cmd.target, cmd.kind)
         is Cmd.AliasDel -> if (fromAgent) null else aliasDel(cmd.nick)
     }
+
+    // ---------- falas que não pedem nada, "aumenta" sozinho, fechar o app da frente ----------
+
+    /** "obrigado", "beleza", "espera", "oi Jarvis": antes cada uma virava um pedido ao Claude (demora, custo e risco de ele agir). */
+    private fun nop(kind: String): Pair<String, Boolean>? = when (kind) {
+        "ok" -> if (expectsReply()) null else done
+        "thanks" -> "De nada." to false
+        "call" -> "Estou ouvindo." to false
+        else -> done                       // "espera", "cala a boca": a frase nova já interrompeu o que estava em andamento
+    }
+
+    /** "aumenta"/"abaixa um pouco": o ajuste de há pouco, se foi brilho ou zoom; senão, o som (é o que se quer dizer com "aumenta"). */
+    private fun levelOf(c: Cmd.Level): Cmd {
+        val dir = if (c.up) "up" else "down"
+        val last = lastRepeat?.takeIf { System.currentTimeMillis() - lastRepeatAt < 60_000 }
+        return when {
+            last is Cmd.Brightness -> Cmd.Brightness(dir, c.value)
+            last is Cmd.Zoom && c.value <= 0 -> Cmd.Zoom(c.up)
+            else -> Cmd.Volume(dir, c.value)
+        }
+    }
+
+    /** "fecha o YouTube" com o YouTube na frente = sair dele. Outro app, aba, anúncio...: o Claude decide. */
+    private fun closeApp(name: String): Pair<String, Boolean>? = if (isFront(name) && actions.home()) done else null
+
+    private fun isFront(name: String): Boolean {
+        val pkg = actions.justLaunched() ?: foregroundPkg() ?: return false    // "abre X" e logo "fecha X": X ainda está abrindo
+        if (pkg == Actions.HOME) return false
+        if (isLauncher(pkg)) return false
+        if (actions.findApp(aliasFor(name, "app") ?: name, strict = true)?.pkg == pkg) return true
+        val label = device.appLabel(pkg) ?: return false
+        return CommandParser.matchScore(CommandParser.norm(name), label) >= 88
+    }
+
+    /**
+     * O comando existe mesmo neste aparelho e nesta tela? (app com esse nome, item com esse nome). Usado para aceitar a
+     * segunda leitura do reconhecedor; por isso nada que ligue, envie, digite, apague ou dependa de um número entra aqui.
+     */
+    fun surely(c: Cmd): Boolean = try {
+        when (c) {
+            is Cmd.OpenApp -> actions.findApp(aliasFor(c.name, "app") ?: c.name, strict = true) != null
+            is Cmd.CloseApp -> isFront(c.name)
+            is Cmd.Tap -> !c.long && find(c.target).firstOrNull()?.let { it.score >= 95 && Guard.sensitive(listOf(it.label), agent = true) == null } == true
+            is Cmd.Global -> c.action in setOf("back", "home", "recents", "notifications", "quick_settings", "close_shade", "prev_app", "hide_keyboard")
+            is Cmd.Volume -> c.value <= 0
+            is Cmd.Brightness -> c.value <= 0
+            is Cmd.Scroll, is Cmd.Next, is Cmd.Media, is Cmd.Info, is Cmd.Marks, is Cmd.Torch, is Cmd.Settings, is Cmd.Undo -> true
+            else -> false
+        }
+    } catch (_: Exception) { false }
 
     // ---------- apelidos ----------
 
@@ -537,7 +670,7 @@ class LocalRouter(
      */
     fun goesToClaude(raw: String): Boolean = try {
         !hasPending() && !marksOn() && !dictating && expandMacro(raw) == null &&
-                CommandParser.parse(raw) == null && CommandParser.parseSequence(raw) == null
+                (CommandParser.parse(raw).let { it == null || (it is Cmd.CloseApp && !isFront(it.name)) }) && CommandParser.parseSequence(raw) == null
     } catch (_: Exception) { false }
 
     private fun macroSet(trigger: String, body: String): Pair<String, Boolean> {
@@ -580,7 +713,7 @@ class LocalRouter(
             "home" -> actions.home()
             "recents" -> actions.recents()
             "notifications" -> actions.notifications()
-            "close_shade" -> actions.dismissShade()
+            "close_shade" -> actions.dismissShade() || !actions.shadeOpen()      // já fechado: nada a fazer (nem o Claude)
             "quick_settings" -> actions.quickSettings()
             "lock" -> actions.global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
             "screenshot" -> { clearMarks(); hideOverlay(); Thread.sleep(250); actions.takeScreenshotToGallery() }
@@ -612,25 +745,42 @@ class LocalRouter(
     // ---------- rolagem e gestos ----------
 
     private fun scroll(dir: String, toEnd: Boolean): Pair<String, Boolean> {
-        if (!toEnd) { actions.swipe(dir); return done }
-        var n = 0
-        if (dir == "down" || dir == "up") {
-            biggestScrollable()?.let { node ->
-                val act = if (dir == "down") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                while (n < 40 && node.performAction(act)) { n++; Thread.sleep(90) }
-            }
+        if (!toEnd) {
+            val t0 = SystemClock.uptimeMillis()
+            actions.swipeOrColumn(dir)
+            // "mais" no fim da lista: sem aviso parecia que o Jarvis não tinha ouvido
+            return if ((dir == "down" || dir == "up") && actions.ended(dir, t0)) "Já está no ${if (dir == "down") "fim" else "topo"}." to false else done
         }
-        if (n == 0) repeat(8) { actions.swipe(dir) }
+        if (dir != "down" && dir != "up") { repeat(8) { actions.swipe(dir) }; return done }
+        // a lista do meio da tela que ainda anda; na tela de duas colunas, se a do meio já acabou, a outra
+        val node = actions.scrollables(dir).firstOrNull()
+        if (node == null) {
+            // app que não diz o que rola (jogo, mapa); na tela inicial não: o deslize abriria as notificações ou a lista de apps
+            if (biggestScrollable() == null && foregroundPkg()?.let { isLauncher(it) } != true) repeat(8) { actions.swipe(dir) }
+            return done                                                          // senão: já está no fim (ou no topo)
+        }
+        actions.scrollToEnd(node, dir)
         return done
     }
 
+    /** "desce até X": procura na tela; não achou, rola TODAS as colunas que ainda andam e procura de novo. */
     private fun scrollTo(target: String, up: Boolean): Pair<String, Boolean> {
-        repeat(12) {
-            pick(find(target))?.takeIf { it.score >= 75 }?.let { h ->
+        val dir = if (up) "up" else "down"
+        var lists = false
+        for (i in 0..24) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            pick(find(target, listsOnly = true))?.takeIf { it.score >= 75 }?.let { h ->
                 ui.highlight(h.rect, h.label)
                 return done
             }
-            actions.swipe(if (up) "up" else "down")
+            val cols = actions.scrollables(dir)
+            if (cols.isEmpty()) {
+                if (lists || i >= 12) break                                      // as listas acabaram
+                actions.swipe(dir)                                               // app que não diz o que rola
+            } else {
+                lists = true
+                if (cols.map { actions.scrollNode(it, dir) }.none { it }) break
+            }
             Thread.sleep(350)
         }
         return "Não achei “$target” rolando a tela." to true
@@ -703,9 +853,12 @@ class LocalRouter(
         val word = if (on) "ligado" else "desligado"
         if (what == "dnd" && device.dnd(on)) return "$nice $word." to false
         val names = QS_NAMES[what] ?: return null
+        // O próprio Android diz como está: já do jeito pedido, nem abre o painel.
+        if (device.switchState(what) == on) return "$nice já está $word." to true
         actions.quickSettings()
         var closed = false
-        fun close() { closed = true; dismissShade() }
+        var popup = false             // o botão abriu uma janelinha própria (ver innerSwitch)
+        fun close() { closed = true; if (popup) { actions.back(); Thread.sleep(250) }; dismissShade() }
         try {
             // Sonda o painel enquanto ele abre (antes: 850 ms fixos). Não está na 1ª página: rola o PRÓPRIO painel
             // (antes: deslize no meio da tela, que no tablet pode cair na barra de brilho ou no player).
@@ -713,30 +866,79 @@ class LocalRouter(
             var tile: AccessibilityNodeInfo? = null
             val t0 = SystemClock.uptimeMillis()
             var lastCount = -1
+            var again = false
             while (true) {
                 val s = scanQs(names); scan = s
                 if (s.tile != null) { tile = s.tile; break }
                 val elapsed = SystemClock.uptimeMillis() - t0
                 // painel já aberto e parado (mesma quantidade de botões) e o pedido não está nesta página
                 if (elapsed >= 450 && s.toggleCount >= 4 && s.toggleCount == lastCount) break
-                if (elapsed >= 1500) break
+                // o Android às vezes ignora o pedido (o painel ainda estava fechando): pede de novo, uma vez
+                if (!again && s.toggleCount == 0 && elapsed >= 1200 && !actions.shadeOpen()) { again = true; actions.quickSettings() }
+                if (elapsed >= (if (s.toggleCount == 0) 3000 else 1500)) break      // sem botão nenhum, ele ainda está abrindo
                 lastCount = s.toggleCount
                 Thread.sleep(100)
             }
-            if (tile == null) {
-                val s = scan
-                if (s?.pager != null && nextQsPage(s.pager, s.pagerRect)) tile = waitFor(1000) { scanQs(names).tile }
+            val pager = scan?.pager
+            if (tile == null && pager != null) {
+                if (nextQsPage(pager, scan?.pagerRect)) tile = waitFor(1000) { scanQs(names).tile }
+                // O painel às vezes abre na página em que ficou da última vez: olha também as de trás.
+                var turns = 0
+                while (tile == null && turns++ < 4 && pager.refresh() && actions.canScroll(pager, "left") && actions.scrollNode(pager, "left")) {
+                    Thread.sleep(300)
+                    tile = waitFor(700) { scanQs(names).tile }
+                }
             }
             val found = tile
             val before = found?.let { stateOf(it) }
             if (found == null || before == null) {
+                JLog.i("LOCAL", "Painel rápido: ${if (found == null) "não achei" else "não sei o estado de"} $nice entre ${scan?.seen} (${SystemClock.uptimeMillis() - t0} ms)")
                 close(); openSettingsFor(what)
                 return null // o Claude termina na tela de configurações
             }
-            if (before == on) { close(); return "$nice já está $word." to true }
+            fun shown(): Boolean? = if (found.refresh()) stateOf(found) else null
+            // Vale o que o Android diz: o botão pode estar atrasado, e no Wi-Fi às vezes só desconecta e já aparece desligado.
+            // No Bluetooth e no modo escuro, que levam um tempo para mudar, vale também o que o botão mostra.
+            fun state(): Boolean? = device.switchState(what).let { if (it == on || it != null && what != "bluetooth" && what != "dark") it else shown() }
+            // Em alguns aparelhos (Android 16) o botão só abre uma janelinha, e a chave de verdade está nela: "Usar Bluetooth".
+            fun innerSwitch(): AccessibilityNodeInfo? {
+                val want = names + names.flatMap { listOf("Usar $it", "Usar o $it", "Use $it") }
+                var hit: AccessibilityNodeInfo? = null
+                walkAll(onlyPkg = "com.android.systemui") { n, _ ->
+                    if (hit == null && n.windowId != found.windowId && (n.isCheckable || !stateDesc(n).isNullOrBlank()) &&
+                        ToggleMatch.score(want, *(labelsOf(n) + childText(n)).toTypedArray()) >= 100) hit = n
+                }
+                return hit
+            }
+            fun waitNew(): Boolean? {
+                var end = SystemClock.uptimeMillis() + 2000
+                while (true) {
+                    val s = state()
+                    if (s == on || SystemClock.uptimeMillis() >= end) return s
+                    if (!popup) innerSwitch()?.let { sw ->
+                        popup = true; end = SystemClock.uptimeMillis() + 3000
+                        JLog.i("LOCAL", "Painel rápido: $nice abriu uma janelinha; uso a chave dela")
+                        if (stateOf(sw) != on && !sw.performAction(AccessibilityNodeInfo.ACTION_CLICK)) actions.tapNode(sw)
+                    }
+                    Thread.sleep(100)
+                }
+            }
+            if (before == on) {
+                val sure = state() == on          // antes de fechar: depois o botão some
+                close()
+                if (sure) return "$nice já está $word." to true
+                openSettingsFor(what)
+                return null
+            }
             if (!found.performAction(AccessibilityNodeInfo.ACTION_CLICK)) actions.tapNode(found)
             // Alguns botões passam por "ligando…": espera o estado novo (até 2 s) em vez de 800 ms fixos.
-            val after = waitFor(2000) { found.refresh(); stateOf(found)?.takeIf { it == on } } ?: stateOf(found)
+            var after = waitNew()
+            if (after != on && !popup && shown() == before) {
+                // Nem começou a mudar: o painel ignorou o clique da acessibilidade. Um toque de verdade, uma vez só.
+                JLog.i("LOCAL", "Painel rápido: $nice não reagiu ao clique; toco nele")
+                val r = Rect().also { found.getBoundsInScreen(it) }
+                if (!r.isEmpty && actions.tapXY(r.exactCenterX(), r.exactCenterY())) after = waitNew()
+            }
             close()
             if (after == on) return "$nice $word." to false
             openSettingsFor(what)
@@ -746,7 +948,7 @@ class LocalRouter(
         }
     }
 
-    private class QsScan(val tile: AccessibilityNodeInfo?, val pager: AccessibilityNodeInfo?, val pagerRect: Rect?, val toggleCount: Int)
+    private class QsScan(val tile: AccessibilityNodeInfo?, val pager: AccessibilityNodeInfo?, val pagerRect: Rect?, val toggleCount: Int, val seen: List<String>)
 
     /**
      * Uma varredura do painel rápido: o botão pedido (casamento ESTRITO: "Roteador Wi‑Fi", "Chamadas Wi‑Fi" e
@@ -757,6 +959,7 @@ class LocalRouter(
         var bestScore = 0
         val toggles = ArrayList<Rect>()
         val scrollables = ArrayList<Pair<AccessibilityNodeInfo, Rect>>()
+        val seen = ArrayList<String>()
         walkAll(onlyPkg = "com.android.systemui") { n, _ ->
             if (n.isScrollable) scrollables.add(n to Rect().also { n.getBoundsInScreen(it) })
             val labels = labelsOf(n)
@@ -766,12 +969,15 @@ class LocalRouter(
                     (n.isClickable && ToggleMatch.stateFromText(labels.joinToString(" ") + " " + child) != null)
             if (!looksToggle) return@walkAll
             toggles.add(Rect().also { n.getBoundsInScreen(it) })
+            // para o registro: só o nome do botão ("Wi-Fi, MinhaRede, Ligado" traz a rede de casa)
+            if (seen.size < 24) seen.add((labels.firstOrNull() ?: child).substringBefore(',').trim().take(28))
             val sc = ToggleMatch.score(names, *(labels + child).toTypedArray())
             if (sc >= 90 && sc > bestScore) { best = n; bestScore = sc }
         }
-        val pager = scrollables.filter { (_, r) -> toggles.count { r.contains(it) } >= 2 }
+        // o que rola e tem os botões dentro; na última página pode haver um só
+        val pager = scrollables.filter { (n, r) -> toggles.count { r.contains(it) }.let { it >= 2 || it == 1 && n.className?.contains("Pager") == true } }
             .minByOrNull { (_, r) -> r.width().toLong() * r.height() }
-        return QsScan(best, pager?.first, pager?.second, toggles.size)
+        return QsScan(best, pager?.first, pager?.second, toggles.size, seen)
     }
 
     private fun nextQsPage(pager: AccessibilityNodeInfo, r: Rect?): Boolean {
@@ -853,7 +1059,7 @@ class LocalRouter(
     private fun smartSearch(q: String): Pair<String, Boolean>? {
         val query = q.replace(Regex("""^(?:o|a|os|as|por|sobre)\s+""", RegexOption.IGNORE_CASE), "")
         val pkg = foregroundPkg()
-        if (pkg != null && !isLauncher(pkg)) {
+        if (pkg != null && !isLauncher(pkg) && actions.justLaunched() != Actions.HOME) {   // "tela inicial" e logo "pesquisa X": é no Google
             searchField()?.let { actions.typeText(it, query, true); return done }
             for (t in listOf("pesquisar", "buscar", "pesquisa", "procurar", "search")) {
                 val h = pick(find(t))?.takeIf { it.score >= 88 } ?: continue
@@ -899,7 +1105,8 @@ class LocalRouter(
             if (n != null) return number(n, explicit = true, long = long)
             clearMarks()
         }
-        val hits = find(target)
+        var hits = find(target)
+        if (hits.isEmpty() && !fromAgent) hits = whenOpen(navBefore) { find(target).takeIf { it.isNotEmpty() } } ?: hits
         val h = pick(hits) ?: return if (fromAgent) null else askWhich(hits)
         // [A6b] Lista única de rótulos (Guard). Pedido do modelo (quick) é conferido antes pelo GuardGate.
         if (!fromAgent && prefs.confirmSensitive) Guard.sensitive(listOf(h.label), agent = false)?.let { hit ->
@@ -952,7 +1159,7 @@ class LocalRouter(
     private fun type(text: String, submit: Boolean, append: Boolean): Pair<String, Boolean>? {
         lastTypedAt = System.currentTimeMillis()
         Guard.forbiddenText(text)?.let { throw Guard.Blocked(it) }          // senha/cartão ditado nunca vai para a nuvem
-        val f = focusedEditable() ?: return "Toque no campo onde quer escrever e diga de novo." to true
+        val f = whenOpen(navBefore) { focusedEditable() } ?: return "Toque no campo onde quer escrever e diga de novo." to true
         if (f.isPassword || NodeGuard.isSecretField(f)) throw Guard.Blocked(Guard.SECRET_FIELD_MSG)
         val cur = currentText(f)
         if (cur.isEmpty()) actions.typeText(f, text, false)
@@ -977,6 +1184,7 @@ class LocalRouter(
             return confirm("Envio o que está escrito: “$preview”?") { if (pressSend()) "Enviado." to false else "Não achei o botão de enviar." to true }
         }
         val f = focusedEditable() ?: return null
+        if (a in TEXT_EDITS) return editText(f, a)
         val len = f.text?.length ?: 0
         val ok = when (a) {
             "paste" -> { f.performAction(AccessibilityNodeInfo.ACTION_FOCUS); f.performAction(AccessibilityNodeInfo.ACTION_PASTE) }
@@ -990,6 +1198,36 @@ class LocalRouter(
             else -> enter(f)
         }
         return if (ok) done else null
+    }
+
+    /**
+     * "apaga tudo", "apaga a última palavra", "copia", "recorta", "nova linha": só com o cursor num campo que tem texto (menos a
+     * nova linha). Fora disso devolve null e o Claude decide ("apaga tudo" numa lista de fotos é outra coisa).
+     */
+    private fun editText(f: AccessibilityNodeInfo, a: String): Pair<String, Boolean>? {
+        if (!f.isFocused || f.isPassword || NodeGuard.isSecretField(f)) return null
+        val cur = currentText(f)
+        val sel = f.textSelectionStart in 0 until maxOf(0, f.textSelectionEnd)
+        fun act(id: Int): Pair<String, Boolean>? = if (f.performAction(id)) done else null
+        fun all(): Boolean = f.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cur.length)
+        })
+        if (a == "newline") {
+            if (!f.isMultiLine) return null
+            val (txt, cursor) = Dictation.insert(cur, f.textSelectionStart, f.textSelectionEnd, "\n")
+            return if (setText(f, txt, cursor)) { lastTypedAt = System.currentTimeMillis(); done } else null
+        }
+        if (cur.isEmpty()) return null
+        return when (a) {
+            "clear_all" -> if (setText(f, "")) done else null
+            "del_word" -> if (setText(f, Dictation.deleteLastWord(cur))) done else null
+            "del_sentence" -> if (setText(f, Dictation.deleteLastSentence(cur))) done else null
+            "copy" -> if (sel) act(AccessibilityNodeInfo.ACTION_COPY)?.let { "Copiado." to false } else null
+            "copy_all" -> if (all()) act(AccessibilityNodeInfo.ACTION_COPY)?.let { "Copiado." to false } else null
+            "cut" -> if (sel) act(AccessibilityNodeInfo.ACTION_CUT) else null
+            else -> null
+        }
     }
 
     private fun enter(f: AccessibilityNodeInfo): Boolean =
@@ -1368,17 +1606,50 @@ class LocalRouter(
         return l
     }
 
-    fun find(target: String): List<Hit> {
+    /** Botão só com desenho: "compartilhar" pelo nome interno ("btn_share"). null = tem texto, não é botão ou o nome não diz nada. */
+    private fun iconLabel(n: AccessibilityNodeInfo): String? {
+        if (!(n.isClickable || n.isCheckable) || n.isScrollable || n.isEditable) return null
+        if (NodeGuard.texts(n).isNotEmpty()) return null
+        return IconNames.label(NodeGuard.iconId(n))
+    }
+
+    /**
+     * Barras do sistema por cima do app. A de status não tem nada que se toque, mas os ícones dela têm nome: "Notificação do
+     * Sistema Android" fazia o "desce até Sistema" parar antes de rolar e o "toca em Sistema" tocar num ícone que não faz nada.
+     * A de tarefas e a de navegação (embaixo) valem, mas o app ganha o empate.
+     */
+    private fun bars(scr: Rect): Pair<Set<Int>, Set<Int>> {
+        val status = HashSet<Int>(); val bottom = HashSet<Int>()
+        try {
+            val dens = svc.resources.displayMetrics.density
+            for (w in svc.windows) {
+                if (w.type != AccessibilityWindowInfo.TYPE_SYSTEM) continue
+                val r = Rect(); w.getBoundsInScreen(r)
+                if (r.top <= scr.top && r.height() <= 48 * dens) status.add(w.layer)           // aviso que desce (heads-up) é mais alto
+                else if (r.bottom >= scr.bottom && r.height() <= 110 * dens) bottom.add(w.layer)
+            }
+        } catch (_: Exception) {}
+        return status to bottom
+    }
+
+    /** [listsOnly] = "desce até X": o que está nas barras do sistema não conta. */
+    fun find(target: String, listsOnly: Boolean = false): List<Hit> {
         val t = CommandParser.cleanTarget(target)
         if (t.isEmpty()) return emptyList()
         val scr = screen()
         val covers = touchCovers()
+        val (statusBar, bottomBar) = bars(scr)
         val hits = ArrayList<Hit>()
         var order = 0
         walkAll { n, layer ->
+            if (layer in statusBar || (listsOnly && layer in bottomBar)) return@walkAll
             val labels = labelsOf(n)
-            if (labels.isEmpty()) return@walkAll
-            var sc = 0; var lab = labels[0]
+            var sc = 0; var lab = ""
+            if (labels.isEmpty()) {
+                // nota menor que a de um rótulo escrito: o texto na tela sempre ganha do nome interno
+                val icon = iconLabel(n) ?: return@walkAll
+                sc = CommandParser.matchScore(t, icon) - 6; lab = icon
+            }
             for (l in labels) { val s = CommandParser.matchScore(t, l); if (s > sc) { sc = s; lab = l } }
             if (sc < 60) return@walkAll
             val r = Rect(); n.getBoundsInScreen(r)
@@ -1390,7 +1661,7 @@ class LocalRouter(
         // Empate de nota: item tocável (ou dentro de um tocável) antes de texto solto — o "Sim" do diálogo antes da
         // mensagem "Sim" da conversa que ficou atrás dele na mesma janela.
         val act = hits.associateWith { h -> actionable(h.node) }
-        return hits.sortedWith(compareByDescending<Hit> { it.score }.thenByDescending { act[it] == true }
+        return hits.sortedWith(compareByDescending<Hit> { it.score }.thenBy { it.layer in bottomBar }.thenByDescending { act[it] == true }
             .thenByDescending { it.layer }.thenBy { it.order })
     }
 
@@ -1471,6 +1742,8 @@ class LocalRouter(
     }
 
     companion object {
+        private val TEXT_EDITS = setOf("clear_all", "del_word", "del_sentence", "copy", "copy_all", "cut", "newline")
+
         /** Palavras que param o agente. */
         fun isStop(raw: String): Boolean = CommandParser.isStop(raw)
 

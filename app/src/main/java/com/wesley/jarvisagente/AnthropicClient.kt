@@ -22,13 +22,16 @@ import java.util.concurrent.atomic.AtomicInteger
  *    Broken (fluxo caiu depois do HTTP 200), Cancelled.
  * Docs: https://platform.claude.com/docs/en/build-with-claude/streaming e https://platform.claude.com/docs/en/api/errors
  */
-class AnthropicClient(private val apiKey: () -> String, private val base: String = "https://api.anthropic.com") {
+class AnthropicClient(private val apiKey: () -> String) {
 
     /** Erro definitivo, com texto pronto para o usuário. */
     class ApiError(msg: String) : Exception(msg)
 
-    /** Falha passageira (429 com retry-after curto, 5xx, 529, rede antes da resposta): pode repetir a MESMA chamada. */
-    class Transient(msg: String, val waitMs: Long) : Exception(msg)
+    /**
+     * Falha passageira (429 com retry-after curto, 5xx, 529, rede antes da resposta): pode repetir a MESMA chamada.
+     * net = nem chegou a falar com a API (sem rede, servidor mudo): insistir muito só deixa o usuário esperando.
+     */
+    class Transient(msg: String, val waitMs: Long, val net: Boolean = false) : Exception(msg)
 
     /** HTTP 400 que cita um recurso que o modelo não aceita ("thinking", "ttl"): repetir sem ele. */
     class Rejected(val feature: String, msg: String) : Exception(msg)
@@ -64,7 +67,7 @@ class AnthropicClient(private val apiKey: () -> String, private val base: String
 
     private fun open(path: String, readTimeoutMs: Int): HttpURLConnection =
         (URL(base + path).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
+            connectTimeout = 5_000
             readTimeout = readTimeoutMs
             useCaches = false
             setRequestProperty("x-api-key", apiKey())
@@ -119,7 +122,7 @@ class AnthropicClient(private val apiKey: () -> String, private val base: String
         if (token.cancelled) throw Cancelled()
         val t0 = System.currentTimeMillis()
         val conn = try { open("/v1/messages", readTimeoutMs) } catch (e: IOException) {
-            throw Transient("sem conexão (${e.javaClass.simpleName})", 0)
+            throw Transient("sem conexão (${e.javaClass.simpleName})", 0, net = true)
         }
         conn.requestMethod = "POST"
         conn.doOutput = true
@@ -138,7 +141,7 @@ class AnthropicClient(private val apiKey: () -> String, private val base: String
                 timing.http = conn.responseCode
             } catch (e: IOException) {
                 if (token.cancelled) throw Cancelled()
-                throw Transient("falha de rede antes da resposta (${e.javaClass.simpleName})", 0)
+                throw Transient("falha de rede antes da resposta (${e.javaClass.simpleName})", 0, net = true)
             }
             timing.headersMs = System.currentTimeMillis() - t0
             timing.requestId = conn.getHeaderField("request-id")
@@ -196,6 +199,9 @@ class AnthropicClient(private val apiKey: () -> String, private val base: String
     }
 
     companion object {
+        /** Endereço da API. Só a versão de teste (debug, no emulador) troca, para falar com o Claude de mentira. */
+        @Volatile internal var base = "https://api.anthropic.com"
+
         const val VERSION = "2023-06-01"
         /** Tráfego mais recente que isso: o socket deve estar no pool; não pré-aquece de novo. */
         const val FRESH_MS = 20_000L

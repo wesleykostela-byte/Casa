@@ -1,0 +1,63 @@
+name: Testar a troca de chave (tablet)
+
+# Prova no emulador, antes de publicar, que a versão assinada com a chave nova instala por cima da versão de hoje sem perder as
+# configurações, e que um APK só com a chave antiga (a pública) é recusado depois. Usa uma chave criada na hora: a de verdade
+# só entra na publicação. Não publica nada.
+on:
+  push:
+    branches: ["tablet-chave*"]
+
+permissions:
+  contents: read
+
+jobs:
+  chave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ["30", "37.2"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: "8.10.2"
+      - name: APKs do teste
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download jarvis-agente-v1.0.16 -R "${{ github.repository }}" -p "*.apk" -O velho.apk
+          # a chave antiga e a senha dela são as que o workflow de publicação já usa
+          SENHA=$(grep -oP 'KEYSTORE_PASSWORD: "\K[^"]+' .github/workflows/jarvis-agente-apk.yml | head -1)
+          echo "::add-mask::$SENHA"
+          KEYSTORE_FILE="$PWD/app/jarvis-release.keystore" KEYSTORE_PASSWORD="$SENHA" KEY_ALIAS=jarvis GITHUB_RUN_NUMBER=17 gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk falso.apk
+          cp falso.apk rotacionado.apk
+          keytool -genkeypair -keystore teste.p12 -storetype PKCS12 -storepass teste-senha -keypass teste-senha \
+            -alias jarvis -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Teste da troca de chave"
+          KEYSTORE_PASSWORD="$SENHA" ASSINATURA_B64=$(base64 -w0 teste.p12) ASSINATURA_SENHA=teste-senha bash tools/assinar.sh rotacionado.apk
+          ls -la *.apk
+      - name: Liberar o KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_tablet
+          cores: 4
+          ram-size: 4096M
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash tests/emulador-chave.sh

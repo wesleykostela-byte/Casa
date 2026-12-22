@@ -31,7 +31,30 @@ object NodeGuard {
      * Textos do elemento que vai receber o toque. Um botão tem 1 a 3 textos curtos; uma linha de lista
      * (remetente, assunto, prévia...) tem vários: nesse caso não é um botão e devolvemos só o texto próprio.
      */
-    fun pieces(n: AccessibilityNodeInfo): List<String> {
+    fun pieces(n: AccessibilityNodeInfo): List<String> = texts(n).ifEmpty { iconPieces(n) }
+
+    /** Botão só com desenho: o nome interno ("btn_send") vale como rótulo, em português e como está. */
+    private fun iconPieces(n: AccessibilityNodeInfo): List<String> {
+        val id = iconId(n) ?: return emptyList()
+        return listOfNotNull(IconNames.label(id), IconNames.words(id).joinToString(" ").ifEmpty { null }).distinct()
+    }
+
+    /**
+     * Nome interno que diz o que um botão sem texto faz: o dele; senão o do desenho dentro dele (até 2 níveis, um só);
+     * senão o do botão em volta. null = nenhum nome útil. É o nome completo ("pacote:id/btn_send").
+     */
+    fun iconId(n: AccessibilityNodeInfo): String? {
+        fun ok(x: AccessibilityNodeInfo?): String? = x?.viewIdResourceName?.takeIf { IconNames.words(it).isNotEmpty() }
+        ok(n)?.let { return it }
+        var c: AccessibilityNodeInfo? = n
+        for (k in 0 until 2) { c = c?.takeIf { it.childCount == 1 }?.getChild(0) ?: break; ok(c)?.let { return it } }
+        var p = n.parent
+        for (k in 0 until 2) { if (p == null || p.isScrollable || p.childCount > 2) break; ok(p)?.let { return it }; if (p.isClickable) break; p = p.parent }
+        return null
+    }
+
+    /** Só os textos de verdade do elemento (sem adivinhar pelo nome interno). */
+    fun texts(n: AccessibilityNodeInfo): List<String> {
         val own = ArrayList<String>(2)
         n.text?.toString()?.takeIf { it.isNotBlank() }?.let { own.add(it) }
         n.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { own.add(it) }
@@ -243,9 +266,9 @@ class GuardGate(
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
-            // Erro interno da trava não pode travar o app: registra e deixa seguir (o prompt continua valendo).
+            // A trava não conseguiu olhar o elemento (a tela mudou no meio): não age às cegas; o modelo olha de novo e repete.
             JLog.e("GUARD", "erro interno em $tool: ${e.javaClass.simpleName}")
-            null
+            "Não executado: não consegui conferir esse elemento agora. Olhe a tela de novo e repita se for o caso."
         }
     }
 

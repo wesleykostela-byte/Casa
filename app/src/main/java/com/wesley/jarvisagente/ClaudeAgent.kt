@@ -43,6 +43,8 @@ class ClaudeAgent(
         fun ask(question: String): String?
         /** Pacote do app em primeiro plano agora (consulta barata). null = não sabe: usa esperas fixas. */
         fun foregroundPackage(): String? = null
+        /** Há rede agora? false = nem tenta chamar o Claude (avisa na hora em vez de esperar o tempo acabar). */
+        fun online(): Boolean = true
     }
 
     /** No modo voz em tempo real, a pergunta volta para o agente de voz fazer ao usuário. */
@@ -86,7 +88,7 @@ class ClaudeAgent(
     }
 
     /** Execução atual: cada run() tem o seu cancelamento (um cancel() não vaza para o comando seguinte). */
-    private class Run(val command: String, val hold: Hold?) {
+    private class Run(val command: String, val hold: Hold?, val others: List<String> = emptyList()) {
         val token = AnthropicClient.Token()
         val done = ArrayList<String>()
         /** O usuário mandou parar ("para", toque na bolha): a próxima frase não é correção desta. */
@@ -129,6 +131,11 @@ class ClaudeAgent(
         }
     }
 
+    /** O Claude terminou a última resposta com uma pergunta há pouco? Então "ok"/"isso" de agora é a resposta dela. */
+    fun expectsReply(): Boolean = synchronized(recent) {
+        recent.lastOrNull()?.let { !it.dismissed && System.currentTimeMillis() - it.at < 90_000 && it.answer.contains('?') } ?: false
+    }
+
     /** Grava na memória curta; com início antecipado ainda esperando, guarda para gravar só se a frase for confirmada. */
     private fun note(r: Run, answer: String, dismissed: Boolean = false) {
         if (r.hold?.pending == true) { r.deferred = Mem(r.command, answer.take(300), 0L, dismissed); return }
@@ -139,9 +146,9 @@ class ClaudeAgent(
      * hold != null: início antecipado. A resposta só é devolvida depois que a frase final confirmar o pedido; se a frase
      * mudar (cancel) ou não chegar, devolve "" e nada é falado nem mostrado.
      */
-    fun run(command: String, hold: Hold? = null): Pair<String, Boolean> {
+    fun run(command: String, hold: Hold? = null, others: List<String> = emptyList()): Pair<String, Boolean> {
         if (hold != null && hold.state == 2) return "" to false          // a frase já mudou antes de começar
-        val r = Run(command, hold)
+        val r = Run(command, hold, others)
         current = r
         try {
             val res = runInner(r)
@@ -164,6 +171,7 @@ class ClaudeAgent(
         val command = r.command
         JLog.i("AGENTE", "Comando para o Claude: \"$command\" (modelo ${prefs.model})")
         if (prefs.apiKey.isBlank()) { JLog.e("AGENTE", "Sem chave da API configurada"); return "Configure a chave da API no app Jarvis Agente." to true }
+        if (!ui.online()) { JLog.i("AGENTE", "Sem internet: não chamei o Claude"); return NO_NETWORK to true }
         synchronized(recent) {
             if (System.currentTimeMillis() - lastAt > 10 * 60_000) recent.clear()
             lastAt = System.currentTimeMillis()
@@ -180,7 +188,7 @@ class ClaudeAgent(
         var sig = snapshot(obs)
 
         val messages = JSONArray()
-        messages.put(firstMessage(command, obs))
+        messages.put(firstMessage(command, r.others, obs))
 
         var finalText: String? = null
         var finalSpeak = false
@@ -267,6 +275,7 @@ class ClaudeAgent(
             note(r, e.question + doneNote(r).let { if (it.isEmpty()) "" else " ($it)" })
             return e.question to true
         } catch (e: AnthropicClient.ApiError) {
+            JLog.i("API", "Falha: ${e.message} (passo $step, ${System.currentTimeMillis() - t0}ms)")
             note(r, "(falhou: ${e.message}" + doneNote(r).let { if (it.isEmpty()) "" else "; $it" } + ")")
             return (e.message ?: "Erro na API.") to true
         } catch (e: AnthropicClient.Cancelled) {
@@ -323,7 +332,7 @@ class ClaudeAgent(
             "open_app" -> !EarlyStart.endsWithName(heard, input.optString("name"))
             "tap" -> {
                 val n = obs.node(input.optInt("id", -1)) ?: return false
-                val label = try { NodeGuard.pieces(n).joinToString(" ") } catch (_: Exception) { "" }
+                val label = try { NodeGuard.texts(n).joinToString(" ") } catch (_: Exception) { "" }     // sem texto: espera
                 if (label.isBlank() || SENSITIVE.containsMatchIn(Actions.normalize(label))) return false
                 if (EarlyStart.endsWithName(heard, label)) return false
                 gate?.quiet("tap", n) ?: true
@@ -375,14 +384,14 @@ class ClaudeAgent(
             attempt++
             val out = StepOut()
             try {
-                stepOnce(messages, step, obs, sig, r, triageCheck, maxTokens, out)
+                stepOnce(messages, step, obs, sig, r, triageCheck, maxTokens, out, attempt)
                 return out
             } catch (e: AnthropicClient.Transient) {
                 // Só repete se nada foi executado nesta resposta (repetir reexecutaria ações).
-                if (out.executed > 0 || attempt >= 3) {
-                    if (out.executed > 0) { finishBroken(out, e.message ?: "falha"); return out }
-                    throw AnthropicClient.ApiError("A API está instável agora. Tente de novo.")
-                }
+                if (out.executed > 0) { finishBroken(out, e.message ?: "falha"); return out }
+                // Sem falar com a API: uma segunda tentativa e chega (antes: três esperas de 10 s até avisar).
+                if (e.net && (attempt >= 2 || !ui.online())) throw AnthropicClient.ApiError(if (ui.online()) NO_ANSWER else NO_NETWORK)
+                if (attempt >= 3) throw AnthropicClient.ApiError("A API está instável agora. Tente de novo.")
                 val wait = if (e.waitMs > 0) e.waitMs else if (attempt == 1) 600L else 1500L
                 JLog.i("API", "passo $step: ${e.message}; nova tentativa em ${wait}ms")
                 ui.status("Tentando de novo…")
@@ -400,7 +409,7 @@ class ClaudeAgent(
     }
 
     private fun stepOnce(messages: JSONArray, step: Int, obs: Observation, sig: List<NodeSig>, r: Run,
-                         triageCheck: (() -> Unit)?, maxTokens: Int, out: StepOut) {
+                         triageCheck: (() -> Unit)?, maxTokens: Int, out: StepOut, attempt: Int) {
         markCache(messages)
         val body = JSONObject()
             .put("model", prefs.model)
@@ -432,7 +441,8 @@ class ClaudeAgent(
             }
         }
         try {
-            api.stream(payload, r.token, if (effort == "low") 30_000 else 60_000, timing) { asm.onEvent(it) }
+            // No modo rápido o 1º byte chega em 1 a 2 s: 10 s mudo é conexão morta (Wi-Fi trocou, aparelho dormiu); tenta outra.
+            api.stream(payload, r.token, if (effort != "low") 60_000 else if (attempt == 1) 10_000 else 20_000, timing) { asm.onEvent(it) }
         } catch (e: AnthropicClient.Broken) {
             out.broken = e.message
         }
@@ -850,7 +860,7 @@ class ClaudeAgent(
             while (System.currentTimeMillis() - t0 < limit && (if (target != null) p != target else p == pkgBefore)) {
                 sleepC(120, r); p = ui.foregroundPackage()
             }
-            sleepC(350, r)
+            sleepC(110, r); reader.warm(now = true); sleepC(240, r)
             return
         }
         val need = when {
@@ -865,9 +875,12 @@ class ClaudeAgent(
         waitAtLeast(out, need, r)
     }
 
+    /** Espera a tela assentar; no meio da espera já vai lendo a tela nova (ver ScreenReader.warm): a leitura final sai quase pronta. */
     private fun waitAtLeast(out: StepOut, need: Long, r: Run) {
         val left = out.lastDirtyAt + need - System.currentTimeMillis()
-        if (left > 0) sleepC(left, r)
+        if (left > 160) { sleepC(left * 2 / 5, r); reader.warm(now = true) }
+        val rest = out.lastDirtyAt + need - System.currentTimeMillis()
+        if (rest > 0) sleepC(rest, r)
     }
 
     // ---------- 3. triagem rápida (só quando o principal não é o Haiku) ----------
@@ -1014,7 +1027,7 @@ Você faz a TRIAGEM das frases ouvidas pelo microfone de um assistente que contr
     }
 
     /** 1ª mensagem: memória curta, tela (com a imagem antes do texto, como a doc recomenda), hora e, por último, o pedido. */
-    private fun firstMessage(command: String, obs: Observation): JSONObject {
+    private fun firstMessage(command: String, others: List<String>, obs: Observation): JSONObject {
         val sb = StringBuilder()
         val mem = synchronized(recent) { recent.toList() }
         if (mem.isNotEmpty()) {
@@ -1035,6 +1048,8 @@ Você faz a TRIAGEM das frases ouvidas pelo microfone de um assistente que contr
         // A hora fica aqui, não no prompt de sistema: no sistema ela mudaria a cada minuto e anularia o cache.
         sb.append("Agora: ").append(SimpleDateFormat("EEEE, dd/MM/yyyy HH:mm", Locale("pt", "BR")).format(Date())).append(".\n")
         sb.append("Pedido do usuário: ").append(command)
+        if (others.isNotEmpty()) sb.append("\n(O reconhecimento de voz também entendeu: ")
+            .append(others.take(3).joinToString("; ") { "“$it”" }).append(")")
         val content = JSONArray()
         image(obs)?.let { content.put(it) }
         content.put(JSONObject().put("type", "text").put("text", sb.toString()))
@@ -1087,9 +1102,10 @@ Você faz a TRIAGEM das frases ouvidas pelo microfone de um assistente que contr
 Você é o Jarvis, um agente que controla um aparelho Android (${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}) por comandos de voz. Fale sempre em português do Brasil, de forma curta e natural. O usuário dá comandos em sequência, sem parar: seja rápido e decidido, com poucos passos.
 
 ENTRADA
-- Cada passo traz a TELA ATUAL: app em primeiro plano, um resumo do estado (teclado, campo em foco, áreas roláveis) e os elementos com ids [n], tipo, "texto", desc=, dica=, {estados} e @(centroX,centroY largura x altura) em pixels da tela.
+- Cada passo traz a TELA ATUAL: app em primeiro plano, um resumo do estado (teclado, campo em foco, áreas roláveis) e os elementos com ids [n], tipo, "texto", desc=, dica=, id=, {estados} e @(centroX,centroY largura x altura) em pixels da tela. id= só aparece em botão sem texto: é o nome interno dele e diz o que ele faz (id=btn_share: compartilhar).
 - A captura (imagem) só vem quando a tela tem pouco texto, quando o pedido é visual ou depois de look. Chame look para fotos, mapas, cores, layout ou conteúdo sem texto.
 - "Conversa recente" traz os pedidos anteriores e o que você respondeu; "(interrompido...)" quer dizer que o usuário cortou a tarefa no meio (veja o que já foi feito). Pedidos curtos ("próxima", "volta", "sim", "o segundo", "não, eu disse X") se referem a ela e à tela.
+- O pedido vem de reconhecimento de voz: pode ter palavra trocada por outra de som parecido. Se algo não faz sentido, use as outras leituras (quando vierem) e os nomes que estão na tela.
 
 AGIR
 - Suas ferramentas rodam na hora, enquanto você escreve. Para ação óbvia, chame a ação e finish na MESMA resposta; só deixe para conferir no passo seguinte quando o resultado for incerto.
@@ -1116,6 +1132,8 @@ $confirm
     }
 
     companion object {
+        private const val NO_NETWORK = "Estou sem internet. Os comandos do aparelho continuam funcionando."
+        private const val NO_ANSWER = "Não consegui falar com o Claude. Confira a internet e tente de novo."
         /** Menos elementos que isso = tela "pobre em texto" (mapa, câmera, jogo): manda imagem. */
         private const val SPARSE = 12
         /** Tempo máximo esperando a triagem antes da 1ª ação (só com principal ≠ Haiku). */

@@ -1,0 +1,78 @@
+name: Testar no emulador (tablet)
+
+# Compila a versão de teste (debug), roda num Android de verdade (emulador) e confere cada comando pelo efeito no aparelho
+# (tests/emulador/roteiro.py). Não publica nada: só branches tablet-testes*.
+on:
+  push:
+    branches: ["tablet-testes*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tablet-testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # 37.2 = Android 17, o do Tab S12 Ultra
+        api: ["34", "36", "37.2"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      # a versão publicada (v1.0.16) com a mesma porta de teste, para comparar a velocidade no mesmo aparelho
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          ref: tablet-testes-antes
+          path: antes
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Testes do parser e APK de teste
+        # o Maven Central às vezes recusa (429, "Too Many Requests"): espera e tenta de novo
+        run: |
+          for i in 1 2 3; do gradle --no-daemon testDebugUnitTest assembleDebug && exit 0; echo "tentativa $i falhou"; sleep $((i * 45)); done
+          exit 1
+
+      - name: APK da versão antiga (para comparar)
+        run: |
+          for i in 1 2 3; do (cd antes && gradle --no-daemon assembleDebug) && break; echo "tentativa $i falhou"; sleep $((i * 45)); done
+          mkdir -p /tmp/antes && cp antes/app/build/outputs/apk/debug/app-debug.apk /tmp/antes/app.apk
+
+      - name: Pillow (fotos do teste)
+        run: python3 -m pip install -q --break-system-packages pillow || pip install -q pillow; python3 -c "import PIL; print('Pillow', PIL.__version__)"
+
+      - name: Imagens de sistema que existem
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -E "system-images;android-(3[7-9]|4)" | grep "google_apis;x86_64" | cut -c1-120 || true
+
+      - name: Liberar o KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_tablet
+          cores: 4
+          ram-size: 4096M
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -timezone America/Boa_Vista
+          disable-animations: false
+          script: APK_ANTES=/tmp/antes/app.apk python3 tests/emulador/roteiro.py

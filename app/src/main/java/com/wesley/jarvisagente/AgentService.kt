@@ -90,6 +90,12 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         voice = VoiceSession(this, this)
         voice.labelCount = { router.marksCount() }
         voice.busyNow = { busy }
+        router.beforeSound = { voice.releaseMute() }
+        router.expectsReply = { agent.expectsReply() }
+        actions.lastMoveAt = { router.lastAppMoveAt() }
+        actions.onLaunch = { router.noteLaunch(it) }
+        reader.arriving = { actions.stillOpening(it) }
+        reader.lastChangeAt = { maxOf(router.lastWindowChangeAt(), actions.lastLaunchAt()) }
         Thread({
             // Nomes dos apps instalados (rótulos curtos) → o reconhecedor erra menos "abre o Nubank", "abre o iFood".
             val names = try { actions.installedApps().map { it.label }.filter { it.length in 2..30 }.distinct().take(90) } catch (_: Exception) { emptyList() }
@@ -108,7 +114,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Thread principal: só anota (barato). Exceção aqui derrubaria o serviço.
         if (event == null || !::router.isInitialized) return
-        try { router.onScreenEvent(event.eventType, event.packageName?.toString()) } catch (_: Exception) { }
+        try { router.onScreenEvent(event.eventType, event.packageName?.toString(), event.className?.toString()) } catch (_: Exception) { }
     }
     override fun onInterrupt() {}
 
@@ -180,7 +186,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
             lastWasMacro = true
             return body
         }
-        if (CommandParser.answer(text) == null) lastCommand = text
+        if (CommandParser.answer(text) == null && CommandParser.parse(text) !is Cmd.Nop) lastCommand = text
         return text
     }
 
@@ -253,7 +259,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     // VoiceSession.Callbacks (thread principal)
 
     override fun onPartial(text: String) {
-        overlay.status("🎤 $text"); agent.prewarm()
+        overlay.status("🎤 $text"); agent.prewarm(); reader.warm()
         val now = System.currentTimeMillis()
         if (now - lastPartialAt > NEW_UTTERANCE_MS) { specTries = 0; earlyOpened = null }   // frase nova sem final da anterior
         lastPartial = text; lastPartialAt = now
@@ -292,7 +298,9 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     private fun runSpec(sp: Spec) {
         val hold = sp.hold
         try {
-            if (!hold.pending) return
+            // Só desiste se foi CANCELADO. Se a frase final confirmou antes de esta thread começar (acontece quando ela
+            // chega junto com o disparo), o pedido é este mesmo: sair aqui fazia a frase sumir sem erro nenhum (v1.0.16).
+            if (hold.state == 2) return
             gate.beginRun()
             val t0 = System.currentTimeMillis()
             val (answer, speak) = agent.run(sp.text, hold)
@@ -368,7 +376,10 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         return OFF_VOICE.matches(t) || ON_VOICE.matches(t)
     }
 
-    override fun onFinal(text: String) {
+    override fun onFinal(text: String) = onFinal(text, emptyList())
+
+    /** others = as outras leituras que o reconhecedor deu para a mesma fala (da mais provável para a menos). */
+    override fun onFinal(text: String, others: List<String>) {
         main.removeCallbacks(specRunnable); main.removeCallbacks(openRunnable)
         specTries = 0; earlyOpened = null; lastPartialAt = 0L
         // Resposta a uma pergunta do agente (ex.: confirmação)?
@@ -407,8 +418,10 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
                 return
             }
         }
+        // "beleza", "obrigado", "ok" com uma tarefa em andamento: é reação (ou conversa com alguém), não ordem para largar tudo.
+        if (busy && !router.dictating && (CommandParser.parse(cmd) as? Cmd.Nop)?.kind in REACTIONS) { JLog.i("VOZ", "Reação durante a tarefa: segui em frente"); return }
         if (settleSpec(cmd)) return
-        runCommand(cmd)
+        runCommand(cmd, others = others.mapNotNull { if (needWake()) stripWake(it) else it })
     }
 
     /** "sem voz" / "com voz": liga ou desliga as respostas faladas (tudo continua aparecendo na tela). */
@@ -448,6 +461,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     override fun onEngine(info: String) {
         JLog.i("VOZ", info)
         if (info.startsWith("Pedi o download")) overlay.status(info, 6000)
+        if (info.startsWith(VoiceSession.STUCK)) overlay.status("O reconhecimento de voz não respondeu. Abrindo de novo…", 4000)
     }
 
     override fun onFatal(message: String) {
@@ -478,7 +492,34 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         }
     }
 
-    fun runCommand(heard: String, typed: Boolean = false) {
+    /** Comando do aparelho em andamento agora (rolar, tocar, abrir): dura décimos de segundo. */
+    @Volatile private var localRunning = false
+
+    private fun tryLocal(text: String): Pair<String, Boolean>? {
+        localRunning = true
+        return try { router.handle(text) } catch (e: InterruptedException) { throw e }
+            catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
+            finally { localRunning = false }
+    }
+
+    /**
+     * Frase nova enquanto a anterior ainda age. Pedido ao Claude ou fala: corta na hora (como sempre). Comando do aparelho:
+     * deixa terminar (a nova espera na fila), senão duas frases coladas perdiam a primeira no meio do gesto; se passar de
+     * 0,9 s ("desce até…"), aí corta.
+     */
+    private fun letLocalFinish(prev: Future<*>?) {
+        if (prev == null || prev.isDone) return
+        if (!localRunning) { prev.cancel(true); return }
+        main.postDelayed({ if (!prev.isDone) { JLog.i("LOCAL", "O comando anterior passou de $LOCAL_FINISH_MS ms: cortado pelo novo"); prev.cancel(true) } }, LOCAL_FINISH_MS)
+    }
+
+    /** Outra leitura do reconhecedor que vira um comando do aparelho de verdade (ver [EarlyStart.otherReading]). */
+    private fun secondHearing(text: String, others: List<String>): String? {
+        if (others.isEmpty() || router.hasPending()) return null
+        return EarlyStart.otherReading(text, others) { c -> router.surely(c) }
+    }
+
+    fun runCommand(heard: String, typed: Boolean = false, others: List<String> = emptyList()) {
         if (!typed && router.dictating) {
             if (!router.hasPending()) { runDictation(heard); return }
             if (Guard.reply(heard) == Guard.Reply.OTHER) { router.clearPending(); runDictation(heard); return }
@@ -488,14 +529,14 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         dropSpec("outro comando")
         val text = resolveAgain(heard) ?: run { overlay.status("Não tenho comando para repetir.", 2500); return }
         if (text != heard) JLog.i("COMANDO", "Repetindo: \"${Guard.logHeard(text)}\"")
-        current?.cancel(true)
+        letLocalFinish(current)
         agent.cancel()
         overlay.status("“$text”")
         current = worker.submit {
             busy = true
             main.post { refreshBubble() }
             try {
-                Thread.sleep(if (typed) 300 else 80)
+                if (typed) Thread.sleep(300)      // a caixa de digitar e o teclado ainda estão fechando
                 lockedBlock(text)?.let { overlay.status(it, 4000); if (prefs.speak && !live.isActive) speakBlocking(it); return@submit }
                 if (CommandParser.norm(text).removePrefix("jarvis ") in AUTOTESTE) {
                     val r = SelfTest.run(this, local = { router.handle(it) }, progress = { overlay.status(it, 5000) })
@@ -504,11 +545,16 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
                 }
                 val t0 = System.currentTimeMillis()
                 val viaMacro = lastWasMacro
-                val local = try { router.handle(text) } catch (e: InterruptedException) { throw e }
-                    catch (e: Exception) { JLog.e("LOCAL", "Falha no comando local", e); null }
-                if (local != null) agent.remember(text, local.first.ifBlank { "feito" })
-                val (answer, speak) = local ?: run { gate.beginRun(); agent.run(router.takeLeftover() ?: text) }
-                History.add(this, heard, if (viaMacro) "atalho" else if (local != null) "local" else "claude", answer, System.currentTimeMillis() - t0)
+                var heardAs = text
+                var local = tryLocal(text)
+                // A 1ª leitura do reconhecedor não é um comando, mas outra quase igual é ("abre o relóijo" / "abre o relógio").
+                if (local == null && !typed) secondHearing(text, others)?.let { alt ->
+                    tryLocal(alt)?.let { local = it; heardAs = alt; JLog.i("VOZ", "Usei outra leitura do reconhecedor") }
+                }
+                val done = local
+                if (done != null && CommandParser.parse(heardAs) !is Cmd.Nop) agent.remember(heardAs, done.first.ifBlank { "feito" })
+                val (answer, speak) = done ?: run { gate.beginRun(); agent.run(router.takeLeftover() ?: text, others = others) }
+                History.add(this, if (heardAs != text) heardAs else heard, if (viaMacro) "atalho" else if (local != null) "local" else "claude", answer, System.currentTimeMillis() - t0)
                 if (prefs.sounds) { if (router.hasPending()) earcons.ask() else if (local != null && !speak) earcons.ok() }
                 if (answer.isNotBlank()) {
                     overlay.status(answer, if (speak) 9000 else 3500)
@@ -569,6 +615,11 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     override fun foregroundPackage(): String? =
         rootInActiveWindow?.packageName?.toString()?.takeIf { it != packageName }
             ?: try { windows.firstOrNull { it.isActive }?.root?.packageName?.toString() } catch (_: Exception) { null }
+
+    override fun online(): Boolean = try {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    } catch (_: Exception) { true }                 // sem conseguir consultar, tenta normalmente
 
     override fun ask(question: String): String? {
         overlay.status(question)
@@ -666,7 +717,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         agent.cancel()
     }
 
-    override fun onUserText(text: String) { overlay.status("🎤 $text"); gate.heard(text); agent.prewarm() }
+    override fun onUserText(text: String) { overlay.status("🎤 $text"); gate.heard(text); agent.prewarm(); reader.warm() }
     override fun onAssistantText(text: String) { overlay.status("🤖 $text", 6000) }
 
     override fun onState(state: String) {
@@ -695,6 +746,9 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         private const val SPEC_STABLE_MS = 550L
         /** "abre o X e …": espera esse tanto para o reconhecedor não reescrever o nome do app. */
         private const val EARLY_OPEN_MS = 250L
+        /** Quanto a frase nova espera um comando do aparelho que ainda está terminando. */
+        private const val LOCAL_FINISH_MS = 900L
+        private val REACTIONS = setOf("ok", "thanks", "call")
         /** Parcial depois de tanto silêncio é frase nova (o final da anterior não veio). */
         private const val NEW_UTTERANCE_MS = 4_000L
         private val AUTOTESTE = setOf("autoteste", "auto teste", "faz o autoteste", "roda o autoteste", "rodar autoteste")
