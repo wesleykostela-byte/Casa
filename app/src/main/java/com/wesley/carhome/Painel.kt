@@ -108,8 +108,9 @@ object Painel {
         "tela ?"
     }
 
-    /** A janela do painel que o Jarvis abriu está aparecendo. */
-    fun open(): Boolean = janela != null
+    /** A janela do painel que o Jarvis abriu está aparecendo (ou o painel está ligando para ela, v129). */
+    fun open(): Boolean = janela != null || PainelProjecao.estado == PainelProjecao.Estado.LIGANDO ||
+        PainelProjecao.estado == PainelProjecao.Estado.NO_AR
 
     /** v106: o painel do Jarvis pode ficar na tela? Ligado, em P e parado. */
     internal fun parkedForPanel(gear: String?, speed: Double?, on: Boolean?): Boolean = on != false && gear == "P" && (speed ?: 0.0) < 1.0
@@ -135,8 +136,10 @@ object Painel {
         close()
     }
 
-    /** Tira a janela do painel. Na linha da tela. */
-    fun close() {
+    /** Tira a janela do painel e devolve o painel original (v129). Na linha da tela. */
+    fun close(ctx: Context? = null) {
+        val app = ctx?.applicationContext ?: janela?.context?.applicationContext
+        if (app != null) PainelProjecao.desligar(app)
         val v = janela ?: return
         try {
             janelaWm?.removeView(v)
@@ -154,15 +157,17 @@ object Painel {
     fun byVoice(ctx: Context, acao: String): String {
         val app = ctx.applicationContext
         val feito = java.util.concurrent.CountDownLatch(1)
+        val ligado = java.util.concurrent.CountDownLatch(1)
+        var resposta: String? = null
         var out = "Não consegui mexer no painel."
         val job = Runnable {
             out = try {
                 when (acao) {
                     "tirar" -> if (open()) {
-                        close()
+                        close(app)
                         "Tirei do painel: ele volta ao original."
                     } else "Não abri nada no painel. Se foi pelo Electro, tire pelo botão dele."
-                    "mostrar" -> if (open()) "Já está no painel." else send(app)
+                    "mostrar" -> if (open()) "Já está no painel." else send(app) { r -> resposta = r; ligado.countDown() }
                     else -> "Não ficou claro se é para mostrar ou tirar do painel."
                 }
             } catch (e: Exception) {
@@ -175,16 +180,24 @@ object Painel {
         } else {
             android.os.Handler(android.os.Looper.getMainLooper()).post(job)
             feito.await(3, java.util.concurrent.TimeUnit.SECONDS)
+            // v129: ligar o painel leva uns segundos; a voz espera para dizer se deu certo
+            if (out == LIGANDO && ligado.await(25, java.util.concurrent.TimeUnit.SECONDS)) out = resposta ?: out
         }
         return out
     }
 
+    const val LIGANDO = "Ligando o painel. Leva uns 5 segundos."
+
     /**
      * v96: mostra a tela do painel ([PainelView]) numa janela do Jarvis por cima da tela do painel de instrumentos (a
      * mesma licença da janelinha: aparecer por cima dos apps). Não abre tela nenhuma do Android lá: em 15/12 o carro tirou
-     * a tela aberta em 3 s e fechou o Jarvis à força. Devolve o que aconteceu, para mostrar. Na linha da tela.
+     * a tela aberta em 3 s e fechou o Jarvis à força.
+     *
+     * v129: antes de abrir a janela, pede à central para o painel mostrar essa tela ([PainelProjecao]); sem o pedido a
+     * janela abria e não aparecia nada. Leva uns segundos: devolve o que dizer agora, e [fim] recebe o resultado (na linha
+     * da tela). Na linha da tela.
      */
-    fun send(ctx: Context): String {
+    fun send(ctx: Context, fim: (String) -> Unit = {}): String {
         val app = ctx.applicationContext
         // v106 (auditoria): a janela cobre o painel de instrumentos inteiro (velocímetro e luzes de alerta originais). Até ser
         // conferida no carro, só aparece parado em P, e sai sozinha ao sair do P, com a leitura do carro parada ou desligando
@@ -193,13 +206,40 @@ object Painel {
             Registro.i(TAG, "não mandei para o painel: ${if (st == null) "sem leitura recente do carro" else "fora do P (${st.gear})"}")
             return "Por segurança, só mostro no painel com o carro ligado e parado em P."
         }
-        val list = try { telas(app) } catch (e: Exception) { emptyList() }
-        Registro.i(TAG, "mandar para o painel; telas: " + describe(list))
-        val t = pick(list) ?: return "Não achei a tela do painel: a central mostrou ${list.size} tela" + (if (list.size == 1) "." else "s.")
+        if (PainelProjecao.estado == PainelProjecao.Estado.DESLIGANDO) return "O painel ainda está voltando ao original. Tente de novo em uns segundos."
+        Registro.i(TAG, "mandar para o painel; telas: " + describe(try { telas(app) } catch (e: Exception) { emptyList() }))
         if (!Settings.canDrawOverlays(app)) {
             Registro.w(TAG, "sem a licença de aparecer por cima dos apps")
             return "Falta liberar o Jarvis para aparecer por cima dos outros apps."
         }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        PainelProjecao.ligar(
+            app,
+            abrir = { t -> naLinhaDaTela(main) { abrirJanela(app, t) } },
+            fechar = { main.post { close(app) } },
+            fim = { r ->
+                Registro.i(TAG, r)
+                main.post { fim(r) }
+            },
+        )
+        return LIGANDO
+    }
+
+    /** Roda [f] na linha da tela e espera (até 5 s) o resultado: null = deu certo, texto = por que não. */
+    private fun naLinhaDaTela(main: android.os.Handler, f: () -> String?): String? {
+        val feito = java.util.concurrent.CountDownLatch(1)
+        var r: String? = "A tela da central demorou demais."
+        main.post {
+            r = try { f() } catch (e: Exception) { "Não consegui abrir a janela do painel: ${e.message}" }
+            feito.countDown()
+        }
+        feito.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        return r
+    }
+
+    /** Abre a janela do Jarvis na tela [t]. Null = abriu; texto = por que não. Na linha da tela. */
+    private fun abrirJanela(app: Context, t: Tela): String? {
+        whyNotNow()?.let { return "Tirei do painel: $it." }
         val display = (app.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.getDisplay(t.id)
             ?: return "A tela do painel sumiu."
         return try {
@@ -219,7 +259,7 @@ object Painel {
             janela = v
             janelaWm = wm
             Registro.i(TAG, "janela do painel aberta na tela ${t.id} (${t.w}x${t.h}, ${t.dpi} dpi)")
-            "Mandei para o painel."
+            null
         } catch (e: Exception) {
             Registro.w(TAG, "a central não deixou abrir a janela na tela ${t.id}: ${e.javaClass.simpleName}: ${e.message}")
             "A central não deixou mostrar no painel."
