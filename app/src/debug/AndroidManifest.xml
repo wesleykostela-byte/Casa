@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Só na versão de teste (debug), que roda no emulador do GitHub (tests/emulador). Nada disto entra no APK publicado. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:usesCleartextTraffic="true">
+        <receiver
+            android:name=".teste.TesteReceiver"
+            android:exported="true" />
+        <service
+            android:name=".teste.OuvidoFalso"
+            android:exported="true"
+            android:label="Ouvido falso (teste)">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

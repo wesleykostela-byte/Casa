@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *    Broken (fluxo caiu depois do HTTP 200), Cancelled.
  * Docs: https://platform.claude.com/docs/en/build-with-claude/streaming e https://platform.claude.com/docs/en/api/errors
  */
-class AnthropicClient(private val apiKey: () -> String, private val base: String = "https://api.anthropic.com") {
+class AnthropicClient(private val apiKey: () -> String) {
 
     /** Erro definitivo, com texto pronto para o usuário. */
     class ApiError(msg: String) : Exception(msg)
@@ -196,6 +196,9 @@ class AnthropicClient(private val apiKey: () -> String, private val base: String
     }
 
     companion object {
+        /** Endereço da API. Só a versão de teste (debug, no emulador) troca, para falar com o Claude de mentira. */
+        @Volatile internal var base = "https://api.anthropic.com"
+
         const val VERSION = "2023-06-01"
         /** Tráfego mais recente que isso: o socket deve estar no pool; não pré-aquece de novo. */
         const val FRESH_MS = 20_000L
