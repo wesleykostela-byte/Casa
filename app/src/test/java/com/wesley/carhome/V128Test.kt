@@ -210,7 +210,7 @@ class V128Test {
         Brain.reload(app)
         Thread { Thread.sleep(700); turnOnTv(cfg, port) }.start()
         val r = Brain.doGate(close = false)
-        assertFalse(r, r.startsWith("Abrindo"))
+        assertTrue(r, r.contains("não veio a confirmação"))
         assertTrue("a TV voltou", PortaoCasa.waitReady(8_000L))
         Thread.sleep(500)
         assertEquals(1, t.pulses)

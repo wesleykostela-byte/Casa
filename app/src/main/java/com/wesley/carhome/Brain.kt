@@ -427,7 +427,7 @@ object Brain {
             if (e is GateMoved) return GATE_MOVED
             if (planExpired(e)) return PLAN_EXPIRED
             if (msg.contains("offline", true) || msg.contains("2001")) return "O módulo do portão está desconectado da internet."
-            if (commandSent && e is java.io.InterruptedIOException) {
+            if (maybeDone(e)) {
                 Registro.w("portão", "mandei o comando do sinal de luz, mas não veio a confirmação (${e.message})")
                 // v116 (auditoria USO2-02): pode ter acionado: conta como comando, como no doGate (as perguntas da chegada
                 // e da saída, a voz e outro par de sinais sabem que o portão acabou de ser mexido)
@@ -518,10 +518,7 @@ object Brain {
      */
     private fun lateHouse(e: Exception, close: () -> Boolean, block: (GateVia, String, Map<String, Any?>) -> String): String? {
         if (!PortaoCasa.configured || e is GateMoved) return null
-        // pode ter saído: nunca por outro caminho (recusado pela Tuya, ou sem conexão com ela, com certeza não saiu)
-        val sure = (e as? TuyaClient.TuyaException)?.refused == true || e is java.net.UnknownHostException || e is java.net.ConnectException
-        val out = commandSent && !sure
-        if (out) return null
+        if (maybeDone(e)) return null        // nunca por outro caminho
         if (!PortaoCasa.waitReady(LATE_HOUSE_MS)) return null
         Registro.i("portão", "a nuvem da Tuya falhou (${e.message}): tento pela TV de casa")
         commandSent = false
@@ -537,6 +534,13 @@ object Brain {
     }
 
     private const val LATE_HOUSE_MS = 4_000L
+
+    /**
+     * O comando saiu e não dá para saber se valeu: sem resposta, ou com um erro que não é recusa ("system error"). Recusado pela
+     * Tuya, ou sem conexão com ela, com certeza não acionou.
+     */
+    private fun maybeDone(e: Exception): Boolean = commandSent && (e as? TuyaClient.TuyaException)?.refused != true &&
+        e !is java.net.UnknownHostException && e !is java.net.ConnectException
 
     private fun doGateLocked(close: Boolean, origin: String): String {
         farCommand = false
@@ -634,7 +638,7 @@ object Brain {
             }
             // v85: o comando saiu e a resposta não veio (tempo esgotado no meio): pode ter acionado. Conta como comando,
             // para um "abre" repetido logo em seguida não apertar o botão de novo (o mesmo botão abre e fecha).
-            if (commandSent && e is java.io.InterruptedIOException) {
+            if (maybeDone(e)) {
                 Registro.w("portão", "mandei o comando, mas não veio a confirmação (${e.javaClass.simpleName}: ${e.message})")
                 markCommand(close)
                 return "Mandei o comando, mas não veio a confirmação. Confira o portão antes de pedir de novo."
