@@ -12,6 +12,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
+import com.wesley.nuvem.PortaoFio
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.text.SimpleDateFormat
@@ -35,6 +37,7 @@ class Vigia : Service() {
     private var wifi: WifiManager.WifiLock? = null
     private lateinit var aj: Ajustes
     private var ponte: Ponte? = null
+    private var doCarro: PortaoDoCarro? = null
     /** v6: as câmeras no site (o Claude, o banco, os avisos) e o vigia da câmera. */
     private var cameras: Cameras? = null
     private var olho: Olho? = null
@@ -49,6 +52,7 @@ class Vigia : Service() {
             } catch (e: Exception) { }
             garantirOlho()
             Direto.ligar(this@Vigia)
+            ligarPortaoDoCarro()
             cameras?.minuto()
             main.postDelayed(this, PERIODO_MS)
         }
@@ -66,6 +70,21 @@ class Vigia : Service() {
                 else "não consegui abrir a porta ${Ponte.DEFAULT_PORT}: $m",
             )
         }
+    }
+
+    /** v17: o portão atendendo o carro pelo Tailscale (se a porta estava ocupada, tenta de novo no próximo minuto). */
+    private fun ligarPortaoDoCarro() {
+        val c = doCarro ?: return
+        val estava = c.ligado
+        try {
+            c.ligar()
+        } catch (e: Exception) {
+            if (Estado.portaoDoCarro != "erro") Estado.evento("não consegui abrir a porta ${PortaoFio.PORTA} para o portão do carro: ${e.message}")
+            Estado.portaoDoCarro = "erro"
+            return
+        }
+        if (!estava) Estado.evento("o portão atende o carro na porta ${PortaoFio.PORTA}")
+        Estado.portaoDoCarro = "esperando"
     }
 
     override fun onCreate() {
@@ -104,6 +123,9 @@ class Vigia : Service() {
         ligarPonte()
         // v15: o portão direto pela rede de casa
         Direto.ligar(app)
+        // v17: e o carro chega nele pelo Tailscale
+        doCarro = PortaoDoCarro(Ajustes(app), { SystemClock.elapsedRealtime() })
+        ligarPortaoDoCarro()
         cameras = Cameras(app).also { c -> olho = Olho(app, c) }
         main.post(tique)
     }
@@ -138,6 +160,8 @@ class Vigia : Service() {
         olho = null
         cameras?.desligar()
         cameras = null
+        doCarro?.desligar()
+        doCarro = null
         Direto.desligar()
         ponte?.stop()
         ponte = null

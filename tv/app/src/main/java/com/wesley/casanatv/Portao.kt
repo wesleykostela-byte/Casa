@@ -1,5 +1,6 @@
 package com.wesley.casanatv
 
+import com.wesley.nuvem.PortaoFio
 import java.io.IOException
 import java.io.InterruptedIOException
 
@@ -66,6 +67,9 @@ class Portao(private val aj: Ajustes) {
     /** O fim de curso de aberto deste módulo nunca avisa; se ele nem vier na resposta, vale "desligado". */
     private fun posDireta(g: String, st: Map<String, Any?>): Pos =
         posGaren(asBool(st["${g}_fca"]), asBool(st["${g}_fcf"]) ?: (if (aj.portaoSensor == "normal") null else false))
+
+    /** v17: os valores de agora para o carro; o fim de curso de aberto, se o módulo não o mandou, vai como a tela da TV o lê. */
+    fun paraOCarro(): Map<String, Any?>? = direto()?.let { (g, st) -> completo(g, st, aj.portaoSensor) }
 
     /** O módulo está respondendo pela rede de casa e diz tudo o que preciso: ler não gasta consulta da nuvem. */
     fun temDireto(): Boolean = direto() != null
@@ -173,6 +177,11 @@ class Portao(private val aj: Ajustes) {
         }
     }
 
+    /** v17: um pulso pedido pelo carro ([PortaoDoCarro]): um comando de cada vez, com a tela da TV e o site. */
+    fun pulsarPeloCarro(codigo: String, valor: Boolean): PortaoFio.Resposta = synchronized(UM_POR_VEZ) {
+        pulsar(Direto.portao, codigo, valor) { ultimoComando = System.currentTimeMillis() }
+    }
+
     private fun acionarPelaNuvem(mostrado: Pos?): String {
         val t = tuya() ?: return "O portão ainda não foi configurado. Abra Configurar (botão ≡)."
         val id = aj.portaoId
@@ -248,6 +257,27 @@ class Portao(private val aj: Ajustes) {
         @Volatile var ultimoComando = 0L
             private set
 
+        /**
+         * v17: um pulso pela rede de casa, para o carro, que já olhou o estado e decidiu (se a ligação daqui não serve, ele vai
+         * pela nuvem dele). Pergunta ao módulo antes: [valor] só é um pulso se o botão está no valor contrário. Não vale aqui a
+         * espera entre dois comandos da tela da TV: o carro tem a dele, e "pediu de novo" é de propósito. [saiu] = o comando foi.
+         */
+        internal fun pulsar(d: PortaoDireto?, codigo: String, valor: Boolean, saiu: () -> Unit = {}): PortaoFio.Resposta {
+            fun nao(porque: String) = PortaoFio.Resposta(PortaoFio.Houve.NAO_SAIU, porque)
+            if (d == null || !d.vivo) return nao("a TV está sem ligação com o portão")
+            if (!d.atualizar(PortaoDoCarro.CONFERE_MS)) return nao("o módulo do portão não respondeu")
+            val atual = d.estado()?.get(codigo) as? Boolean ?: return nao("o módulo não diz o valor de $codigo")
+            if (atual == valor) return PortaoFio.Resposta(PortaoFio.Houve.MUDOU, "o portão acabou de ser acionado")
+            val confirmou = try {
+                d.mandar(codigo, valor, 3_000L)
+            } catch (e: IOException) {
+                return nao(e.message ?: "o comando não saiu")
+            }
+            saiu()
+            return if (confirmou) PortaoFio.Resposta(PortaoFio.Houve.CONFIRMOU)
+            else PortaoFio.Resposta(PortaoFio.Houve.SEM_CONFIRMAR, "o módulo não respondeu ao comando")
+        }
+
         /** v14: a última leitura boa, da tela ou do vigia: as duas leem o mesmo portão. */
         @Volatile var ultima: Info? = null
             private set
@@ -260,6 +290,9 @@ class Portao(private val aj: Ajustes) {
         }
 
         private val SENSORES = listOf("doorcontact_state", "door_state", "contact_state", "door_contact_state")
+
+        internal fun completo(g: String, st: Map<String, Any?>, sensor: String): Map<String, Any?> =
+            if (st["${g}_fcf"] is Boolean || sensor == "normal") st else st + ("${g}_fcf" to false)
 
         fun motivo(e: Exception): String {
             val m = e.message.orEmpty()

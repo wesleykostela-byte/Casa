@@ -22,6 +22,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.wesley.nuvem.EstadoCarro
 import com.wesley.nuvem.Firebase
+import com.wesley.nuvem.PortaoFio
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -973,6 +974,22 @@ class MainActivity : Activity() {
                     13f, if (Estado.ligada && ts != null) Cor.VERDE_TXT else Cor.LARANJA_TXT,
                 ),
                 LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(12) },
+            )
+            // v17: o carro no portão, pelo mesmo Tailscale
+            val doCarro = Estado.portaoDoCarro == "esperando" && ts != null && portao.temDireto()
+            status.addView(
+                ui.texto(
+                    "Portão pelo carro: " + when {
+                        !aj.portaoPronto -> "falta configurar a Tuya"
+                        Estado.portaoDoCarro == "erro" -> "a porta ${PortaoFio.PORTA} está ocupada"
+                        !portao.temDireto() -> "esperando a ligação direta com o portão"
+                        ts == null -> "esperando o Tailscale"
+                        Estado.carrosNoPortao > 0 -> "o carro está ligado agora"
+                        else -> "pronto" + (if (Estado.ultimoCarroNoPortao.isNotBlank()) " · o carro se ligou por último ${Estado.ultimoCarroNoPortao}" else " · o carro ainda não se ligou")
+                    },
+                    13f, if (doCarro) Cor.VERDE_TXT else Cor.LARANJA_TXT,
+                ),
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(4) },
             )
             // v6: o vigia da câmera e o site
             status.addView(

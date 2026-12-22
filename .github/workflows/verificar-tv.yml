@@ -1,0 +1,47 @@
+name: Verificar a TV (sem publicar)
+
+# Compila o app do Fire TV e roda os testes dele e os da biblioteca comum nos branches verificar-tv*. Não publica nada: quem publica
+# é o tv.yml, só no branch casa-na-tv (e este aqui não gasta o número de versão dele).
+on:
+  push:
+    branches: ["verificar-tv*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verificar-tv-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Compilar e testar o app da TV
+        run: ./gradlew -p tv :app:testDebugUnitTest :nuvem:testDebugUnitTest :app:assembleRelease --no-daemon --console=plain
+      - name: Conferir os avisos (Web Push)
+        run: |
+          python3 -m pip install --quiet "http_ece==1.2.3" "cryptography>=42"
+          python3 tv/conferir_webpush.py tv/app/build/webpush-vetor.json
+      - name: Resultado dos testes
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as E
+          t = f = 0
+          for x in glob.glob('tv/**/build/test-results/**/*.xml', recursive=True) + glob.glob('nuvem/build/test-results/**/*.xml', recursive=True):
+              r = E.parse(x).getroot(); t += int(r.get('tests', 0)); f += int(r.get('failures', 0)) + int(r.get('errors', 0))
+              for c in r.iter('testcase'):
+                  for e in list(c.findall('failure')) + list(c.findall('error')):
+                      print('FALHOU', c.get('classname'), c.get('name'), (e.get('message') or '')[:300])
+          print(f'{t} testes, {f} falhas')
+          PY

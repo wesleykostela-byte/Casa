@@ -14,6 +14,11 @@ object Estado {
     @Volatile var ligada = false
     @Volatile var conexoes = 0
     @Volatile var ultima = ""
+    /** v17: o portão para o carro: "esperando" (a porta está aberta), "erro" ou "" (ainda não ligou). */
+    @Volatile var portaoDoCarro = ""
+    /** v17: quantos carros estão conversando com o portão agora, e quando o último entrou. */
+    @Volatile var carrosNoPortao = 0
+    @Volatile var ultimoCarroNoPortao = ""
 
     private val eventos = ArrayDeque<String>()
     private val hora = SimpleDateFormat("HH:mm:ss", Locale.US)

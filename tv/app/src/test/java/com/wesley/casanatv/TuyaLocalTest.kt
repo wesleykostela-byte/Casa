@@ -7,11 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.DataInputStream
 import java.io.IOException
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -95,74 +91,6 @@ class TuyaLocalTest {
 
     // ---------- a ligação que fica de pé ----------
 
-    /** Um módulo de mentira da versão 3.3: guarda os valores, confirma os comandos e avisa as mudanças. */
-    private inner class Modulo : AutoCloseable {
-        val porta = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
-        val valores = java.util.concurrent.ConcurrentHashMap<Int, Boolean>(mapOf(1 to false, 101 to true, 102 to false))
-        val comandos = AtomicInteger()
-        @Volatile var responde = true
-        @Volatile private var cliente: Socket? = null
-
-        init {
-            Thread {
-                try {
-                    while (true) porta.accept().let { s -> cliente = s; Thread { atender(s) }.apply { isDaemon = true }.start() }
-                } catch (e: IOException) { }
-            }.apply { isDaemon = true }.start()
-        }
-
-        private fun json(d: Map<Int, Boolean>) = """{"devId":"$ID","dps":{${d.entries.joinToString(",") { "\"${it.key}\":${it.value}" }}}}"""
-        private fun mandar(s: Socket, seq: Int, cmd: Int, corpo: ByteArray) = synchronized(this) {
-            s.getOutputStream().write(TuyaQuadro.montar55(seq, cmd, ByteArray(4) + corpo))
-        }
-
-        fun mudar(dp: Int, v: Boolean) {
-            valores[dp] = v
-            cliente?.let { mandar(it, 0, TuyaQuadro.ESTADO, cab("3.3") + TuyaQuadro.ecb(true, chave, json(mapOf(dp to v)).toByteArray())) }
-        }
-
-        private fun atender(s: Socket) {
-            try {
-                val e = DataInputStream(s.getInputStream())
-                while (true) {
-                    val cabeca = ByteArray(16).also { e.readFully(it) }
-                    val corpo = ByteArray(java.nio.ByteBuffer.wrap(cabeca).getInt(12)).also { e.readFully(it) }
-                    val m = TuyaQuadro.abrir(cabeca + corpo, null)
-                    when (m.cmd) {
-                        TuyaQuadro.CONSULTA -> mandar(s, m.seq, m.cmd, TuyaQuadro.ecb(true, chave, json(valores).toByteArray()))
-                        TuyaQuadro.SINAL -> mandar(s, m.seq, m.cmd, ByteArray(0))
-                        TuyaQuadro.CONTROLE -> {
-                            comandos.incrementAndGet()
-                            if (!responde) continue
-                            mandar(s, m.seq, m.cmd, ByteArray(0))
-                            TuyaQuadro.dps(String(TuyaQuadro.ecb(false, chave, m.corpo.copyOfRange(15, m.corpo.size)))).forEach { (k, v) -> mudar(k, v as Boolean) }
-                        }
-                    }
-                }
-            } catch (e: Exception) { }
-        }
-
-        fun derrubar() = cliente?.close()
-        override fun close() {
-            porta.close()
-            cliente?.close()
-        }
-    }
-
-    private class CasaFalsa(var m: PortaoDireto.Modulo?) : PortaoDireto.Casa {
-        val perguntas = AtomicInteger()
-        override fun guardado() = m
-        override fun guardar(m: PortaoDireto.Modulo) {
-            this.m = m
-        }
-        override fun perguntar(): PortaoDireto.Modulo {
-            perguntas.incrementAndGet()
-            return PortaoDireto.Modulo(ID, CHAVE, mapOf("gate1" to 1, "gate1_fca" to 101, "gate1_fcf" to 102))
-        }
-        override fun escutar(id: String) = TuyaAchar.Anuncio(id, "127.0.0.1", "3.3")
-        override fun varrer() = emptyList<String>()
-    }
-
     private fun ate(f: () -> Boolean): Boolean {
         val fim = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < fim) {
@@ -174,7 +102,7 @@ class TuyaLocalTest {
 
     @Test
     fun aLigacaoFicaDePeEOComandoNuncaVaiDuasVezes() {
-        Modulo().use { mod ->
+        ModuloFalso().use { mod ->
             val casa = CasaFalsa(null)
             val d = PortaoDireto(casa, mod.porta.localPort)
             val mudancas = AtomicInteger()
@@ -218,8 +146,8 @@ class TuyaLocalTest {
     }
 
     companion object {
-        private const val CHAVE = "0123456789abcdef"
-        private const val ID = "bf0123456789abcdefghij"
+        private const val CHAVE = ModuloFalso.CHAVE
+        private const val ID = ModuloFalso.ID
         private const val PERGUNTA_33 = "000055aa000000070000000a00000088a582c52e5a14f42dc57e6b4371d0f789b02174601734b32067a7df69e7fdae03e064714545cf35869d3f50aa92d975720a426a5d54a482ce0e3fbd3bdbec4614e6abde0238b0d61fa0fb89beb937e431b02174601734b32067a7df69e7fdae0326a2faeb0707bc7681afe61becf0e9910efea48a0091daa595a3a780fe13bd0e72ea8f030000aa55"
         private const val COMANDO_33 = "000055aa000000080000000700000087332e33000000000000000000000000cf86245f80a43fd581e9f874f8bade170a426a5d54a482ce0e3fbd3bdbec4614e6abde0238b0d61fa0fb89beb937e431b02174601734b32067a7df69e7fdae0326a2faeb0707bc7681afe61becf0e9912125e1846bd4f824d1b2e468c239926631836d84bd28cb4b20619eb84882ca2adf28fd080000aa55"
         private const val COMANDO_34 = "000055aa000000090000000d000000746a2f4275da435008b5b5d1f2e19bf95d9fabc506b104548101bafb6638e0886b111a31a6bca5d2ed3f4dd5db46a47ad3472563a0fe8ddb6914321529740d6ae08e7ce1dafdf623cb20c0a8df8172887a1c0cb4e45eaae8351ec853f093923ec61290d7c4973db7227b699f53881469200000aa55"
