@@ -622,13 +622,17 @@ class LocalRouter(
         val ok = f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         })
-        if (ok && cursor in 0..text.length && cursor != text.length) {
-            f.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
-                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
-                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
-            })
-        }
+        if (ok) select(f, cursor, text.length)
         return ok
+    }
+
+    /** Põe o cursor onde estava, quando não é no fim. */
+    private fun select(f: AccessibilityNodeInfo, cursor: Int, length: Int) {
+        if (cursor !in 0 until length) return
+        f.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
+        })
     }
 
     /** Uma frase no modo ditado. Devolve (mensagem, falar). Sai do ditado quando for o caso. */
@@ -1070,11 +1074,11 @@ class LocalRouter(
         val query = q.replace(Regex("""^(?:o|a|os|as|por|sobre)\s+""", RegexOption.IGNORE_CASE), "")
         val pkg = foregroundPkg()
         if (pkg != null && !isLauncher(pkg) && actions.justLaunched() != Actions.HOME) {   // "tela inicial" e logo "pesquisa X": é no Google
-            searchField()?.let { actions.typeText(it, query, true); return done }
+            searchField()?.let { return if (actions.typeText(it, query, true)) done else null }
             for (t in listOf("pesquisar", "buscar", "pesquisa", "procurar", "search")) {
                 val h = pick(find(t))?.takeIf { it.score >= 88 } ?: continue
                 actions.tapNode(h.node); Thread.sleep(800)
-                searchField()?.let { actions.typeText(it, query, true); return done }
+                searchField()?.let { return if (actions.typeText(it, query, true)) done else null }
                 break
             }
             return null // o app aberto não tem busca óbvia: o Claude decide
@@ -1172,22 +1176,7 @@ class LocalRouter(
         val f = whenOpen(navBefore) { focusedEditable() } ?: return "Toque no campo onde quer escrever e diga de novo." to true
         if (f.isPassword || NodeGuard.isSecretField(f)) throw Guard.Blocked(Guard.SECRET_FIELD_MSG)
         val cur = currentText(f)
-        // Tela que ainda está abrindo aceita o texto e não guarda, ou guarda e apaga logo depois: confere e escreve de novo.
-        val justOpened = SystemClock.uptimeMillis() - lastWindowChangeAt() < 4_000
-        fun kept() = !f.refresh() || currentText(f) != cur
-        fun write(put: () -> Boolean): Boolean {
-            repeat(4) {
-                put()
-                if (waitFor(300, 60) { if (kept()) true else null } == true) {
-                    if (!justOpened) return true
-                    Thread.sleep(300)
-                    if (kept()) return true
-                }
-            }
-            JLog.i("LOCAL", "O campo não guardou o texto")
-            return false
-        }
-        if (cur.isEmpty()) { if (!write { actions.typeText(f, text, false) }) return null }
+        if (cur.isEmpty()) { if (!actions.typeText(f, text, false)) return null }      // não ficou no campo: o Claude olha a tela
         else {
             // escreve onde está o cursor (ou no fim), sem apagar o que já estava no campo
             val start = if (append) cur.length else f.textSelectionStart
@@ -1196,7 +1185,8 @@ class LocalRouter(
             val piece = if (atEnd) LiveText.glue(cur, text) else text
             val (txt, cursor) = if (piece.startsWith(".")) cur.trimEnd(' ').let { Dictation.insert(it, it.length, it.length, piece) }
                                 else Dictation.insert(cur, start, end, piece)
-            if (!write { setText(f, txt, cursor) }) return null
+            if (!actions.putText(f, txt)) return null
+            select(f, cursor, txt.length)
         }
         if (submit) { Thread.sleep(250); if (!pressSend()) enter(f) }
         return done

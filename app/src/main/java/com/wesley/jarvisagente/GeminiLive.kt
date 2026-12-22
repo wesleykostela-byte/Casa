@@ -107,6 +107,7 @@ class GeminiLive(
             resumeHandle = null; migrateWhenIdle = false; modelTalking = false
             lastActivityAt = now(); lastUserSpeechAt = 0L
             quietAfter = false; verdict = 0; waitingAudio.clear(); lastReq = ""; lastReqAt = 0L; lastCallAt = 0L; lastIgnoredKey = ""; headDone = ""
+            askedTextAt = 0L; calledInTurn = false
             cb.onState("conectando")
             conn = Conn(null).also { it.open() }
         }
@@ -226,6 +227,9 @@ class GeminiLive(
             if (!wasCurrent) return
             conn = null
         }
+        // Caiu no meio de uma fala: o fim do turno não vem mais (sem isto a música ficava baixa e a voz não desligava sozinha).
+        if (modelTalking) { modelTalking = false; playQueue.offer(Chunk(playGen, 0, EMPTY)) }
+        userLine.setLength(0); botLine.setLength(0); waitingAudio.clear(); verdict = 0
         // Setup recusado por campo opcional: tenta uma vez com o setup mínimo.
         if (!c.ready && !minimalSetup && code >= 0 && looksLikeSetupField(reason)) {
             JLog.i("GEMINI", "Setup recusado (${reason.take(120)}); conectando com o setup mínimo")
@@ -287,6 +291,7 @@ class GeminiLive(
             lastUserSpeechAt = now(); lastActivityAt = lastUserSpeechAt
             if (quietAfter && newSpeech()) { quietAfter = false; if (verdict == 0) releaseAudio() }
             userLine.append(it); cb.onUserText(userLine.toString().trim())
+            if (jobs.any { j -> j.waiting }) cb.onIncomplete(userLine.toString().trim())
         }
         sc.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let {
             // As marcações ("<!--no speech-->") às vezes chegam picadas: limpa a linha inteira.
@@ -296,6 +301,7 @@ class GeminiLive(
             if (shown.isNotEmpty() && !shown.startsWith("<") && verdict != 2 && !(quietAfter && verdict == 0)) cb.onAssistantText(shown)
         }
         if (sc.optBoolean("interrupted")) {
+            askedTextAt = 0                                    // o que se ouviu até aqui é só o começo da fala
             // Você começou a falar: corta a fala do Jarvis na hora (pausa já; o descarte do buffer é feito na thread de som).
             interruptPlayback()
             botLine.setLength(0)
@@ -316,7 +322,8 @@ class GeminiLive(
         }
         if (sc.optBoolean("turnComplete") || sc.optBoolean("interrupted")) {
             if (sc.optBoolean("turnComplete")) {
-                if (userLine.isNotBlank()) JLog.i("GEMINI", "Você: ${Guard.logHeard(userLine.toString().trim())}")
+                val heard = userLine.toString().trim()
+                if (heard.isNotEmpty()) JLog.i("GEMINI", "Você: ${Guard.logHeard(heard)}")
                 val said = clean(botLine.toString()).trim()
                 if (quietAfter && verdict == 0 && (said.isNotEmpty() || waitingAudio.isNotEmpty())) {
                     judge(said)
@@ -325,12 +332,32 @@ class GeminiLive(
                 if (said.isNotEmpty()) JLog.i("GEMINI", (if (verdict == 2) "Jarvis (calei: ninguém perguntou): " else "Jarvis: ") + said)
                 userLine.setLength(0); botLine.setLength(0)
                 waitingAudio.clear(); verdict = 0
+                if (heard.isNotEmpty()) {
+                    if (askedTextAt > 0 && now() - askedTextAt < 60_000 && !calledInTurn) LiveText.asText(heard)?.let { runAlone(it) }
+                    askedTextAt = 0
+                }
+                if (LiveText.asksText(said)) askedTextAt = now()
+                calledInTurn = false
             }
             modelTalking = false
             playQueue.offer(Chunk(playGen, 0, EMPTY))       // marca de fim de turno: devolve o foco quando a fila esvaziar
             if (jobs.none { !it.waiting }) cb.onState("ouvindo")
             if (migrateWhenIdle) migrate()
         }
+    }
+
+    /** Quando o Jarvis perguntou que texto escrever (0 = não perguntou): a próxima fala é o texto. */
+    private var askedTextAt = 0L
+    private var calledInTurn = false
+
+    /** O modelo perguntou, o usuário respondeu e o modelo não chamou a ferramenta: o app faz, sem chamada para responder. */
+    private fun runAlone(pedido: String) {
+        val c = conn ?: return
+        JLog.i("GEMINI", "Ele perguntou o que escrever e não usou a resposta: escrevo eu")
+        val job = Job("", "", pedido, Actions.normalize(pedido), c, now(), ++batchSeq)
+        job.answered.set(true)
+        cb.onState("agindo")
+        enqueue(job, pedido)
     }
 
     /** Decide se a fala que ninguém pediu pode sair (ver [quietAfter]). */
@@ -404,6 +431,7 @@ class GeminiLive(
             val args = call.optJSONObject("args") ?: JSONObject()
             var pedido = args.optString("pedido").trim()
             val gap = now() - meter.lastAt                       // quanto o Gemini levou para fechar a frase e chamar
+            calledInTurn = true
             JLog.i("GEMINI", "Ferramenta: $name" + (if (pedido.isEmpty()) "" else " \"${Guard.logHeard(pedido).take(200)}\"") +
                     (if (meter.lastAt > 0 && gap in 0..9_999) " ($gap ms depois da voz)" else ""))
             when (name) {
@@ -435,10 +463,12 @@ class GeminiLive(
                 jobs.remove(held)
             }
             // Repetido = mesmo pedido em andamento/acabado e o usuário não falou nada novo desde então.
+            // O microfone ouviu voz depois da última chamada: foi o usuário que pediu de novo, não o modelo que repetiu
+            // (que repete logo; falar de novo e o servidor fechar a frase leva mais de 1 s).
+            val spokeAgain = meter.lastAt > lastCallAt + 200 && now() - lastReqAt > 1_000
             val same = jobs.firstOrNull { it.key == key }
+                ?: jobs.firstOrNull { !spokeAgain && !it.waiting && it.batch != batch && lastUserSpeechAt <= it.createdAt && LiveText.sameAsk(key, it.key) }
             val lastStart = maxOf(lastReqAt, same?.createdAt ?: 0L)
-            // O microfone ouviu voz depois da última chamada: foi o usuário que pediu de novo, não o modelo que repetiu.
-            val spokeAgain = meter.lastAt > lastCallAt + 200
             // Mesmo pedido com outras palavras ("Abra meu e-mail" → "Abrir e-mail") logo em seguida: é o modelo repetindo.
             val paraphrase = key != lastReq && now() - lastReqAt < 4_000 && !spokeAgain && LiveText.sameAsk(key, lastReq)
             val again = (same != null || (key == lastReq && now() - lastReqAt < 60_000)) && lastUserSpeechAt <= lastStart &&
@@ -470,20 +500,25 @@ class GeminiLive(
                 JLog.i("GEMINI", "A frase parou no meio: espero o resto")
                 cb.onState("ouvindo"); cb.onIncomplete(pedido)
             } else cb.onState("agindo")
-            jobs.add(job)
-            lastCallAt = job.createdAt
-            lastIgnoredKey = ""
-            job.future = taskExec.submit {
-                if (job.superseded || job.waiting && !waitRest(job)) return@submit
-                job.running = true
-                val r = try { cb.runTask(run) } catch (e: InterruptedException) { null } catch (e: Exception) { ("Erro: ${e.message}") to true }
-                job.running = false
-                jobs.remove(job)
-                if (job.superseded || r == null) return@submit
-                lastReq = key; lastReqAt = now(); lastActivityAt = lastReqAt
-                answer(job, r.first.ifBlank { "feito" }, r.second)
-                if (jobs.isEmpty()) cb.onState(if (modelTalking) "falando" else "ouvindo")
-            }
+            enqueue(job, run)
+        }
+    }
+
+    /** Põe o pedido na fila (um de cada vez) e responde ao Gemini quando acabar. */
+    private fun enqueue(job: Job, run: String) {
+        jobs.add(job)
+        lastCallAt = job.createdAt
+        lastIgnoredKey = ""
+        job.future = taskExec.submit {
+            if (job.superseded || job.waiting && !waitRest(job)) return@submit
+            job.running = true
+            val r = try { cb.runTask(run) } catch (e: InterruptedException) { null } catch (e: Exception) { ("Erro: ${e.message}") to true }
+            job.running = false
+            jobs.remove(job)
+            if (job.superseded || r == null) return@submit
+            lastReq = job.key; lastReqAt = now(); lastActivityAt = lastReqAt
+            if (job.id.isNotEmpty()) answer(job, r.first.ifBlank { "feito" }, r.second) else if (r.second) cb.onAssistantText(r.first)
+            if (jobs.isEmpty()) cb.onState(if (modelTalking) "falando" else "ouvindo")
         }
     }
 
@@ -542,6 +577,7 @@ class GeminiLive(
         .setOnAudioFocusChangeListener { }
         .build()
     @Volatile private var ducking = false
+    @Volatile private var duckEndAt = 0L
     private val meter = VoiceMeter()
 
     private fun interruptPlayback() {
@@ -555,6 +591,7 @@ class GeminiLive(
     /** Abaixa a música do usuário enquanto o modelo fala (e devolve depois). */
     private fun duck(on: Boolean) {
         if (on == ducking) return
+        if (!on) duckEndAt = now()
         ducking = on
         try { if (on) am.requestAudioFocus(focusReq) else am.abandonAudioFocusRequest(focusReq) } catch (_: Exception) {}
     }
@@ -592,7 +629,8 @@ class GeminiLive(
             val n = try { rec.read(buf, 0, buf.size) } catch (_: Exception) { -1 }
             if (n < 0) { JLog.e("GEMINI", "Leitura do microfone falhou ($n)"); Thread { stop("O microfone parou.") }.start(); break }
             if (n == 0) continue
-            if (!holdMic) meter.feed(buf, n, now())
+            // com o Jarvis falando, o que o microfone ouve pode ser a voz dele
+            if (!holdMic && !ducking && now() - duckEndAt > 500) meter.feed(buf, n, now())
             val c = conn
             if (c != null && c.ready) {
                 // Microfone em espera enquanto a voz do aparelho fala algo privado (não vai para o Google).

@@ -72,15 +72,23 @@ object LiveText {
         // já veio inteira
         if (x.size > h.size && x.subList(0, h.size) == h) return next
         if (x.size > h.size && h.size >= 3 && h.count { it in x } * 10 >= h.size * 9) return next
+        val open = held.trim().trimEnd('.', ',', '…', '!', '?', ';', ':').trim()
+        // texto ditado em pedaços: "digita: Chego às oito e" + "acrescenta: levo o bolo"
+        if (TYPING.containsMatchIn(held)) TYPING.find(next)?.let { p ->
+            val more = next.substring(p.range.last + 1).trim()
+            if (more.isNotEmpty()) return "$open ${glue(open, more)}"
+        }
         // a palavra da emenda veio nas duas partes: "colocar o log para" + "para compartilhar"
         var k = minOf(h.size, x.size - 1, 4)
         while (k > 0 && h.subList(h.size - k, h.size) != x.subList(0, k)) k--
         val rest = if (k > 0) dropWords(next, k) else next.trim()
-        val all = held.trim().trimEnd('.', ',', '…', '!', '?', ';', ':').trim() + " " + rest
+        val all = "$open $rest"
         if (parse(all) != null) return all
         if (parse(next) != null && !fragment(next)) return next
         return all
     }
+
+    private val TYPING = Regex("""^\s*(?:digit(?:a|e|ar)|escrev(?:e|a|er)|acrescent(?:a|e|ar))(?:\s*:\s*|\s+)(?=\S)""", RegexOption.IGNORE_CASE)
 
     /** [done] já foi feito ("abre o WhatsApp e" …) e a chamada seguinte trouxe a frase inteira: devolve só o que falta. */
     fun without(done: String, ask: String): String {
@@ -127,6 +135,32 @@ object LiveText {
         return if (p.split(WS).size >= 3) ". $p" else p.replaceFirstChar { it.lowercaseChar() }
     }
 
+    // ------------------------------------------------------------------------------------------ resposta a "o que você quer que eu escreva?"
+
+    private val ASKS_TEXT = Regex("""\b(?:o\s+que|(?:qual|que)\s+(?:e\s+)?(?:o\s+|a\s+)?(?:texto|frase|mensagem))\b.*\b(?:escrev(?:a|er|esse)|digit(?:e|ar|asse)|acrescent(?:e|ar|asse))\b(.*)$""")
+    private val NEVER_MIND = Regex("""^(?:nada|deixa|esquece|cancela|nao|calma|espera|pera|perai|depois|ja\s+(?:falei|disse)|e\s+so\s+isso|so\s+isso|jarvis$)(?:\s|$)""")
+
+    /** O Jarvis perguntou que texto escrever no campo? ("O que você quer que eu escreva?"; não vale "…que eu escreva para a Maria?") */
+    fun asksText(said: String): Boolean {
+        val m = ASKS_TEXT.find(CommandParser.norm(said)) ?: return false
+        return !Regex("""\b(?:para|pra|pro|ao)\b""").containsMatchIn(m.groupValues[1])
+    }
+
+    /**
+     * A resposta a [asksText], como pedido, para quando o modelo não chama a ferramenta (log de 22/12: "O que você quer que eu
+     * escreva?" / "Está sendo digitado…" / "Estou aguardando seu próximo comando"). null = não é o texto ("nada", "deixa", "volta").
+     */
+    fun asText(heard: String): String? {
+        val t = heard.trim()
+        val n = CommandParser.norm(t)
+        if (n.isEmpty() || NEVER_MIND.containsMatchIn(n) || CommandParser.isStop(t) || CommandParser.isEndSession(t) || CommandParser.answer(t) != null) return null
+        if (TYPING.containsMatchIn(t)) return t
+        val c = parse(t)
+        if (c != null && c !is Cmd.Nop && c !is Cmd.Number && c !is Cmd.Calc) return null
+        // "que eu chego às oito", "um texto sobre férias": quem monta é o Claude
+        return if (parse("escreve $t") is Cmd.Type) "acrescenta: $t" else "escreve " + t.replaceFirstChar { it.lowercaseChar() }
+    }
+
     // ------------------------------------------------------------------------------------------ fala que não é para o usuário
 
     private val EN = setOf("i", "i'm", "the", "to", "for", "is", "are", "am", "was", "has", "have", "been", "and", "of", "this", "that", "it", "you",
@@ -160,12 +194,16 @@ object LiveText {
 
     // ------------------------------------------------------------------------------------------ pedido repetido
 
-    /** Mesma palavra em outra forma: "fecha"/"fechar"/"feche", "foto"/"fotos". */
-    private fun stem(w: String) = if (w.length >= 4) w.replace(ENDING, "") else w
-    private val ENDING = Regex("""(?:ar|er|ir|as|es|os|a|e|o|s)$""")
+    /** Mesma palavra em outra forma ("fecha"/"fechar"/"feche", "foto"/"fotos") ou verbo de mesmo sentido ("manda"/"envia"). */
+    private fun stem(w: String): String { val s = if (w.length >= 4) w.replace(ENDING, "") else w; return SYNONYM[s] ?: s }
+    private val ENDING = Regex("""(?:ando|endo|indo|ar|er|ir|as|es|os|a|e|o|s)$""")
+    private val SYNONYM = HashMap<String, String>().apply {
+        for (g in listOf("mand envi escrev digit acrescent complet diz fal avis", "pesquis procur busc ach", "mostr exib", "lig ativ", "aument sub", "abaix diminu reduz baix",
+            "toc reproduz")) { val l = g.split(' '); l.forEach { put(it, l[0]) } }
+    }
 
     private val FILLER = setOf("abra", "abre", "abrir", "abri", "meu", "minha", "o", "a", "os", "as", "de", "do", "da", "para", "pra",
-        "ai", "agora", "por", "favor", "me", "um", "uma", "e", "no", "na", "em", "aplicativo", "app", "jarvis", "pode", "voce")
+        "ai", "agora", "por", "favor", "me", "mim", "um", "uma", "e", "no", "na", "em", "aplicativo", "app", "jarvis", "pode", "voce", "pro", "ao")
 
     /** Verbos que mudam o sentido do pedido: "fecha o WhatsApp" logo depois de "abre o WhatsApp" é outro pedido. */
     private val UNDOING = Regex("""^(?:fech|sai|sair|saia|encerr|apag|exclu|delet|cancel|deslig|desativ|tir|remov|paus|volt|minimiz|cop|compartilh|instal|desinstal|bloque)""")
@@ -180,6 +218,8 @@ object LiveText {
         val x = wa.filter { it !in FILLER }.map(::stem).toSet()
         val y = wb.filter { it !in FILLER }.map(::stem).toSet()
         if (x.isEmpty() || y.isEmpty()) return false
+        // cada um fala de uma coisa que o outro não tem ("leite"/"pão", "às sete"/"às oito"): são dois pedidos
+        if ((x - y).isNotEmpty() && (y - x).isNotEmpty()) return false
         return x.intersect(y).size * 2 >= x.union(y).size
     }
 
@@ -216,6 +256,6 @@ class VoiceMeter {
         val rms = Math.sqrt(sum / samples)
         // o fundo desce na hora e sobe devagar (uns 20 s): as pausas entre palavras o mantêm baixo
         noise = if (rms < noise) maxOf(rms, 1.0) else noise + (rms - noise) * 0.002
-        if (rms > maxOf(250.0, noise * 3)) { if (++loud >= 3) lastAt = at } else loud = 0
+        if (rms > maxOf(120.0, noise * 3)) { if (++loud >= 3) lastAt = at } else loud = 0
     }
 }

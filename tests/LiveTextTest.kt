@@ -52,6 +52,9 @@ class LiveTextTest {
         assertEquals("pesquisa sobre fita de LED", LiveText.join("pesquisa sobre", "fita de LED"))
         assertEquals("coloca um alarme para as sete e meia", LiveText.join("coloca um alarme para as sete e", "meia"))
         assertEquals("digita vou chegar às oito horas", LiveText.join("digita vou chegar às", "oito horas"))
+        assertEquals("digita: Levo o bolo e chego às oito", LiveText.join("digita: Levo o bolo e", "acrescenta: Chego às oito"))
+        assertEquals("digita: Levo o bolo e chego às oito", LiveText.join("digita: Levo o bolo e", "digita: chego às oito"))
+        assertEquals("digita bom dia e envia", LiveText.join("digita bom dia e", "envia"))
         // a palavra da emenda veio nas duas partes
         assertEquals("manda para o Pedro que eu chego", LiveText.join("manda para o", "para o Pedro que eu chego"))
         // o Gemini mandou a frase inteira
@@ -108,6 +111,16 @@ class LiveTextTest {
         assertTrue(LiveText.sameAsk("abrir e mail", "abra meu e mail"))
         assertTrue(LiveText.sameAsk("fechar o whatsapp", "fecha o whatsapp"))
         assertTrue(LiveText.sameAsk("mandar a mensagem beleza para pedro", "manda mensagem beleza pro pedro"))
+        assertTrue(LiveText.sameAsk("enviar mensagem para pedro dizendo beleza", "manda mensagem beleza pro pedro"))
+        assertTrue(LiveText.sameAsk("digita esta sendo digitado pelo jarvis", "acrescenta esta sendo digitado pelo jarvis"))
+        assertTrue(LiveText.sameAsk("abre para mim o claude", "abrir claude"))
+        assertTrue(LiveText.sameAsk("pesquisa fita de led", "procurar por fita led"))
+        // a mesma ordem sobre outra coisa: são dois pedidos (o modelo às vezes separa "leite e pão" em duas chamadas)
+        assertFalse(LiveText.sameAsk("acrescenta leite na lista de compras", "acrescenta pao na lista de compras"))
+        assertFalse(LiveText.sameAsk("coloca um alarme para as sete", "coloca um alarme para as oito"))
+        assertFalse(LiveText.sameAsk("aumenta o volume em 20", "abaixa o volume em 20"))
+        assertFalse(LiveText.sameAsk("liga o wi fi", "liga o bluetooth"))
+        assertFalse(LiveText.sameAsk("manda beleza para pedro", "manda beleza para maria"))
         // parecidos nas palavras, contrários no sentido
         assertFalse(LiveText.sameAsk("fecha o whatsapp", "abre o whatsapp"))
         assertFalse(LiveText.sameAsk("para a musica", "toca a musica"))
@@ -116,6 +129,21 @@ class LiveTextTest {
     }
 
     // ---- medidor de voz
+
+    /** "O que você quer que eu escreva?" e a resposta, que o modelo às vezes não usa (log de 22/12 12:16:26). */
+    @Test
+    fun respostaAoQueEscrever() {
+        for (p in listOf("O que você quer que eu escreva?", "O que devo digitar?", "Qual texto você quer que eu digite?", "O que mais você quer que eu acrescente?",
+            "Certo. O que você gostaria que eu escrevesse no campo?")) assertTrue(p, LiveText.asksText(p))
+        for (p in listOf("O que você quer que eu escreva para a Maria?", "O que você digitou foi enviado.", "O que você quer abrir?", "Escrevi o texto.",
+            "Quer que eu escreva de novo?")) assertFalse(p, LiveText.asksText(p))
+        assertEquals("acrescenta: Está sendo digitado pelo Jarvis do tablet.", LiveText.asText("Está sendo digitado pelo Jarvis do tablet."))
+        assertEquals("acrescenta: Obrigado", LiveText.asText("Obrigado"))
+        assertEquals("escreve que eu chego às oito", LiveText.asText("Que eu chego às oito"))
+        assertEquals("escreve um texto sobre férias", LiveText.asText("Um texto sobre férias"))
+        assertEquals("escreve que eu chego tarde", LiveText.asText("escreve que eu chego tarde"))
+        for (f in listOf("nada", "Deixa pra lá", "não", "esquece", "para", "tchau", "volta", "abre o WhatsApp", "espera aí")) assertNull(f, LiveText.asText(f))
+    }
 
     private fun som(volume: Int, ms: Int = 40): ByteArray {
         val n = 16 * ms
@@ -162,9 +190,21 @@ class LiveTextTest {
         val m = VoiceMeter()
         var t = 1000L
         fun toca(volume: Int, vezes: Int) = repeat(vezes) { val b = som(volume); m.feed(b, b.size, t); t += 40 }
-        toca(500, 1500)                                 // 60 s de ruído constante
+        toca(300, 1500)                                 // 60 s de ruído constante
         val antes = m.lastAt
-        toca(500, 100)
+        toca(300, 100)
         assertEquals(antes, m.lastAt)
+    }
+
+    /** Falando baixo ou de longe, com o redutor de ruído do tablet (fundo perto de zero). */
+    @Test
+    fun vozBaixaTambemConta() {
+        val m = VoiceMeter()
+        var t = 1000L
+        fun toca(volume: Int, vezes: Int) = repeat(vezes) { val b = som(volume); m.feed(b, b.size, t); t += 40 }
+        toca(10, 50)
+        assertEquals(0L, m.lastAt)
+        toca(400, 25)
+        assertTrue(m.lastAt > 0)
     }
 }

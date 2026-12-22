@@ -154,8 +154,8 @@ class Actions(private val service: AccessibilityService) {
         if (target.isPassword) return false
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        val ok = setText(target, text)
-        if (submit) {
+        val ok = putText(target, text)
+        if (submit && ok) {
             Thread.sleep(250)
             target.refresh()
             target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
@@ -187,6 +187,32 @@ class Actions(private val service: AccessibilityService) {
             })
         }
         return true
+    }
+
+    /** Quando a última janela abriu ou fechou (uptime). Quem recebe os eventos da tela é o LocalRouter. */
+    @Volatile var windowAt: () -> Long = { 0L }
+
+    /**
+     * Troca o texto do campo por [value] e confere se ficou: tela que ainda está abrindo aceita o texto e não guarda, ou guarda e
+     * apaga logo depois, e o app respondia "feito" com o campo vazio. Tela trocada por outra depois de escrever conta como escrito.
+     */
+    fun putText(n: AccessibilityNodeInfo, value: String): Boolean {
+        fun shown() = if (n.isShowingHintText) "" else n.text?.toString().orEmpty()
+        n.refresh()
+        val before = shown()
+        if (value == before) return true
+        fun kept() = !n.refresh() || shown() != before
+        val opening = SystemClock.uptimeMillis() - windowAt() < 2_500
+        repeat(4) { i ->
+            setText(n, value)
+            var ok = kept()
+            val end = SystemClock.uptimeMillis() + 300
+            while (!ok && SystemClock.uptimeMillis() < end) { Thread.sleep(50); ok = kept() }
+            if (ok && opening) { Thread.sleep(300); ok = kept() }
+            if (ok) { if (i > 0) JLog.i("ACAO", "O campo só guardou o texto na ${i + 1}ª vez"); return true }
+        }
+        JLog.i("ACAO", "O campo não guardou o texto")
+        return false
     }
 
     private fun setText(n: AccessibilityNodeInfo, text: String): Boolean =

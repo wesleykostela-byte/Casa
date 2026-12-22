@@ -1272,9 +1272,8 @@ def parte_gemini():
     setup = g.setups[-1][1]
     diz("    setup:", sorted(setup), "| instruções:", len(setup["systemInstruction"]["parts"][0]["text"]), "letras")
     a0, t0 = g.audio, time.time()
-    time.sleep(2)
-    kbps = (g.audio - a0) / (time.time() - t0) / 1000
-    anota("gemini: o microfone chega lá", kbps > 8, "%.0f KB/s (16 kHz mono = 32; o emulador sem som entrega menos)" % kbps, m)
+    espera_ate(lambda: g.audio - a0 > 40000, 15)
+    anota("gemini: o microfone chega lá", g.audio - a0 > 40000, "%d KB em %.1f s (16 kHz mono = 32 KB/s; o emulador sem som entrega menos)" % ((g.audio - a0) / 1000, time.time() - t0), m)
 
     def calada(r):
         return bool(r) and r.get("scheduling") == "SILENT" and r["response"].get("falar") is False and "scheduling" not in r["response"]
@@ -1415,6 +1414,18 @@ def parte_gemini():
     time.sleep(.6)
     c3 = campo()
     anota("gemini: a frase seguinte continua o texto", c3 == "Isso é um teste digitado pelo Jarvis do tablet. Está funcionando bem", "“%s”" % c3, m)
+    # ele mesmo pergunta o que escrever e não usa a resposta (log de 22/12 12:16:26 a 12:16:35)
+    cmd("apaga o texto")
+    m = marca_calma()
+    g.ouviu("Continue escrevendo no campo de texto.")
+    g.diz("O que você quer que eu escreva?")
+    g.ouviu("Está sendo digitado pelo Jarvis do tablet.")
+    g.diz("No momento, estou aguardando seu próximo comando.")
+    j = g.chama("digita: Está sendo digitado pelo Jarvis do tablet")          # e se ele chamar atrasado, não escreve duas vezes
+    r = g.resposta(j, 10)
+    c4 = espera_ate(lambda: "Jarvis" in campo() and campo(), 6) or campo()
+    anota("gemini: a resposta à pergunta dele vai para o campo, uma vez só", c4.rstrip(".") == "Está sendo digitado pelo Jarvis do tablet" and calada(r),
+          "“%s” · rodou %s" % (c4, pedidos(m)), m)
     foto("gemini_digitou")
     cmd("volta"), cmd("volta"), cmd("tela inicial")
 

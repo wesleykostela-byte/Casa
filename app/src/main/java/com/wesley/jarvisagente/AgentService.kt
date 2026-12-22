@@ -78,6 +78,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         reader = ScreenReader(this) { prefs.protectApps }
         actions = Actions(this)
         router = LocalRouter(this, actions, prefs, this, this) { overlay.hideStatus(); overlay.clearHighlight(); overlay.clearMarks(); overlay.hideBubbleFor(1500) }
+        actions.windowAt = { router.lastWindowChangeAt() }
         // [A6b] Trava: pergunta pela interface real (this); o ClaudeAgent recebe a interface "embrulhada", que registra
         // as perguntas do próprio modelo (ask_user) para não perguntar duas vezes a mesma coisa.
         gate = GuardGate(this, prefs, this, live = { live.isActive }, protectApps = { prefs.protectApps },
