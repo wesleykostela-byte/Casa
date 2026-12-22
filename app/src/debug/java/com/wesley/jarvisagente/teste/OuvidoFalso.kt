@@ -14,7 +14,7 @@ import org.json.JSONObject
 /**
  * Um reconhecedor de voz de mentira para o emulador (só na versão debug). O roteiro manda a fala como uma lista de eventos
  * no tempo, do jeito que o reconhecedor do Google entrega: [[0,"p","abre"],[250,"p","abre o relógio"],[1100,"f","abre o relógio"]]
- * (p = parcial, f = final, x = código de erro). Serve para testar a escuta contínua, o começo antecipado e os erros de ponta
+ * (p = parcial, f = final, x = código de erro; o final aceita outras hipóteses depois da primeira). Serve para testar a escuta contínua, o começo antecipado e os erros de ponta
  * a ponta, pelo mesmo SpeechRecognizer do Android que o app usa.
  */
 class OuvidoFalso : RecognitionService() {
@@ -77,8 +77,8 @@ class OuvidoFalso : RecognitionService() {
                 val ultimo = i == fala.length() - 1
                 main.postDelayed({
                     if (!s.viva) { if (ultimo) log("OUVIDO fala perdida (sessão cancelada)"); return@postDelayed }
-                    val txt = e.optString(2)
-                    val b = Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(txt)) }
+                    val lista = ArrayList<String>(); for (k in 2 until e.length()) lista.add(e.optString(k))
+                    val b = Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, lista) }
                     when (e.getString(1)) {
                         "p" -> falha { s.cb.partialResults(b) }
                         "f" -> {

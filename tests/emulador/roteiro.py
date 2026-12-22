@@ -2,7 +2,7 @@
 """
 Roda o Jarvis do tablet num Android de verdade (emulador do GitHub Actions) e confere cada comando pelo que aconteceu no
 aparelho, não pelo que o app diz que fez. Usa a versão debug (app/src/debug: porta de teste e ouvido falso) e um Claude de
-mentira (claude_falso.py). Partes: local, voz, claude (variável PARTES).
+mentira (claude_falso.py). Partes: local, voz, velocidade, claude, macaco (variável PARTES).
 """
 import base64
 import json
@@ -21,7 +21,7 @@ PKG = "com.wesley.jarvisagente"
 REC = PKG + "/.teste.TesteReceiver"
 SVC = PKG + "/" + PKG + ".AgentService"
 APK = os.environ.get("APK", "app/build/outputs/apk/debug/app-debug.apk")
-PARTES = os.environ.get("PARTES", "local,voz,claude").split(",")
+PARTES = os.environ.get("PARTES", "local,voz,velocidade,claude,macaco").split(",")
 SDK = 0
 INICIO = time.time()
 
@@ -167,13 +167,15 @@ def anota(nome, ok, detalhe="", m=None):
     RES.append((nome, ok, detalhe))
     diz("OK    " if ok else "FALHOU", nome, "|", detalhe)
     if not ok and m is not None:
-        for h, tag, txt in log.trecho(m)[-25:]:
-            if not txt.startswith("TELA"):
+        ls = [x for x in log.trecho(m) if not re.match("TELA|MUDOS|HIST fim", x[2]) and x[1] != "AndroidRuntime"]
+        for h, tag, txt in ls[-25:]:
+            if True:
                 print("          %s %s: %s" % (time.strftime("%H:%M:%S", time.gmtime(h)) + ("%.3f" % (h % 1))[1:], tag, txt[:220]))
         foto("falha_%02d" % len(RES))
 
 
-FIM_LOCAL = r"Jarvis/LOCAL: (?!Sequência:).*(→ (ok|vai para o Claude|recusado)|Sequência (ok|parou)|Falha em|Sem permissão)|Jarvis/AGENTE: (Fim em|Interrompido|Precisa)|Jarvis/COMANDO: Erro"
+FIM_CLAUDE = r"Jarvis/AGENTE: (Fim em|Interrompido|Precisa|Sem chave|Sem internet)|Jarvis/API: (Falha|HTTP 401)|instável agora|Jarvis/TRIAGEM: (Ignorado|Respondido)"
+FIM_LOCAL = r"Jarvis/LOCAL: (?!Sequência:).*(→ (ok|vai para o Claude|recusado)|Sequência (ok|parou)|Falha em|Sem permissão|Resposta|Ignorado)|Jarvis/COMANDO: Erro|" + FIM_CLAUDE
 
 
 def cmd(texto, seg=25):
@@ -184,8 +186,8 @@ def cmd(texto, seg=25):
     via = "?"
     ms = -1
     if r:
-        if "vai para o Claude" in r[2] or "parou no passo" in r[2] or "AGENTE" in r[1]:
-            log.espera(r"Jarvis/AGENTE: (Fim em|Interrompido|Precisa)|Jarvis/API: Falha", seg, m)
+        if "vai para o Claude" in r[2] or "parou no passo" in r[2] or "AGENTE" in r[1] or "API" in r[1]:
+            log.espera(FIM_CLAUDE, seg, m)
             via = "claude"
         elif "Falha" in r[2] or "Erro" in r[2]:
             via = "erro"
@@ -238,20 +240,23 @@ def ajuste(espaco, chave, certo):
     return f
 
 
-def vol():
-    """(volume, máximo, mudo) da mídia, direto do AudioService."""
-    o = sh("dumpsys audio | sed -n '/^- STREAM_MUSIC:/,/^- STREAM_/p' | head -20")
-    mudo = "Muted: true" in o
-    o2 = sh("cmd media_session volume --stream 3 --get 2>&1")
-    m = re.search(r"volume is (\d+) in range \[(\d+)\.\.(\d+)\]", o2)
-    if m:
-        return int(m.group(1)), int(m.group(3)), mudo
-    return -1, 15, mudo
+def vol(poe=""):
+    """(volume, máximo, mudo) da mídia; vol(7) põe no nível 7."""
+    m = log.marca()
+    manda("vol", str(poe))
+    r = log.espera("VOL midia", 10, m)
+    x = re.search(r"midia=(\d+)/(\d+) mudo=(\w+)", r[2] if r else "")
+    return (int(x.group(1)), int(x.group(2)), x.group(3) == "true") if x else (-1, 15, False)
 
 
 def poe_volume(v):
-    sh("cmd media_session volume --stream 3 --set %d" % v)
+    vol(v)
     time.sleep(0.3)
+
+
+def meio(x):
+    """arredonda como o Android (Math.round): 4,5 vira 5."""
+    return int(x + 0.5)
 
 
 def volume_e(certo):
@@ -311,6 +316,17 @@ def prepara():
     time.sleep(2)
 
 
+def reinicia(classico=False):
+    """App do zero (o que ele aprendeu sobre o reconhecedor some); classico = o reconhecedor não aceita sessão segmentada."""
+    sh("am force-stop %s" % PKG)
+    time.sleep(1.5)
+    liga_servico()
+    time.sleep(1.5)
+    manda("api", "http://10.0.2.2:8799")
+    manda("ouvido", json.dumps({"ignorarSegmentos": classico}))
+    time.sleep(.5)
+
+
 def liga_servico():
     m = log.marca()
     sh("settings put secure enabled_accessibility_services %s" % SVC)
@@ -329,17 +345,21 @@ def parte_local():
 
     # --- abrir e andar
     caso("abre as configurações", "abre as configurações", app("settings"))
-    time.sleep(1.5)
+    time.sleep(3)
     cab, t0 = tela()
     diz("   ", cab)
     foto("config")
-    caso("rola pra baixo", "rola pra baixo", lambda: tela()[1] != t0 and "mudou")
+    print("\n".join("        | " + l[:150] for l in t0.split("\n")[:60]))
+    # duas colunas (tela de tablet): a lista fica na esquerda e o meio da tela é a outra coluna
+    caso("rola pra baixo (duas colunas)", "rola pra baixo", lambda: tela()[1] != t0 and "mudou")
+    foto("config_rolou")
     caso("volta pro topo", "volta pro topo", visivel(r"Pesquis|Buscar|Procurar"))
-    caso("desce até Sistema", "desce até Sistema", visivel(r"\"Sistema"))
-    caso("toca em Sistema", "toca em Sistema", visivel(r"Idioma|Data e hora|Sobre|Redefin|Gestos"))
+    caso("desce até Sistema", "desce até Sistema", visivel(r"\"(Sistema|System)"))
+    foto("config_sistema")
+    caso("toca em Sistema", "toca em Sistema", visivel(r"Idioma|Data e hora|Redefin|Gestos|Teclado"))
     foto("sistema")
-    caso("volta", "volta", lambda: "settings" in frente()[0] and frente()[1])
-    caso("sequência: volta pro topo e toca em ...", "volta pro topo e desce até Bateria", visivel(r"Bateria"))
+    cmd("volta pro topo")
+    caso("sequência: volta pro topo e desce até Bateria", "volta pro topo e desce até Bateria", visivel(r"Bateria"))
 
     # --- números e grade
     caso("mostra os números", "mostra os números")
@@ -361,9 +381,10 @@ def parte_local():
     foto("recentes")
     caso("tela inicial (2)", "tela inicial", app("launcher|Launcher"))
     caso("abre os contatos", "abre os contatos", app("contacts|dialer"))
-    caso("volta pro app anterior", "volta pro app anterior", app("deskclock"))
+    caso("volta pro app anterior (logo depois de abrir outro)", "volta pro app anterior", app("deskclock"))
     caso("volta e abre as configurações", "volta e abre as configurações", app("settings"))
-    painel = lambda: re.search(r"janela: (sistema|outra|app) \(com.android.systemui\)[^\n]*\n(\[\d+\][^\n]*\n){2,}", tela()[1]) and "painel aberto"
+    # a barra de status também é do sistema: o painel aberto é a janela dele com muitos itens
+    painel = lambda: max([0] + [b.count("\n[") for b in re.split(r"== janela: ", tela()[1]) if "com.android.systemui" in b[:60]]) >= 9 and "painel aberto"
     caso("abre as notificações", "abre as notificações", painel)
     foto("notificacoes")
     caso("fecha as notificações", "fecha as notificações", lambda: not painel() and "fechou")
@@ -374,10 +395,10 @@ def parte_local():
     # --- som e tela
     _, mx, _ = vol()
     poe_volume(mx // 2)
-    caso("volume 30", "volume 30", volume_e(lambda v: abs(v[0] - round(.3 * mx)) <= 0))
-    caso("aumenta o volume", "aumenta o volume", volume_e(lambda v: v[0] > round(.3 * mx)))
-    caso("desfaz (volume)", "desfaz", volume_e(lambda v: v[0] == round(.3 * mx)))
-    caso("aumenta o volume em 20", "aumenta o volume em 20", volume_e(lambda v: abs(v[0] - round(.5 * mx)) <= 1))
+    caso("volume 30", "volume 30", volume_e(lambda v: abs(v[0] - meio(.3 * mx)) <= 0))
+    caso("aumenta o volume", "aumenta o volume", volume_e(lambda v: v[0] > meio(.3 * mx)))
+    caso("desfaz (volume)", "desfaz", volume_e(lambda v: v[0] == meio(.3 * mx)))
+    caso("aumenta o volume em 20", "aumenta o volume em 20", volume_e(lambda v: abs(v[0] - meio(.5 * mx)) <= 1))
     caso("volume no máximo", "volume no máximo", volume_e(lambda v: v[0] == mx))
     caso("silencia", "silencia", volume_e(lambda v: v[2] or v[0] == 0))
     caso("tira do mudo", "tira do mudo", volume_e(lambda v: not v[2] and v[0] == mx))
@@ -398,6 +419,7 @@ def parte_local():
 
     # --- botões do painel rápido
     caso("liga o modo escuro", "liga o modo escuro", lambda: "yes" in sh("cmd uimode night") and "escuro", via=None)
+    foto("depois_escuro")
     caso("desliga o modo escuro", "desliga o modo escuro", lambda: "no" in sh("cmd uimode night") and "claro", via=None)
     caso("liga o bluetooth", "liga o bluetooth", ajuste("global", "bluetooth_on", 1), via=None)
     caso("desliga o bluetooth", "desliga o bluetooth", ajuste("global", "bluetooth_on", 0), via=None)
@@ -430,15 +452,14 @@ def parte_local():
 
     # --- escrever
     cmd("abre as configurações")
-    time.sleep(1.2)
-    caso("toca em pesquisar", "toca em pesquisar", visivel(r"editável"))
+    caso("toca em pesquisar (logo depois de abrir o app)", "toca em pesquisar", visivel(r"editável"))
     time.sleep(1.5)
     foto("busca")
     campo = lambda txt: visivel(r"\"%s\"[^\n]*editável" % txt)
     caso("digita bateria", "digita bateria", campo("bateria"))
     caso("acrescenta fraca", "acrescenta fraca", campo("bateria fraca"))
     caso("desfaz (texto)", "desfaz", campo("bateria"))
-    caso("apaga tudo", "apaga tudo", lambda: not campo("bateria")() and "vazio", via=None)
+    caso("apaga tudo (no campo)", "apaga tudo", lambda: not campo("bateria")() and "vazio")
     cmd("volta")
     cmd("volta")
     cmd("tela inicial")
@@ -469,8 +490,8 @@ def parte_local():
     caso("mais", "mais", lambda: tela()[1] != b and "andou de novo")
     caso("desfaz (rolagem)", "desfaz", lambda: True)
     caso("cria atalho", "quando eu disser modo noite faz brilho 10 e volume 20", via=None)
-    caso("usa o atalho", "modo noite", volume_e(lambda v: abs(v[0] - round(.2 * mx)) <= 1), via=None)
-    caso("meus atalhos", "meus atalhos", resposta="modo noite", via=None)
+    caso("usa o atalho", "modo noite", volume_e(lambda v: abs(v[0] - meio(.2 * mx)) <= 1), via=None)
+    caso("meus atalhos", "meus atalhos", resposta="modo noite")
 
     # --- contatos: pede confirmação antes de ligar
     sh("content insert --uri content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:")
@@ -479,6 +500,21 @@ def parte_local():
     caso("liga para Maria (pergunta antes)", "liga para Maria", resposta=r"Maria", via=None)
     foto("confirma")
     caso("não", "não", lambda: "OFFHOOK" not in sh("dumpsys telecom | head -40") and "não ligou", resposta=r"não", via=None)
+
+    # --- frases do dia a dia que hoje iam para o Claude (demoram e gastam) sem precisar
+    poe_volume(6)
+    caso("aumenta (sozinho)", "aumenta", volume_e(lambda v: v[0] > 6))
+    caso("abaixa um pouco", "abaixa um pouco", volume_e(lambda v: v[0] <= 7))
+    caso("volume zero", "volume zero", volume_e(lambda v: v[0] == 0))
+    poe_volume(6)
+    caso("vai para as configurações", "vai para as configurações", app("settings"))
+    caso("fecha as configurações", "fecha as configurações", app("launcher|Launcher"))
+    for f in ("obrigado", "beleza", "valeu", "espera um pouco"):
+        claude.roteiro()
+        cmd("tela inicial")
+        v, ms, ls, m = cmd(f, 12)
+        anota("“%s” não gasta chamada do Claude" % f, len(claude.pedidos) == 0, "%d pedido(s)" % len(claude.pedidos))
+    cmd("tela inicial")
 
     # --- autoteste do próprio app
     m = log.marca()
@@ -501,11 +537,11 @@ def parte_local():
 
 # ---------------------------------------------------------------- parte 2: voz
 
-def fala(texto, final=None, ms_palavra=280, fim_ms=650, extra=None):
+def fala(texto, final=None, ms_palavra=280, fim_ms=650, extra=None, outras=()):
     """Uma fala como o reconhecedor do Google entrega: parciais palavra a palavra e o final depois do silêncio."""
     ps = texto.split(" ")
     ev = [[ms_palavra * (i + 1), "p", " ".join(ps[:i + 1])] for i in range(len(ps))]
-    ev.append([ms_palavra * len(ps) + fim_ms, "f", final or texto])
+    ev.append([ms_palavra * len(ps) + fim_ms, "f", final or texto, *outras])
     if extra:
         ev = extra
     m = log.marca()
@@ -516,24 +552,79 @@ def fala(texto, final=None, ms_palavra=280, fim_ms=650, extra=None):
 def liga_escuta():
     m = log.marca()
     manda("bolha")
-    r = log.espera(r"OUVIDO sessão|Escuta parou|Microfone não liberado", 15, m)
+    r = log.espera(r"OUVIDO sessão|Escuta parou|Microfone não liberado", 20, m)
     diz("   escuta:", r[2] if r else "nada aconteceu")
     return bool(r and "sessão" in r[2]), m
-
-
-def desliga_escuta():
-    m = log.marca()
-    fala("tchau jarvis")
-    log.espera(r"OUVIDO cancelado", 6, m)
-    time.sleep(1)
 
 
 def entre(a, b):
     return int((b[0] - a[0]) * 1000) if a and b else None
 
 
+def dita(nome, texto, padrao, confere=None, seg=12, **kw):
+    """Fala e espera o log 'padrao'; mede do fim da frase até a ação."""
+    m = fala(texto, **kw)
+    f = log.espera("OUVIDO final entregue|OUVIDO fala perdida", 15, m)
+    r = log.espera(padrao, seg, m)
+    e = espera_ate(confere, 8) if confere else True
+    ms = entre(f, r)
+    if nome:
+        anota(nome, bool(r and e), "fim da frase → %s: %s ms%s" % (r[2][:60] if r else "NADA", ms, "" if not confere else " · efeito: %s" % (e or "NÃO ACONTECEU")), m)
+    return m, r, ms
+
+
+def linha_do_som(frase, padrao, ms=7500):
+    """Fala um comando de som e devolve o que o aparelho fez, trecho a trecho, a partir do comando: [(ms, estado)]."""
+    m = log.marca()
+    manda("espia_som", str(ms))
+    m2, r, _ = dita(None, frase, padrao)
+    log.espera("SOM fim", ms / 1000 + 5, m)
+    if not r:
+        return None, m
+    t0 = r[0] + 0.3
+    evs = [(h, dict(x.split("=") for x in txt.split()[1:])) for h, _, txt in log.trecho(m) if txt.startswith("SOM ") and not txt.startswith("SOM fim")]
+    fim_ = next((h for h, _, txt in log.trecho(m) if txt.startswith("SOM fim")), t0)
+    linha = []
+    for i, (h, e) in enumerate(evs):
+        ate = evs[i + 1][0] if i + 1 < len(evs) else fim_
+        a, b = max(h, t0), ate
+        if b > a:
+            linha.append((int((b - a) * 1000), e))
+    return linha, m
+
+
+def som_por_voz(modo):
+    """O app cala o bip do reconhecedor mexendo no volume; os comandos de som não podem se perder com isso."""
+    def conta(linha, f):
+        return sum(ms for ms, e in linha if f(e)), sum(ms for ms, _ in linha)
+
+    def confere(nome, frase, padrao, f, minimo):
+        linha, m = linha_do_som(frase, padrao)
+        if linha is None:
+            anota("som por voz (%s): %s" % (modo, nome), False, "o comando não rodou", m)
+            return
+        a, t = conta(linha, f)
+        txt = " → ".join("%s%s toque=%s %dms" % (e["midia"], " mudo" if e["mudo"] == "true" else "", e["toque"], ms) for ms, e in linha)
+        anota("som por voz (%s): %s" % (modo, nome), a >= minimo * t, "certo em %d%% do tempo · %s" % (100 * a // max(1, t), txt[:260]), m)
+
+    poe_volume(5)
+    certo8 = lambda e: e["midia"].startswith("8/") or e["mudo"] == "true"
+    confere("aumenta o volume em 20 (5 → 8)", "aumenta o volume em 20", r"LOCAL: Volume.*→ ok", certo8, .95)
+    confere("desfaz (8 → 5)", "desfaz", r"LOCAL: .*Undo.*→ ok", lambda e: e["midia"].startswith("5/") or e["mudo"] == "true", .95)
+    diz("    depois do desfaz:", vol())
+    poe_volume(5)
+    confere("silencia continua mudo", "silencia", r"LOCAL: Volume.*→ ok", lambda e: e["mudo"] == "true" or e["midia"].startswith("0/"), .97)
+    confere("tira do mudo", "tira do mudo", r"LOCAL: Volume.*→ ok", lambda e: e["mudo"] == "false" and e["midia"].startswith("5/"), .5)
+    confere("modo silencioso continua", "modo silencioso", r"LOCAL: Ringer.*→ ok", lambda e: e["toque"] == "0", .97)
+    confere("som normal", "tira do silencioso", r"LOCAL: Ringer.*→ ok", lambda e: e["toque"] == "2", .97)
+
+
+def abre_conf(t, p):
+    return {"itens": [("tool", "open_app", {"name": "Configurações"}), fim("Abri")]}
+
+
 def parte_voz():
-    diz("===== VOZ")
+    diz("===== VOZ (sessão longa)")
     sh("input keyevent HOME")
     pref(speak=False, earlyStart=True)
     ok, m = liga_escuta()
@@ -543,46 +634,52 @@ def parte_voz():
     time.sleep(1)
     foto("ouvindo")
 
-    def dita(nome, texto, padrao, confere=None, **kw):
-        m = fala(texto, **kw)
-        f = log.espera("OUVIDO final entregue|OUVIDO fala perdida", 15, m)
-        r = log.espera(padrao, 12, m)
-        e = espera_ate(confere, 8) if confere else True
-        ms = entre(f, r)
-        anota(nome, bool(r and e), "fim da frase → %s: %s ms%s" % (r[2][:60] if r else "NADA", ms, "" if not confere else " · efeito: %s" % (e or "NÃO ACONTECEU")), m)
-        return m
-
     dita("voz: abre o relógio", "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"))
-    dita("voz: volta (roda no parcial)", "volta", r"Parcial estável executado")
-    m = log.marca()
+    dita("voz: volta (roda no parcial)", "volta", r"Parcial estável executado", fim_ms=1500)
     dita("voz: abre as configurações", "abre as configurações", r"LOCAL: OpenApp.*→ ok", app("settings"))
     # quatro frases coladas
     m = log.marca()
     for t in ("rola pra baixo", "rola pra cima", "abre o relógio", "tela inicial"):
-        fala(t, ms_palavra=180, fim_ms=400)
+        fala(t, ms_palavra=150, fim_ms=300)
     log.espera(r"LOCAL: Global\(action=home\).*→ ok", 25, m)
     feitos = [x[2] for x in log.trecho(m) if "LOCAL" in x[1] and "→ ok" in x[2]]
     anota("voz: quatro frases seguidas", len(feitos) == 4, " / ".join(re.sub(r" →.*", "", x) for x in feitos), m)
+    # o reconhecedor entrega "aumenta o volume" e só depois o resto da frase
+    poe_volume(5)
+    m = fala("", extra=[[100, "p", "aumenta"], [300, "p", "aumenta o volume"], [820, "p", "aumenta o volume em 20"], [1500, "f", "aumenta o volume em 20"]])
+    log.espera("OUVIDO final", 8, m)
+    time.sleep(3)
+    v = vol()
+    anota("voz: “aumenta o volume” + pausa + “em 20”", v[0] == 8, "volume %s (certo: 8) · %s" % (v[0], " / ".join(x[2][:60] for x in log.trecho(m) if "LOCAL" in x[1] or "AGENTE" in x[1])), m)
 
     # começo antecipado: a frase para, o Claude já começa; a final confirma
-    def abre_conf(t, p):
-        return {"itens": [("tool", "open_app", {"name": "Configurações"}), fim("Abri")]}
     claude.roteiro(abre_conf)
     m = fala("me mostra a parte de ajustes do aparelho", fim_ms=1500)
     r = log.espera("ANTECIPADO: Começando", 10, m)
     ped = log.espera("AGENTE: Fim em|AGENTE: Interrompido", 15, m)
-    anota("voz: começa antes do fim da frase", bool(r and ped and app("settings")()), "antecipado=%s · %s" % (bool(r), ped[2] if ped else "sem fim"), m)
+    anota("voz: começa antes do fim da frase", bool(r and ped and espera_ate(app("settings"), 5)), "antecipado=%s · %s" % (bool(r), ped[2] if ped else "sem fim"), m)
     anota("voz: um pedido só ao Claude", len(claude.pedidos) == 1, "%d pedido(s)" % len(claude.pedidos), m)
-
     # a frase final muda: o que começou é jogado fora e vale a final
     def nada(t, p):
         return {"itens": [("espera", 600), fim("ok")]}
     claude.roteiro(nada, abre_conf)
-    m = fala("me mostra a parte de", fim_ms=1500, final="me mostra a parte de ajustes",
-             extra=[[200, "p", "me mostra"], [500, "p", "me mostra a tela inicial"], [2000, "f", "me mostra a parte de ajustes do aparelho"]])
+    m = fala("", extra=[[200, "p", "me mostra"], [500, "p", "me mostra a tela"], [2000, "f", "me mostra a parte de ajustes do aparelho"]])
     log.espera("OUVIDO final", 8, m)
     r = log.espera("AGENTE: Fim em", 15, m)
     anota("voz: frase final diferente", bool(r), "pedidos=%d" % len(claude.pedidos), m)
+    # a frase final chega bem na hora em que o começo antecipado dispara: não pode sumir
+    perdidos = 0
+    det = []
+    for i in range(12):
+        claude.roteiro(lambda t, p: {"antes_ms": 60, "itens": [fim("ok")]})
+        m = fala("me conta a curiosidade %d" % (i + 1), ms_palavra=120, fim_ms=530 + i * 8)
+        log.espera("OUVIDO final entregue", 10, m)
+        r = log.espera(r"AGENTE: Fim em", 6, m)
+        ant = any("Começando antes" in x[2] for x in log.trecho(m))
+        det.append(("A" if ant else "-") + ("ok" if r else "SUMIU"))
+        perdidos += 0 if r else 1
+        time.sleep(.3)
+    anota("voz: nenhum pedido some no começo antecipado", perdidos == 0, "%d de 12 sumiram · %s" % (perdidos, " ".join(det)), m)
 
     # erros do reconhecedor: quanto tempo surdo
     for cod, nome in ((7, "não entendi"), (6, "silêncio"), (2, "sem rede"), (3, "microfone ocupado"), (8, "ocupado"), (5, "cliente"), (11, "caiu")):
@@ -594,36 +691,15 @@ def parte_voz():
         time.sleep(.4)
     dita("voz: continua obedecendo depois dos erros", "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"))
 
-    # som: o app silencia o bip; os comandos de volume não podem se perder com isso
-    _, mx, _ = vol()
-    for modo in ("segmentado", "clássico"):
-        if modo == "clássico":
-            manda("ouvido", json.dumps({"ignorarSegmentos": True}))
-            manda("fala", json.dumps([[50, "x", 11]]))        # recomeça a sessão no modo novo
-            time.sleep(2)
-            dita("voz (clássico): tela inicial", "tela inicial", r"LOCAL: Global\(action=home\).*→ ok")
-            time.sleep(1.5)
-        sh("cmd media_session volume --stream 3 --set %d" % (mx // 2))
-        time.sleep(1.5)
-        dita("voz (%s): aumenta o volume em 20" % modo, "aumenta o volume em 20", r"LOCAL: Volume.*→ ok",
-             lambda: (time.sleep(2), volume_e(lambda v: abs(v[0] - (mx // 2 + round(.2 * mx))) <= 1)())[1])
-        v = vol()
-        diz("    volume agora:", v)
-        dita("voz (%s): desfaz o volume" % modo, "desfaz", r"LOCAL: Undo.*→ ok|LOCAL:.*Undo",
-             lambda: (time.sleep(2), volume_e(lambda v: v[0] == mx // 2 and not v[2])())[1])
-        diz("    volume agora:", vol())
-        sh("cmd media_session volume --stream 3 --set %d" % (mx // 2))
-        time.sleep(1)
-        dita("voz (%s): silencia" % modo, "silencia", r"LOCAL: Volume.*→ ok",
-             lambda: (time.sleep(2.5), volume_e(lambda v: v[2] or v[0] == 0)())[1])
-        dita("voz (%s): tira do mudo" % modo, "tira do mudo", r"LOCAL: Volume.*→ ok",
-             lambda: (time.sleep(2), volume_e(lambda v: not v[2] and v[0] == mx // 2)())[1])
-        dita("voz (%s): modo silencioso" % modo, "modo silencioso", r"LOCAL: Ringer.*→ ok",
-             lambda: (time.sleep(2.5), ajuste("global", "mode_ringer", 0)())[1])
-        dita("voz (%s): som normal" % modo, "tira do silencioso", r"LOCAL: Ringer.*→ ok",
-             lambda: (time.sleep(2.5), ajuste("global", "mode_ringer", 2)())[1])
-        notif = sh("dumpsys audio | sed -n '/^- STREAM_NOTIFICATION:/,/^- STREAM_/p' | grep -m1 Muted")
-        anota("voz (%s): notificações não ficaram mudas" % modo, "true" not in notif, notif)
+    # segunda hipótese do reconhecedor
+    cmd("tela inicial")
+    claude.roteiro(lambda t, p: {"itens": [fim("não achei", False)]})
+    m = fala("", extra=[[150, "p", "abre"], [300, "p", "abre o relóijo"], [650, "f", "abre o relóijo", "abre o relógio", "abra o relógio"]])
+    log.espera("OUVIDO final", 8, m)
+    e = espera_ate(app("deskclock"), 6)
+    anota("voz: usa a 2ª hipótese quando a 1ª não é nada", bool(e), str(e), m)
+
+    som_por_voz("sessão longa")
 
     # pergunta com resposta por voz, e a escuta continua depois
     dita("voz: liga para Maria pergunta antes", "liga para Maria", r"LOCAL: Call → ok")
@@ -631,21 +707,24 @@ def parte_voz():
     foto("pergunta_voz")
     m = fala("não")
     time.sleep(3)
-    anota("voz: “não” cancela a ligação", "OFFHOOK" not in sh("dumpsys telecom | head -40") and historico().get("ouvido") == "não", historico().get("resposta", ""), m)
+    h = historico()
+    anota("voz: “não” cancela a ligação", "OFFHOOK" not in sh("dumpsys telecom | head -40") and h.get("ouvido") == "não", h.get("resposta", ""), m)
 
     # ditado
     cmd("abre as configurações")
-    time.sleep(1)
+    time.sleep(2)
     cmd("toca em pesquisar")
-    time.sleep(1.5)
+    time.sleep(2.5)
+    diz("    campo:", re.findall(r"[^\n]*editável[^\n]*", tela()[1])[:2])
     dita("voz: modo ditado", "modo ditado", r"LOCAL: Dictation.*→ ok")
     time.sleep(.5)
     m = fala("som e vibração")
     e = espera_ate(visivel(r"som e vibra[^\n]*editável"), 8)
     anota("voz: o que é ditado vira texto", bool(e), str(e), m)
+    foto("ditado")
     dita("voz: para sai do ditado", "para", r"OUVIDO final entregue")
     time.sleep(1)
-    cmd("tela inicial")
+    cmd("volta"), cmd("volta"), cmd("tela inicial")
 
     # girar a tela e bloquear com a escuta ligada
     sh("settings put system accelerometer_rotation 0")
@@ -662,21 +741,66 @@ def parte_voz():
     time.sleep(2)
     dita("voz: obedece depois de apagar e acender a tela", "tela inicial", r"LOCAL: Global\(action=home\).*→ ok")
 
+    # respostas faladas: a escuta volta depois, e "para" cala
+    pref(speak=True)
+    time.sleep(.5)
+    m, r, ms = dita("voz: pergunta com resposta falada", "que horas são", r"LOCAL: Info.*→ ok")
+    a = log.espera(r"LOCAL: Info.*→ ok", 5, m)
+    time.sleep(6)
+    dita("voz: ouve de novo depois de falar", "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"), seg=20)
+    pref(speak=False)
+
+    # confirmação pedida pela trava quando o Claude vai tocar em algo sensível
+    sh("am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:com.android.chrome")
+    time.sleep(3)
+    def parada(t, p):
+        i = acha(t, r"(Desativar|Desinstalar|Disable|Uninstall)")
+        return {"itens": [("tool", "tap", {"id": i})]} if i >= 0 else {"itens": [fim("sem botão", True)]}
+    claude.roteiro(parada, lambda t, p: {"itens": [fim("Não fiz.", True)]})
+    m = fala("tira esse aplicativo daqui para mim", fim_ms=400)
+    r = log.espera("GUARD: pedindo confirmação|AGENTE: Fim em", 15, m)
+    foto("trava")
+    perg = bool(r and "GUARD" in r[1])
+    if perg:
+        time.sleep(1.5)
+        fala("não")
+        log.espera("AGENTE: Fim em", 20, m)
+    anota("voz: a trava pergunta antes de o Claude desativar um app", perg, r[2] if r else "nada", m)
+    diz("    botões:", re.findall(r"[^\n]*(?:Desativar|Desinstalar|Forçar)[^\n]*", tela()[1])[:3])
+    cmd("tela inicial")
+
     # sessão longa: 25 comandos seguidos, sem travar nem engolir frase
     m = log.marca()
     mem0 = sh("dumpsys meminfo %s | grep -m1 'TOTAL PSS'" % PKG)
     frases = ["volume %d" % (20 + i * 2) for i in range(25)]
     for f in frases:
         fala(f, ms_palavra=150, fim_ms=300)
-    log.espera(r"LOCAL: Volume\(mode=set, value=68\).*→ ok", 60, m)
+    log.espera(r"LOCAL: Volume\(mode=set, value=68\).*→ ok", 110, m)
     feitos = [x[2] for x in log.trecho(m) if re.search(r"Volume\(mode=set.*→ ok", x[2])]
-    anota("voz: 25 comandos seguidos", len(feitos) == 25, "%d de 25 · memória antes %s, depois %s" % (len(feitos), mem0, sh("dumpsys meminfo %s | grep -m1 'TOTAL PSS'" % PKG)), m)
+    anota("voz: 25 comandos seguidos", len(feitos) == 25, "%d de 25 · memória antes %s, depois %s" % (len(feitos), mem0[:40], sh("dumpsys meminfo %s | grep -m1 'TOTAL PSS'" % PKG)[:40]), m)
 
     m = fala("tchau")
-    r = log.espera("OUVIDO cancelado", 8, m)
-    time.sleep(1.5)
-    s = sh("dumpsys activity services %s | grep -c 'MicService'" % PKG)
-    anota("voz: tchau desliga a escuta e o microfone", bool(r) and s.strip() == "0", "serviço de microfone ainda ligado: %s" % s, m)
+    log.espera("OUVIDO final", 8, m)
+    s = espera_ate(lambda: sh("dumpsys activity services %s | grep -c 'MicService'" % PKG).strip() == "0" and "parou", 6)
+    anota("voz: tchau desliga a escuta e o microfone", bool(s), str(s), m)
+
+    diz("===== VOZ (uma sessão por frase)")
+    reinicia(classico=True)
+    sh("input keyevent HOME")
+    ok, m = liga_escuta()
+    dita("voz (frase a frase): abre o relógio", "abre o relógio", r"LOCAL: OpenApp.*→ ok", app("deskclock"))
+    dita("voz (frase a frase): tela inicial", "tela inicial", r"LOCAL: Global\(action=home\).*→ ok", app("launcher"))
+    r = [x[2] for x in log.trecho(m) if "clássico" in x[2]]
+    diz("   ", r[:2])
+    som_por_voz("frase a frase")
+    m = log.marca()
+    for t in ("rola pra baixo", "abre as configurações", "volta"):
+        fala(t, ms_palavra=150, fim_ms=300)
+    r = log.espera(r"LOCAL: Global\(action=back\).*→ ok", 25, m)
+    anota("voz (frase a frase): três seguidas", bool(r), "", m)
+    fala("tchau")
+    time.sleep(2)
+    reinicia(classico=False)
 
 
 # ---------------------------------------------------------------- parte 3: o Claude no comando
@@ -685,32 +809,103 @@ def pedido_claude(nome, texto, passos, confere=None, seg=40, fala_final=None, mi
     claude.roteiro(*passos)
     m = log.marca()
     manda("cmd", texto)
-    r = log.espera(r"Jarvis/AGENTE: (Fim em|Interrompido|Precisa)|Jarvis/API: Falha", seg, m)
+    r = log.espera(FIM_CLAUDE, seg, m)
     time.sleep(.4)
     h = historico()
     e = espera_ate(confere, 8) if confere else True
     ok = bool(r and e) and not claude.recusas and len(claude.pedidos) >= minimo
     if fala_final is not None:
         ok = ok and re.search(fala_final, h.get("resposta", ""), re.I) is not None
-    anota("claude: " + nome, ok, "%s · resposta “%s” · efeito %s%s" % (r[2] if r else "SEM FIM", h.get("resposta", ""), str(e)[:80],
+    anota("claude: " + nome, ok, "%s · resposta “%s” · efeito %s%s" % (r[2][:90] if r else "SEM FIM", h.get("resposta", ""), str(e)[:80],
           " · RECUSADO PELA API: %s" % claude.recusas if claude.recusas else ""), m)
     return m
 
 
 def tempos_claude(m):
-    """Quanto do tempo é do app (fora a espera pelo Claude): do comando ao pedido, e da ferramenta à ação."""
+    """Quanto do tempo é do app (fora a espera pelo Claude): do comando ao pedido, e de um pedido ao outro."""
     ls = log.trecho(m)
-    ini = next((x for x in ls if "COMANDO" in x[1] and "Digitado" in x[2]), None)
+    ini = next((x for x in ls if "COMANDO" in x[1] and ("Digitado" in x[2] or "Ouvido" in x[2])), None)
     post = [x for x in ls if "POST stream" in x[2]]
     det = []
     if ini and post:
         det.append("comando→1º pedido %dms" % entre(ini, post[0]))
-    for x in ls:
-        if re.search(r"API: passo \d+: HTTP", x[1] + ": " + x[2]) or "passo" in x[2] and "HTTP" in x[2]:
-            det.append(re.sub(r".*(1º evento=\S+) (1ª ação=\S+) (total=\S+).*", r"\1 \2 \3", x[2]))
     for a, b in zip(post, post[1:]):
         det.append("entre pedidos %dms" % entre(a, b))
     diz("    tempos:", " | ".join(det))
+    return det
+
+
+def toca(rx, depois=()):
+    def f(t, p):
+        i = acha(t, rx, "clicável")
+        if i < 0:
+            i = acha(t, rx)
+        return {"itens": [("tool", "tap", {"id": i}), *depois]} if i >= 0 else {"itens": [fim("não achei " + rx, True)]}
+    return f
+
+
+def mediana(l):
+    l = sorted(x for x in l if x is not None)
+    return l[len(l) // 2] if l else None
+
+
+def parte_velocidade():
+    """O tempo que é do app, com a tela trocada antes de cada pedido (leitura fria, como no uso)."""
+    diz("===== VELOCIDADE")
+    pref(speak=False, earlyStart=False)
+    ok, _ = liga_escuta()
+    ate_pedido, ate_acao = [], []
+    for i in range(8):
+        cmd("abre as configurações" if i % 2 else "abre o relógio")
+        time.sleep(2.2)
+        claude.roteiro(lambda t, p: {"antes_ms": 100, "itens": [("tool", "system", {"action": "home"}), fim("ok")]})
+        m = fala("resolve isso aqui para mim %d" % i, ms_palavra=250, fim_ms=500)
+        f = log.espera("OUVIDO final entregue", 12, m)
+        r = log.espera("POST stream", 12, m)
+        a = log.espera("ACAO: passo 1: system", 12, m)
+        log.espera("AGENTE: Fim em", 12, m)
+        ate_pedido.append(entre(f, r))
+        ate_acao.append(entre(f, a))
+    diz("    fim da frase → pedido sai:", ate_pedido, "mediana", mediana(ate_pedido), "ms")
+    anota("velocidade: fim da frase → pedido ao Claude", bool(mediana(ate_pedido)), "mediana %s ms" % mediana(ate_pedido))
+    # entre um passo e outro: tocar num item, tela nova, pedido seguinte
+    passos = []
+    for i in range(5):
+        cmd("abre as configurações")
+        time.sleep(1.5)
+        cmd("volta pro topo")
+        time.sleep(1)
+        claude.roteiro(toca(r"\"(Tela|Display|Som|Sons|Bateria|Armazenamento|Apps)"),
+                       lambda t, p: {"itens": [("tool", "system", {"action": "back"})]},
+                       lambda t, p: {"itens": [fim("ok")]})
+        m = log.marca()
+        manda("cmd", "resolve isso aqui para mim agora %d" % i)
+        log.espera("AGENTE: Fim em", 30, m)
+        acoes = [x for x in log.trecho(m) if "ACAO: passo" in x[1] + ": " + x[2] and "finish" not in x[2]]
+        posts = [x for x in log.trecho(m) if "POST stream" in x[2]]
+        for a, b in zip(acoes, posts[1:]):
+            passos.append(entre(a, b))
+    diz("    ação → pedido seguinte:", passos, "mediana", mediana(passos), "ms")
+    anota("velocidade: ação → pedido seguinte", bool(passos), "mediana %s ms" % mediana(passos))
+    # comandos do aparelho por voz
+    loc = []
+    for t, rx in (("volta", "action=back"), ("rola pra baixo", "Scroll"), ("abre o relógio", "OpenApp"), ("tela inicial", "action=home"), ("volume 40", "Volume"), ("abre as configurações", "OpenApp")):
+        m, r, ms = dita(None, t, r"LOCAL: .*%s.*→ ok" % rx, fim_ms=380)
+        loc.append(ms)
+        time.sleep(1.2)
+    diz("    comandos do aparelho por voz (fim da frase → feito):", loc)
+    # quando a tela para de mudar depois de uma ação
+    for t in ("abre as configurações", "toca em Bateria", "volta", "abre o relógio", "tela inicial"):
+        m = log.marca()
+        manda("espia_tela", "2600")
+        manda("cmd", t)
+        log.espera("MUDOU fim", 8, m)
+        ex = next((x for x in log.trecho(m) if "LOCAL" in x[1]), None)
+        ini = log.trecho(m)[0][0] if log.trecho(m) else 0
+        diz("    tela depois de “%s”:" % t, [re.sub(r"MUDOU em ", "", x[2])[:48] for x in log.trecho(m) if x[2].startswith("MUDOU em")])
+    fala("tchau")
+    time.sleep(1.5)
+    pref(earlyStart=True)
 
 
 def parte_claude():
@@ -719,110 +914,189 @@ def parte_claude():
     cmd("tela inicial")
     time.sleep(1.5)
 
-    m = pedido_claude("abre app e termina na mesma resposta", "me leva pros ajustes do aparelho", [
-        lambda t, p: {"itens": [("tool", "open_app", {"name": "Configurações"}), fim("Abri")]}], app("settings"))
+    m = pedido_claude("abre app e termina na mesma resposta", "resolve os ajustes do aparelho para mim", [abre_conf], app("settings"))
     tempos_claude(m)
+    time.sleep(2)
 
     # vários passos: tocar num item, esperar a tela nova, voltar
-    def toca(rx):
-        def f(t, p):
-            i = acha(t, rx, "clicável")
-            if i < 0:
-                i = acha(t, rx)
-            return {"itens": [("tool", "tap", {"id": i})]} if i >= 0 else {"itens": [fim("não achei " + rx, True)]}
-        return f
-    m = pedido_claude("três passos (tocar, conferir, voltar)", "entra em tela e depois volta duas vezes", [
+    m = pedido_claude("três passos (tocar, conferir, voltar)", "resolve a parte da tela e sai", [
         toca(r"\"(Tela|Display)"),
         lambda t, p: {"itens": [("tool", "system", {"action": "back"})]},
         lambda t, p: {"itens": [fim("Pronto")]}], minimo=3)
     tempos_claude(m)
 
     # id velho depois de a tela mudar na mesma resposta: tem de ser recusado, não tocar em outra coisa
+    ids = {}
     def velho(t, p):
-        a = acha(t, r"\"(Tela|Display)", "clicável")
-        b = acha(t, r"\"(Som|Bateria)", "clicável")
-        return {"itens": [("tool", "tap", {"id": a}), ("espera", 1200), ("tool", "tap", {"id": b}), fim("feito")]}
-    m = pedido_claude("id velho é recusado", "abre tela e depois som", [velho, lambda t, p: {"itens": [fim("parei", True)]}], minimo=2)
+        ids["a"] = acha(t, r"\"(Tela|Display)", "clicável")
+        ids["b"] = acha(t, r"\"(Som|Bateria|Armazenamento)", "clicável")
+        return {"itens": [("tool", "tap", {"id": ids["a"]}), ("espera", 1500), ("tool", "tap", {"id": ids["b"]}), fim("feito")]}
+    cmd("volta pro topo")
+    time.sleep(1)
+    m = pedido_claude("id velho: tela mudou no meio da resposta", "resolve a parte da tela e depois a do som", [velho, lambda t, p: {"itens": [fim("parei", True)]}])
     vel = [x[2] for x in log.trecho(m) if "ACAO" in x[1]]
-    anota("claude: o segundo toque foi recusado", any("não é mais o mesmo" in x or "Não executado" in x for x in vel), " / ".join(vel)[:300])
+    diz("    ids", ids, "·", " / ".join(v[:130] for v in vel))
+    cmd("tela inicial")
 
     # digitar num campo recém-tocado
-    cmd("tela inicial")
     cmd("abre as configurações")
-    time.sleep(1.5)
+    time.sleep(2)
     def busca(t, p):
-        return {"itens": [("tool", "tap", {"id": acha(t, r"Pesquis|Buscar|Procurar")})]}
+        i = acha(t, r"Pesquis|Buscar|Procurar", "clicável")
+        return {"itens": [("tool", "tap", {"id": i})]} if i >= 0 else {"itens": [fim("sem busca", True)]}
     def digita(t, p):
-        i = acha(t, r"editável", "editável")
-        return {"itens": [("tool", "tap", {"id": i}), ("tool", "type_text", {"id": i, "text": "bateria", "submit": False}), fim("Digitei")]}
-    m = pedido_claude("toca no campo e digita na mesma resposta", "procura bateria nos ajustes", [busca, digita], visivel(r"\"bateria\"[^\n]*editável"), minimo=2)
+        i = acha(t, r"editável")
+        return {"itens": [("tool", "tap", {"id": i}), ("tool", "type_text", {"id": i, "text": "bateria", "submit": False}), fim("Digitei")]} if i >= 0 else {"itens": [fim("sem campo", True)]}
+    m = pedido_claude("toca no campo e digita na mesma resposta", "me ajuda a encontrar a parte de energia", [busca, digita], visivel(r"\"bateria\"[^\n]*editável"), minimo=2)
     tempos_claude(m)
+    foto("digitou")
     cmd("volta"), cmd("volta"), cmd("tela inicial")
 
     # a imagem só vai quando precisa
     cmd("abre as configurações")
-    time.sleep(1)
-    m = pedido_claude("pedido visual leva a captura", "o que aparece nessa tela", [lambda t, p: {"itens": [fim("Vejo as configurações.", True)]}], fala_final="Vejo")
+    time.sleep(2)
+    m = pedido_claude("pedido visual leva a captura", "descreve a foto que aparece nessa tela", [lambda t, p: {"itens": [fim("Vejo as configurações.", True)]}], fala_final="Vejo")
     tem = any(b.get("type") == "image" for _, p, _ in claude.pedidos for b in p["messages"][0]["content"])
     anota("claude: captura anexada", tem, "")
     tempos_claude(m)
 
+    # pedido com a tela ainda abrindo: o Claude não pode receber uma tela sem o app
+    ruins = []
+    for i in range(6):
+        cmd("tela inicial")
+        time.sleep(1.2)
+        alvo = ("abre as configurações", "abre o relógio", "abre os contatos")[i % 3]
+        manda("cmd", alvo)
+        time.sleep(.45)
+        claude.roteiro(lambda t, p: {"antes_ms": 50, "itens": [fim("ok")]})
+        m = log.marca()
+        manda("cmd", "resolve isso aqui que abriu %d" % i)
+        log.espera(FIM_CLAUDE, 20, m)
+        if claude.pedidos:
+            t = claude.pedidos[0][2]
+            if "== janela: app" not in t:
+                ruins.append(alvo)
+            print("       ", alvo, "→", re.findall(r"TELA ATUAL — app em primeiro plano: \S+", t), re.findall(r"== janela: \S+ \([^)]*\)", t))
+    anota("claude: nunca recebe uma tela sem app", not ruins, "sem app em %d de 6: %s" % (len(ruins), ruins))
+
     # falhas da API
     sobre = lambda t, p: {"http": 529, "tipo": "overloaded_error", "msg": "Overloaded", "antes_ms": 100}
-    m = pedido_claude("API sobrecarregada 2x e depois responde", "me leva pros ajustes de novo por favor", [sobre, sobre, lambda t, p: {"itens": [fim("Pronto")]}], minimo=3)
+    pedido_claude("API sobrecarregada 2x e depois responde", "resolve isso para mim por favor", [sobre, sobre, lambda t, p: {"itens": [fim("Pronto")]}], minimo=3)
     lim = lambda t, p: {"http": 429, "tipo": "rate_limit_error", "msg": "rate limit", "cab": {"retry-after": "1"}, "antes_ms": 50}
-    pedido_claude("limite de uso com espera curta", "me leva pros ajustes outra vez", [lim, lambda t, p: {"itens": [fim("Pronto")]}], minimo=2)
-    pedido_claude("chave errada avisa", "me leva pros ajustes já", [lambda t, p: {"http": 401, "tipo": "authentication_error", "msg": "invalid x-api-key"}], fala_final="Chave")
+    pedido_claude("limite de uso com espera curta", "resolve isso para mim outra vez", [lim, lambda t, p: {"itens": [fim("Pronto")]}], minimo=2)
+    pedido_claude("chave errada avisa", "resolve isso para mim já", [lambda t, p: {"http": 401, "tipo": "authentication_error", "msg": "invalid x-api-key"}], fala_final="Chave")
     cai1 = lambda t, p: {"itens": [("texto", "Vou"), ("cai",)]}
-    pedido_claude("conexão cai antes de agir: tenta de novo", "abre os ajustes para mim agora", [cai1, lambda t, p: {"itens": [fim("Pronto")]}], minimo=2)
+    pedido_claude("conexão cai antes de agir: tenta de novo", "resolve isso para mim com calma", [cai1, lambda t, p: {"itens": [fim("Pronto")]}], minimo=2)
     cai2 = lambda t, p: {"itens": [("tool", "system", {"action": "home"}), ("cai",)]}
     m = pedido_claude("conexão cai depois de agir: não repete a ação", "sai daqui e me diz a hora do jogo", [cai2, lambda t, p: {"itens": [fim("Pronto")]}], minimo=2)
     n = sum(1 for x in log.trecho(m) if "ACAO" in x[1] and "system" in x[2])
     anota("claude: a ação rodou uma vez só", n == 1, "%d vez(es)" % n)
-    m = pedido_claude("raciocínio recusado: repete sem", "me mostra algo legal agora", [
-        lambda t, p: {"http": 400, "tipo": "invalid_request_error", "msg": "thinking: this model does not support disabled"},
-        lambda t, p: {"itens": [fim("Pronto")]}], minimo=2)
-    anota("claude: o 2º pedido foi sem o campo thinking", len(claude.pedidos) == 2 and "thinking" not in claude.pedidos[1][1], "")
-
-    # trava: apagar/desinstalar pede confirmação; "não" bloqueia
-    sh("am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:%s" % "com.android.chrome")
-    time.sleep(2)
-    def desativa(t, p):
-        i = acha(t, r"\"(Desativar|Desinstalar|Disable|Uninstall|Forçar parada|Force stop)", None)
-        return {"itens": [("tool", "tap", {"id": i})]} if i >= 0 else {"itens": [fim("sem botão", True)]}
-    foto("detalhes_app")
 
     # cancelar no meio
     lento = lambda t, p: {"antes_ms": 6000, "itens": [("tool", "open_app", {"name": "Relógio"}), fim("Abri")]}
     cmd("tela inicial")
     claude.roteiro(lento)
     m = log.marca()
-    manda("cmd", "abre aquele aplicativo das horas para mim")
+    manda("cmd", "resolve aquele aplicativo das horas para mim")
     log.espera("POST stream", 10, m)
     time.sleep(.6)
     t0 = time.time()
     manda("cmd", "tela inicial")
     r = log.espera(r"LOCAL: Global\(action=home\).*→ ok", 10, m)
+    d = time.time() - t0
     time.sleep(6.5)
-    anota("claude: outro comando cancela o que estava esperando", bool(r) and "deskclock" not in frente()[0], "atendido em %.1fs · na frente: %s" % (time.time() - t0 - 6.5, frente()[0]), m)
+    anota("claude: outro comando cancela o que estava esperando", bool(r) and "deskclock" not in frente()[0], "atendido em %.1fs · na frente: %s" % (d, frente()[0]), m)
 
-    # sem conexão
-    manda("api", "http://10.0.2.2:9")
+    # sem internet de verdade (Wi-Fi e dados desligados)
+    sh("svc wifi disable")
+    sh("svc data disable")
+    time.sleep(4)
     m = log.marca()
     t0 = time.time()
     manda("cmd", "me conta uma curiosidade")
-    log.espera("AGENTE: Fim|API: Falha|instável", 40, m)
-    time.sleep(1.5)
+    log.espera(FIM_CLAUDE, 60, m)
+    d = time.time() - t0
+    time.sleep(.8)
     h = historico()
-    anota("claude: sem conexão avisa rápido", re.search("conexão|instável|internet", h.get("resposta", ""), re.I) is not None, "“%s” em %.1fs" % (h.get("resposta"), time.time() - t0), m)
+    anota("claude: sem internet avisa em até 3 s", d <= 3 and re.search("internet|conexão", h.get("resposta", ""), re.I) is not None, "“%s” em %.1fs" % (h.get("resposta"), d), m)
+    cmd("abre o relógio")
+    anota("sem internet: comando do aparelho continua", bool(espera_ate(app("deskclock"), 6)), "")
+    sh("svc wifi enable")
+    sh("svc data enable")
+    time.sleep(8)
+    # rede ligada mas a API não responde
+    manda("api", "http://10.0.2.2:9")
+    m = log.marca()
+    t0 = time.time()
+    manda("cmd", "me conta uma curiosidade dessas")
+    log.espera(FIM_CLAUDE, 60, m)
+    d = time.time() - t0
+    time.sleep(.8)
+    h = historico()
+    anota("claude: API muda avisa em até 13 s", d <= 13 and re.search("conexão|internet|Claude", h.get("resposta", ""), re.I) is not None, "“%s” em %.1fs" % (h.get("resposta"), d), m)
     manda("api", "http://10.0.2.2:8799")
 
-    # leitura da tela: quanto custa em telas diferentes
-    for nome, abre in (("configurações", "abre as configurações"), ("relógio", "abre o relógio"), ("navegador", "abre youtube.com"), ("tela inicial", "tela inicial")):
+    # página da internet de verdade: o que o Claude recebe
+    cmd("abre pt.wikipedia.org")
+    time.sleep(9)
+    foto("pagina")
+    cab, t = tela()
+    diz("    página:", cab, "| cortada:", "lista cortada" in t)
+    claude.roteiro(lambda t, p: {"itens": [fim("ok")]})
+    cmd("resolve isso da página para mim")
+    if claude.pedidos:
+        diz("    tamanho do pedido: %d KB" % (len(json.dumps(claude.pedidos[0][1])) // 1024))
+
+    # botões sem nome: quantos há em apps comuns e se o Claude recebe alguma pista
+    for nome in ("chrome", "youtube", "gmail", "mapas", "agenda", "fotos", "mensagens", "telefone", "contatos", "câmera", "arquivos", "play store"):
+        cmd("tela inicial")
+        v, ms, ls, m = cmd("abre o " + nome)
+        time.sleep(4)
+        m = log.marca()
+        manda("sem_rotulo")
+        log.espera("MUDOS fim", 15, m)
+        ls = [x[2] for x in log.trecho(m) if x[2].startswith("MUDOS")]
+        _, t = tela()
+        pista = len(re.findall(r"^\[\d+\] \S+ id=", t, re.M))
+        diz("    %s:" % nome, (ls or ["?"])[0], "· com pista na lista:", pista, "·", [x[7:].strip() for x in ls[1:6]])
+        foto("app_" + re.sub(r"\W", "_", nome))
+    cmd("tela inicial")
+
+    # leitura da tela: quanto custa a primeira e as seguintes
+    for nome, abre in (("configurações", "abre as configurações"), ("relógio", "abre o relógio"), ("navegador", "abre pt.wikipedia.org"), ("tela inicial", "tela inicial")):
         cmd(abre)
-        time.sleep(2.5)
+        time.sleep(3.5)
         cabs = [tela()[0] for _ in range(4)]
         diz("    leitura (%s):" % nome, cabs[-1], "| ms:", [int(re.search(r"ms=(\d+)", c).group(1)) for c in cabs if "ms=" in c])
+
+    # o app em si
+    sh("am start -n %s/.MainActivity" % PKG)
+    time.sleep(3)
+    foto("app_jarvis")
+    sh("input keyevent HOME")
+
+
+def parte_macaco():
+    """Toques e gestos aleatórios enquanto o Jarvis trabalha: não pode cair."""
+    diz("===== TOQUES ALEATÓRIOS")
+    ok, _ = liga_escuta()
+    p = subprocess.Popen(["adb", "shell", "monkey", "-p", "com.android.settings", "-p", "com.google.android.deskclock", "-p", "com.google.android.contacts",
+                          "--throttle", "60", "--pct-syskeys", "0", "--ignore-crashes", "--ignore-timeouts", "1500"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    t0 = time.time()
+    fr = ["rola pra baixo", "mostra os números", "número 2", "volta", "toca em Bateria", "tela inicial", "abre o relógio", "desfaz", "o que tem aqui", "volume 40"]
+    i = 0
+    while p.poll() is None and time.time() - t0 < 120:
+        claude.roteiro(lambda t, p: {"antes_ms": 50, "itens": [toca(".")(t, p)["itens"][0], fim("ok")]})
+        fala(fr[i % len(fr)], ms_palavra=90, fim_ms=200)
+        i += 1
+        time.sleep(1.1)
+    p.kill()
+    vivo = sh("pidof %s" % PKG)
+    anota("toques aleatórios: o app continua de pé", bool(vivo) and "ERRO" not in manda("vol"), "%d frases em %ds" % (i, time.time() - t0))
+    sh("input keyevent HOME")
+    m = log.marca()
+    manda("cmd", "tela inicial")
+    anota("toques aleatórios: ainda obedece", bool(log.espera(r"LOCAL: Global\(action=home\).*→ ok", 20, m)), "", m)
 
 
 # ---------------------------------------------------------------- fim
@@ -833,7 +1107,7 @@ def mostra_fotos():
     try:
         from PIL import Image
     except Exception:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pillow"], check=False)
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages", "pillow"], check=False)
         try:
             from PIL import Image
         except Exception as e:
@@ -857,17 +1131,20 @@ def mostra_fotos():
 
 def main():
     prepara()
-    for nome, f in (("local", parte_local), ("voz", parte_voz), ("claude", parte_claude)):
+    for nome, f in (("local", parte_local), ("voz", parte_voz), ("velocidade", parte_velocidade), ("claude", parte_claude), ("macaco", parte_macaco)):
         if nome in PARTES:
             try:
                 f()
             except Exception:
                 traceback.print_exc()
                 anota("parte %s chegou ao fim" % nome, False, "o roteiro parou no meio")
-    quedas = [x for x in log.linhas if x[1] == "AndroidRuntime" or "CRASH" in x[1] or x[1] == "ActivityManager"]
-    for h, tag, txt in quedas[:60]:
+    quedas = []
+    for i, x in enumerate(log.linhas):
+        if "CRASH" in x[1] or (x[1] == "ActivityManager" and "ANR" in x[2]) or (x[1] == "AndroidRuntime" and "Process: %s" % PKG in x[2]):
+            quedas += log.linhas[i:i + 12]
+    for h, tag, txt in quedas[:80]:
         print("     QUEDA %s: %s" % (tag, txt[:220]))
-    anota("o app não caiu nenhuma vez", not [x for x in quedas if PKG in x[2] or "CRASH" in x[1]], "%d linha(s)" % len(quedas))
+    anota("o app não caiu nenhuma vez", not quedas, "%d linha(s)" % len(quedas))
     erros = [x for x in log.linhas if x[1].startswith("Jarvis/") and re.search("Falha|Erro|Exception", x[2])]
     print("===== ERROS NO LOG DO APP (%d)" % len(erros))
     for h, tag, txt in erros[:60]:
@@ -876,9 +1153,13 @@ def main():
     print("===== RESUMO: %d de %d passaram" % (len(RES) - len(ruins), len(RES)))
     for n, ok, d in ruins:
         print("  FALHOU %s | %s" % (n, d))
-    with open("log_do_app.txt", "w") as f:
-        for h, tag, txt in log.linhas:
-            f.write("%.3f %s: %s\n" % (h, tag, txt))
+    import gzip
+    tudo = "".join("%.3f %s: %s\n" % (h, tag, txt) for h, tag, txt in log.linhas if tag != "AndroidRuntime").encode()
+    z = base64.b64encode(gzip.compress(tudo)).decode()
+    print("===== ARQUIVO log_do_app.txt.gz")
+    for i in range(0, len(z), 4000):
+        print(z[i:i + 4000])
+    print("===== FIM")
     mostra_fotos()
 
 

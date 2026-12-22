@@ -42,6 +42,48 @@ class TesteReceiver : BroadcastReceiver() {
                 }
                 log("PREF ok")
             }
+            // volume da mídia: "7" põe no nível 7 (e tira do mudo); vazio só mostra
+            "vol" -> {
+                val am = ctx.getSystemService(android.media.AudioManager::class.java)
+                val m = android.media.AudioManager.STREAM_MUSIC
+                t.toIntOrNull()?.let { am.adjustStreamVolume(m, android.media.AudioManager.ADJUST_UNMUTE, 0); am.setStreamVolume(m, it, 0) }
+                log("VOL " + som(am))
+            }
+            // grava toda mudança de som nos próximos N ms (o silêncio do bip dura frações de segundo: por fora não dá para ver)
+            "espia_som" -> Thread {
+                val am = ctx.getSystemService(android.media.AudioManager::class.java)
+                val fim = System.currentTimeMillis() + (t.toLongOrNull() ?: 6000)
+                var antes = ""
+                while (System.currentTimeMillis() < fim) {
+                    val a = som(am)
+                    if (a != antes) { log("SOM $a"); antes = a }
+                    Thread.sleep(25)
+                }
+                log("SOM fim $antes")
+            }.start()
+            // quando a tela para de mudar depois de uma ação (amostra a árvore a cada 60 ms)
+            "espia_tela" -> Thread {
+                val s = AgentService.instance ?: return@Thread
+                val t0 = System.currentTimeMillis()
+                val dur = t.toLongOrNull() ?: 3000
+                var antes = 0
+                while (System.currentTimeMillis() - t0 < dur) {
+                    val h = try { ScreenReader(s).observe(withImage = false).let { (it.foregroundPackage ?: "-") to it.text } } catch (_: Exception) { "erro" to "" }
+                    if (h.second.hashCode() != antes) { antes = h.second.hashCode(); log("MUDOU em ${System.currentTimeMillis() - t0} ms: ${h.first}, ${h.second.length} letras") }
+                    Thread.sleep(60)
+                }
+                log("MUDOU fim")
+            }.start()
+            // botões sem texto nem descrição na tela de agora, com o nome interno (id) de cada um
+            "sem_rotulo" -> Thread {
+                val s = AgentService.instance ?: return@Thread
+                val o = ScreenReader(s).observe(withImage = false)
+                val tocaveis = o.nodes.filter { it.isClickable || it.isCheckable || it.isLongClickable }
+                val mudos = tocaveis.filter { com.wesley.jarvisagente.NodeGuard.pieces(it).isEmpty() && it.hintText.isNullOrBlank() }
+                log("MUDOS app=${o.foregroundPackage} tocaveis=${tocaveis.size} sem_rotulo=${mudos.size} com_id=${mudos.count { !it.viewIdResourceName.isNullOrBlank() }}")
+                mudos.take(12).forEach { log("MUDOS| ${it.className?.toString()?.substringAfterLast('.')} ${it.viewIdResourceName ?: "(sem id)"}") }
+                log("MUDOS fim")
+            }.start()
             "historico" -> {
                 val l = History.entries(ctx).take(t.toIntOrNull() ?: 1)
                 for (e in l) log("HIST " + JSONObject().put("ouvido", e.heard).put("via", e.route).put("resposta", e.result).put("ms", e.ms).put("em", e.at))
@@ -62,6 +104,12 @@ class TesteReceiver : BroadcastReceiver() {
             }.start()
             else -> log("ERRO ação desconhecida: $acao")
         }
+    }
+
+    private fun som(am: android.media.AudioManager): String {
+        val m = android.media.AudioManager.STREAM_MUSIC
+        val n = android.media.AudioManager.STREAM_NOTIFICATION
+        return "midia=${am.getStreamVolume(m)}/${am.getStreamMaxVolume(m)} mudo=${am.isStreamMute(m)} notif=${am.getStreamVolume(n)} notif_mudo=${am.isStreamMute(n)} toque=${am.ringerMode}"
     }
 
     private fun log(s: String) { Log.i("JarvisTeste", s) }

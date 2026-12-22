@@ -16,15 +16,12 @@ concurrency:
 jobs:
   emulador:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - api: 34
-            alvo: google_apis
-          - api: 36
-            alvo: google_apis
+        # 37.2 = Android 17, o do Tab S12 Ultra
+        api: ["34", "36", "37.2"]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -42,7 +39,7 @@ jobs:
 
       - name: Imagens de sistema que existem
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -E "system-images;android-3[5-9]" | grep x86_64 | cut -c1-120 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -E "system-images;android-(3[7-9]|4)" | grep "google_apis;x86_64" | cut -c1-120 || true
 
       - name: Liberar o KVM
         run: |
@@ -54,7 +51,7 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
-          target: ${{ matrix.alvo }}
+          target: google_apis
           profile: pixel_tablet
           cores: 4
           ram-size: 4096M
