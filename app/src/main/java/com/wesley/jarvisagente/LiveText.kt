@@ -68,20 +68,20 @@ object LiveText {
      */
     fun join(held: String, next: String): String {
         val h = CommandParser.norm(held).split(' ')
-        val x = CommandParser.norm(next).split(' ')
+        val whole = CommandParser.norm(next).split(' ')
         // já veio inteira
-        if (x.size > h.size && x.subList(0, h.size) == h) return next
-        if (x.size > h.size && h.size >= 3 && h.count { it in x } * 10 >= h.size * 9) return next
-        val open = held.trim().trimEnd('.', ',', '…', '!', '?', ';', ':').trim()
-        // texto ditado em pedaços: "digita: Chego às oito e" + "acrescenta: levo o bolo"
-        if (TYPING.containsMatchIn(held)) TYPING.find(next)?.let { p ->
-            val more = next.substring(p.range.last + 1).trim()
-            if (more.isNotEmpty()) return "$open ${glue(open, more)}"
-        }
+        if (whole.size > h.size && whole.subList(0, h.size) == h) return next
+        if (whole.size > h.size && h.size >= 3 && h.count { it in whole } * 10 >= h.size * 9) return next
+        val typing = TYPING.containsMatchIn(held)
+        val more = if (typing) TYPING.find(next)?.let { next.substring(it.range.last + 1) } ?: next else next
+        val x = CommandParser.norm(more).split(' ')
         // a palavra da emenda veio nas duas partes: "colocar o log para" + "para compartilhar"
         var k = minOf(h.size, x.size - 1, 4)
         while (k > 0 && h.subList(h.size - k, h.size) != x.subList(0, k)) k--
-        val rest = if (k > 0) dropWords(next, k) else next.trim()
+        val rest = if (k > 0) dropWords(more, k) else more.trim()
+        val open = held.trim().trimEnd('.', ',', '…', '!', '?', ';', ':').trim()
+        // texto ditado em pedaços: "digita: Levo o bolo e" + "acrescenta: Chego às oito"
+        if (typing) return "$open ${glue(open, rest)}".trim()
         val all = "$open $rest"
         if (parse(all) != null) return all
         if (parse(next) != null && !fragment(next)) return next

@@ -54,7 +54,11 @@ class LiveTextTest {
         assertEquals("digita vou chegar às oito horas", LiveText.join("digita vou chegar às", "oito horas"))
         assertEquals("digita: Levo o bolo e chego às oito", LiveText.join("digita: Levo o bolo e", "acrescenta: Chego às oito"))
         assertEquals("digita: Levo o bolo e chego às oito", LiveText.join("digita: Levo o bolo e", "digita: chego às oito"))
+        assertEquals("digita: Vou chegar às oito horas", LiveText.join("digita: Vou chegar às", "Oito horas"))
+        assertEquals("digita: Vou chegar às oito horas", LiveText.join("digita: Vou chegar às", "acrescenta: às oito horas"))
+        assertEquals("digita: Vou com o Pedro", LiveText.join("digita: Vou com o", "digita: Pedro"))
         assertEquals("digita bom dia e envia", LiveText.join("digita bom dia e", "envia"))
+        assertEquals("digita bom dia e abre o WhatsApp", LiveText.join("digita bom dia e", "abre o WhatsApp"))
         // a palavra da emenda veio nas duas partes
         assertEquals("manda para o Pedro que eu chego", LiveText.join("manda para o", "para o Pedro que eu chego"))
         // o Gemini mandou a frase inteira
