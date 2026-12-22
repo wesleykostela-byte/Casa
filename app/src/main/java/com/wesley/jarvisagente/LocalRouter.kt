@@ -403,17 +403,22 @@ class LocalRouter(
         }
         if (pkg == home || pkg == "com.sec.android.app.launcher") return
         // só apps com ícone (teclado, diálogos de permissão e telas do sistema não entram)
-        if (!launchable.getOrPut(pkg) { try { svc.packageManager.getLaunchIntentForPackage(pkg) != null } catch (_: Exception) { false } }) return
+        if (!hasIcon(pkg)) return
         synchronized(appHistory) {
             appHistory.remove(pkg); appHistory.addLast(pkg)
             while (appHistory.size > 6) appHistory.removeFirst()
         }
     }
 
+    private fun hasIcon(pkg: String): Boolean =
+        launchable.getOrPut(pkg) { try { svc.packageManager.getLaunchIntentForPackage(pkg) != null } catch (_: Exception) { false } }
+
     /** App anterior: o último app na frente antes do atual (pelos eventos); sem histórico, dois "recentes" seguidos. */
     private fun prevApp(): Boolean {
         // App ainda abrindo: o da frente é o antigo (ou nenhum) e o "anterior" saía errado. O que mandamos abrir já é o atual.
-        val cur = actions.justLaunched()?.takeIf { it != Actions.HOME } ?: waitFor(1000) { foregroundPkg() }
+        // E uma pergunta por cima ("Permitir que o app Contatos…") não é um app: o atual é o que está embaixo dela.
+        val cur = actions.justLaunched()?.takeIf { it != Actions.HOME }
+            ?: waitFor(1000) { foregroundPkg() }?.takeIf { isLauncher(it) || hasIcon(it) }
             ?: synchronized(appHistory) { appHistory.lastOrNull() }
         val prev = synchronized(appHistory) { appHistory.lastOrNull { it != cur } }
         if (prev != null && actions.launchPackage(prev)) return true
@@ -691,7 +696,7 @@ class LocalRouter(
             "home" -> actions.home()
             "recents" -> actions.recents()
             "notifications" -> actions.notifications()
-            "close_shade" -> actions.dismissShade()
+            "close_shade" -> actions.dismissShade() || !actions.shadeOpen()      // já fechado: nada a fazer (nem o Claude)
             "quick_settings" -> actions.quickSettings()
             "lock" -> actions.global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
             "screenshot" -> { clearMarks(); hideOverlay(); Thread.sleep(250); actions.takeScreenshotToGallery() }
@@ -723,7 +728,12 @@ class LocalRouter(
     // ---------- rolagem e gestos ----------
 
     private fun scroll(dir: String, toEnd: Boolean): Pair<String, Boolean> {
-        if (!toEnd) { actions.swipeOrColumn(dir); return done }
+        if (!toEnd) {
+            val t0 = SystemClock.uptimeMillis()
+            actions.swipeOrColumn(dir)
+            // "mais" no fim da lista: sem aviso parecia que o Jarvis não tinha ouvido
+            return if ((dir == "down" || dir == "up") && actions.ended(dir, t0)) "Já está no ${if (dir == "down") "fim" else "topo"}." to false else done
+        }
         if (dir != "down" && dir != "up") { repeat(8) { actions.swipe(dir) }; return done }
         // a lista do meio da tela que ainda anda; na tela de duas colunas, se a do meio já acabou, a outra
         val node = actions.scrollables(dir).firstOrNull()
@@ -825,6 +835,8 @@ class LocalRouter(
         val word = if (on) "ligado" else "desligado"
         if (what == "dnd" && device.dnd(on)) return "$nice $word." to false
         val names = QS_NAMES[what] ?: return null
+        // O próprio Android diz como está: já do jeito pedido, nem abre o painel.
+        if (device.switchState(what) == on) return "$nice já está $word." to true
         actions.quickSettings()
         var closed = false
         fun close() { closed = true; dismissShade() }
@@ -841,7 +853,7 @@ class LocalRouter(
                 val elapsed = SystemClock.uptimeMillis() - t0
                 // painel já aberto e parado (mesma quantidade de botões) e o pedido não está nesta página
                 if (elapsed >= 450 && s.toggleCount >= 4 && s.toggleCount == lastCount) break
-                if (elapsed >= 1500) break
+                if (elapsed >= (if (s.toggleCount == 0) 3000 else 1500)) break      // sem botão nenhum, ele ainda está abrindo
                 lastCount = s.toggleCount
                 Thread.sleep(100)
             }
@@ -852,13 +864,22 @@ class LocalRouter(
             val found = tile
             val before = found?.let { stateOf(it) }
             if (found == null || before == null) {
+                JLog.i("LOCAL", "Painel rápido: ${if (found == null) "não achei" else "não sei o estado de"} $nice entre ${scan?.seen} (${SystemClock.uptimeMillis() - t0} ms)")
                 close(); openSettingsFor(what)
                 return null // o Claude termina na tela de configurações
             }
             if (before == on) { close(); return "$nice já está $word." to true }
+            // Vale o que o Android guardou; onde ele não conta, o que o botão mostra.
+            fun now(): Boolean? { val shown = if (found.refresh()) stateOf(found) else null; return device.switchState(what) ?: shown }
             if (!found.performAction(AccessibilityNodeInfo.ACTION_CLICK)) actions.tapNode(found)
             // Alguns botões passam por "ligando…": espera o estado novo (até 2 s) em vez de 800 ms fixos.
-            val after = waitFor(2000) { found.refresh(); stateOf(found)?.takeIf { it == on } } ?: stateOf(found)
+            var after = waitFor(2000) { now()?.takeIf { it == on } } ?: now()
+            if (after != on && found.refresh() && stateOf(found) == before) {
+                // Nem começou a mudar: o painel ignorou o clique da acessibilidade. Um toque de verdade, uma vez só.
+                JLog.i("LOCAL", "Painel rápido: $nice não reagiu ao clique; toco nele")
+                val r = Rect().also { found.getBoundsInScreen(it) }
+                if (!r.isEmpty && actions.tapXY(r.exactCenterX(), r.exactCenterY())) after = waitFor(2000) { now()?.takeIf { it == on } } ?: now()
+            }
             close()
             if (after == on) return "$nice $word." to false
             openSettingsFor(what)
@@ -868,7 +889,7 @@ class LocalRouter(
         }
     }
 
-    private class QsScan(val tile: AccessibilityNodeInfo?, val pager: AccessibilityNodeInfo?, val pagerRect: Rect?, val toggleCount: Int)
+    private class QsScan(val tile: AccessibilityNodeInfo?, val pager: AccessibilityNodeInfo?, val pagerRect: Rect?, val toggleCount: Int, val seen: List<String>)
 
     /**
      * Uma varredura do painel rápido: o botão pedido (casamento ESTRITO: "Roteador Wi‑Fi", "Chamadas Wi‑Fi" e
@@ -879,6 +900,7 @@ class LocalRouter(
         var bestScore = 0
         val toggles = ArrayList<Rect>()
         val scrollables = ArrayList<Pair<AccessibilityNodeInfo, Rect>>()
+        val seen = ArrayList<String>()
         walkAll(onlyPkg = "com.android.systemui") { n, _ ->
             if (n.isScrollable) scrollables.add(n to Rect().also { n.getBoundsInScreen(it) })
             val labels = labelsOf(n)
@@ -888,12 +910,13 @@ class LocalRouter(
                     (n.isClickable && ToggleMatch.stateFromText(labels.joinToString(" ") + " " + child) != null)
             if (!looksToggle) return@walkAll
             toggles.add(Rect().also { n.getBoundsInScreen(it) })
+            if (seen.size < 24) seen.add((labels.firstOrNull() ?: child).trim().take(28))
             val sc = ToggleMatch.score(names, *(labels + child).toTypedArray())
             if (sc >= 90 && sc > bestScore) { best = n; bestScore = sc }
         }
         val pager = scrollables.filter { (_, r) -> toggles.count { r.contains(it) } >= 2 }
             .minByOrNull { (_, r) -> r.width().toLong() * r.height() }
-        return QsScan(best, pager?.first, pager?.second, toggles.size)
+        return QsScan(best, pager?.first, pager?.second, toggles.size, seen)
     }
 
     private fun nextQsPage(pager: AccessibilityNodeInfo, r: Rect?): Boolean {

@@ -507,7 +507,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
     private fun letLocalFinish(prev: Future<*>?) {
         if (prev == null || prev.isDone) return
         if (!localRunning) { prev.cancel(true); return }
-        main.postDelayed({ if (!prev.isDone) prev.cancel(true) }, LOCAL_FINISH_MS)
+        main.postDelayed({ if (!prev.isDone) { JLog.i("LOCAL", "O comando anterior passou de $LOCAL_FINISH_MS ms: cortado pelo novo"); prev.cancel(true) } }, LOCAL_FINISH_MS)
     }
 
     /** Outra leitura do reconhecedor que vira um comando do aparelho de verdade (ver [EarlyStart.otherReading]). */

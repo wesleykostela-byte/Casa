@@ -93,7 +93,9 @@ class ScreenReader(private val service: AccessibilityService, private val protec
     private fun rootsWithApp(): List<Triple<AccessibilityNodeInfo, String, Rect?>> {
         var roots = collectRoots()
         var waited = 0
-        while (waited < APP_WAIT_MS && (opening(roots) || arriving(front()))) {
+        while (true) {
+            val none = opening(roots)                  // sem app nenhum na tela não há o que ler: vale esperar mais
+            if (waited >= (if (none) NO_APP_WAIT_MS else APP_WAIT_MS) || !(none || arriving(front()))) break
             Thread.sleep(80); waited += 80
             roots = collectRoots()
         }
@@ -390,6 +392,7 @@ class ScreenReader(private val service: AccessibilityService, private val protec
         private const val WARM_EVERY_MS = 1_500L
         /** Quanto esperar a janela do app aparecer (só quando não há nenhuma na tela). */
         private const val APP_WAIT_MS = 1_200
+        private const val NO_APP_WAIT_MS = 2_500
         /** Menos que isso visível (px) em qualquer direção: não dá para ver nem tocar com segurança. */
         private const val MIN_SIDE = 4
     }

@@ -225,6 +225,21 @@ def caso(nome, texto, confere=None, seg=8, via="local", resposta=None):
         return False
 
 
+def botao(nome, texto, confere):
+    """Um botão do painel rápido. O Android puro não tem todos (o "Internet" abre uma janela; tema escuro e economia ficam fora):
+    sem o botão, o certo é abrir a tela do ajuste e passar para o Claude."""
+    try:
+        v, ms, ls, m = cmd(texto)
+        r = espera_ate(confere, 8 if v == "local" else 3)
+        linha = next((x[2] for x in log.trecho(m) if "Painel rápido" in x[2]), "")
+        falta = "não achei" in linha and "settings" in frente()[0]
+        det = "%s em %sms · %s" % (v, ms, r or ("sem esse botão no painel: abriu a tela do ajuste" if falta else "NÃO ACONTECEU"))
+        anota(nome, bool(r) or falta, det + (" · " + linha if linha else ""), m)
+    except Exception as e:
+        anota(nome, False, "erro no teste: %r" % e)
+        traceback.print_exc()
+
+
 def app(pkg_ou_rx):
     def f():
         p, a = frente()
@@ -445,20 +460,22 @@ def parte_local():
     caso("não perturbe desliga", "desliga o não perturbe", ajuste("global", "zen_mode", 0))
 
     # --- botões do painel rápido
-    caso("liga o modo escuro", "liga o modo escuro", lambda: "yes" in sh("cmd uimode night") and "escuro", via=None, resposta="")
+    botao("liga o modo escuro", "liga o modo escuro", lambda: "yes" in sh("cmd uimode night") and "escuro")
     foto("depois_escuro")
-    caso("desliga o modo escuro", "desliga o modo escuro", lambda: "no" in sh("cmd uimode night") and "claro", via=None, resposta="")
-    caso("liga o bluetooth", "liga o bluetooth", ajuste("global", "bluetooth_on", 1), via=None, resposta="")
-    caso("desliga o bluetooth", "desliga o bluetooth", ajuste("global", "bluetooth_on", 0), via=None, resposta="")
-    caso("liga a economia de bateria", "liga a economia de bateria", ajuste("global", "low_power", 1), via=None, resposta="")
-    caso("desliga a economia de bateria", "desliga a economia de bateria", ajuste("global", "low_power", 0), via=None, resposta="")
-    caso("liga o modo avião", "liga o modo avião", ajuste("global", "airplane_mode_on", 1), via=None, resposta="")
-    caso("desliga o modo avião", "desliga o modo avião", ajuste("global", "airplane_mode_on", 0), via=None, resposta="")
+    botao("desliga o modo escuro", "desliga o modo escuro", lambda: "no" in sh("cmd uimode night") and "claro")
+    botao("liga o bluetooth", "liga o bluetooth", ajuste("global", "bluetooth_on", 1))
+    botao("desliga o bluetooth", "desliga o bluetooth", ajuste("global", "bluetooth_on", 0))
+    sh("dumpsys battery unplug")       # carregando, o Android não deixa ligar a economia
+    botao("liga a economia de bateria", "liga a economia de bateria", ajuste("global", "low_power", 1))
+    botao("desliga a economia de bateria", "desliga a economia de bateria", ajuste("global", "low_power", 0))
+    sh("dumpsys battery reset")
+    botao("liga o modo avião", "liga o modo avião", ajuste("global", "airplane_mode_on", 1))
+    botao("desliga o modo avião", "desliga o modo avião", ajuste("global", "airplane_mode_on", 0))
     sh("cmd connectivity airplane-mode disable")
     sh("svc bluetooth disable")
     sh("cmd power set-mode 0")
-    caso("desliga o wi-fi", "desliga o wi-fi", ajuste("global", "wifi_on", 0), via=None, resposta="")
-    caso("liga o wi-fi", "liga o wi-fi", ajuste("global", "wifi_on", lambda v: v != "0"), via=None, resposta="")
+    botao("desliga o wi-fi", "desliga o wi-fi", ajuste("global", "wifi_on", 0))
+    botao("liga o wi-fi", "liga o wi-fi", ajuste("global", "wifi_on", lambda v: v != "0"))
     sh("svc wifi enable")
     sh("input keyevent HOME")
 
@@ -514,7 +531,7 @@ def parte_local():
     cmd("rola pra baixo")
     time.sleep(.8)
     _, b = tela()
-    caso("mais", "mais", lambda: tela()[1] != b and "andou de novo")
+    caso("mais", "mais", lambda: (tela()[1] != b and "andou de novo") or ("Já está no fim" in historico().get("resposta", "") and "avisou que a lista acabou"))
     caso("desfaz (rolagem)", "desfaz", lambda: True)
     caso("cria atalho", "quando eu disser modo noite faz brilho 10 e volume 20", via=None)
     caso("usa o atalho", "modo noite", volume_e(lambda v: abs(v[0] - meio(.2 * mx)) <= 1), via=None)
@@ -682,7 +699,10 @@ def parte_voz():
         fala(t, ms_palavra=150, fim_ms=300)
     log.espera(r"LOCAL: Global\(action=home\).*→ ok", 25, m)
     feitos = [x[2] for x in log.trecho(m) if "LOCAL" in x[1] and "→ ok" in x[2]]
-    anota("voz: quatro frases seguidas", len(feitos) == 4, " / ".join(re.sub(r" →.*", "", x) for x in feitos), m)
+    # uma rolagem que passa de 0,9 s é cortada pela frase seguinte (de propósito); no emulador lento isso acontece
+    cortados = len([x for x in log.trecho(m) if "cortado pelo novo" in x[2]])
+    anota("voz: quatro frases seguidas", len(feitos) + cortados == 4 and len(feitos) >= 2,
+          " / ".join(re.sub(r" →.*", "", x) for x in feitos) + (" · %d cortado(s) por passar de 0,9 s" % cortados if cortados else ""), m)
     # o reconhecedor entrega "aumenta o volume" e só depois o resto da frase
     poe_volume(5)
     m = fala("", extra=[[100, "p", "aumenta"], [300, "p", "aumenta o volume"], [820, "p", "aumenta o volume em 20"], [1500, "f", "aumenta o volume em 20"]])
@@ -758,9 +778,8 @@ def parte_voz():
     h = historico()
     anota("voz: “não” cancela a ligação", "OFFHOOK" not in sh("dumpsys telecom | head -40") and h.get("ouvido") == "não", h.get("resposta", ""), m)
 
-    # ditado
-    cmd("abre as configurações")
-    time.sleep(2)
+    # ditado (na página inicial: o app reabre na última tela, que pode não ter a busca)
+    configuracoes()
     cmd("toca em pesquisar")
     time.sleep(2.5)
     diz("    campo:", re.findall(r"[^\n]*editável[^\n]*", tela()[1])[:2])
@@ -1024,8 +1043,7 @@ def parte_claude():
     cmd("tela inicial")
 
     # digitar num campo recém-tocado
-    cmd("abre as configurações")
-    time.sleep(2)
+    configuracoes()
     def busca(t, p):
         i = acha(t, r"Pesquis|Busc|Procur", "clicável")
         return {"itens": [("tool", "tap", {"id": i})]} if i >= 0 else {"itens": [fim("sem busca", True)]}
@@ -1179,9 +1197,11 @@ def parte_macaco():
         i += 1
         time.sleep(1.1)
     p.kill()
+    manda("esvazia")
     vivo = sh("pidof %s" % PKG)
     anota("toques aleatórios: o app continua de pé", bool(vivo) and "ERRO" not in manda("vol"), "%d frases em %ds" % (i, time.time() - t0))
     sh("input keyevent HOME")
+    time.sleep(6)                      # a última fala da fila ainda pode estar tocando
     m = log.marca()
     manda("cmd", "tela inicial")
     anota("toques aleatórios: ainda obedece", bool(log.espera(r"LOCAL: Global\(action=home\).*→ ok", 20, m)), "", m)

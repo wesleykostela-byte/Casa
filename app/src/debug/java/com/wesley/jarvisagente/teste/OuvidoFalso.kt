@@ -65,6 +65,9 @@ class OuvidoFalso : RecognitionService() {
         /** Põe uma fala na fila; toca já se há alguém ouvindo, ou assim que a próxima sessão ficar pronta. */
         fun falar(json: String) = main.post { fila.addLast(JSONArray(json)); proxima() }
 
+        /** Joga fora as falas que ainda não tocaram (o próximo teste não pode herdar as do anterior). */
+        fun esvaziar() = main.post { log("OUVIDO fila esvaziada (${fila.size})"); fila.clear() }
+
         private fun proxima() {
             val s = atual ?: return
             if (!s.viva || !s.pronta || s.tocando) return

@@ -75,6 +75,23 @@ class Device(private val ctx: Context) {
     }
 
     /**
+     * Um ajuste do painel rápido como o Android o guarda agora: ligado, desligado ou null (daqui não dá para saber). Vale mais
+     * que o texto do botão, que muda de um aparelho para outro e às vezes diz "ligando…".
+     */
+    fun switchState(what: String): Boolean? = try {
+        fun saved(name: String) = Settings.Global.getInt(ctx.contentResolver, name, -1)
+        when (what) {
+            "wifi" -> saved(Settings.Global.WIFI_ON).let { if (it < 0) null else it == 1 || it == 2 }          // 3 = desligado pelo modo avião
+            "bluetooth" -> saved(Settings.Global.BLUETOOTH_ON).let { if (it < 0) null else it != 0 }
+            "airplane" -> saved(Settings.Global.AIRPLANE_MODE_ON).let { if (it < 0) null else it != 0 }
+            "saver" -> ctx.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode
+            "location" -> ctx.getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled
+            "dark" -> ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            else -> null
+        }
+    } catch (_: Exception) { null }
+
+    /**
      * Liga/desliga o Não perturbe. false = não deu por aqui (o LocalRouter tenta pelo painel rápido).
      * Android 15+ com targetSdk 35: a doc de setInterruptionFilter diz que o app NÃO muda mais o filtro global;
      * a chamada liga/desliga só um AutomaticZenRule do próprio app. Então, ao desligar, confere se o Não perturbe

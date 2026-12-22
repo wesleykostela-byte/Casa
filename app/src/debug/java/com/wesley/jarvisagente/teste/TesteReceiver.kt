@@ -25,6 +25,7 @@ class TesteReceiver : BroadcastReceiver() {
             "bolha" -> svc?.toggleFromAssist() ?: log("ERRO serviço desligado")
             "fala" -> OuvidoFalso.falar(t)
             "ouvido" -> OuvidoFalso.ajustar(JSONObject(t))
+            "esvazia" -> OuvidoFalso.esvaziar()
             "api" -> { AnthropicClient.base = t; log("API $t") }
             "pref" -> {
                 val o = JSONObject(t); val p = Prefs(ctx)

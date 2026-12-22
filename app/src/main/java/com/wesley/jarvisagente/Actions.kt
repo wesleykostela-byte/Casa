@@ -263,6 +263,10 @@ class Actions(private val service: AccessibilityService) {
         return scrollNode(col, direction) || ok
     }
 
+    /** Nada andou desde [since] porque a lista da tela acabou (só volta para o outro lado). */
+    fun ended(direction: String, since: Long): Boolean =
+        lastMoveAt() < since && scrollables(direction).isEmpty() && scrollables(if (direction == "down") "up" else "down").isNotEmpty()
+
     /**
      * Listas da janela do app ativo que ainda andam nessa direção, a que está no meio da tela primeiro e depois da maior para a
      * menor. Uma lista dentro de outra não entra (rola a de fora).
@@ -445,8 +449,22 @@ class Actions(private val service: AccessibilityService) {
     fun takeScreenshotToGallery() = global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
 
     /** Fecha o painel de notificações/rápido. GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE só existe no Android 12+. */
-    fun dismissShade(): Boolean =
-        if (Build.VERSION.SDK_INT >= 31) global(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) else back()
+    fun dismissShade(): Boolean {
+        if (Build.VERSION.SDK_INT < 31) return back()
+        if (global(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)) return true
+        // O Android recusa a ação enquanto não anota que o painel abriu ("abre as notificações" e logo "fecha"): aí o voltar fecha.
+        return shadeOpen() && back()
+    }
+
+    /** O painel de notificações (ou o rápido) está aberto: a janela dele toma a tela, a barra de status é só uma faixa. */
+    fun shadeOpen(): Boolean = try {
+        val scr = screenBounds()
+        service.windows.any { w ->
+            val r = Rect(); w.getBoundsInScreen(r)
+            w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM && r.height() > scr.height() * 0.4 &&
+                w.root?.packageName?.toString() == "com.android.systemui"
+        }
+    } catch (_: Exception) { false }
 
     data class AppEntry(val label: String, val norm: String, val pkg: String)
 
