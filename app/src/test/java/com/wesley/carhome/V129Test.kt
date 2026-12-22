@@ -58,7 +58,7 @@ class V129Test {
         ate("desligar no fim") { PainelProjecao.estado == PainelProjecao.Estado.DESLIGADO }
         PainelProjecao.central = padrao
         PainelProjecao.pasta = "/data/local/tmp"
-        CarLink.live = null
+        leituraDoCarro(null)
     }
 
     /** O "service" da central: anota "hora código" e responde. */
@@ -78,10 +78,15 @@ class V129Test {
     private fun linhas(): List<String> = if (log.exists()) log.readLines().filter { it.isNotBlank() } else emptyList()
     private fun codigos(): List<Int> = linhas().map { it.split(" ")[7].toInt() }
 
+    /** Põe uma leitura do carro, como a do ajudante. */
+    private fun leituraDoCarro(st: CarState?) {
+        CarLink::class.java.getDeclaredField("live").apply { isAccessible = true }.set(CarLink, st)
+    }
+
     /** 50 ms de vida: o relógio anda, o carro manda uma leitura e a linha da tela trabalha. */
     private fun passo() {
         ShadowSystemClock.advanceBy(Duration.ofMillis(50))
-        if (leitura) CarLink.live = CarState(JSONObject().put("ok", true).put("marcha", marcha).put("velocidade", 0.0).put("energia", 3))
+        if (leitura) leituraDoCarro(CarState(JSONObject().put("ok", true).put("marcha", marcha).put("velocidade", 0.0).put("energia", 3)))
         shadowOf(Looper.getMainLooper()).idle()
         Thread.sleep(50)
         if (tela35 && 35 in codigos()) {
