@@ -681,6 +681,15 @@ def parte_voz():
         time.sleep(.3)
     anota("voz: nenhum pedido some no começo antecipado", perdidos == 0, "%d de 12 sumiram · %s" % (perdidos, " ".join(det)), m)
 
+    # "beleza" no meio de uma tarefa não pode derrubar a tarefa
+    claude.roteiro(lambda t, p: {"antes_ms": 2500, "itens": [("tool", "open_app", {"name": "Configurações"}), fim("Abri")]})
+    cmd("tela inicial")
+    m = fala("resolve os ajustes do aparelho para mim", ms_palavra=120, fim_ms=300)
+    log.espera("POST stream", 10, m)
+    fala("beleza", fim_ms=300)
+    r = log.espera("AGENTE: Fim em", 12, m)
+    anota("voz: “beleza” não interrompe a tarefa", bool(r) and bool(espera_ate(app("settings"), 5)), "pedidos=%d" % len(claude.pedidos), m)
+
     # erros do reconhecedor: quanto tempo surdo
     for cod, nome in ((7, "não entendi"), (6, "silêncio"), (2, "sem rede"), (3, "microfone ocupado"), (8, "ocupado"), (5, "cliente"), (11, "caiu")):
         m = log.marca()

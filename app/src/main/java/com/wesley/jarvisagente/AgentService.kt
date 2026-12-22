@@ -415,6 +415,8 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
                 return
             }
         }
+        // "beleza", "obrigado", "ok" com uma tarefa em andamento: é reação (ou conversa com alguém), não ordem para largar tudo.
+        if (busy && !router.dictating && (CommandParser.parse(cmd) as? Cmd.Nop)?.kind in REACTIONS) { JLog.i("VOZ", "Reação durante a tarefa: segui em frente"); return }
         if (settleSpec(cmd)) return
         runCommand(cmd, others = others.mapNotNull { if (needWake()) stripWake(it) else it })
     }
@@ -742,6 +744,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         private const val EARLY_OPEN_MS = 250L
         /** Quanto a frase nova espera um comando do aparelho que ainda está terminando. */
         private const val LOCAL_FINISH_MS = 900L
+        private val REACTIONS = setOf("ok", "thanks", "call")
         /** Parcial depois de tanto silêncio é frase nova (o final da anterior não veio). */
         private const val NEW_UTTERANCE_MS = 4_000L
         private val AUTOTESTE = setOf("autoteste", "auto teste", "faz o autoteste", "roda o autoteste", "rodar autoteste")
