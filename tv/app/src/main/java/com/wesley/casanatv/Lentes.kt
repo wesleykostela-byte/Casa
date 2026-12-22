@@ -74,8 +74,8 @@ object Lentes {
         return Quadro((l - largura) / 2f, (a - altura) / 2f, largura, altura, v0, v1)
     }
 
-    /** A janelinha tem 30% da largura da tela. */
-    private const val JANELINHA = 0.30f
+    /** A janelinha tem 26% da largura da tela: na garagem, ela não encosta na moto. */
+    private const val JANELINHA = 0.26f
     /** Uma linha a menos de cada lado da divisa, para uma lente não aparecer na borda da outra. */
     private const val DIVISA = 0.0015f
     private val V0 = floatArrayOf(0f, 0.5f + DIVISA)
