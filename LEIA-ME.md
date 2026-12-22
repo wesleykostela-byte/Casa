@@ -2,7 +2,7 @@
 
 App de voz para a central do carro. Você fala e ele:
 
-- **abre o portão** e **liga/desliga as luzes** de casa (nuvem da Tuya, sem servidor em casa);
+- **abre o portão** (pela TV de casa, com a nuvem da Tuya de reserva) e **liga/desliga as luzes** de casa (nuvem da Tuya);
 - **abre a rota** no Google Maps ou no Waze;
 - **manda mensagem ao Jarvis pelo WhatsApp** e **lê a resposta em voz alta** quando ela chega;
 - **abre e fecha as janelas, liga o ar e abre o porta-malas**, e mostra bateria, tanque e pneus (pelo ADB da própria central);
@@ -51,7 +51,7 @@ segura). O que mudou em cada versão está no [HISTORICO.md](HISTORICO.md).
 4. Os aparelhos aparecem na lista. Copie o **Device ID** de cada um (relé e lâmpadas).
 5. Em **Service API**, confirme que *IoT Core* está autorizado (vem por padrão).
 
-> A conta de desenvolvedor da Tuya é gratuita, mas o plano de teste do IoT Core vale 1 mês e precisa ser estendido no próprio site (é grátis): **Cloud → Cloud Services → IoT Core → My Subscriptions → Extend Trial Period**. Vencido, o Jarvis não abre o portão nem mexe nas luzes, e diz "O plano grátis da Tuya venceu".
+> A conta de desenvolvedor da Tuya é gratuita, mas o plano de teste do IoT Core vale 1 mês e precisa ser estendido no próprio site (é grátis): **Cloud → Cloud Services → IoT Core → My Subscriptions → Extend Trial Period**. Vencido, o Jarvis não mexe nas luzes; o portão continua obedecendo pela TV de casa (desde a versão 128) e, sem ela, o Jarvis diz "O plano grátis da Tuya venceu".
 
 ## 4. Gerar o APK e o link de download
 
@@ -266,7 +266,8 @@ porta-malas e capô, pneus, onde o carro está (com "Ver no mapa" e "Ir até o c
 
 - As chaves ficam guardadas só na multimídia. Quem estiver com o carro destravado consegue abrir o portão, igual a um controle remoto, e também falar com o Jarvis pelo seu WhatsApp.
 - O que fica aberto e com quem o app fala: o ajudante do carro escuta só dentro da própria central (127.0.0.1, com senha), e
-  para isso o ADB por rede da central (porta 5555) fica ligado. Para fora, o app fala com a Tuya (portão e luzes), a Anthropic
+  para isso o ADB por rede da central (porta 5555) fica ligado. Para fora, o app fala com o Fire Stick de casa pelo Tailscale (a
+  câmera e o portão, este com uma chave conferida a cada ligação), a Tuya (as luzes, e o portão de reserva), a Anthropic
   (Claude), o Firebase (o app do celular), a TomTom (trânsito), o GitHub (a voz, uma vez), o Open-Meteo (tempo) e o
   OpenStreetMap (mapas e limites), e usa o WhatsApp que já está na central.
 - O serviço de acessibilidade só age quando você pede: aperta "Enviar" no WhatsApp, lê a lista de lugares do Waze e percebe os dois toques no mudo. Fora disso, ele ignora o que passa na tela.
@@ -278,6 +279,7 @@ porta-malas e capô, pneus, onde o carro está (com "Ver no mapa" e "Ir até o c
 |---|---|
 | A conversa por voz (o que é comando, o Claude, as perguntas de sim ou não) | `Brain.kt`, `Conversa.kt`, `ClaudeClient.kt` |
 | A trava do portão (distância, casa salva, PIN, liberar de longe) | `Portao.kt` (e o comando e o sensor no `Brain.kt`) |
+| O portão pela TV de casa (v128) | `PortaoCasa.kt` (no carro), `PortaoFio.kt` no módulo `nuvem` (a conversa, igual nos dois lados), `PortaoDoCarro.kt` (no app da TV, branch `casa-na-tv`) |
 | Portão pelo sinal de luz, chegando e saindo de casa | `FlashWatch.kt`, `FlashYes.kt`, `HomeWatch.kt`, `GateAuto.kt` |
 | A leitura do carro (o ajudante que fala com a BYD) | `CarHelper.kt`, `CarBus.kt`, `CarLink.kt`, `CarLive.kt`, `CarWatch.kt`, `CarNow.kt` |
 | A voz | `Voice.kt`, `LocalTts.kt`, `VozBaixar.kt` |

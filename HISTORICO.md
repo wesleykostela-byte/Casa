@@ -2,6 +2,27 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 128: o portão pela TV de casa, sem a nuvem da Tuya
+
+Pedido do Wesley em 22/12 ("como o portão na rede de casa vai funcionar no carro"). O app Casa do Fire Stick já fala direto com o
+módulo do portão; agora o carro chega nele pelo Tailscale, o mesmo caminho da câmera: carro -> Tailscale -> Fire Stick -> portão.
+Testado com um portão de mentira que conta os pulsos e com o app da TV num Android de verdade. Falta o teste no carro.
+
+- **Nada muda no uso:** voz, botão, dois sinais de luz e as perguntas da chegada e da saída, com a mesma trava de distância e o
+  mesmo PIN (os dois continuam no carro, antes de qualquer comando).
+- **Não depende mais do plano grátis da Tuya.** Vencido ele, ou com a Tuya fora do ar, o portão obedece do mesmo jeito.
+- **A tela mostra o portão andando na hora:** a TV avisa cada mudança do sensor. Antes o carro perguntava à nuvem de tempos em
+  tempos.
+- **A nuvem fica de reserva.** Sem o Fire Stick (desligado, sem internet em casa, Tailscale caído), o comando vai pela Tuya, como
+  antes. E se a nuvem falhar antes de o comando sair, o carro espera a TV por até 4 s.
+- **Um pedido nunca vira dois pulsos** (o mesmo botão abre, para e fecha). Cada comando tem um número, a TV executa cada número uma
+  vez só, e o que chega atrasado por falta de sinal é recusado. Sem resposta, o carro pergunta à TV o que houve; só troca de caminho
+  com a certeza de que o comando não saiu. Na dúvida, diz "não veio a confirmação" e não repete.
+- **Quem pode mandar:** só quem chega pelo Tailscale e prova que tem a chave, tirada do que os dois apps já têm guardado (a Tuya e
+  o ID do portão). Não há nada novo para digitar, e a chave nunca passa pela rede.
+- Precisa do app Casa v17 na TV e do endereço 100.x do Fire Stick na ponte da câmera (já configurado). Em Configurações, na parte da
+  câmera, a linha "Portão pela TV de casa" diz como está; a caixa ao lado desliga.
+
 ## Versão 127: o portão obedece na hora, e "Ouvindo" só com o microfone aberto
 
 Revisão do app em 21/12: o código do portão rodado fora da central, contra um portão, uma internet e um GPS de mentira, e o da

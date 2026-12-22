@@ -459,12 +459,14 @@ class PortaoCliente(
     /** Tenta já (o carro chegou perto, a rede voltou, alguém vai usar o portão). */
     fun acordar() { synchronized(sono) { acorda = true; sono.notifyAll() } }
 
-    /** Espera a ligação ficar de pé por até [ms]. */
+    /** Espera a ligação ficar de pé por até [ms], tentando várias vezes (alguém está esperando o portão). */
     fun esperarPronto(ms: Long): Boolean {
         val ate = relogio() + ms
-        if (!pronto) acordar()
+        var tentei = Long.MIN_VALUE
         while (!pronto) {
-            if (relogio() >= ate || !ligado) return false
+            val agora = relogio()
+            if (agora >= ate || !ligado) return false
+            if (tentei == Long.MIN_VALUE || agora - tentei >= 700L) { tentei = agora; acordar() }
             Thread.sleep(40)
         }
         return true
