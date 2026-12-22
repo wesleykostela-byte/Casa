@@ -10,7 +10,6 @@ import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -63,6 +62,8 @@ class MainActivity : Activity() {
     private var ultimaLeituraCarro = 0L
 
     private var camera: MotorCamera? = null
+    /** v12: a tela da câmera de duas lentes (null = outra tela, ou o VLC). */
+    private var lentes: TelaLentes? = null
     private var servidor: Servidor? = null
     @Volatile private var codigo = ""
 
@@ -104,6 +105,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         ativo = true
+        lentes?.onResume()
         aoMostrar()
         main.removeCallbacks(tique)
         main.postDelayed(tique, 15_000L)
@@ -113,6 +115,7 @@ class MainActivity : Activity() {
         ativo = false
         main.removeCallbacks(tique)
         pararTela()
+        lentes?.onPause()
         super.onPause()
     }
 
@@ -128,6 +131,7 @@ class MainActivity : Activity() {
     private fun abrir(t: Tela) {
         pararTela()
         camera = null
+        lentes = null
         tela = t
         atualizar = null
         conteudo.removeAllViews()
@@ -186,6 +190,10 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_MENU -> {
                 if (tela == Tela.CAMERA && aj.cameraPronta) trocarQualidade() else abrir(Tela.CONFIGURAR)
                 return true
+            }
+            // v12: na câmera de duas lentes, para cima e para baixo trocam a visão
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (event.repeatCount == 0 && trocarVisao(if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1)) return true
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -377,15 +385,18 @@ class MainActivity : Activity() {
         setPadding(ui.dp(48), ui.dp(padTopo), ui.dp(48), ui.dp(24))
     }
 
-    private fun aoVivo(extra: String? = null): TextView {
+    private fun textoAoVivo(extra: String?): CharSequence {
         val s = SpannableStringBuilder("●  AO VIVO")
         s.setSpan(ForegroundColorSpan(Cor.LARANJA), 0, 1, 0)
         if (extra != null) s.append("    ").append(extra)
-        return ui.texto(s, 13f, Cor.TEXTO, negrito = true).apply {
+        return s
+    }
+
+    private fun aoVivo(extra: String? = null): TextView =
+        ui.texto(textoAoVivo(extra), 13f, Cor.TEXTO, negrito = true).apply {
             background = ui.fundo(Cor.VIDRO, 99f)
             setPadding(ui.dp(12), ui.dp(6), ui.dp(14), ui.dp(6))
         }
-    }
 
     private fun botaoPrincipal(texto: String, acao: () -> Unit): TextView =
         ui.texto(texto, 20f, Cor.FUNDO, negrito = true).apply {
@@ -605,10 +616,16 @@ class MainActivity : Activity() {
 
     private fun telaCamera(): View {
         val f = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        val exo = aj.camMotor == "exo"
-        val video: View = if (exo) SurfaceView(this) else VLCVideoLayout(this)
-        f.addView(video, FrameLayout.LayoutParams(-1, -1))
         val msg = ui.texto("", 18f, Cor.SUAVE).apply { gravity = Gravity.CENTER }
+        // v12: no ExoPlayer, cada lente na proporção certa; o VLC mostra a imagem inteira sozinho, sem esticar
+        val lt = if (aj.camMotor == "exo") {
+            TelaLentes(this) { e -> msg.text = "A TV não conseguiu desenhar a imagem ($e). Aperte ≡ para tentar outro jeito." }
+        } else {
+            null
+        }
+        lentes = lt
+        val video: View = lt ?: VLCVideoLayout(this)
+        f.addView(video, FrameLayout.LayoutParams(-1, -1))
         val diag = ui.texto("", 12f, Cor.DICA).apply {
             typeface = android.graphics.Typeface.MONOSPACE
             gravity = Gravity.START
@@ -625,7 +642,15 @@ class MainActivity : Activity() {
         }
         f.addView(meio, FrameLayout.LayoutParams(-1, -1))
 
-        f.addView(aoVivo("Câmera da garagem"), FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(ui.dp(32), ui.dp(24), 0, 0) })
+        val etiqueta = aoVivo("Câmera da garagem")
+        f.addView(etiqueta, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(ui.dp(32), ui.dp(24), 0, 0) })
+        // o nome da lente que está na janelinha, com a tecla que troca
+        val rotulo = ui.texto("", 12f, Cor.TEXTO, negrito = true).apply {
+            background = ui.fundo(Cor.VIDRO, 99f)
+            setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4))
+            visibility = View.GONE
+        }
+        f.addView(rotulo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         val relogio = ui.texto("", 17f, Cor.TEXTO, negrito = true).apply {
             background = ui.fundo(Cor.VIDRO, 99f)
             setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6))
@@ -647,6 +672,28 @@ class MainActivity : Activity() {
             addView(ui.coluna(ui.texto("Portão", 13f, Cor.SUAVE), estadoTxt, qualidade, espaco = 3).apply { gravity = Gravity.END })
         }
         f.addView(barra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(ui.dp(32), 0, ui.dp(32), ui.dp(24)) })
+        if (lt != null) {
+            lt.margem = ui.dp(32).toFloat()
+            lt.topo = ui.dp(66).toFloat()
+            lt.rodape = ui.dp(24 + 80 + 14).toFloat()
+            lt.modo = aj.camVisao
+            // a janelinha fica logo acima da barra, do tamanho que a barra tiver
+            barra.addOnLayoutChangeListener { _, _, alto, _, _, _, _, _, _ ->
+                val r = (f.height - alto + ui.dp(14)).toFloat()
+                if (f.height > 0 && r != lt.rodape) lt.rodape = r
+            }
+            lt.aoMudarArranjo = {
+                val j = lt.arranjo().firstOrNull { it.janelinha }
+                rotulo.visibility = if (j == null) View.GONE else View.VISIBLE
+                if (j != null) {
+                    rotulo.text = "▲▼  " + if (lt.modo == Lentes.Modo.RUA) "Garagem" else "Rua"
+                    rotulo.translationX = j.x + ui.dp(8)
+                    rotulo.translationY = j.y + ui.dp(8)
+                }
+                etiqueta.text = textoAoVivo(if (lt.modo == Lentes.Modo.RUA && Lentes.duas(lt.proporcao)) "Rua" else "Câmera da garagem")
+                atualizar?.invoke()
+            }
+        }
 
         if (aj.cameraPronta) {
             val cb: AvisoCamera = { texto, _, d ->
@@ -655,7 +702,7 @@ class MainActivity : Activity() {
                 diag.text = d.orEmpty()
                 diag.visibility = if (d.isNullOrBlank()) View.GONE else View.VISIBLE
             }
-            camera = if (exo) CameraExo(this, video as SurfaceView, cb) else Camera(this, video as VLCVideoLayout, cb)
+            camera = if (lt != null) CameraExo(this, lt, cb) else Camera(this, video as VLCVideoLayout, cb)
         } else {
             camera = null
             msg.text = "A câmera ainda não foi configurada. Aperte ≡ para configurar."
@@ -667,7 +714,7 @@ class MainActivity : Activity() {
             estadoTxt.text = "●  $texto"
             estadoTxt.setTextColor(coresPortao(aberto).first)
             acao.text = "⏯   " + acaoPortao(aberto)
-            qualidade.text = "≡  " + nomeCamera()
+            qualidade.text = (if (lt != null && Lentes.duas(lt.proporcao)) "▲▼  visão     " else "") + "≡  " + nomeCamera()
         }
         acao.post { acao.requestFocus() }
         return f
@@ -675,6 +722,15 @@ class MainActivity : Activity() {
 
     private fun nomeCamera(): String =
         (if (aj.camMotor == "exo") "ExoPlayer" else "VLC") + " · imagem " + (if (aj.camQualidade == "alta") "alta" else "leve")
+
+    /** v12: garagem grande → rua grande → as duas lado a lado (fica guardado). false = não há duas lentes na tela. */
+    private fun trocarVisao(passo: Int): Boolean {
+        val lt = lentes ?: return false
+        if (tela != Tela.CAMERA || !Lentes.duas(lt.proporcao)) return false
+        lt.modo = lt.modo.outro(passo)
+        aj.camVisao = lt.modo
+        return true
+    }
 
     /** v3: o ≡ da câmera passa pelos 4 jeitos: VLC leve → ExoPlayer leve → VLC alta → ExoPlayer alta. */
     private fun trocarQualidade() {

@@ -5,10 +5,10 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.SurfaceView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
@@ -189,16 +189,28 @@ class Camera(private val ctx: Context, private val tela: VLCVideoLayout, aviso: 
     }
 }
 
-/** A câmera pelo ExoPlayer (Media3), o player do próprio Android, para comparar com o VLC. */
-class CameraExo(private val ctx: Context, private val tela: SurfaceView, aviso: AvisoCamera) : MotorBase(aviso, "ExoPlayer") {
+/**
+ * A câmera pelo ExoPlayer (Media3), o player do próprio Android. v12: desenha na [TelaLentes], que põe cada lente na proporção
+ * certa (antes a imagem das duas lentes saía esticada na tela toda).
+ */
+class CameraExo(private val ctx: Context, private val tela: TelaLentes, aviso: AvisoCamera) : MotorBase(aviso, "ExoPlayer") {
     private var player: ExoPlayer? = null
 
     override fun iniciar(u: String) {
+        tela.limpar()
         val p = ExoPlayer.Builder(ctx).build()
-        p.setVideoSurfaceView(tela)
+        tela.superficie?.let { p.setVideoSurface(it) }
+        // a tela pode ficar pronta depois do player (ou ser refeita, na volta do fundo)
+        tela.aoMudarSuperficie = { s -> if (player === p) p.setVideoSurface(s) }
         p.volume = 0f
         p.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() = apareceu()
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width <= 0 || videoSize.height <= 0) return
+                marca("${videoSize.width}x${videoSize.height}")
+                tela.proporcao = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            }
 
             override fun onPlaybackStateChanged(estado: Int) {
                 when (estado) {
@@ -226,6 +238,7 @@ class CameraExo(private val ctx: Context, private val tela: SurfaceView, aviso: 
     }
 
     override fun soltar() {
+        tela.aoMudarSuperficie = null
         player?.release()
         player = null
     }

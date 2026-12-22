@@ -62,6 +62,9 @@ class Ajustes(ctx: Context) {
     /** O endereço que abriu no VLC: rtsp://IP:554/user=LOGIN_password=SENHA&channel=0&stream=N.sdp */
     fun camUrl(): String? = rtsp(if (camQualidade == "leve") 1 else 0)
 
+    /** v12: como as duas lentes aparecem na TV ([Lentes.Modo]): garagem, rua ou lado. */
+    var camVisao: Lentes.Modo get() = Lentes.Modo.de(s("cam_visao")); set(v) = put("cam_visao", v.chave)
+
     /** v6: o vigia usa sempre a imagem leve (stream 1): pesa pouco e basta para ver o movimento. */
     fun camUrlVigia(): String? = rtsp(1)
 
