@@ -768,9 +768,9 @@ def parte_voz():
         claude.roteiro(lambda t, p: {"antes_ms": 60, "itens": [fim("ok")]})
         m = fala("me conta a curiosidade %d" % (i + 1), ms_palavra=120, fim_ms=530 + i * 8)
         log.espera("OUVIDO final entregue", 10, m)
-        r = log.espera(r"AGENTE: Fim em", 6, m)
+        r = log.espera(r"AGENTE: Fim em|Falha: Estou sem internet", 6, m)      # a rede do emulador cai às vezes, e o app avisa: não sumiu
         ant = any("Começando antes" in x[2] for x in log.trecho(m))
-        det.append(("A" if ant else "-") + ("ok" if r else "SUMIU"))
+        det.append(("A" if ant else "-") + ("SUMIU" if not r else "rede" if "internet" in r[2] else "ok"))
         perdidos += 0 if r else 1
         time.sleep(.3)
     anota("voz: nenhum pedido some no começo antecipado", perdidos == 0, "%d de 12 sumiram · %s" % (perdidos, " ".join(det)), m)
@@ -1271,8 +1271,11 @@ def campo():
 
 
 def marca_calma():
-    """Marca depois de o logcat entregar o que já aconteceu (ele chega aqui com um pouco de atraso)."""
-    time.sleep(.7)
+    """Marca depois de o logcat entregar o que já aconteceu (num emulador lento ele chega aqui com atraso)."""
+    time.sleep(.4)
+    m, ficha = log.marca(), "%d" % (time.time() * 1000)
+    manda("eco", ficha)
+    log.espera("ECO " + ficha, 10, m)
     return log.marca()
 
 

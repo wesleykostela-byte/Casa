@@ -448,14 +448,15 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
      * Um comando vai ler ou mudar o som agora (volume, mudo, silencioso, desfazer). O silêncio do bip faria o volume ser
      * lido como 0 ("aumenta em 20" partia do zero), o "desfaz" devolver o aparelho mudo e o "silencia" do usuário ser
      * desfeito junto com o nosso. Desfaz o silêncio já e não o liga de novo por um instante (no pior caso, ouve-se um bip).
-     * De qualquer thread; espera no máximo 250 ms.
+     * De qualquer thread. Leva poucos milésimos; com a thread principal ocupada (o reconhecedor abrindo) espera até 1,5 s, porque
+     * ler o volume antes disso dava 0.
      */
     fun releaseMute() {
         noMuteUntil = now() + 1_500
         if (Looper.myLooper() == Looper.getMainLooper()) { unmuteBeep(); return }
         val done = java.util.concurrent.CountDownLatch(1)
-        main.postAtFrontOfQueue { try { unmuteBeep() } finally { done.countDown() } }
-        done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
+        main.postAtFrontOfQueue { try { noMuteUntil = now() + 1_500; unmuteBeep() } finally { done.countDown() } }
+        done.await(1_500, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun unmuteBeep() {
@@ -605,7 +606,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
      *  3 AUDIO (microfone ocupado: ligação, outro app gravando) → espera 1,5 s;
      *  4 SERVER, 11 SERVER_DISCONNECTED → recria;
      *  12 LANGUAGE_NOT_SUPPORTED, 13 LANGUAGE_UNAVAILABLE → no aparelho: volta ao padrão; no padrão: tira o "preferir offline";
-     *  erro antes de ficar pronto numa sessão segmentada → desliga o modo segmentado e tenta de novo (sem contar erro).
+     *  erro antes de ficar pronto numa sessão segmentada → desliga o modo segmentado e tenta de novo (sem contar erro), a não ser
+     *  que o erro diga outra coisa (idioma, rede, microfone ocupado): aí o modo segmentado não tem culpa.
      */
     private fun onRecognizerError(error: Int) {
         val t = now()
@@ -624,8 +626,7 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
             }
         }
         if (wasSegmented && !sessionReady && segmentedOk != true &&
-            error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT &&
-            error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+            (error !in OTHER_CAUSE || error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && errorsInRow >= 1)) {
             segmentedOk = false
             cb.onEngine("Modo segmentado recusado (erro $error); uso o modo clássico")
             restart(60, recreate = true); return
@@ -782,6 +783,11 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         /** Com o microfone aberto e sem notícia nenhuma (no silêncio ele mesmo encerra em uns 5 s). */
         private const val QUIET_LIMIT_MS = 45_000L
         const val STUCK = "O reconhecimento de voz não respondeu"
+        /** Erros que não têm a ver com o modo segmentado (até a v1.0.17 qualquer um deles o desligava até o app reiniciar). */
+        private val OTHER_CAUSE = setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS)
         private const val SEGMENT_STALL_MS = 2_500L
         private const val SEGMENT_SLOW_MS = 1_300L
 

@@ -28,6 +28,7 @@ class TesteReceiver : BroadcastReceiver() {
             "fala" -> OuvidoFalso.falar(t)
             "ouvido" -> OuvidoFalso.ajustar(JSONObject(t))
             "esvazia" -> OuvidoFalso.esvaziar()
+            "eco" -> log("ECO $t")
             "troca_sessao" -> { VoiceSession.renewMs = t.toLong(); log("TROCA $t") }
             "api" -> { AnthropicClient.base = t; log("API $t") }
             "gemini" -> { GeminiLive.base = t; log("GEMINI $t") }
