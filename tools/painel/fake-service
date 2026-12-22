@@ -1,0 +1,3 @@
+#!/system/bin/sh
+echo "$(date +%s%3N) $7" >> /data/local/tmp/codigos
+echo "Result: Parcel(00000000    '....')"

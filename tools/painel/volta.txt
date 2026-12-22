@@ -1,0 +1,1 @@
+n=0; while [ ! -e "/data/local/tmp/jarvis_painel_fim" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done; if [ -e "/data/local/tmp/jarvis_painel_fim" ]; then echo "vigia: $(cat "/data/local/tmp/jarvis_painel_fim")"; else echo "direto: $(service call AutoContainer 2 i32 1000 i32 18 s16 "" 2>&1)"; sleep 1; service call AutoContainer 2 i32 1000 i32 0 s16 "" 2>&1; fi

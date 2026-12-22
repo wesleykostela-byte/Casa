@@ -5,7 +5,7 @@ name: Verificar (sem publicar)
 # todos os módulos mesmo com falha num deles. Ações fixadas pelo commit, permissões só de leitura, cache do Robolectric.
 on:
   push:
-    branches-ignore: [main, "teste-chave*", "voz-*"]
+    branches-ignore: [main, verificar-v129-emulador, "teste-chave*", "voz-*"]
 
 permissions:
   contents: read
