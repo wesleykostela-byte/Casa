@@ -102,7 +102,7 @@ object Regras {
 
     /**
      * Avisa no celular? [etiquetas] do Claude, [prefs] dos Ajustes do site e a [hora] do dia (0 a 23). "madrugada" ligado
-     * = só das 22h às 6h. O BYD sozinho não avisa (é o carro da casa).
+     * = só das 22h às 6h. O BYD e a moto da casa sozinhos não avisam.
      */
     fun deveAvisar(etiquetas: Collection<String>, prefs: Map<String, Boolean>, hora: Int): Boolean {
         fun p(k: String) = prefs[k] ?: AVISOS_PADRAO[k] ?: false
@@ -111,5 +111,22 @@ object Regras {
             ("pessoa" in etiquetas && p("pessoa")) ||
             ("carro" in etiquetas && p("carro")) ||
             ("animal" in etiquetas && p("animal"))
+    }
+
+    /**
+     * v10: vale uma segunda olhada com o Sonnet? Quando o Haiku disse que as fotos não deixam claro o que houve, ou quando há
+     * gente, carro ou moto de fora de madrugada (das 22h às 6h). O BYD e a moto da casa sozinhos não pedem.
+     */
+    fun duvida(certeza: String, relevante: Boolean, etiquetas: Collection<String>, hora: Int): Boolean =
+        certeza == "baixa" || (hora !in 6..21 && relevante && etiquetas.any { it == "pessoa" || it == "carro" || it == "moto" })
+
+    /** v10: os últimos 7 dias inteiros de movimentos ("12,30,25"), com o de ontem no fim. */
+    fun guardarDia(historico: String, movimentos: Int): String =
+        (historico.split(',').filter { it.isNotBlank() } + movimentos.toString()).takeLast(7).joinToString(",")
+
+    /** v10: a média de movimentos por dia; null = ainda não houve um dia inteiro. */
+    fun ritmo(historico: String): Double? {
+        val n = historico.split(',').mapNotNull { it.trim().toIntOrNull() }
+        return if (n.isEmpty()) null else n.average()
     }
 }

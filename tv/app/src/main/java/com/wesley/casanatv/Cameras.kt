@@ -35,8 +35,10 @@ import java.util.concurrent.TimeUnit
  * No banco:
  * - eventos/<id>: título, descrição, etiquetas, hora, miniatura (o id é a hora do começo em milissegundos);
  * - fotos/<id>: as 3 fotos (640 de largura);
- * - agora: a foto de agora (só enquanto o site pede); pedidos: o que o site pede (agora, perguntas);
- * - perguntas/<id>: a pergunta e a resposta; resumo/<aaaa-mm-dd>; status: como está o vigia; ajustes/avisos: o que avisar;
+ * - agora: a foto de agora (só enquanto o site pede); pedidos: o que o site pede (agora, perguntas, comparar, ajustes);
+ * - perguntas/<id>: a pergunta e a resposta; resumo/<aaaa-mm-dd>; status: como está o vigia;
+ * - ajustes/avisos: o que avisar; ajustes/claude: quem olha as fotos (v10); ajustes/veiculos: os da casa (v10, [Veiculos]);
+ *   ajustes/ignorar: o que o Wesley marcou como "não é útil" (v10, [Ignorar]);
  * - push: a chave pública dos avisos e as inscrições dos celulares.
  * A chave do Claude, a chave privada dos avisos e as senhas nunca vão para o banco.
  */
@@ -45,8 +47,6 @@ class Cameras(private val app: Context) {
 
     /** Um movimento que o vigia viu: quando começou e terminou, as fotos escolhidas (e a hora de cada) e a de nota mais alta. */
     class Bruto(val inicio: Long, val fim: Long, val fotos: List<Future<Jpegs>>, val tempos: List<Long>, val melhor: Int)
-
-    private class Analise(val titulo: String, val descricao: String, val etiquetas: List<String>, val relevante: Boolean, val custo: Double)
 
     private val aj = Ajustes(app)
     private val http = OkHttpClient.Builder()
@@ -61,6 +61,7 @@ class Cameras(private val app: Context) {
     private val carro = Carro(aj)
     private val indice = Indice(File(app.filesDir, "cameras-eventos.txt"))
     private val contas = Contas()
+    private val veiculos = Veiculos(app, banco, claude) { contas.custo(Modelo.HAIKU, it) }
     private val ptBR = Locale("pt", "BR")
 
     private val trabalho: ExecutorService = Executors.newSingleThreadExecutor()
@@ -87,6 +88,13 @@ class Cameras(private val app: Context) {
     @Volatile private var ultimaLimpeza = 0L
     @Volatile private var ultimaSincronia = 0L
     @Volatile private var avisos: Pair<Long, Map<String, Boolean>>? = null
+    /** v10: as escolhas do site: quem olha as fotos, o teto do Sonnet no mês (dólar) e o que não interessa guardar. */
+    private class Escolha(val em: Long, val modo: String, val teto: Double, val ignorar: List<String>)
+    @Volatile private var escolhido: Escolha? = null
+    /** Por que o Sonnet não respondeu na última vez (vazio = tudo certo). */
+    @Volatile private var sonnetErro = ""
+    @Volatile private var ajustesValor = 0L
+    @Volatile private var veiculosEm = 0L
     @Volatile private var portaoTexto = ""
     @Volatile private var portaoEm = 0L
 
@@ -205,7 +213,7 @@ class Cameras(private val app: Context) {
             aj.claudeChave.isBlank() -> semAnalise = "falta a chave do Claude na TV"
             contas.int("c_analises_hora") >= MAX_ANALISES_HORA -> semAnalise = "passou do limite de $MAX_ANALISES_HORA análises por hora"
             else -> try {
-                a = analisar(fotos, contexto)
+                a = olhar(fotos.map { it.foto }, contexto)
                 Visao.claude = ""
             } catch (e: Exception) {
                 val m = motivo(e)
@@ -222,39 +230,113 @@ class Cameras(private val app: Context) {
             if (contas.int("c_sem_hora") >= MAX_SEM_ANALISE_HORA) return
             contas.somar("c_sem_hora")
         }
-        guardar(b, fotos, tempos, a, semAnalise)
+        guardar(b, fotos, tempos, a, semAnalise, contexto)
     }
 
-    private fun analisar(fotos: List<Jpegs>, contexto: String): Analise {
-        val conteudo = JSONArray()
-        fotos.forEachIndexed { i, f ->
-            conteudo.put(Claude.texto("Foto ${i + 1} de ${fotos.size}"))
-            conteudo.put(Claude.imagem(f.foto))
+    // ---------- quem olha as fotos (v10) ----------
+
+    /** As escolhas do site, relidas a cada 5 min (ou na hora, quando ele muda algo); sem internet, valem as últimas. */
+    private fun escolha(): Escolha {
+        escolhido?.let { if (System.currentTimeMillis() - it.em < 5 * 60_000L) return it }
+        try {
+            val claude = banco.get("ajustes/claude") ?: "{}"
+            val ignorar = banco.get("ajustes/ignorar") ?: "{}"
+            aj.p.edit().putString("escolha_claude", claude).putString("escolha_ignorar", ignorar).apply()
+        } catch (e: Exception) { }
+        val o = try {
+            JSONObject(aj.p.getString("escolha_claude", "{}") ?: "{}")
+        } catch (e: Exception) {
+            JSONObject()
         }
-        conteudo.put(Claude.texto("$contexto\nChame a ferramenta registrar."))
-        val r = claude.pedir(SISTEMA_EVENTO, conteudo, 400, FERRAMENTA_EVENTO)
+        return Escolha(
+            System.currentTimeMillis(),
+            o.optString("modo").takeIf { it in MODOS } ?: MODOS[0],
+            o.optDouble("teto", TETO_SONNET).coerceIn(1.0, 100.0),
+            Ignorar.ler(aj.p.getString("escolha_ignorar", "{}")),
+        ).also { escolhido = it }
+    }
+
+    private fun sonnetLiberado(teto: Double): Boolean = contas.float("c_sonnet_custo") < teto
+
+    /** O Haiku olha tudo; o Sonnet entra na dúvida ou em tudo, conforme a escolha, até o teto do mês. */
+    private fun olhar(fotos: List<ByteArray>, contexto: String): Analise {
         contas.somar("c_analises_hora")
-        contas.somar("c_analises_dia")
-        contas.somar("c_analises_mes")
-        contas.custo(r.custo)
-        val f = r.ferramenta ?: throw Claude.Erro("o Claude não respondeu no formato combinado")
-        val etiquetas = ArrayList<String>()
-        f.optJSONArray("etiquetas")?.let { for (i in 0 until it.length()) it.optString(i).trim().lowercase().takeIf { e -> e in ETIQUETAS }?.let { e -> etiquetas += e } }
-        val relevante = f.optBoolean("relevante", true) && !(etiquetas.isEmpty() || etiquetas == listOf("nada"))
-        return Analise(
-            f.optString("titulo").trim().take(60).ifBlank { "Movimento na garagem" },
-            f.optString("descricao").trim().take(400),
-            etiquetas.filter { it != "nada" }.distinct(),
-            relevante,
-            r.custo,
-        )
+        contas.somar("c_mov_dia")
+        val e = escolha()
+        if (e.modo == "sonnet" && sonnetLiberado(e.teto)) comSonnet(fotos, contexto)?.let { return it }
+        val a = analisar(fotos, contexto, Modelo.HAIKU)
+        if (Regras.duvida(a.certeza, a.relevante, a.etiquetas, Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) {
+            contas.somar("c_duvidas_mes")
+            if (e.modo == "duvida" && sonnetLiberado(e.teto)) comSonnet(fotos, contexto)?.let { return it }
+        }
+        return a
+    }
+
+    /** null = o Sonnet não respondeu: fica o Haiku, e o motivo aparece nos Ajustes do site. */
+    private fun comSonnet(fotos: List<ByteArray>, contexto: String): Analise? = try {
+        analisar(fotos, contexto, Modelo.SONNET).also { sonnetErro = "" }
+    } catch (e: Exception) {
+        sonnetErro = motivo(e)
+        null
+    }
+
+    private fun analisar(fotos: List<ByteArray>, contexto: String, modelo: Modelo): Analise {
+        val casa = veiculos.referencia()
+        val conteudo = JSONArray()
+        casa.foto?.let {
+            conteudo.put(Claude.texto("Foto de referência, só para reconhecer os veículos da casa (não faz parte do movimento):"))
+            conteudo.put(Claude.imagem(it))
+        }
+        fotos.forEachIndexed { i, f ->
+            conteudo.put(Claude.texto("Foto ${i + 1} de ${fotos.size} do movimento:"))
+            conteudo.put(Claude.imagem(f))
+        }
+        conteudo.put(Claude.texto(contexto))
+        val sistema = SISTEMA_EVENTO + "\n" + casa.texto() + Ignorar.texto(escolha().ignorar)
+        val r = claude.pedir(modelo, sistema, conteudo, MAX_TOKENS, Analise.esquema()) { contas.custo(modelo, it) }
+        contas.analise(modelo, r.custo)
+        return Analise.ler(r.json ?: throw Claude.Erro("o Claude não respondeu no formato combinado"), modelo, r.custo)
+    }
+
+    /** O site pediu para comparar: o Haiku e o Sonnet olham as mesmas fotos, com o mesmo pedido. */
+    private fun comparar(id: String) {
+        val o = JSONObject().put("t", System.currentTimeMillis())
+        try {
+            val meta = banco.get("eventos/$id")?.let { JSONObject(it) }
+            if (meta != null) {
+                try {
+                    if (contas.int("c_perguntas_hora") >= MAX_PERGUNTAS_HORA) throw Claude.Erro("muitos pedidos nesta hora: espere um pouco")
+                    contas.somar("c_perguntas_hora")
+                    val a = JSONArray(banco.get("fotos/$id") ?: throw Claude.Erro("as fotos deste evento não existem mais"))
+                    val fotos = (0 until a.length()).map { Base64.getDecoder().decode(a.getString(it)) }
+                    val contexto = meta.optString("contexto").ifBlank {
+                        val t = meta.optLong("t", id.toLong())
+                        quando(t, meta.optLong("fim", t)) + meta.optString("portao").let { p -> if (p.isBlank()) "" else " Portão (pelo sensor): $p." }
+                    }
+                    for (m in Modelo.values()) o.put(m.chave, umLado(m, fotos, contexto))
+                } catch (e: Exception) {
+                    o.put("erro", motivo(e))
+                }
+                // só com o evento ainda lá (apagado no meio do caminho, não volta pela metade)
+                if (banco.get("eventos/$id/t") != null) banco.put("eventos/$id/comparacao", o.toString())
+            }
+            banco.apagar("pedidos/comparar/$id")
+        } catch (e: Exception) {
+            Visao.nuvem = motivo(e)
+        }
+    }
+
+    private fun umLado(m: Modelo, fotos: List<ByteArray>, contexto: String): JSONObject = try {
+        val a = analisar(fotos, contexto, m)
+        JSONObject().put("titulo", a.titulo).put("descricao", a.descricao).put("etiquetas", JSONArray(a.etiquetas))
+            .put("onde", a.onde).put("relevante", a.relevante).put("certeza", a.certeza).put("custo", a.custo)
+    } catch (e: Exception) {
+        JSONObject().put("erro", motivo(e))
     }
 
     /** A hora, o portão e o carro, para o Claude entender a cena. */
     private fun contexto(b: Bruto): String {
-        val hora = SimpleDateFormat("EEEE, dd/MM/yyyy 'às' HH:mm", ptBR).format(Date(b.inicio))
-        val dur = ((b.fim - b.inicio) / 1000L).coerceAtLeast(1)
-        val sb = StringBuilder("Contexto: $hora. Movimento de uns $dur s.")
+        val sb = StringBuilder(quando(b.inicio, b.fim))
         if (aj.portaoPronto) sb.append(" Portão (pelo sensor): ").append(lerPortao()).append('.')
         if (aj.carroPronto) {
             try {
@@ -262,6 +344,11 @@ class Cameras(private val app: Context) {
             } catch (e: Exception) { }
         }
         return sb.toString()
+    }
+
+    private fun quando(inicio: Long, fim: Long): String {
+        val hora = SimpleDateFormat("EEEE, dd/MM/yyyy 'às' HH:mm", ptBR).format(Date(inicio))
+        return "Contexto: $hora. Movimento de uns ${((fim - inicio) / 1000L).coerceAtLeast(1)} s."
     }
 
     @Synchronized
@@ -305,12 +392,12 @@ class Cameras(private val app: Context) {
         return sb.toString()
     }
 
-    private fun guardar(b: Bruto, fotos: List<Jpegs>, tempos: List<Long>, a: Analise?, semAnalise: String?) {
+    private fun guardar(b: Bruto, fotos: List<Jpegs>, tempos: List<Long>, a: Analise?, semAnalise: String?, contexto: String) {
         val id = b.inicio.toString()
         val mini = fotos[b.melhor.coerceIn(0, fotos.size - 1)].mini
         val fotosB64 = fotos.map { b64(it.foto) }
         val miniB64 = b64(mini)
-        val bytes = fotosB64.sumOf { it.length.toLong() } + miniB64.length + 600L
+        val bytes = fotosB64.sumOf { it.length.toLong() } + miniB64.length + 900L
         val etiquetas = a?.etiquetas ?: listOf("movimento")
         val meta = JSONObject()
             .put("t", b.inicio)
@@ -326,7 +413,9 @@ class Cameras(private val app: Context) {
             .put("mini", miniB64)
             .put("bytes", bytes)
         if (portaoTexto.isNotBlank() && System.currentTimeMillis() - portaoEm < 120_000) meta.put("portao", portaoTexto)
-        if (a != null) meta.put("custo", a.custo)
+        if (a != null) meta.put("custo", a.custo).put("modelo", a.modelo.chave).put("certeza", a.certeza).put("onde", a.onde)
+        // para comparar depois com o mesmo contexto (o portão e o BYD na hora)
+        meta.put("contexto", contexto)
         // as fotos antes: o evento nunca aponta para fotos que não existem
         banco.put("fotos/$id", JSONArray(fotosB64).toString())
         banco.put("eventos/$id", meta.toString())
@@ -489,24 +578,57 @@ class Cameras(private val app: Context) {
                 }
             }
         }
+        // v10: algo mudou nos Ajustes do site (os avisos, quem olha as fotos, os veículos da casa): vale na hora
+        val mudou = o.optLong("ajustes", 0L)
+        if (mudou != 0L && mudou != ajustesValor) {
+            ajustesValor = mudou
+            avisos = null
+            escolhido = null
+            veiculos.mudou = true
+            try {
+                perguntas.execute { veiculos.referencia() }
+            } catch (e: Exception) { }
+        }
+        o.optJSONObject("comparar")?.let { cs ->
+            for (id in cs.keys()) {
+                // com a hora do pedido: o mesmo pedido não repete, mas dá para comparar o mesmo evento outra vez
+                val pedido = "comparar $id ${cs.opt(id)}"
+                if (!id.matches(ID_EVENTO) || !comecar(pedido)) continue
+                fazer(pedido) { comparar(id) }
+            }
+        }
         val ps = o.optJSONObject("perguntas") ?: return
         for (id in ps.keys()) {
             val p = ps.optJSONObject(id) ?: continue
-            synchronized(emAndamento) {
-                if (id in feitas || !emAndamento.add(id)) return@synchronized null
-                id
-            } ?: continue
-            try {
-                perguntas.execute { responder(id, p) }
-            } catch (e: Exception) {
-                synchronized(emAndamento) { emAndamento.remove(id) }
+            if (!comecar(id)) continue
+            fazer(id) { responder(id, p) }
+        }
+    }
+
+    /** false = este pedido já está sendo feito (ou já foi: o banco avisa mais de uma vez). */
+    private fun comecar(pedido: String): Boolean = synchronized(emAndamento) { pedido !in feitas && emAndamento.add(pedido) }
+
+    private fun fazer(pedido: String, trabalho: () -> Unit) {
+        try {
+            perguntas.execute {
+                try {
+                    trabalho()
+                } finally {
+                    synchronized(emAndamento) {
+                        emAndamento.remove(pedido)
+                        feitas.addLast(pedido)
+                        while (feitas.size > 100) feitas.removeFirst()
+                    }
+                }
             }
+        } catch (e: Exception) {
+            synchronized(emAndamento) { emAndamento.remove(pedido) }
         }
     }
 
     private fun responder(id: String, p: JSONObject) {
         val texto = p.optString("texto").trim().take(500)
-        val evento = p.optString("evento").takeIf { it.matches(Regex("\\d{10,16}")) }
+        val evento = p.optString("evento").takeIf { it.matches(ID_EVENTO) }
         val salvo = JSONObject().put("texto", texto).put("t", p.optLong("t", System.currentTimeMillis()))
         if (evento != null) salvo.put("evento", evento)
         try {
@@ -529,12 +651,6 @@ class Cameras(private val app: Context) {
             banco.apagar("pedidos/perguntas/$id")
         } catch (e: Exception) {
             Visao.nuvem = motivo(e)
-        } finally {
-            synchronized(emAndamento) {
-                emAndamento.remove(id)
-                feitas.addLast(id)
-                while (feitas.size > 100) feitas.removeFirst()
-            }
         }
     }
 
@@ -568,18 +684,19 @@ class Cameras(private val app: Context) {
         conteudo.put(
             Claude.texto(
                 byd + "Histórico dos últimos 7 dias (id | quando | título | etiquetas | descrição), do mais novo para o mais velho:\n" +
-                    "$linhas\n\nAgora: ${dia.format(Date(agora))}.\nPergunta: $pergunta\nChame a ferramenta responder.",
+                    "$linhas\n\nAgora: ${dia.format(Date(agora))}.\nPergunta: $pergunta",
             ),
         )
-        val r = claude.pedir(SISTEMA_PERGUNTA, conteudo, 500, FERRAMENTA_PERGUNTA)
+        val e = escolha()
+        val modelo = if (e.modo == "sonnet" && sonnetLiberado(e.teto)) Modelo.SONNET else Modelo.HAIKU
         contas.somar("c_perguntas_hora")
+        val r = claude.pedir(modelo, SISTEMA_PERGUNTA + "\n" + veiculos.referencia().texto(), conteudo, MAX_TOKENS, ESQUEMA_PERGUNTA) { contas.custo(modelo, it) }
         contas.somar("c_analises_dia")
         contas.somar("c_analises_mes")
-        contas.custo(r.custo)
-        val f = r.ferramenta
-        val resposta = f?.optString("resposta")?.trim().orEmpty().ifBlank { r.texto.ifBlank { "Não consegui responder." } }
+        val f = r.json
+        val resposta = f?.optString("resposta")?.trim().orEmpty().ifBlank { "Não consegui responder." }
         val ids = ArrayList<String>()
-        f?.optJSONArray("eventos")?.let { for (i in 0 until it.length()) it.optString(i).trim().takeIf { s -> s.matches(Regex("\\d{10,16}")) }?.let { s -> ids += s } }
+        f?.optJSONArray("eventos")?.let { for (i in 0 until it.length()) it.optString(i).trim().takeIf { s -> s.matches(ID_EVENTO) }?.let { s -> ids += s } }
         val existentes = indice.todos().map { it.id.toString() }.toSet()
         return resposta to ids.filter { it in existentes }.distinct().take(4)
     }
@@ -609,6 +726,11 @@ class Cameras(private val app: Context) {
                 } catch (e: Exception) {
                     Visao.nuvem = motivo(e)
                 }
+            }
+            // v10: a foto dos veículos da casa pronta antes do primeiro movimento
+            if (aj.claudeChave.isNotBlank() && agora - veiculosEm > 10 * 60_000L) {
+                veiculosEm = agora
+                perguntas.execute { veiculos.referencia() }
             }
             if (resumoPendente && agora - ultimoResumo > 20 * 60_000L) {
                 resumoPendente = false
@@ -665,6 +787,12 @@ class Cameras(private val app: Context) {
             .put("pausas_24h", Diario.pausasDesde(aj, System.currentTimeMillis() - DIA_MS))
             .put("ultimo_movimento", Visao.ultimoMovimento)
         if (portaoTexto.isNotBlank()) o.put("portao", portaoTexto).put("portao_t", portaoEm)
+        // v10: quem olha as fotos e o que dá para estimar com o uso de verdade
+        val e = escolha()
+        o.put("modo", e.modo).put("teto_sonnet", e.teto).put("sonnet_mes", contas.float("c_sonnet_custo").toDouble()).put("sonnet_erro", sonnetErro)
+            .put("movimentos_hoje", contas.int("c_mov_dia")).put("duvidas_mes", contas.int("c_duvidas_mes")).put("haiku_n", contas.int("c_haiku_n"))
+        for (m in Modelo.values()) contas.media(m)?.let { o.put("${m.chave}_media", it) }
+        Regras.ritmo(aj.p.getString("c_historico", "").orEmpty())?.let { o.put("ritmo", it) }
         banco.patch("status", o.toString())
         Visao.nuvem = ""
     }
@@ -682,11 +810,13 @@ class Cameras(private val app: Context) {
         val hh = SimpleDateFormat("HH:mm", ptBR)
         val linhas = hoje.joinToString("\n") { "${hh.format(Date(it.id))} — ${it.titulo} (${it.etiquetas.joinToString(", ")}) — ${it.descricao}" }
         val r = claude.pedir(
+            Modelo.HAIKU,
             SISTEMA_RESUMO,
             JSONArray().put(Claude.texto("Eventos de hoje, ${SimpleDateFormat("EEEE, dd/MM", ptBR).format(Date(agora))}:\n$linhas\n\nAgora são ${hh.format(Date(agora))}.")),
-            250,
+            600,
+            pensar = false,
+            custou = { contas.custo(Modelo.HAIKU, it) },
         )
-        contas.custo(r.custo)
         if (r.texto.isBlank()) return
         val dia = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(agora))
         banco.put("resumo/$dia", JSONObject().put("texto", r.texto.take(600)).put("t", agora).put("eventos", hoje.size).toString())
@@ -728,17 +858,26 @@ class Cameras(private val app: Context) {
 
     private inner class Contas {
         private fun hoje() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        private fun ontem() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, -1) }.time)
         private fun estaHora() = SimpleDateFormat("yyyyMMddHH", Locale.US).format(Date())
 
         private fun virar() {
             val p = aj.p
             val e = p.edit()
             val d = hoje()
-            if (p.getString("c_dia", "") != d) {
+            val antes = p.getString("c_dia", "").orEmpty()
+            if (antes != d) {
+                // v10: só dias inteiros entram no ritmo (o app já contava quando o dia começou)
+                if (p.getBoolean("c_dia_inteiro", false)) {
+                    e.putString("c_historico", Regras.guardarDia(p.getString("c_historico", "").orEmpty(), p.getInt("c_mov_dia", 0)))
+                }
+                e.putBoolean("c_dia_inteiro", antes == ontem()).putInt("c_mov_dia", 0)
                 e.putString("c_dia", d).putInt("c_analises_dia", 0).putFloat("c_custo_dia", 0f).putInt("c_eventos_dia", 0).putInt("c_descartados_dia", 0)
             }
             if (p.getString("c_mes", "") != d.substring(0, 6)) {
                 e.putString("c_mes", d.substring(0, 6)).putInt("c_analises_mes", 0).putFloat("c_custo_mes", 0f)
+                    .putFloat("c_sonnet_custo", 0f).putInt("c_duvidas_mes", 0)
+                for (m in Modelo.values()) e.putInt("c_${m.chave}_n", 0).putFloat("c_${m.chave}_soma", 0f)
             }
             val h = estaHora()
             if (p.getString("c_hora", "") != h) {
@@ -753,13 +892,32 @@ class Cameras(private val app: Context) {
             aj.p.edit().putInt(chave, aj.p.getInt(chave, 0) + 1).apply()
         }
 
+        /** Tudo o que se gasta com o Claude; o do Sonnet também conta para o teto dele. */
         @Synchronized
-        fun custo(v: Double) {
+        fun custo(modelo: Modelo, v: Double) {
             virar()
-            aj.p.edit()
+            val e = aj.p.edit()
                 .putFloat("c_custo_dia", aj.p.getFloat("c_custo_dia", 0f) + v.toFloat())
                 .putFloat("c_custo_mes", aj.p.getFloat("c_custo_mes", 0f) + v.toFloat())
-                .apply()
+            if (modelo == Modelo.SONNET) e.putFloat("c_sonnet_custo", aj.p.getFloat("c_sonnet_custo", 0f) + v.toFloat())
+            e.apply()
+        }
+
+        /** v10: uma análise de fotos feita: entra nas contagens e na média de custo de cada modelo. */
+        @Synchronized
+        fun analise(modelo: Modelo, v: Double) {
+            somar("c_analises_dia")
+            somar("c_analises_mes")
+            somar("c_${modelo.chave}_n")
+            aj.p.edit().putFloat("c_${modelo.chave}_soma", aj.p.getFloat("c_${modelo.chave}_soma", 0f) + v.toFloat()).apply()
+        }
+
+        /** O custo médio de uma análise com [modelo] neste mês; null = ainda não houve. */
+        @Synchronized
+        fun media(modelo: Modelo): Double? {
+            virar()
+            val n = aj.p.getInt("c_${modelo.chave}_n", 0)
+            return if (n == 0) null else aj.p.getFloat("c_${modelo.chave}_soma", 0f).toDouble() / n
         }
 
         @Synchronized
@@ -790,7 +948,13 @@ class Cameras(private val app: Context) {
         private const val MAX_AVISO = 3_900
         private const val MAX_FOTO_AVISO = 2_600
 
-        private val ETIQUETAS = setOf("pessoa", "entrega", "carro", "byd", "moto", "bicicleta", "animal", "nada")
+        /** v10: a resposta e o que o Claude pensa antes dela (só se paga o que usar). */
+        private const val MAX_TOKENS = 3_000
+        /** Quem olha as fotos: só o Haiku; o Haiku e, na dúvida, o Sonnet; ou o Sonnet em tudo. */
+        private val MODOS = listOf("haiku", "duvida", "sonnet")
+        /** O teto do Sonnet no mês, em dólar (muda nos Ajustes do site); depois dele, tudo volta para o Haiku. */
+        private const val TETO_SONNET = 20.0
+        private val ID_EVENTO = Regex("\\d{10,16}")
 
         fun jpegDe(b: Bitmap, qualidade: Int): ByteArray {
             val out = ByteArrayOutputStream(64 * 1024)
@@ -809,40 +973,26 @@ class Cameras(private val app: Context) {
         /** v9: a câmera tem duas lentes (vale para os dois pedidos com foto). */
         private const val DUAS_LENTES = """A câmera tem duas lentes: cada foto traz duas imagens do mesmo instante, uma em cima da outra. A de cima é fixa; a de baixo gira sozinha para seguir quem passa, então a cena dela muda de uma foto para outra e pode sair borrada. Trate as duas como uma cena só e não fale em "imagem de cima" nem "de baixo"."""
 
-        private const val SISTEMA_EVENTO = """Você é o vigia da câmera da garagem de uma casa no Brasil: ela mostra o portão e a garagem. Você recebe as fotos de um mesmo movimento, em ordem de tempo, e o contexto da casa.
+        private const val SISTEMA_EVENTO = """Você é o vigia da câmera da garagem de uma casa no Brasil: ela mostra a garagem, o portão e um pedaço da rua. Você recebe as fotos de um mesmo movimento, em ordem de tempo, e o contexto da casa. Antes delas pode vir uma foto de referência com os veículos da casa.
 $DUAS_LENTES
-Descreva só o que dá para ver nas fotos, sem inventar, em português do Brasil, com frases curtas. Diga o que aconteceu, sem repetir a hora nem o contexto.
-Carros e motos parados, iguais em todas as fotos, fazem parte da garagem: só ponha a etiqueta de um veículo quando ele estiver chegando, saindo ou com alguém mexendo nele.
-O carro da casa é um BYD King (sedã): use a etiqueta "byd" para ele e "carro" para qualquer outro. Siga o contexto, que diz se o BYD está em casa.
+Compare as fotos do movimento umas com as outras: só interessa o que mudou entre elas. Descreva só o que dá para ver, sem inventar, em português do Brasil, com frases curtas. Diga o que aconteceu, sem repetir a hora nem o contexto.
+Um veículo parado, igual em todas as fotos, faz parte da garagem: não é acontecimento, não vai para o título nem para as etiquetas. Só ponha a etiqueta de um veículo quando ele estiver chegando, saindo ou com alguém mexendo nele.
+Interessa ao dono da casa: gente no portão ou dentro da garagem, entrega, veículo entrando, saindo ou parando no portão, animal dentro da garagem. Quem só passa na rua ou na calçada (gente, carro, moto, bicicleta, cachorro), sem parar no portão nem entrar, não interessa: onde="rua" e relevante=false.
 Use "entrega" quando alguém trouxer ou deixar um pacote, envelope ou comida.
-Use "nada" e relevante=false quando não houver pessoa, animal nem veículo em movimento: só a lente girando, sombra, mudança de luz, faróis passando na rua, chuva, inseto ou teia perto da lente, folhas, imagem borrada.
+Use "nada" e relevante=false quando não houver pessoa, animal nem veículo se mexendo: só a lente girando, sombra, mudança de luz, faróis passando na rua, chuva, inseto ou teia perto da lente, folhas, imagem borrada.
 O título tem no máximo 5 palavras, como "Entregador com pacote", "BYD King chegou", "Pessoa no portão" ou "Gato na garagem"."""
 
         private const val SISTEMA_PERGUNTA = """Você responde perguntas sobre a câmera da garagem da casa do Wesley (o portão e a garagem), em português do Brasil, de forma curta e direta (até 3 frases).
 $DUAS_LENTES
 Use o histórico de eventos e as fotos que vierem junto. Não invente: se o histórico não mostra, diga que não há registro disso.
-O carro da casa é um BYD King. Na lista "eventos", ponha os ids (o número do começo de cada linha do histórico) dos eventos que sustentam a resposta, no máximo 4."""
+No histórico, "byd" é o BYD King da casa e "moto_casa" é a moto da casa; os eventos mais antigos podem chamar os dois de "carro branco" e "moto". Na lista "eventos", ponha os ids (o número do começo de cada linha do histórico) dos eventos que sustentam a resposta, no máximo 4."""
 
-        private const val SISTEMA_RESUMO = """Resuma o dia da câmera da garagem em no máximo 2 frases curtas, em português do Brasil, citando os horários (HH:MM) do que importa: pessoas, entregas, o BYD King saindo ou chegando, carros estranhos, animais. Não invente nada além da lista. Responda só com o resumo."""
+        private const val SISTEMA_RESUMO = """Resuma o dia da câmera da garagem em no máximo 2 frases curtas, em português do Brasil, citando os horários (HH:MM) do que importa: pessoas, entregas, o BYD King ("byd") ou a moto da casa ("moto_casa") saindo ou chegando, carros e motos de fora, animais. Não invente nada além da lista. Responda só com o resumo."""
 
-        private val FERRAMENTA_EVENTO: JSONObject
-            get() = JSONObject(
-                """{"name":"registrar","description":"Registra o que aconteceu neste movimento da câmera.",
-"input_schema":{"type":"object","properties":{
-"titulo":{"type":"string","description":"No máximo 5 palavras."},
-"descricao":{"type":"string","description":"1 ou 2 frases curtas sobre o que aconteceu."},
-"etiquetas":{"type":"array","items":{"type":"string","enum":["pessoa","entrega","carro","byd","moto","bicicleta","animal","nada"]}},
-"relevante":{"type":"boolean","description":"false quando não há pessoa, animal nem veículo."}},
-"required":["titulo","descricao","etiquetas","relevante"]}}""",
-            )
-
-        private val FERRAMENTA_PERGUNTA: JSONObject
-            get() = JSONObject(
-                """{"name":"responder","description":"Responde a pergunta sobre a câmera.",
-"input_schema":{"type":"object","properties":{
-"resposta":{"type":"string","description":"A resposta, curta, em português do Brasil."},
-"eventos":{"type":"array","items":{"type":"string"},"description":"Ids dos eventos que sustentam a resposta (no máximo 4)."}},
-"required":["resposta","eventos"]}}""",
+        private val ESQUEMA_PERGUNTA: JSONObject
+            get() = Pedido.objeto(
+                "resposta" to Pedido.texto("A resposta, curta, em português do Brasil."),
+                "eventos" to Pedido.lista("Ids dos eventos que sustentam a resposta (no máximo 4).", JSONObject().put("type", "string")),
             )
     }
 }
