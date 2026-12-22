@@ -87,6 +87,8 @@ class NoAparelhoTest {
                 assertTrue("o carro vê o portão sair do fechado", ate(5_000) { carro.agora()?.valores?.get("gate1_fca") == false })
                 Thread.sleep(1_500)
                 foto("tv_portao_aberto")
+                sh("uiautomator dump /sdcard/t.xml"); val tela = sh("cat /sdcard/t.xml")
+                assertTrue("a TV mostra quem abriu", tela.contains("Aberto pelo carro"))
                 // com a chave de outra casa, não entra
                 val outro = PortaoCliente({ "127.0.0.1" to 18555 }, { PortaoFio.chave("id-falso", "outro", ModuloFalso.ID) })
                 outro.ligar()

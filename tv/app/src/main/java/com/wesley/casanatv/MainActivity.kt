@@ -348,6 +348,9 @@ class MainActivity : Activity() {
         return if (aj.portaoPronto && i.erro == null && System.currentTimeMillis() - i.em > 2 * 60_000L) tempoDesde(i.em) else null
     }
 
+    /** v17: por onde a TV fala com o portão agora (o texto dizia sempre "pela nuvem"). */
+    private fun caminhoDoPortao(): String = if (portao.temDireto()) "pela rede de casa" else "pela nuvem da Tuya"
+
     private fun acaoPortao(aberto: Boolean?): String = when (aberto) {
         false -> "Abrir portão"
         true -> "Fechar portão"
@@ -572,7 +575,7 @@ class MainActivity : Activity() {
                 !aj.portaoPronto -> "Aperte ≡ para configurar"
                 gate?.erro != null -> gate?.erro
                 idadePortao() != null -> "visto ${idadePortao()}"
-                else -> aj.historico().firstOrNull()?.let { "${it.second} · ${tempoDesde(it.first)}" } ?: "pela nuvem da Tuya"
+                else -> aj.historico().firstOrNull()?.let { "${it.second} · ${tempoDesde(it.first)}" } ?: caminhoDoPortao()
             }
             pAcao.text = acaoPortao(aberto)
             cSub.text = if (aj.cameraPronta) "imagem ao vivo do iCSee" else "Aperte ≡ para configurar"
@@ -613,12 +616,13 @@ class MainActivity : Activity() {
         col.addView(corpo, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(20); bottomMargin = ui.dp(18) })
 
         val desenho = DesenhoPortao(this)
+        val caminho = ui.texto("", 13f, Cor.DICA)
         val painel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = ui.fundo(Cor.CARTAO, 18f)
             addView(desenho, LinearLayout.LayoutParams(ui.dp(310), ui.dp(235)))
-            addView(ui.texto("Abre para cima · pela nuvem da Tuya", 13f, Cor.DICA), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(16) })
+            addView(caminho, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(16) })
         }
         corpo.addView(painel, LinearLayout.LayoutParams(0, -1, 1f))
 
@@ -651,6 +655,7 @@ class MainActivity : Activity() {
             chip.background = ui.fundo(corFundo, 99f)
             sub.text = gate?.erro ?: (if (aj.portaoPronto) idadePortao()?.let { "visto $it" }.orEmpty() else "Aperte ≡ para configurar")
             acao.text = "⏯   " + acaoPortao(aberto)
+            caminho.text = "Abre para cima · ${caminhoDoPortao()}"
             desenho.mostrar(if (aberto == true) 1f else 0f, animar = !primeira)
             primeira = false
             lista.removeAllViews()

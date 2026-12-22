@@ -349,6 +349,24 @@ class PortaoFioTest {
         assertEquals(Houve.CONFIRMOU, c.mandar("gate1", true).houve)
     }
 
+    /** Alguém está esperando o portão e a TV está voltando: tenta de novo sem cessar, em vez de dormir 8 ou 20 s entre duas vezes. */
+    @Test
+    fun quemEsperaNaoDorme() {
+        val c = ligaCarro()
+        assertTrue(c.esperarPronto(3_000))
+        val porta = servidor.portaLocal
+        servidor.desligar()
+        tunel.fecha()
+        assertTrue(ate(3_000) { !c.pronto })
+        val so = PortaoCliente({ "127.0.0.1" to porta }, { chave }).also { it.ligar() }
+        Thread.sleep(4_500)                                             // já falhou algumas vezes: a próxima ia demorar
+        Thread { Thread.sleep(800); servidor = PortaoServidor(porta, { chave }, portao).also { it.ligar() } }.start()
+        val t0 = System.nanoTime()
+        assertTrue(so.esperarPronto(4_000))
+        assertTrue((System.nanoTime() - t0) / 1_000_000 < 2_500)
+        so.desligar()
+    }
+
     @Test
     fun asMensagensVaoEVoltam() {
         val v = mapOf("gate1" to true, "gate1_fca" to false, "status" to 7L, "texto" to "a&b=c; é ç\n2", "vazio" to "")

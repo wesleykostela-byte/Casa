@@ -48,7 +48,19 @@ class PortaoDoCarro(private val aj: Ajustes, private val relogio: () -> Long, po
         return PortaoFio.Estado(true, st, idades.agora(relogio()))
     }
 
-    override fun mandar(codigo: String, valor: Boolean): PortaoFio.Resposta = portao.pulsarPeloCarro(codigo, valor)
+    override fun mandar(codigo: String, valor: Boolean): PortaoFio.Resposta {
+        val antes = portao.ler().pos
+        val r = portao.pulsarPeloCarro(codigo, valor)
+        // nas "últimas ações" da tela do portão, junto com as da TV e do celular
+        if (!r.naoFoi) aj.anotar(
+            when (antes) {
+                Portao.Pos.FECHADO -> "Aberto pelo carro"
+                Portao.Pos.ABERTO -> "Fechado pelo carro"
+                else -> "Acionado pelo carro"
+            },
+        )
+        return r
+    }
 
     /** Há quanto tempo cada valor mudou, só do que foi visto mudar com a ligação de pé (senão, a hora seria inventada). */
     class Idades {
