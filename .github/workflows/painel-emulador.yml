@@ -1,26 +1,24 @@
-name: Painel no Android 10
+name: Testes da v129 com nome e tempo
 on:
   push:
     branches: [verificar-v129-emulador]
 permissions:
   contents: read
 jobs:
-  painel:
+  testes:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
-          api-level: 29
-          target: default
-          arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          disable-animations: true
-          script: bash tools/painel/testa.sh
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - run: bash tools/baixar-voz.sh --so-biblioteca
+      - run: |
+          ./gradlew :app:testDebugUnitTest --tests '*V129Test' --tests '*V94Test' --tests '*V96Test' --tests '*V106Test' --no-daemon || true
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do grep -hE '<testsuite |<testcase |<failure|<skipped' "$f" | cut -c1-230 | sed 's/^/TESTE /'; done
+          echo "REGISTRO"; grep -h "painel" app/build/test-results/testDebugUnitTest/*V129Test.xml | cut -c1-250 | head -60 || true
