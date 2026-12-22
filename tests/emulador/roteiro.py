@@ -742,7 +742,8 @@ def parte_voz():
     poe_volume(5)
     m = fala("", extra=[[100, "p", "aumenta"], [300, "p", "aumenta o volume"], [820, "p", "aumenta o volume em 20"], [1500, "f", "aumenta o volume em 20"]])
     log.espera("OUVIDO final", 8, m)
-    time.sleep(3)
+    log.espera("LOCAL: Sequência ok", 8, m)
+    time.sleep(1)
     v = vol()
     anota("voz: “aumenta o volume” + pausa + “em 20”", v[0] == 8, "volume %s (certo: 8) · %s" % (v[0], " / ".join(x[2][:60] for x in log.trecho(m) if "LOCAL" in x[1] or "AGENTE" in x[1])), m)
 
@@ -807,6 +808,16 @@ def parte_voz():
     s = log.espera("OUVIDO sessão", 12, m)
     perdeu = any("fala perdida" in x[2] for x in log.trecho(m))
     anota("voz: a troca da sessão longa não corta a frase", bool(r and s) and not perdeu, "%s · sessão nova: %s · fala perdida: %s" % (r and r[2], bool(s), perdeu), m)
+    # ...e a que está viva (o nível da voz continua chegando) nem é trocada: trocar são uns décimos de segundo sem ouvir
+    m = log.marca()
+    manda("ouvido", json.dumps({"nivel": 400}))
+    manda("fala", json.dumps([[50, "x", 7]]))
+    a = log.espera("OUVIDO sessão", 12, m)
+    longa = bool(a and "segmentada=true" in a[2])            # num emulador lento o app já pode ter passado para uma sessão por frase
+    time.sleep(8)
+    trocas = len([x for x in log.trecho(m) if "OUVIDO sessão" in x[2]]) - 1
+    anota("voz: sessão longa viva não é trocada", bool(a) and (trocas == 0 or not longa), "%d troca(s) em 8 s · segmentada: %s" % (trocas, longa), m)
+    manda("ouvido", json.dumps({"nivel": 0}))
     manda("troca_sessao", "90000")
     manda("fala", json.dumps([[50, "x", 7]]))
     time.sleep(1.5)

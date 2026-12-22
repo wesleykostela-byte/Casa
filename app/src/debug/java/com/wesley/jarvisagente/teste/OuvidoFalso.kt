@@ -34,6 +34,7 @@ class OuvidoFalso : RecognitionService() {
                 s.pronta = true
                 falha { cb.readyForSpeech(Bundle()) }
                 proxima()
+                if (nivelMs > 0) nivel(s)
                 // silêncio: o reconhecedor de verdade desiste depois de uns 5 s sem ninguém falar
                 if (!seg) main.postDelayed({ if (s.viva && !s.tocando) { s.viva = false; falha { cb.error(SpeechRecognizer.ERROR_SPEECH_TIMEOUT) } } }, silencioMs)
             }
@@ -52,6 +53,9 @@ class OuvidoFalso : RecognitionService() {
         private var prontoMs = 120L
         private var silencioMs = 5_000L
         private var ignorarSegmentos = false
+        /** De quanto em quanto tempo o reconhecedor avisa o nível da voz (o do Google avisa sem parar; 0 = nunca). */
+        private var nivelMs = 0L
+        private fun nivel(s: Sessao) { if (s.viva && nivelMs > 0) { falha { s.cb.rmsChanged(1f) }; main.postDelayed({ nivel(s) }, nivelMs) } }
         /** Quantas das próximas sessões não respondem nada (o reconhecedor travou). */
         private var mudas = 0
 
@@ -63,6 +67,7 @@ class OuvidoFalso : RecognitionService() {
             silencioMs = o.optLong("silencio", silencioMs)
             mudas = o.optInt("mudas", mudas)
             ignorarSegmentos = o.optBoolean("ignorarSegmentos", ignorarSegmentos)
+            nivelMs = o.optLong("nivel", nivelMs)
             log("OUVIDO ajustado")
         }
 

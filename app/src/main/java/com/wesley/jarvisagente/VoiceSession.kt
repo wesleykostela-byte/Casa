@@ -298,10 +298,17 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         if (seg) main.postDelayed({ renew(seq) }, renewMs)
     }
 
-    /** Rede de segurança: sessão segmentada que nunca termina impediria o desligamento por inatividade. Espera a frase que está no meio. */
+    /**
+     * Rede de segurança da sessão segmentada que nunca termina: pode ter travado, e impediria o desligamento por inatividade.
+     * Trocar custa uns décimos de segundo sem ouvir: não troca no meio de uma frase, nem enquanto o nível da voz continua chegando
+     * (está viva), até [SEGMENTED_MAX_MS].
+     */
     private fun renew(seq: Int) {
         if (seq != sessionSeq || !listening || !sessionSegmented) return
-        if (talkingAt > 0 && now() - talkingAt < 3_000) { main.postDelayed({ renew(seq) }, 300); return }
+        val t = now()
+        if (talkingAt > 0 && t - talkingAt < 3_000) { main.postDelayed({ renew(seq) }, 300); return }
+        val alive = sessionReady && t - newsAt < 3_000 && t - startCalledAt < SEGMENTED_MAX_MS && t - lastSpeechAt <= idleLimitMs
+        if (alive) { main.postDelayed({ renew(seq) }, 10_000); return }
         cancelOwn(); restart(40)
     }
 
@@ -792,7 +799,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
         const val IDLE_LIMIT_MS = 5 * 60_000L
         /** Duração mínima pedida para a sessão segmentada (depois dela, a sessão termina e recomeça). */
         const val SEGMENTED_SESSION_MS = 60_000L
-        /** Sessão segmentada que passou disto sem terminar é trocada (só o teste no emulador encurta). */
+        private const val SEGMENTED_MAX_MS = 5 * 60_000L
+        /** Sessão segmentada que passou disto sem terminar é conferida (só o teste no emulador encurta). */
         @Volatile var renewMs = SEGMENTED_SESSION_MS + 30_000L
         /** Sem o "pode falar" do reconhecedor por este tempo, ele travou (o normal é menos de 1 s; frio, uns 2 a 3 s). */
         private const val READY_LIMIT_MS = 4_000L
