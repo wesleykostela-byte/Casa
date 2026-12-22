@@ -111,6 +111,7 @@ object HomeWatch {
         val home = c.home() ?: return
         if (accuracy > 150f) return
         val d = CarLocation.distanceM(home.first, home.second, lat, lon)
+        if (d <= PortaoCasa.NEAR_M) PortaoCasa.near()      // v128: perto de casa, a TV já tem de estar respondendo
         synchronized(recent) {
             val now = System.currentTimeMillis()
             recent.addLast(now to d)

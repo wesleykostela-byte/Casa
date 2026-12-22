@@ -77,6 +77,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etCameraBridge: EditText
     private lateinit var cbTailscaleAuto: CheckBox
     private lateinit var cbCameraOnGate: CheckBox
+    private lateinit var cbGateHouse: CheckBox
+    private lateinit var tvGateHouse: TextView
     private lateinit var etFbEmail: EditText
     private lateinit var etFbPassword: EditText
     private lateinit var tvFbStatus: TextView
@@ -195,6 +197,8 @@ class SettingsActivity : AppCompatActivity() {
         etCameraBridge = findViewById(R.id.etCameraBridge)
         cbTailscaleAuto = findViewById(R.id.cbTailscaleAuto)
         cbCameraOnGate = findViewById(R.id.cbCameraOnGate)
+        cbGateHouse = findViewById(R.id.cbGateHouse)
+        tvGateHouse = findViewById(R.id.tvGateHouse)
         findViewById<Button>(R.id.btnCameraTest).setOnClickListener {
             saveCamera()
             CameraJanela.open(this, "configurações")
@@ -448,8 +452,18 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /** v128: como está o portão pela TV de casa, enquanto a tela está aberta. */
+    private val showGateHouse = object : Runnable {
+        override fun run() {
+            tvGateHouse.text = PortaoCasa.text(cfg)
+            tvGateHouse.postDelayed(this, 2_000L)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        tvGateHouse.removeCallbacks(showGateHouse)
+        showGateHouse.run()
         KeepAlive.screenVisible = true
         // atualiza a cada segundo: assim a "última tecla vista" muda na hora em que você aperta o volante
         tvJarvisStatus.removeCallbacks(refresher)
@@ -484,6 +498,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        tvGateHouse.removeCallbacks(showGateHouse)
         tvJarvisStatus.removeCallbacks(refresher)
         KeepAlive.screenVisible = false
         // salva sozinho ao sair da tela (antes, sem tocar em Salvar, o que foi digitado se perdia)
@@ -764,6 +779,8 @@ class SettingsActivity : AppCompatActivity() {
         // v125: o Tailscale ligado sozinho
         cfg.tailscaleAuto = cbTailscaleAuto.isChecked
         cfg.cameraOnGate = cbCameraOnGate.isChecked
+        // v128: o portão pela TV de casa (a conversa começa, ou para, já)
+        cfg.gateByHouse = cbGateHouse.isChecked
         // v124: a ponte do Fire Stick (vazio = sem ponte)
         val ponte = etCameraBridge.text.toString().trim()
         if (ponte.isNotEmpty() && CameraJanela.target(ponte, CameraJanela.BRIDGE_PORT) == null) {
@@ -771,6 +788,7 @@ class SettingsActivity : AppCompatActivity() {
         } else {
             cfg.cameraBridge = ponte
         }
+        PortaoCasa.ensure(this, cfg)
         cfg.cameraLogin = etCameraLogin.text.toString()
         val senha = etCameraPassword.text.toString()
         if (senha.isNotEmpty()) {
@@ -904,6 +922,7 @@ class SettingsActivity : AppCompatActivity() {
         etCameraBridge.setText(cfg.cameraBridge)
         cbTailscaleAuto.isChecked = cfg.tailscaleAuto
         cbCameraOnGate.isChecked = cfg.cameraOnGate
+        cbGateHouse.isChecked = cfg.gateByHouse
         // a senha guardada não volta para a tela: o campo vazio mantém a guardada
         etCameraPassword.setText("")
         etCameraPassword.hint = if (cfg.cameraPassword.isNotEmpty()) "senha guardada (digite só para trocar)" else "senha da câmera"
