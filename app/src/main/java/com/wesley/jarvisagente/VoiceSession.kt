@@ -599,6 +599,8 @@ class VoiceSession(private val ctx: Context, private val cb: Callbacks) {
     private fun onRecognizerError(error: Int) {
         val t = now()
         if (error == SpeechRecognizer.ERROR_CLIENT && t - cancelAt < 800) return   // eco do nosso cancel()
+        // o reconhecedor que acabamos de trocar ainda se despede ("caiu"): não é o novo (se for, o watch reabre em 4 s)
+        if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && t - cancelAt < 1_500) return
         if (!listening && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) return
         listening = false
         cancelEarly(); main.removeCallbacks(segmentStall)

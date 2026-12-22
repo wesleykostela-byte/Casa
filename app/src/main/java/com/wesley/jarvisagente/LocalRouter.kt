@@ -414,6 +414,12 @@ class LocalRouter(
         }
     }
 
+    /** App que o próprio Jarvis abriu: entra no histórico já, sem depender do aviso da janela. */
+    fun noteLaunch(pkg: String) {
+        if (!hasIcon(pkg) || isLauncher(pkg)) return
+        synchronized(appHistory) { appHistory.remove(pkg); appHistory.addLast(pkg); while (appHistory.size > 6) appHistory.removeFirst() }
+    }
+
     private val screens = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     /** A janela que abriu é uma tela do app (Activity), e não um painel ou aviso? */
@@ -891,9 +897,9 @@ class LocalRouter(
                 return null // o Claude termina na tela de configurações
             }
             fun shown(): Boolean? = if (found.refresh()) stateOf(found) else null
-            // O que o botão mostra ou o que o Android diz, o que mudar primeiro (o rádio leva um tempo para ligar). No Wi-Fi, só o
-            // Android: em alguns o botão apenas desconecta e já aparece como desligado.
-            fun state(): Boolean? = device.switchState(what).let { if (it == on || what == "wifi" && it != null) it else shown() }
+            // Vale o que o Android diz: o botão pode estar atrasado, e no Wi-Fi às vezes só desconecta e já aparece desligado.
+            // No Bluetooth e no modo escuro, que levam um tempo para mudar, vale também o que o botão mostra.
+            fun state(): Boolean? = device.switchState(what).let { if (it == on || it != null && what != "bluetooth" && what != "dark") it else shown() }
             // Em alguns aparelhos (Android 16) o botão só abre uma janelinha, e a chave de verdade está nela: "Usar Bluetooth".
             fun innerSwitch(): AccessibilityNodeInfo? {
                 val want = names + names.flatMap { listOf("Usar $it", "Usar o $it", "Use $it") }

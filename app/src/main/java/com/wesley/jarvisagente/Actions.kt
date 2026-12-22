@@ -516,13 +516,14 @@ class Actions(private val service: AccessibilityService) {
         val i = service.packageManager.getLaunchIntentForPackage(pkg) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val from = frontPkg()
-        return try { service.startActivity(i); lastLaunch = Launch(pkg, from, SystemClock.uptimeMillis()); true } catch (_: Exception) { false }
+        return try { service.startActivity(i); lastLaunch = Launch(pkg, from, SystemClock.uptimeMillis()); onLaunch(pkg); true } catch (_: Exception) { false }
     }
 
     /** O que o Jarvis acabou de abrir ([pkg]; HOME = tela inicial) e o que estava na frente antes. */
     class Launch(val pkg: String, val from: String?, val at: Long)
 
     @Volatile private var lastLaunch: Launch? = null
+    @Volatile var onLaunch: (String) -> Unit = {}
 
     /**
      * App que o Jarvis mandou abrir há menos de 2,5 s. Enquanto a janela dele não aparece, quem está na frente ainda é o app

@@ -93,6 +93,7 @@ class AgentService : AccessibilityService(), ClaudeAgent.Ui, VoiceSession.Callba
         router.beforeSound = { voice.releaseMute() }
         router.expectsReply = { agent.expectsReply() }
         actions.lastMoveAt = { router.lastAppMoveAt() }
+        actions.onLaunch = { router.noteLaunch(it) }
         reader.arriving = { actions.stillOpening(it) }
         reader.lastChangeAt = { maxOf(router.lastWindowChangeAt(), actions.lastLaunchAt()) }
         Thread({
