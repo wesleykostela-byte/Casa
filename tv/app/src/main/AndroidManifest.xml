@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- v15: ouvir os anúncios do módulo do portão na rede de casa -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- v5: o Tailscale (o app pede para ele conectar quando o Fire Stick liga e quando ele cai), como no Casa na TV -->
     <queries>

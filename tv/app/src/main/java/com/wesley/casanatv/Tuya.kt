@@ -203,6 +203,20 @@ class Tuya(
         throw IOException("sem resposta")
     }
 
+    /** v15: a chave local do aparelho: com ela, a TV fala com ele pela rede de casa. Fica só no Fire Stick. */
+    fun chaveLocal(deviceId: String): String {
+        var erro: Exception? = null
+        for (path in listOf("/v2.0/cloud/thing/$deviceId", "/v1.0/devices/$deviceId", "/v1.0/iot-03/devices/$deviceId")) {
+            try {
+                val k = get(path).getJSONObject("result").optString("local_key")
+                if (k.length == 16) return k
+            } catch (e: Exception) {
+                erro = erro ?: e
+            }
+        }
+        throw erro ?: IOException("a nuvem não entregou a chave local do módulo")
+    }
+
     // ---------- por DP (API nova) ----------
 
     data class Prop(val code: String, val dpId: Int, val type: String, val access: String, val values: String)

@@ -4,6 +4,8 @@ import java.io.IOException
 import java.io.InterruptedIOException
 
 /**
+ * v15: fala com o módulo direto pela rede de casa ([Direto]) quando a ligação está de pé; senão, pela nuvem da Tuya.
+ *
  * O portão pela TV. A TV fica dentro de casa, então não há a trava de distância do carro: o botão da TV vale como o
  * controle do portão. A lógica de acionar é a do carro (Brain.doGateLocked): no módulo da Garen, UM comando só (o
  * contrário do valor atual do gate1, que já é um pulso); nos outros, open/close ou o liga/desliga.
@@ -14,10 +16,6 @@ class Portao(private val aj: Ajustes) {
     data class Info(val pos: Pos, val erro: String? = null, val em: Long = System.currentTimeMillis())
 
     @Volatile private var cliente: Tuya? = null
-
-    /** Quando a TV acionou por último (para não apertar duas vezes seguidas e para saber que está andando). */
-    @Volatile var ultimoComando = 0L
-        private set
 
     private fun tuya(): Tuya? {
         if (!aj.portaoPronto) return null
@@ -56,7 +54,20 @@ class Portao(private val aj: Ajustes) {
     }
 
     /** Onde o portão está agora. Lê a Tuya (fora da thread da tela). */
-    fun ler(): Info = lerDaTuya().also { if (it.pos != Pos.DESCONHECIDO) ultima = it }
+    fun ler(): Info = (lerDireto() ?: lerDaTuya()).also { if (it.pos != Pos.DESCONHECIDO) ultima = it }
+
+    /** O botão e os valores de agora pela ligação direta; null = ela não está de pé, ou o módulo não disse o que preciso. */
+    private fun direto(): Pair<String, Map<String, Any?>>? {
+        val st = Direto.portao?.estado() ?: return null
+        val g = aj.portaoCodigo.takeIf { it in st && Regex("^gate\\d+$").matches(it) } ?: "gate1".takeIf { it in st } ?: return null
+        return if (asBool(st[g]) == null || asBool(st["${g}_fca"]) == null) null else g to st
+    }
+
+    /** O fim de curso de aberto deste módulo nunca avisa; se ele nem vier na resposta, vale "desligado". */
+    private fun posDireta(g: String, st: Map<String, Any?>): Pos =
+        posGaren(asBool(st["${g}_fca"]), asBool(st["${g}_fcf"]) ?: (if (aj.portaoSensor == "normal") null else false))
+
+    private fun lerDireto(): Info? = direto()?.let { (g, st) -> Info(posDireta(g, st)) }
 
     private fun lerDaTuya(): Info {
         val t = tuya() ?: return Info(Pos.DESCONHECIDO, "O portão ainda não foi configurado.")
@@ -114,12 +125,53 @@ class Portao(private val aj: Ajustes) {
      * outro jeito, não mexe e avisa (v14: a leitura da tela pode ter alguns minutos). Devolve a frase para a tela. Lança
      * erro só se não souber o motivo. Fora da thread da tela.
      */
-    @Synchronized
-    fun acionar(mostrado: Pos? = null): String {
+    fun acionar(mostrado: Pos? = null): String = synchronized(UM_POR_VEZ) {
+        when {
+            !aj.portaoPronto -> "O portão ainda não foi configurado. Abra Configurar (botão ≡)."
+            System.currentTimeMillis() - ultimoComando in 0 until ESPERA_MS -> "Calma: o portão acabou de receber um comando."
+            else -> acionarDireto(mostrado) ?: acionarPelaNuvem(mostrado)
+        }
+    }
+
+    /** O que a tela diz depois de um comando que saiu, conforme onde o portão estava. */
+    private fun frase(antes: Pos): String = when (antes) {
+        Pos.FECHADO -> "Abrindo o portão."
+        Pos.ABERTO -> "Fechando o portão."
+        else -> "Acionei o portão."
+    }
+
+    /** Pela rede de casa. null = a ligação não está de pé, ou caiu antes de o comando sair: aí vai pela nuvem. */
+    private fun acionarDireto(mostrado: Pos?): String? {
+        val (g, st) = direto() ?: return null
+        val pos = posDireta(g, st)
+        if (pos != Pos.DESCONHECIDO) ultima = Info(pos)
+        discorda(mostrado, pos)?.let { return it }
+        val confirmou = try {
+            Direto.portao?.mandar(g, asBool(st[g]) != true) ?: return null
+        } catch (e: IOException) {
+            return null
+        }
+        ultimoComando = System.currentTimeMillis()
+        return if (confirmou) frase(pos) else "Mandei o comando, mas o portão não confirmou. Olhe o portão antes de apertar de novo."
+    }
+
+    /**
+     * v15: o botão do site, que só fecha: com o portão já fechado, andando ou sem leitura, não mexe. Devolve se deu certo e a
+     * frase.
+     */
+    fun fechar(): Pair<Boolean, String> {
+        val i = ler()
+        return when (i.pos) {
+            Pos.FECHADO -> true to "O portão já está fechado."
+            Pos.ANDANDO -> false to "O portão está andando. Espere ele parar."
+            Pos.DESCONHECIDO -> false to (i.erro ?: "O sensor não diz se o portão está aberto: não mexi.")
+            Pos.ABERTO -> acionar(Pos.ABERTO).let { m -> (m.startsWith("Fechando") || m.contains("já está fechado")) to m }
+        }
+    }
+
+    private fun acionarPelaNuvem(mostrado: Pos?): String {
         val t = tuya() ?: return "O portão ainda não foi configurado. Abra Configurar (botão ≡)."
         val id = aj.portaoId
-        val agora = System.currentTimeMillis()
-        if (agora - ultimoComando in 0 until ESPERA_MS) return "Calma: o portão acabou de receber um comando."
         var enviado = false
         try {
             val p = t.profile(id)
@@ -133,11 +185,7 @@ class Portao(private val aj: Ajustes) {
                 enviado = true
                 t.send(id, g, !atual)
                 ultimoComando = System.currentTimeMillis()
-                return when (pos) {
-                    Pos.FECHADO -> "Abrindo o portão."
-                    Pos.ABERTO -> "Fechando o portão."
-                    else -> "Acionei o portão."
-                }
+                return frase(pos)
             }
             val sensor = st.entries.firstOrNull { (k, v) -> asBool(v) != null && k.lowercase() in SENSORES }
             val aberto = asBool(sensor?.value)
@@ -188,6 +236,13 @@ class Portao(private val aj: Ajustes) {
         const val ANDAR_MS = 30_000L
         /** Um segundo comando logo depois do primeiro pararia o portão no meio. */
         const val ESPERA_MS = 4_000L
+
+        /** A tela e o site acionam o mesmo portão: um de cada vez. */
+        private val UM_POR_VEZ = Any()
+
+        /** Quando este app acionou por último (para não apertar duas vezes seguidas e para saber que está andando). */
+        @Volatile var ultimoComando = 0L
+            private set
 
         /** v14: a última leitura boa, da tela ou do vigia: as duas leem o mesmo portão. */
         @Volatile var ultima: Info? = null

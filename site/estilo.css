@@ -202,3 +202,19 @@ details summary { cursor: pointer; color: var(--azul-claro); font-weight: 600; }
 .link { background: none; border: none; color: var(--azul-claro); font-size: 14px; font-weight: 600; padding: 8px 0; }
 
 .recado { position: fixed; left: 16px; right: 16px; bottom: calc(var(--menu) + 12px); max-width: 448px; margin: 0 auto; padding: 12px 14px; border-radius: 12px; background: #263243; color: var(--texto); font-size: 14px; line-height: 1.4; z-index: 9; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+
+/* portão */
+.portao { padding: 18px 16px; display: flex; flex-direction: column; gap: 12px; }
+.portao-estado { font-family: 'Space Grotesk', Inter, sans-serif; font-size: 28px; font-weight: 700; line-height: 1.1; color: var(--azul-claro); }
+.portao-estado.aberto { color: var(--laranja-claro); }
+.portao-estado span { font-size: 18px; font-weight: 600; }
+.portao-lido { margin-top: -4px; font-size: 14px; line-height: 1.4; color: var(--suave); }
+.portao p { margin: 0; }
+.portao-pergunta { font-size: 16px; line-height: 1.4; }
+.portao-resposta { font-size: 15px; line-height: 1.4; color: var(--verde); }
+.portao-resposta.aviso { color: var(--laranja-claro); }
+.portao-andamento { display: flex; align-items: center; gap: 10px; min-height: 52px; font-size: 16px; font-weight: 600; }
+.portao-andamento i { width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--borda2); border-top-color: var(--azul); animation: girar 1s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .portao-andamento i { animation-duration: 4s; } }
+.horas { display: inline-flex; align-items: center; gap: 8px; color: var(--suave); font-size: 14px; }

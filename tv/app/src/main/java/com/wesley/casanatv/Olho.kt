@@ -174,10 +174,15 @@ class Olho(private val app: Context, private val cameras: Cameras) {
         }
         // v9: dura enquanto algo se mexe de uma imagem para a outra (a lente virada para outro lado não conta)
         if (r.agora >= 1) ultimoMov = agora
-        if (agora - inicio <= JANELA_FOTOS_MS && agora - ultimaCandidata >= INTERVALO_FOTOS_MS && candidatas.size < MAX_CANDIDATAS) {
-            candidata(qq, agora, r.nota)
+        val intervalo = if (agora - inicio <= JANELA_FOTOS_MS) INTERVALO_FOTOS_MS else INTERVALO_DEPOIS_MS
+        if (agora - ultimaCandidata >= intervalo && candidatas.size < MAX_CANDIDATAS) candidata(qq, agora, r.nota)
+        if (agora - ultimoMov > FIM_MS) {
+            terminar(agora)
+        } else if (agora - inicio > (if (cameras.madrugada) DURACAO_MADRUGADA_MS else DURACAO_MAX_MS)) {
+            terminar(agora)
+            // v15: de madrugada, o que continua se mexendo já começa outro movimento, sem os segundos de folga
+            if (cameras.madrugada) esperaAte = agora
         }
-        if (agora - ultimoMov > FIM_MS || agora - inicio > DURACAO_MAX_MS) terminar(agora)
     }
 
     private fun candidata(qq: Quadros, agora: Long, nota: Int) {
@@ -192,7 +197,9 @@ class Olho(private val app: Context, private val cameras: Cameras) {
 
     private fun terminar(agora: Long) {
         if (inicio != 0L && candidatas.isNotEmpty()) {
-            val escolha = Movimento.escolherEspalhadas(candidatas.map { it.t to it.nota })
+            val notas = candidatas.map { it.t to it.nota }
+            // v15: num movimento longo, as fotos cobrem do começo ao fim
+            val escolha = if (candidatas.last().t - candidatas.first().t > JANELA_FOTOS_MS) Movimento.escolherLongo(notas) else Movimento.escolherEspalhadas(notas)
             for (i in candidatas.indices) if (i !in escolha) candidatas[i].jpeg.cancel(false)
             val fotos = escolha.map { candidatas[it] }
             val melhor = fotos.indices.maxByOrNull { fotos[it].nota } ?: 0
@@ -275,13 +282,19 @@ class Olho(private val app: Context, private val cameras: Cameras) {
         private const val PL = 256
         private const val FOTO_L = 640
         private const val AGORA_MS = 5_000L
-        /** As fotos do movimento: uma a cada 0,8 s nos primeiros 12 s (até 15; a lente de baixo leva uns segundos para virar). */
+        /**
+         * As fotos do movimento: uma a cada 0,8 s nos primeiros 12 s (a lente de baixo leva uns segundos para virar) e, v15, uma
+         * a cada 2,5 s até o fim.
+         */
         private const val INTERVALO_FOTOS_MS = 800L
+        private const val INTERVALO_DEPOIS_MS = 2_500L
         private const val JANELA_FOTOS_MS = 12_000L
-        private const val MAX_CANDIDATAS = 15
+        private const val MAX_CANDIDATAS = 40
         /** O movimento termina depois de 5 s parado, ou com 1 min; um novo só começa 15 s depois. */
         private const val FIM_MS = 5_000L
         private const val DURACAO_MAX_MS = 60_000L
+        /** v15: na janela da madrugada o Claude olha antes, para o aviso sair logo. */
+        private const val DURACAO_MADRUGADA_MS = 35_000L
         private const val ESPERA_MS = 15_000L
     }
 }

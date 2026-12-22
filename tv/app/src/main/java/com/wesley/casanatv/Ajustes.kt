@@ -50,6 +50,9 @@ class Ajustes(ctx: Context) {
      */
     var portaoSensor: String get() = s("portao_sensor", "auto"); set(v) = put("portao_sensor", v)
 
+    /** v15: o que é preciso para falar com o módulo pela rede de casa: a chave local, os DPs, o endereço e a versão. */
+    var portaoLocal: String get() = s("portao_local"); set(v) = put("portao_local", v)
+
     // ---------- câmera da garagem (iCSee, RTSP na rede de casa) ----------
     var camIp: String get() = s("cam_ip", "192.168.1.2"); set(v) = put("cam_ip", v)
     var camLogin: String get() = s("cam_login"); set(v) = put("cam_login", v)

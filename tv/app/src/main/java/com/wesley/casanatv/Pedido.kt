@@ -175,11 +175,14 @@ class Analise(
     val certeza: String,
     val modelo: Modelo,
     val custo: Double,
+    /** v15: os veículos da casa que foram embora neste movimento ("byd", "moto_casa"). */
+    val saiu: List<String> = emptyList(),
 ) {
     companion object {
         val ETIQUETAS = listOf("pessoa", "entrega", "byd", "moto_casa", "carro", "moto", "bicicleta", "animal", "nada")
 
         private val VEICULOS = setOf("byd", "moto_casa", "carro", "moto", "bicicleta")
+        private val DA_CASA = listOf("byd", "moto_casa")
 
         /** O formato da resposta. "mudou" vem primeiro: comparar as fotos antes de decidir evita "moto parada na garagem". */
         fun esquema(): JSONObject = Pedido.objeto(
@@ -194,28 +197,35 @@ class Analise(
                 "garagem = dentro da casa; portao = no portão, parado em frente, entrando ou saindo; rua = só passando na rua ou na calçada.",
                 "garagem", "portao", "rua",
             ),
+            "saiu" to Pedido.lista(
+                "Os veículos da casa que foram embora: estavam na garagem no começo e saíram para a rua. Vazio quando nenhum saiu, ou quando só chegou, manobrou ou ficou parado.",
+                JSONObject().put("type", "string").put("enum", JSONArray(DA_CASA)),
+            ),
             "relevante" to Pedido.simNao("false quando não há pessoa, animal nem veículo se mexendo, ou quando não vale a pena guardar."),
             "certeza" to Pedido.opcoes("O quanto as fotos deixam claro o que aconteceu.", "alta", "media", "baixa"),
         )
 
+        private fun palavras(a: JSONArray?, aceitas: List<String>): List<String> =
+            if (a == null) emptyList() else (0 until a.length()).map { a.optString(it).trim().lowercase() }.filter { it in aceitas }.distinct()
+
         fun ler(o: JSONObject, modelo: Modelo, custo: Double): Analise {
-            val et = ArrayList<String>()
-            o.optJSONArray("etiquetas")?.let { a ->
-                for (i in 0 until a.length()) a.optString(i).trim().lowercase().takeIf { it in ETIQUETAS }?.let { et += it }
-            }
-            val uteis = et.filter { it != "nada" }.distinct()
+            val foi = palavras(o.optJSONArray("saiu"), DA_CASA)
+            val uteis = (palavras(o.optJSONArray("etiquetas"), ETIQUETAS).filter { it != "nada" } + foi).distinct()
             val onde = o.optString("onde").trim().lowercase().takeIf { it in listOf("garagem", "portao", "rua") } ?: "garagem"
             // nada mudou de uma foto para a outra e só se veem veículos: estavam parados
             val parados = o.optString("mudou").trim().trimEnd('.').equals("nada", true) && uteis.all { it in VEICULOS }
+            val saiu = if (parados) emptyList() else foi
             return Analise(
                 o.optString("titulo").trim().take(60).ifBlank { "Movimento na garagem" },
                 o.optString("descricao").trim().take(400),
                 uteis,
                 onde,
-                o.optBoolean("relevante", true) && uteis.isNotEmpty() && onde != "rua" && !parados,
+                // um veículo da casa indo embora sempre interessa, mesmo com a cena já na rua
+                saiu.isNotEmpty() || (o.optBoolean("relevante", true) && uteis.isNotEmpty() && onde != "rua" && !parados),
                 o.optString("certeza").trim().lowercase().takeIf { it in listOf("alta", "media", "baixa") } ?: "media",
                 modelo,
                 custo,
+                saiu,
             )
         }
     }

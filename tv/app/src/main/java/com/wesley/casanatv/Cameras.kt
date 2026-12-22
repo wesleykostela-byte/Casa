@@ -36,7 +36,8 @@ import java.util.concurrent.TimeUnit
  * - eventos/<id>: título, descrição, etiquetas, hora, miniatura (o id é a hora do começo em milissegundos);
  * - fotos/<id>: as 3 fotos (640 de largura);
  * - agora: a foto de agora (só enquanto o site pede); pedidos: o que o site pede (agora, perguntas, comparar, ajustes);
- * - perguntas/<id>: a pergunta e a resposta; resumo/<aaaa-mm-dd>; status: como está o vigia;
+ * - perguntas/<id>: a pergunta e a resposta; resumo/<aaaa-mm-dd>; status: como está o vigia (e o portão, v15);
+ * - ajustes/portao: os avisos do portão (v15, [RegraPortao]); pedidos/portao: fechar ou calar os avisos; portao_resposta;
  * - ajustes/avisos: o que avisar; ajustes/claude: quem olha as fotos (v11); ajustes/veiculos: os da casa (v11, [Veiculos]);
  *   ajustes/ignorar: o que o Wesley marcou como "não é útil" (v11, [Ignorar]);
  * - push: a chave pública dos avisos e as inscrições dos celulares.
@@ -69,6 +70,7 @@ class Cameras(private val app: Context) {
     private val agoraExec: ExecutorService = Executors.newSingleThreadExecutor()
     private val estadoExec: ExecutorService = Executors.newSingleThreadExecutor()
     private val jpeg: ExecutorService = Executors.newSingleThreadExecutor()
+    private val portaoExec: ExecutorService = Executors.newSingleThreadExecutor()
 
     @Volatile private var ligado = false
     @Volatile private var agoraPedidoEm = 0L
@@ -96,11 +98,24 @@ class Cameras(private val app: Context) {
     @Volatile private var ajustesValor = 0L
     @Volatile private var veiculosEm = 0L
     @Volatile private var portaoTexto = ""
+    @Volatile private var portaoPos = Portao.Pos.DESCONHECIDO
     @Volatile private var portaoEm = 0L
+
+    // v15: os avisos do portão
+    private val regra = RegraPortao(aj.p.getString("regra_portao", "").orEmpty())
+    @Volatile private var ajustePortao: Pair<Long, RegraPortao.Ajuste>? = null
+    private var portaoNuvemEm = 0L
+    private var portaoPublicado = ""
+    private val portaoMudou: () -> Unit = { olharPortao() }
+
+    /** Dentro da janela da madrugada, com o aviso ligado (o vigia da câmera entrega o movimento mais cedo). */
+    @Volatile var madrugada = false
+        private set
 
     fun ligar() {
         if (ligado) return
         ligado = true
+        Direto.ouvir(portaoMudou)
         fluxo = Thread({ ouvir() }, "cameras-pedidos").apply {
             isDaemon = true
             start()
@@ -109,10 +124,11 @@ class Cameras(private val app: Context) {
 
     fun desligar() {
         ligado = false
+        Direto.naoOuvir(portaoMudou)
         chamada?.cancel()
         fluxo?.interrupt()
         fluxo = null
-        for (e in listOf(trabalho, perguntas, agoraExec, estadoExec, jpeg)) e.shutdownNow()
+        for (e in listOf(trabalho, perguntas, agoraExec, estadoExec, jpeg, portaoExec)) e.shutdownNow()
     }
 
     // ---------- as fotos (chamado pelo vigia) ----------
@@ -182,7 +198,12 @@ class Cameras(private val app: Context) {
         }
     }
 
-    private fun fotoDeAgora(): ByteArray? {
+    /** A foto deste momento, pelo vigia; null = ele não está vendo a câmera. Uma de cada vez (perguntas e avisos do portão). */
+    private fun fotoDeAgora(): ByteArray? = synchronized(fotoVez) { pegarFoto() }
+
+    private val fotoVez = Any()
+
+    private fun pegarFoto(): ByteArray? {
         if (!Visao.vendo) return null
         val t = CountDownLatch(1)
         fotoPedida = null
@@ -355,6 +376,7 @@ class Cameras(private val app: Context) {
     private fun lerPortao(): String {
         val t = try {
             val i = portao.ler()
+            portaoPos = i.pos
             when (i.pos) {
                 Portao.Pos.FECHADO -> "fechado"
                 Portao.Pos.ABERTO -> "aberto"
@@ -362,6 +384,7 @@ class Cameras(private val app: Context) {
                 Portao.Pos.DESCONHECIDO -> "sem leitura"
             }
         } catch (e: Exception) {
+            portaoPos = Portao.Pos.DESCONHECIDO
             "sem leitura"
         }
         portaoTexto = t
@@ -414,6 +437,7 @@ class Cameras(private val app: Context) {
             .put("bytes", bytes)
         if (portaoTexto.isNotBlank() && System.currentTimeMillis() - portaoEm < 120_000) meta.put("portao", portaoTexto)
         if (a != null) meta.put("custo", a.custo).put("modelo", a.modelo.chave).put("certeza", a.certeza).put("onde", a.onde)
+        if (a != null && a.saiu.isNotEmpty()) meta.put("saiu", JSONArray(a.saiu))
         // para comparar depois com o mesmo contexto (o portão e o BYD na hora)
         meta.put("contexto", contexto)
         // as fotos antes: o evento nunca aponta para fotos que não existem
@@ -425,7 +449,7 @@ class Cameras(private val app: Context) {
         Visao.ultimoEvento = SimpleDateFormat("HH:mm", ptBR).format(Date(b.inicio)) + " " + meta.optString("titulo")
         resumoPendente = true
         try {
-            avisar(id, meta, etiquetas, mini)
+            avisar(id, meta, etiquetas, mini, a)
         } catch (e: Exception) { }
     }
 
@@ -444,19 +468,28 @@ class Cameras(private val app: Context) {
         return m
     }
 
-    private fun avisar(id: String, meta: JSONObject, etiquetas: List<String>, mini: ByteArray) {
-        val hora = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        if (!Regras.deveAvisar(etiquetas, prefsAvisos(), hora)) return
+    private fun avisar(id: String, meta: JSONObject, etiquetas: List<String>, mini: ByteArray, a: Analise?) {
+        val t = meta.optLong("t")
+        val hora = Calendar.getInstance().apply { timeInMillis = t }.get(Calendar.HOUR_OF_DAY)
+        // v15: a moto ou o BYD saindo de madrugada avisa sempre (e entra no lugar do aviso de que o portão abriu)
+        val saida = a?.let { Regras.saida(it.saiu, it.certeza) }?.takeIf { escolhaPortao().let { p -> p.madrugada && p.naJanela(hora) } }
+        if (saida == null && !Regras.deveAvisar(etiquetas, prefsAvisos(), hora)) return
+        val quando = SimpleDateFormat("HH:mm", ptBR).format(Date(t))
+        val base = JSONObject()
+            .put("titulo", saida ?: meta.optString("titulo"))
+            .put("texto", "$quando · Garagem · " + meta.optString("descricao").take(110))
+            .put("id", id)
+        if (saida != null) base.put("tag", "madrugada")
+        mandarAviso(base, mini)
+    }
+
+    /** Manda o aviso a todos os celulares inscritos, com a [foto] bem pequena quando cabe. */
+    private fun mandarAviso(base: JSONObject, foto: ByteArray?) {
         val txt = banco.get("push/inscricoes") ?: return
         val inscricoes = JSONObject(txt)
         if (inscricoes.length() == 0) return
         val chaves = aj.chavesPush()
-        val quando = SimpleDateFormat("HH:mm", ptBR).format(Date(meta.optLong("t")))
-        val base = JSONObject()
-            .put("titulo", meta.optString("titulo"))
-            .put("texto", "$quando · Garagem · " + meta.optString("descricao").take(110))
-            .put("id", id)
-        val comFoto = imagemDoAviso(mini)?.let { JSONObject(base.toString()).put("img", it) }
+        val comFoto = foto?.let { imagemDoAviso(it) }?.let { JSONObject(base.toString()).put("img", it) }
         val mensagem = (comFoto?.toString()?.takeIf { it.toByteArray().size <= MAX_AVISO } ?: base.toString()).toByteArray()
         for (k in inscricoes.keys()) {
             val s = inscricoes.optJSONObject(k) ?: continue
@@ -507,6 +540,155 @@ class Cameras(private val app: Context) {
         } finally {
             b.recycle()
         }
+    }
+
+    // ---------- o portão: esquecido aberto e aberto de madrugada (v15) ----------
+
+    /** As escolhas do site, relidas a cada 5 min (ou na hora, quando ele muda algo); sem internet, valem as últimas. */
+    private fun escolhaPortao(): RegraPortao.Ajuste {
+        ajustePortao?.let { (t, a) -> if (System.currentTimeMillis() - t < 5 * 60_000L) return a }
+        try {
+            aj.p.edit().putString("escolha_portao", banco.get("ajustes/portao") ?: "{}").apply()
+        } catch (e: Exception) { }
+        return RegraPortao.Ajuste.ler(aj.p.getString("escolha_portao", "{}")).also { ajustePortao = System.currentTimeMillis() to it }
+    }
+
+    /** O portão (ou a ligação com ele) mudou, ou passou um minuto. */
+    private fun olharPortao() {
+        try {
+            portaoExec.execute {
+                try {
+                    passoPortao()
+                } catch (e: Exception) { }
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun passoPortao() {
+        val ajuste = escolhaPortao()
+        val agora = System.currentTimeMillis()
+        val hora = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        madrugada = ajuste.madrugada && ajuste.naJanela(hora)
+        if (!aj.portaoPronto) return
+        if (!Direto.vivo) {
+            // pela nuvem cada leitura conta na cota do mês: bem espaçado
+            val cada = Cota.vigia(aj.tuyaUsadas, madrugada)
+            if (cada == null || agora - portaoNuvemEm < cada - 5_000L) {
+                publicarPortao()
+                return
+            }
+            portaoNuvemEm = agora
+        }
+        lerPortao()
+        val aberto = when (portaoPos) {
+            Portao.Pos.FECHADO -> false
+            Portao.Pos.ABERTO, Portao.Pos.ANDANDO -> true
+            Portao.Pos.DESCONHECIDO -> null
+        }
+        val antes = regra.guardar()
+        val avisos = regra.passo(agora, aberto, hora, ajuste)
+        regra.guardar().let { if (it != antes) aj.p.edit().putString("regra_portao", it).apply() }
+        publicarPortao()
+        for (a in avisos) avisarPortao(a)
+    }
+
+    private fun avisarPortao(a: RegraPortao.Aviso) {
+        val hh = SimpleDateFormat("HH:mm", ptBR)
+        val agora = hh.format(Date())
+        val o = JSONObject().put("rota", "portao").put("tag", "portao")
+        when (a) {
+            is RegraPortao.Aviso.Esquecido -> o.put("titulo", "Portão aberto há ${RegraPortao.tempo(a.minutos)}")
+                .put("texto", "Aberto desde as ${hh.format(Date(regra.abertoDesde))}. Toque para ver a garagem e fechar.")
+            is RegraPortao.Aviso.Fechou -> o.put("titulo", "Portão fechado às $agora")
+                .put("texto", "Ficou aberto ${RegraPortao.tempo(a.minutos)}.").put("quieto", true)
+            RegraPortao.Aviso.Abriu -> o.put("titulo", "O portão abriu às $agora")
+                .put("texto", "Se não foi você, toque para ver a garagem agora.").put("tag", "madrugada")
+        }
+        val foto = if (a is RegraPortao.Aviso.Fechou) null else try { fotoDeAgora() } catch (e: Exception) { null }
+        for (vez in 1..3) {
+            try {
+                mandarAviso(o, foto)
+                return
+            } catch (e: Exception) {
+                Visao.nuvem = motivo(e)
+                dormir(5_000L * vez)
+            }
+        }
+    }
+
+    /** O portão no status do site. */
+    private fun camposPortao(o: JSONObject): JSONObject {
+        if (portaoTexto.isNotBlank()) o.put("portao", portaoTexto).put("portao_t", portaoEm)
+        return o.put("portao_desde", regra.abertoDesde).put("portao_quieto", regra.quieto)
+            .put("portao_via", if (Direto.vivo) "casa" else "nuvem").put("portao_ligacao", Direto.texto()).put("tuya_mes", aj.tuyaUsadas)
+    }
+
+    /** Mudou: o site mostra na hora, sem esperar o status do minuto. */
+    private fun publicarPortao() {
+        val chave = listOf(portaoTexto, regra.abertoDesde, regra.quieto, Direto.vivo).joinToString("|")
+        if (chave == portaoPublicado) return
+        banco.patch("status", camposPortao(JSONObject()).toString())
+        portaoPublicado = chave
+    }
+
+    /** O site pediu para fechar o portão, ou para não avisar mais desta vez. */
+    private fun pedidoDoPortao(p: JSONObject) {
+        val id = p.optString("id").take(40)
+        fun responder(ok: Boolean, texto: String, fim: Boolean = true) {
+            banco.put(
+                "portao_resposta",
+                JSONObject().put("id", id).put("ok", ok).put("texto", texto).put("fim", fim).put("t", System.currentTimeMillis()).toString(),
+            )
+        }
+        try {
+            val idade = System.currentTimeMillis() - p.optLong("t", 0L)
+            when {
+                // um pedido que ficou parado (o Fire Stick estava sem internet) nunca mexe no portão depois
+                idade !in -60_000L..30_000L -> responder(false, "O pedido demorou a chegar ao Fire Stick e não vale mais. Toque de novo.")
+                p.optString("acao") == "calar" -> {
+                    regra.calar()
+                    aj.p.edit().putString("regra_portao", regra.guardar()).apply()
+                    publicarPortao()
+                    responder(true, "Combinado: sem avisos até o portão fechar.")
+                }
+                p.optString("acao") == "fechar" -> fecharPortao { ok, texto, fim -> responder(ok, texto, fim) }
+                else -> responder(false, "Não entendi o pedido.")
+            }
+        } catch (e: Exception) {
+            Visao.nuvem = motivo(e)
+        } finally {
+            try {
+                banco.apagar("pedidos/portao")
+            } catch (e: Exception) { }
+        }
+    }
+
+    private fun fecharPortao(responder: (Boolean, String, Boolean) -> Unit) {
+        val aberto = regra.abertoDesde
+        if (aberto != 0L && System.currentTimeMillis() - aberto < ABRINDO_MS) {
+            responder(false, "O portão acabou de abrir. Espere ele parar e toque de novo.", true)
+            return
+        }
+        val (ok, texto) = portao.fechar()
+        if (!ok || !texto.startsWith("Fechando")) {
+            responder(ok, texto, true)
+            passoPortao()
+            return
+        }
+        aj.anotar("Fechado pelo celular")
+        responder(true, texto, false)
+        // só vale como fechado quando o sensor disser
+        val ate = System.currentTimeMillis() + 45_000L
+        while (System.currentTimeMillis() < ate) {
+            dormir(if (Direto.vivo) 500L else 5_000L)
+            if (portao.ler().pos == Portao.Pos.FECHADO) {
+                responder(true, "Portão fechado.", true)
+                portaoNuvemEm = 0L
+                passoPortao()
+                return
+            }
+        }
+        responder(false, "Mandei fechar, mas o sensor não confirmou. Confira pela câmera.", true)
     }
 
     // ---------- o que o site pede (ouvindo o banco) ----------
@@ -573,7 +755,12 @@ class Cameras(private val app: Context) {
                 agoraPedidoEm = tv
                 if (aj.portaoPronto && tv - portaoEm > 60_000L) {
                     try {
-                        estadoExec.execute { lerPortao() }
+                        portaoExec.execute {
+                            try {
+                                lerPortao()
+                                publicarPortao()
+                            } catch (e: Exception) { }
+                        }
                     } catch (e: Exception) { }
                 }
             }
@@ -584,10 +771,17 @@ class Cameras(private val app: Context) {
             ajustesValor = mudou
             avisos = null
             escolhido = null
+            ajustePortao = null
+            olharPortao()
             veiculos.mudou = true
             try {
                 perguntas.execute { veiculos.referencia() }
             } catch (e: Exception) { }
+        }
+        // v15: fechar o portão, ou calar os avisos dele (na fila do portão: não espera as perguntas ao Claude)
+        o.optJSONObject("portao")?.let { p ->
+            val pedido = "portao ${p.optString("id")}"
+            if (p.optString("id").isNotBlank() && comecar(pedido)) fazer(pedido, portaoExec) { pedidoDoPortao(p) }
         }
         o.optJSONObject("comparar")?.let { cs ->
             for (id in cs.keys()) {
@@ -608,9 +802,9 @@ class Cameras(private val app: Context) {
     /** false = este pedido já está sendo feito (ou já foi: o banco avisa mais de uma vez). */
     private fun comecar(pedido: String): Boolean = synchronized(emAndamento) { pedido !in feitas && emAndamento.add(pedido) }
 
-    private fun fazer(pedido: String, trabalho: () -> Unit) {
+    private fun fazer(pedido: String, fila: ExecutorService = perguntas, trabalho: () -> Unit) {
         try {
-            perguntas.execute {
+            fila.execute {
                 try {
                     trabalho()
                 } finally {
@@ -719,6 +913,7 @@ class Cameras(private val app: Context) {
     fun minuto() {
         if (!aj.carroPronto) return
         val agora = System.currentTimeMillis()
+        olharPortao()
         try {
             estadoExec.execute {
                 try {
@@ -786,7 +981,7 @@ class Cameras(private val app: Context) {
             .put("eventos", indice.quantos())
             .put("pausas_24h", Diario.pausasDesde(aj, System.currentTimeMillis() - DIA_MS))
             .put("ultimo_movimento", Visao.ultimoMovimento)
-        if (portaoTexto.isNotBlank()) o.put("portao", portaoTexto).put("portao_t", portaoEm)
+        camposPortao(o)
         // v11: quem olha as fotos e o que dá para estimar com o uso de verdade
         val e = escolha()
         o.put("modo", e.modo).put("teto_sonnet", e.teto).put("sonnet_mes", contas.float("c_sonnet_custo").toDouble()).put("sonnet_erro", sonnetErro)
@@ -955,6 +1150,8 @@ class Cameras(private val app: Context) {
         /** O teto do Sonnet no mês, em dólar (muda nos Ajustes do site); depois dele, tudo volta para o Haiku. */
         private const val TETO_SONNET = 20.0
         private val ID_EVENTO = Regex("\\d{10,16}")
+        /** v15: abrindo, um comando no meio do caminho pararia o portão (ele leva uns 15 s). */
+        private const val ABRINDO_MS = 20_000L
 
         fun jpegDe(b: Bitmap, qualidade: Int): ByteArray {
             val out = ByteArrayOutputStream(64 * 1024)
@@ -980,6 +1177,7 @@ Um veículo parado, igual em todas as fotos, faz parte da garagem: não é acont
 Interessa ao dono da casa: gente no portão ou dentro da garagem, entrega, veículo entrando, saindo ou parando no portão, animal dentro da garagem. Quem só passa na rua ou na calçada (gente, carro, moto, bicicleta, cachorro), sem parar no portão nem entrar, não interessa: onde="rua" e relevante=false.
 Use "entrega" quando alguém trouxer ou deixar um pacote, envelope ou comida.
 Use "nada" e relevante=false quando não houver pessoa, animal nem veículo se mexendo: só a lente girando, sombra, mudança de luz, faróis passando na rua, chuva, inseto ou teia perto da lente, folhas, imagem borrada.
+Em "saiu", ponha o veículo da casa que estava na garagem e foi embora para a rua: compare a primeira foto com a última.
 O título tem no máximo 5 palavras, como "Entregador com pacote", "BYD King chegou", "Pessoa no portão" ou "Gato na garagem"."""
 
         private const val SISTEMA_PERGUNTA = """Você responde perguntas sobre a câmera da garagem da casa do Wesley (o portão e a garagem), em português do Brasil, de forma curta e direta (até 3 frases).

@@ -113,6 +113,19 @@ object Regras {
             ("animal" in etiquetas && p("animal"))
     }
 
+    /** v15: o título do aviso quando um veículo da casa sai de madrugada; null = nenhum saiu. */
+    fun saida(saiu: Collection<String>, certeza: String): String? {
+        val byd = "byd" in saiu
+        val moto = "moto_casa" in saiu
+        val talvez = certeza == "baixa"
+        return when {
+            byd && moto -> if (talvez) "O BYD e a moto podem ter saído" else "O BYD e a moto saíram da garagem"
+            byd -> if (talvez) "O BYD King pode ter saído" else "O BYD King saiu da garagem"
+            moto -> if (talvez) "A moto pode ter saído" else "A moto saiu da garagem"
+            else -> null
+        }
+    }
+
     /**
      * v11: vale uma segunda olhada com o Sonnet? Quando o Haiku disse que as fotos não deixam claro o que houve, ou quando há
      * gente, carro ou moto de fora de madrugada (das 22h às 6h). O BYD e a moto da casa sozinhos não pedem.

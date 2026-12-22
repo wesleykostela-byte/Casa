@@ -13,8 +13,11 @@ self.addEventListener('push', (e) => {
     body: d.texto || '',
     icon: 'icone-192.png',
     badge: 'selo-96.png',
-    tag: 'camera-' + (d.id || Date.now()),
-    data: { id: d.id || '' },
+    // os avisos do portão têm um nome fixo: o novo toma o lugar do anterior (e o de "fechou" chega sem barulho)
+    tag: d.tag || 'camera-' + (d.id || Date.now()),
+    renotify: !!d.tag && !d.quieto,
+    silent: !!d.quieto,
+    data: { id: d.id || '', rota: d.rota || '' },
     lang: 'pt-BR',
   };
   if (d.img) opcoes.image = 'data:image/jpeg;base64,' + d.img;
@@ -23,14 +26,15 @@ self.addEventListener('push', (e) => {
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const id = e.notification.data && e.notification.data.id;
-  const url = new URL(id ? './#evento/' + id : './', self.registration.scope).href;
+  const d = e.notification.data || {};
+  const tela = d.id ? 'evento/' + d.id : d.rota === 'portao' ? 'portao' : '';
+  const url = new URL(tela ? './#' + tela : './', self.registration.scope).href;
   e.waitUntil((async () => {
     const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const c of janelas) {
       if (c.url.startsWith(self.registration.scope)) {
         await c.focus();
-        if (id) c.postMessage({ abrir: id });
+        if (tela) c.postMessage({ abrir: tela });
         return;
       }
     }

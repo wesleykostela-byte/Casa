@@ -78,7 +78,8 @@ class MainActivity : Activity() {
             atualizar?.invoke()
             val agora = SystemClock.elapsedRealtime()
             if (mostraPortao()) {
-                val cada = Cota.intervalo(agora - ultimaTecla, aj.tuyaUsadas)
+                // direto pela rede de casa não gasta nada; pela nuvem, conforme a cota
+                val cada = if (Direto.vivo) Cota.RAPIDO_MS else Cota.intervalo(agora - ultimaTecla, aj.tuyaUsadas)
                 if (cada != null && agora - ultimaLeituraPortao >= cada - 1_000L) lerPortao()
             }
             if ((tela == Tela.INICIO || tela == Tela.CARRO) && aj.carroPronto && System.currentTimeMillis() - ultimaLeituraCarro > 30_000L) lerCarro()
@@ -88,6 +89,9 @@ class MainActivity : Activity() {
     }
 
     private val esconderAviso = Runnable { aviso.visibility = View.GONE }
+
+    /** v15: com a ligação direta, a tela muda na hora em que o portão muda. */
+    private val portaoMudou: () -> Unit = { main.post { if (ativo) { if (mostraPortao()) lerPortao() else atualizar?.invoke() } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -117,6 +121,7 @@ class MainActivity : Activity() {
         super.onResume()
         ativo = true
         ultimaTecla = SystemClock.elapsedRealtime()
+        Direto.ouvir(portaoMudou)
         lentes?.onResume()
         aoMostrar()
         main.removeCallbacks(tique)
@@ -125,6 +130,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         ativo = false
+        Direto.naoOuvir(portaoMudou)
         main.removeCallbacks(tique)
         pararTela()
         lentes?.onPause()
@@ -289,7 +295,7 @@ class MainActivity : Activity() {
         }
         mostrarAviso("Acionando o portão…")
         // v14: o que a tela diz agora (andando, por comando da TV, não conta: apertar de novo é para parar)
-        val andando = gateEsperado != null && System.currentTimeMillis() - portao.ultimoComando in 0 until Portao.ANDAR_MS
+        val andando = gateEsperado != null && System.currentTimeMillis() - Portao.ultimoComando in 0 until Portao.ANDAR_MS
         val mostrado = if (andando) null else gate?.pos
         emFundo {
             val msg = portao.acionar(mostrado)
@@ -322,7 +328,7 @@ class MainActivity : Activity() {
     /** O portão como a tela mostra: o texto e se está aberto (null = não sei). */
     private fun estadoPortao(): Pair<String, Boolean?> {
         val esperado = gateEsperado
-        if (esperado != null && System.currentTimeMillis() - portao.ultimoComando in 0 until Portao.ANDAR_MS) {
+        if (esperado != null && System.currentTimeMillis() - Portao.ultimoComando in 0 until Portao.ANDAR_MS) {
             return if (esperado == Portao.Pos.ABERTO) "Abrindo…" to true else "Fechando…" to false
         }
         if (!aj.portaoPronto) return "Não configurado" to null
@@ -627,7 +633,7 @@ class MainActivity : Activity() {
             addView(ui.linha(chip, sub, espaco = 10), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(12) })
             addView(acao, LinearLayout.LayoutParams(ui.dp(320), ui.dp(62)).apply { topMargin = ui.dp(24) })
             addView(verCamera, LinearLayout.LayoutParams(ui.dp(320), ui.dp(52)).apply { topMargin = ui.dp(14) })
-            addView(ui.texto("ÚLTIMAS AÇÕES PELA TV", 13f, Cor.DICA, negrito = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(24) })
+            addView(ui.texto("ÚLTIMAS AÇÕES", 13f, Cor.DICA, negrito = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(24) })
             addView(lista, LinearLayout.LayoutParams(ui.dp(320), -2).apply { topMargin = ui.dp(6) })
         }
         corpo.addView(direita, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = ui.dp(32) })
@@ -949,7 +955,7 @@ class MainActivity : Activity() {
             relogio.text = hora()
             status.removeAllViews()
             val linhas = listOf(
-                aj.portaoPronto to (if (aj.portaoPronto) "Portão: configurado · ${String.format(ptBR, "%,d", aj.tuyaUsadas)} consultas à Tuya no mês" else "Portão: falta configurar a Tuya"),
+                aj.portaoPronto to (if (aj.portaoPronto) "Portão: ${Direto.texto()}" else "Portão: falta configurar a Tuya"),
                 aj.cameraPronta to (if (aj.cameraPronta) "Câmera: ${aj.camIp}" else "Câmera: falta o login e a senha"),
                 aj.carroPronto to (if (aj.carroPronto) "Carro: entrou como ${aj.fbEmail.ifBlank { "o seu login" }}" else "Carro: falta entrar no Firebase"),
             )
@@ -1091,7 +1097,11 @@ class MainActivity : Activity() {
         t["portao_codigo"]?.let { aj.portaoCodigo = it; mudouTuya = true }
         t["portao_modo"]?.let { aj.portaoModo = it }
         t["portao_sensor"]?.let { aj.portaoSensor = it }
-        if (mudouTuya) portao.recomecar()
+        if (mudouTuya) {
+            portao.recomecar()
+            Direto.recomecar()
+            Direto.ligar(this)
+        }
         if (aj.portaoPronto) {
             try {
                 portao.testar()

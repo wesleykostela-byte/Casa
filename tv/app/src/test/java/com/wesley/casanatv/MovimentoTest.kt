@@ -190,6 +190,21 @@ class MovimentoTest {
     }
 
     @Test
+    fun movimentoLongoTemFotosDoComecoAoFim() {
+        // 12 s de fotos a cada 0,8 s (o portão abrindo) e depois a cada 2,5 s até 60 s; o carro sai perto dos 25 s
+        val tempos = (0..15).map { it * 800L } + (1..19).map { 12_000L + it * 2_500L }
+        val c = tempos.map { t -> t to (if (t in 24_000L..28_000L) 90 else if (t < 12_000L) 40 else 10) }
+        val e = Movimento.escolherLongo(c)
+        assertEquals(5, e.size)
+        assertEquals(0, e.first())
+        assertEquals(c.size - 1, e.last())
+        assertTrue(e.any { c[it].first in 24_000L..28_000L })
+        assertTrue(e.zipWithNext().all { (a, b) -> c[b].first - c[a].first >= 1_500L })
+        assertEquals(listOf(0, 1), Movimento.escolherLongo(listOf(0L to 1, 20_000L to 2)))
+        assertEquals(emptyList<Int>(), Movimento.escolherLongo(emptyList()))
+    }
+
+    @Test
     fun escolheAPrimeiraEAsDeNotaMaisAlta() {
         val c = listOf(0L to 2, 700L to 5, 1400L to 9, 2100L to 8, 2800L to 3, 3500L to 7)
         assertEquals(listOf(0, 2, 5), Movimento.escolherFotos(c))

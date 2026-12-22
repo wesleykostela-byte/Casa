@@ -48,6 +48,7 @@ class Vigia : Service() {
                 Tailscale.garantir(this@Vigia, "o Tailscale não estava conectado")
             } catch (e: Exception) { }
             garantirOlho()
+            Direto.ligar(this@Vigia)
             cameras?.minuto()
             main.postDelayed(this, PERIODO_MS)
         }
@@ -101,6 +102,8 @@ class Vigia : Service() {
             onActive = { n -> Estado.conexoes = n },
         )
         ligarPonte()
+        // v15: o portão direto pela rede de casa
+        Direto.ligar(app)
         cameras = Cameras(app).also { c -> olho = Olho(app, c) }
         main.post(tique)
     }
@@ -135,6 +138,7 @@ class Vigia : Service() {
         olho = null
         cameras?.desligar()
         cameras = null
+        Direto.desligar()
         ponte?.stop()
         ponte = null
         Estado.ligada = false

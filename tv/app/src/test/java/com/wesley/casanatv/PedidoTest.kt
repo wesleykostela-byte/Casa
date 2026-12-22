@@ -87,6 +87,24 @@ class PedidoTest {
     }
 
     @Test
+    fun oVeiculoDaCasaQueSaiu() {
+        val moto = analise("""{"mudou":"a moto foi embora","titulo":"Moto saiu","descricao":"x","etiquetas":["pessoa"],"onde":"rua","saiu":["moto_casa","moto_casa","caminhao"],"relevante":false,"certeza":"alta"}""")
+        assertEquals(listOf("moto_casa"), moto.saiu)
+        // sair sempre interessa, e a etiqueta do veículo entra junto
+        assertTrue(moto.relevante)
+        assertEquals(listOf("pessoa", "moto_casa"), moto.etiquetas)
+        assertEquals("A moto saiu da garagem", Regras.saida(moto.saiu, moto.certeza))
+        // parado o tempo todo não saiu, mesmo que venha marcado; e a resposta sem o campo continua valendo
+        val parado = analise("""{"mudou":"nada","titulo":"x","descricao":"x","etiquetas":["byd"],"onde":"garagem","saiu":["byd"],"relevante":true,"certeza":"alta"}""")
+        assertEquals(emptyList<String>(), parado.saiu)
+        assertFalse(parado.relevante)
+        assertEquals(emptyList<String>(), analise("""{"mudou":"x","titulo":"x","descricao":"x","etiquetas":["pessoa"],"onde":"portao","relevante":true,"certeza":"alta"}""").saiu)
+        assertEquals("O BYD King pode ter saído", Regras.saida(listOf("byd"), "baixa"))
+        assertEquals("O BYD e a moto saíram da garagem", Regras.saida(listOf("moto_casa", "byd"), "media"))
+        assertEquals(null, Regras.saida(emptyList(), "alta"))
+    }
+
+    @Test
     fun osVeiculosDaCasa() {
         assertEquals(null, Referencia.ler(null))
         assertEquals(null, Referencia.ler("null"))

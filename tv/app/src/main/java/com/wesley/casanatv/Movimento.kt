@@ -173,6 +173,26 @@ class Movimento(
         }
 
         /**
+         * v15: num movimento longo (o portão abre, o carro sai, o portão fecha), a primeira foto, a última (como ficou a cena)
+         * e a de nota mais alta de cada parte do meio. Com só as do começo, o carro indo embora não aparecia.
+         */
+        fun escolherLongo(candidatas: List<Pair<Long, Int>>, partes: Int = 3): List<Int> {
+            if (candidatas.size <= 2) return candidatas.indices.toList()
+            val inicio = candidatas.first().first
+            val fim = candidatas.last().first
+            val out = sortedSetOf(0, candidatas.size - 1)
+            for (k in 0 until partes) {
+                val de = inicio + (fim - inicio) * k / partes
+                val ate = inicio + (fim - inicio) * (k + 1) / partes
+                candidatas.indices
+                    .filter { i -> candidatas[i].first in de..ate && out.all { abs(candidatas[it].first - candidatas[i].first) >= 1_500L } }
+                    .maxByOrNull { candidatas[it].second }
+                    ?.let { out += it }
+            }
+            return out.toList()
+        }
+
+        /**
          * As fotos do evento: a primeira (o começo do movimento) e as de nota mais alta, pelo menos [distanciaMs] longe
          * das já escolhidas. Devolve as posições em ordem de tempo. [candidatas] = (hora em ms, nota).
          */

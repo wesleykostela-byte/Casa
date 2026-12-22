@@ -12,6 +12,8 @@ const CFG = 'casa_cfg';
 const LOTE = 30;
 /** O app da TV a partir desta versão entende os veículos da casa, o "não é útil" e a escolha do modelo. */
 const TV_NOVA = 11;
+/** E a partir desta, o portão pelo site: fechar, e os avisos de esquecido aberto e de madrugada. */
+const TV_PORTAO = 15;
 /** A foto que o Wesley mandou salvar para os veículos da casa: a do movimento das 22:14 de 21/12/2026. */
 const FOTO_DOS_VEICULOS = 1797905690000;
 const app = document.getElementById('app');
@@ -114,6 +116,7 @@ const S = {
   perguntas: {}, pendentes: {}, avisos: {}, pushChave: null, push: 'verificando',
   extra: {}, fotos: {}, foto: 0, eventoAberto: null, sobre: null,
   claude: {}, ignorar: {}, veiculos: null, comparacoes: {}, comparando: null, naoUtil: false,
+  ajPortao: {}, portao: { etapa: '' },
 };
 const desligar = { fixos: [], tela: [] };
 let pulsoAgora = null;
@@ -272,6 +275,7 @@ function entrou(user) {
   });
   ouvir(desligar.fixos, r('ajustes/avisos'), (s) => { S.avisos = s.val() || {}; if (rota().tela === 'ajustes') desenhar(); });
   ouvir(desligar.fixos, r('ajustes/claude'), (s) => { S.claude = s.val() || {}; if (rota().tela === 'ajustes') atualizarQuemOlha(); });
+  ouvir(desligar.fixos, r('ajustes/portao'), (s) => { S.ajPortao = s.val() || {}; if (rota().tela === 'ajustes') desenharAjPortao(); });
   ouvir(desligar.fixos, r('ajustes/ignorar'), (s) => { S.ignorar = s.val() || {}; if (rota().tela === 'ajustes') atualizarIgnorar(); });
   salvarVeiculosDaPrimeiraVez();
   ouvir(desligar.fixos, r('push/chave'), (s) => { S.pushChave = s.val(); garantirAvisos(false); });
@@ -340,6 +344,7 @@ function rota() {
   if (tela === 'evento' && id) return { tela: 'evento', id };
   if (tela === 'perguntar') return { tela: 'perguntar', id: id || null };
   if (tela === 'ajustes') return { tela: 'ajustes' };
+  if (tela === 'portao') return { tela: 'portao' };
   return { tela: 'linha' };
 }
 
@@ -353,6 +358,7 @@ function desenhar() {
     if (rt.tela === 'evento') telaEvento(rt.id);
     else if (rt.tela === 'perguntar') telaPerguntar(rt.id);
     else if (rt.tela === 'ajustes') telaAjustes();
+    else if (rt.tela === 'portao') telaPortao();
     else telaLinha();
   } finally {
     desenhando = false;
@@ -380,7 +386,7 @@ function chipPortao() {
   if (!p) return '';
   const cls = p === 'fechado' ? '' : p === 'sem leitura' ? 'cinza' : 'laranja';
   const quando = S.status.portao_t ? ` title="Lido ${esc(haQuanto(S.status.portao_t))}"` : '';
-  return `<span class="chip ${cls}"${quando}><i></i>Portão ${esc(p)}</span>`;
+  return `<a class="chip ${cls}" href="#portao"${quando}><i></i>Portão ${esc(p)}</a>`;
 }
 
 function textoSemFoto() {
@@ -396,7 +402,126 @@ function atualizarStatus() {
   const c = document.getElementById('chip-portao');
   if (c) c.innerHTML = chipPortao();
   if (rota().tela === 'linha') { atualizarAgora(); atualizarResumo(); }
-  if (rota().tela === 'ajustes') { atualizarAjustesUso(); if (document.activeElement?.id !== 'teto') atualizarQuemOlha(); }
+  if (rota().tela === 'portao') { atualizarAgora(); atualizarPortao(); }
+  if (rota().tela === 'ajustes') {
+    atualizarAjustesUso();
+    if (document.activeElement?.id !== 'teto') atualizarQuemOlha();
+    if (document.activeElement?.tagName !== 'SELECT') desenharAjPortao();
+  }
+}
+
+// ---------- a foto de agora (Linha do tempo e Portão) ----------
+
+function cartaoAgora() {
+  return `<section class="cartao agora" aria-label="Agora">
+        <div class="foto-agora" id="foto-agora">
+          <span class="selo"><i></i>AGORA</span>
+          <div class="sem-foto" id="agora-texto">${esc(textoSemFoto())}</div>
+          <img id="agora-img" alt="Foto de agora da garagem" hidden>
+        </div>
+        <div class="legenda" id="agora-legenda">Atualiza a cada 5 s enquanto a tela está aberta</div>
+      </section>`;
+}
+
+/** Só enquanto a tela está aberta: o Fire Stick manda a foto quando o site pede. */
+function ouvirAgora(depois) {
+  ouvir(desligar.tela, r('agora'), (s) => { S.agora = s.val(); atualizarAgora(); });
+  const pedir = () => { if (document.visibilityState === 'visible') set(r('pedidos/agora'), serverTimestamp()).catch(() => {}); };
+  pedir();
+  pulsoAgora = setInterval(() => { pedir(); atualizarAgora(); depois?.(); }, 15000);
+}
+
+function fotoAtual() { return S.agora?.img && Date.now() - (S.agora.t || 0) <= 40000; }
+
+// ---------- Portão ----------
+
+function tvPortao() { return Number(S.status?.versao) >= TV_PORTAO; }
+
+function telaPortao() {
+  app.innerHTML = `
+  <div class="tela">
+    <header class="topo">
+      <div><div class="sub">Casa · Garagem</div><h1>Portão</h1></div>
+      <span id="chip-portao">${chipPortao()}</span>
+    </header>
+    <main class="conteudo">
+      ${cartaoAgora()}
+      <section class="cartao portao" aria-label="Portão" aria-live="polite" id="portao"></section>
+    </main>
+    ${menu('')}
+  </div>`;
+  S.portao = { etapa: '' };
+  atualizarPortao();
+  ouvirAgora(atualizarPortao);
+  ouvir(desligar.tela, r('portao_resposta'), (s) => {
+    const v = s.val();
+    if (!v || !S.portao.id || v.id !== S.portao.id) return;
+    clearTimeout(S.portao.espera);
+    S.portao = { ...S.portao, etapa: v.fim ? 'fim' : 'andando', ok: v.ok, texto: v.texto };
+    atualizarPortao();
+  });
+}
+
+function atualizarPortao() {
+  const c = document.getElementById('portao');
+  if (!c) return;
+  const st = S.status || {};
+  const p = st.portao;
+  const aberto = p === 'aberto' || p === 'em movimento';
+  const desde = Number(st.portao_desde) || 0;
+  const online = vigiaOnline();
+  const nome = !p ? 'Sem leitura' : p[0].toUpperCase() + p.slice(1);
+  const lido = !online ? 'O Fire Stick está sem sinal ' + haQuanto(st.vigia || 0) + '.'
+    : !p || p === 'sem leitura' ? 'O sensor do portão não respondeu ao Fire Stick.'
+      : st.portao_via === 'casa' ? 'Direto do sensor, agora.'
+        : st.portao_t ? 'Lido ' + haQuanto(st.portao_t) + '.' : '';
+  const e = S.portao;
+  let baixo = '';
+  if (!tvPortao()) {
+    baixo = '<p class="nota">Para fechar por aqui, atualize o app da TV: ≡ › Procurar atualização do app.</p>';
+  } else if (e.etapa === 'mandando' || e.etapa === 'andando') {
+    baixo = `<div class="portao-andamento"><i></i>${esc(e.texto || 'Mandando ao Fire Stick…')}</div>`;
+  } else if (e.etapa === 'confirmar') {
+    baixo = `<p class="portao-pergunta">${fotoAtual() ? 'Olhe a imagem: não tem ninguém nem nada embaixo do portão?' : 'Não tenho imagem de agora para mostrar se o caminho está livre. Fechar mesmo assim?'}</p>
+      <button type="button" class="botao" id="portao-sim">Fechar agora</button>
+      <button type="button" class="botao linha" id="portao-nao">Cancelar</button>`;
+  } else {
+    if (e.etapa === 'fim') baixo += `<p class="portao-resposta ${e.ok ? '' : 'aviso'}">${esc(e.texto)}</p>`;
+    if (aberto) {
+      baixo += `<button type="button" class="botao" id="portao-fechar"${online ? '' : ' disabled'}>Fechar portão</button>`;
+      baixo += st.portao_quieto ? '<p class="nota">Sem avisos até ele fechar.</p>'
+        : '<button type="button" class="botao texto" id="portao-calar">Vou deixar aberto, não me avise</button>';
+    } else {
+      baixo += '<p class="nota">Por aqui só dá para fechar. Para abrir, use o carro, a TV ou o controle.</p>';
+    }
+  }
+  c.innerHTML = `
+    <div class="portao-estado ${aberto ? 'aberto' : ''}">${esc(nome)}${aberto && desde ? ' <span>' + esc(haQuanto(desde)) + '</span>' : ''}</div>
+    <div class="portao-lido">${aberto && desde ? 'Desde ' + esc(quando(desde).replace(/^Hoje, /, 'as ').replace(/^Ontem, /, 'ontem, ')) + '. ' : ''}${esc(lido)}</div>
+    ${baixo}`;
+  document.getElementById('portao-fechar')?.addEventListener('click', () => { S.portao = { etapa: 'confirmar' }; atualizarPortao(); });
+  document.getElementById('portao-nao')?.addEventListener('click', () => { S.portao = { etapa: '' }; atualizarPortao(); });
+  document.getElementById('portao-sim')?.addEventListener('click', () => pedirAoPortao('fechar'));
+  document.getElementById('portao-calar')?.addEventListener('click', () => pedirAoPortao('calar'));
+}
+
+async function pedirAoPortao(acao) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const falhou = (texto) => { S.portao = { etapa: 'fim', ok: false, texto }; atualizarPortao(); };
+  S.portao = { id, etapa: 'mandando', texto: 'Mandando ao Fire Stick…' };
+  S.portao.espera = setTimeout(() => {
+    if (S.portao.id !== id || S.portao.etapa !== 'mandando') return;
+    // o pedido sai do banco: o portão não se mexe depois, quando o Fire Stick voltar
+    set(r('pedidos/portao'), null).catch(() => {});
+    falhou('O Fire Stick não respondeu, e o pedido foi cancelado. Confira se ele está ligado e com internet.');
+  }, 15000);
+  atualizarPortao();
+  try {
+    await set(r('pedidos/portao'), { id, acao, t: serverTimestamp() });
+  } catch (e) {
+    clearTimeout(S.portao.espera);
+    if (S.portao.id === id) falhou('Não consegui mandar agora: confira a internet do celular.');
+  }
 }
 
 // ---------- Linha do tempo ----------
@@ -409,14 +534,7 @@ function telaLinha() {
       <span id="chip-portao">${chipPortao()}</span>
     </header>
     <main class="conteudo">
-      <section class="cartao agora" aria-label="Agora">
-        <div class="foto-agora" id="foto-agora">
-          <span class="selo"><i></i>AGORA</span>
-          <div class="sem-foto" id="agora-texto">${esc(textoSemFoto())}</div>
-          <img id="agora-img" alt="Foto de agora da garagem" hidden>
-        </div>
-        <div class="legenda" id="agora-legenda">Atualiza a cada 5 s enquanto a tela está aberta</div>
-      </section>
+      ${cartaoAgora()}
       <section class="cartao resumo" aria-label="Resumo de hoje">
         <div class="rotulo">${ICONE.brilho}RESUMO DE HOJE · PELO CLAUDE</div>
         <p id="resumo-texto"></p>
@@ -429,11 +547,7 @@ function telaLinha() {
   </div>`;
   desenharLista();
   atualizarResumo();
-  // a foto de agora: só enquanto esta tela está aberta (o Fire Stick só manda quando o site pede)
-  ouvir(desligar.tela, r('agora'), (s) => { S.agora = s.val(); atualizarAgora(); });
-  const pedir = () => { if (document.visibilityState === 'visible') set(r('pedidos/agora'), serverTimestamp()).catch(() => {}); };
-  pedir();
-  pulsoAgora = setInterval(() => { pedir(); atualizarAgora(); }, 15000);
+  ouvirAgora();
 }
 
 function atualizarAgora() {
@@ -834,6 +948,10 @@ function telaAjustes() {
         <p class="nota" id="nota-push"></p>
         <button type="button" class="botao linha" id="ativar-push" style="margin-top:10px" hidden>Ativar os avisos neste celular</button>
       </section>
+      <section aria-labelledby="t-portao">
+        <h2 id="t-portao" class="titulo-secao">PORTÃO</h2>
+        <div id="aj-portao"></div>
+      </section>
       <section aria-labelledby="t-veiculos">
         <h2 id="t-veiculos" class="titulo-secao">VEÍCULOS DA CASA</h2>
         <div id="veiculos"></div>
@@ -883,10 +1001,53 @@ function telaAjustes() {
   });
   atualizarAjustesUso();
   atualizarNotaPush();
+  desenharAjPortao();
   atualizarIgnorar();
   atualizarQuemOlha();
   desenharVeiculos();
   ouvir(desligar.tela, r('ajustes/veiculos'), (s) => { S.veiculos = s.val(); desenharVeiculos(); });
+}
+
+/** Os avisos do portão: esquecido aberto e aberto de madrugada (os mesmos padrões do app da TV). */
+function desenharAjPortao() {
+  const c = document.getElementById('aj-portao');
+  if (!c) return;
+  if (!tvPortao()) {
+    c.innerHTML = '<div class="uso"><div class="nota" style="margin:0">Os avisos de portão esquecido aberto e de saída de madrugada precisam do app da TV novo: ≡ › Procurar atualização do app.</div></div>';
+    return;
+  }
+  const st = S.status || {};
+  const a = { esquecido: true, minutos: 10, madrugada: true, de: 23, ate: 5, ...S.ajPortao };
+  const chave = (id, nome, det, ligado) => `<div class="chave"><span id="p-${id}">${nome}<small>${det}</small></span>
+      <button type="button" class="interruptor" role="switch" aria-checked="${ligado}" aria-labelledby="p-${id}" data-portao="${id}"><span></span></button></div>`;
+  const opcoes = (vs, v, f) => [...new Set([...vs, v])].sort((x, y) => x - y).map((x) => `<option value="${x}"${x === v ? ' selected' : ''}>${f(x)}</option>`).join('');
+  const horas = (vs, v) => vs.map((x) => `<option value="${x}"${x === v ? ' selected' : ''}>${x}h</option>`).join('');
+  c.innerHTML = `<div class="grupo">
+      ${chave('esquecido', 'Esquecido aberto', 'Avisa com a foto de agora; pelo aviso dá para fechar', a.esquecido)}
+      ${a.esquecido ? `<div class="chave"><label for="p-min">Avisar depois de</label><select id="p-min">${opcoes([5, 10, 15, 30, 60], a.minutos, (x) => (x === 60 ? '1 hora' : x + ' minutos'))}</select></div>` : ''}
+      ${chave('madrugada', 'Saída de madrugada', 'Quando o portão abre, e quando a moto ou o BYD sai', a.madrugada)}
+      ${a.madrugada ? `<div class="chave"><span>Entre</span><span class="horas"><select id="p-de" aria-label="Começa às">${horas([20, 21, 22, 23, 0, 1], a.de)}</select> e <select id="p-ate" aria-label="Termina às">${horas([3, 4, 5, 6, 7], a.ate)}</select></span></div>` : ''}
+    </div>
+    <p class="nota">Ligação com o portão: ${esc(st.portao_ligacao || 'pela nuvem da Tuya')}.${st.portao_via === 'casa' ? '' : ` ${Number(st.tuya_mes) || 0} consultas à nuvem neste mês, de 26 mil do plano grátis.`}</p>`;
+  const gravar = async (o) => {
+    S.ajPortao = { ...S.ajPortao, ...o };
+    desenharAjPortao();
+    try {
+      await update(r('ajustes/portao'), o);
+      avisarTv();
+    } catch (e) {
+      recado('Não consegui salvar agora.');
+    }
+  };
+  c.querySelectorAll('[data-portao]').forEach((b) => b.addEventListener('click', () => {
+    const novo = !a[b.dataset.portao];
+    gravar({ [b.dataset.portao]: novo });
+    if (novo && S.push !== 'ligado') garantirAvisos(true);
+  }));
+  const numero = (id, campo) => document.getElementById(id)?.addEventListener('change', (e) => gravar({ [campo]: Number(e.target.value) }));
+  numero('p-min', 'minutos');
+  numero('p-de', 'de');
+  numero('p-ate', 'ate');
 }
 
 function desenharVeiculos() {
@@ -1081,16 +1242,19 @@ async function apagarInscricao() {
 // ---------- começo ----------
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && S.uid && rota().tela === 'linha') {
+  if (document.visibilityState === 'visible' && S.uid && ['linha', 'portao'].includes(rota().tela)) {
     set(r('pedidos/agora'), serverTimestamp()).catch(() => {});
     atualizarAgora();
+    atualizarPortao();
   }
 });
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data?.abrir) location.hash = '#evento/' + e.data.abrir;
+    // o que o aviso abre: "evento/<id>" ou "portao" (o service worker antigo mandava só o id)
+    const x = String(e.data?.abrir || '');
+    if (x) location.hash = '#' + (/^\d+$/.test(x) ? 'evento/' + x : x);
   });
 }
 

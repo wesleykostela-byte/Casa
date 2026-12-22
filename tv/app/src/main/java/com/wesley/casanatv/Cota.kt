@@ -15,6 +15,9 @@ object Cota {
     /** Passando disto no mês, a tela só lê o portão quando alguém mexe no controle: o resto fica para o carro. */
     const val ECONOMIA = 13_000
 
+    /** v15: passando disto, nem o vigia lê sozinho: o que sobra é dos botões e do carro. */
+    const val RESERVA = 18_000
+
     /** Até aqui depois da última tecla, conta como alguém na frente da TV. */
     const val MEXENDO_MS = 3 * 60_000L
     const val RAPIDO_MS = 15_000L
@@ -34,5 +37,13 @@ object Cota {
         semMexer < MEXENDO_MS -> if (usadas < ECONOMIA) RAPIDO_MS else POUPANDO_MS
         usadas < ECONOMIA -> PARADO_MS
         else -> null
+    }
+
+    /** v15: de quanto em quanto tempo o vigia lê o portão pela nuvem (direto pela rede de casa não gasta nada). */
+    fun vigia(usadas: Int, madrugada: Boolean): Long? = when {
+        usadas >= RESERVA -> null
+        usadas >= ECONOMIA -> 15 * 60_000L
+        madrugada -> 2 * 60_000L
+        else -> 5 * 60_000L
     }
 }
