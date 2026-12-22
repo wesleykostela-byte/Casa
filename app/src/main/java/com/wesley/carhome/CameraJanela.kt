@@ -159,7 +159,8 @@ object CameraJanela {
         "(?i)\\b(?:c[aâ]mera|imagem|imagens|v[ií]deo)\\s+(?:d[aeo]\\s+)?(?:garagem|port[aã]o)\\b" +
             "|\\bmostr(?:[ae]|ar)\\s+(?:a\\s+|o\\s+)?(?:garagem|port[aã]o)\\b" +
             "|\\b(?:ver|v[eê])\\s+(?:a\\s+|o\\s+)?(?:garagem|port[aã]o)\\b" +
-            "|\\b(?:abr[ae]|abrir|lig[ae]|ligar)\\s+a\\s+c[aâ]mera\\b"
+            // "abre a câmera" sozinho é a da garagem; "liga a câmera de ré" (e as do carro) não
+            "|\\b(?:abr[ae]|abrir|lig[ae]|ligar)\\s+a\\s+c[aâ]mera\\b(?!\\s+(?:de\\s+r[eé]|traseira|frontal|da\\s+frente|360|do\\s+carro|de\\s+tr[aá]s))"
     )
 
     // ---------- abrir e fechar ----------

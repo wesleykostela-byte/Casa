@@ -62,7 +62,7 @@ class V126Test {
         for (f in listOf("imagens da garagem", "imagem do portão", "câmera do portão", "mostra o portão", "quero ver a garagem", "abre a câmera", "vídeo da garagem")) {
             assertTrue(f, CameraJanela.VOICE.containsMatchIn(f))
         }
-        for (f in listOf("abre o portão", "fecha o portão", "ver se o portão fechou", "câmera de ré")) {
+        for (f in listOf("abre o portão", "fecha o portão", "ver se o portão fechou", "câmera de ré", "liga a câmera de ré", "abre a câmera 360")) {
             assertFalse(f, CameraJanela.VOICE.containsMatchIn(f))
         }
         val cfg = Config(app)
