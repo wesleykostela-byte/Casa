@@ -9,10 +9,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Um módulo de portão de mentira, da versão 3.3 da Tuya: guarda os valores, confirma os comandos e avisa as mudanças. */
-class ModuloFalso : AutoCloseable {
+class ModuloFalso(portaFixa: Int = 0) : AutoCloseable {
     private val chave = CHAVE.toByteArray()
     private val cabecalho = "3.3".toByteArray() + ByteArray(12)
-    val porta = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+    val porta = ServerSocket(portaFixa, 5, InetAddress.getByName("127.0.0.1"))
     val valores = ConcurrentHashMap<Int, Boolean>(mapOf(1 to false, 101 to true, 102 to false))
     val comandos = AtomicInteger()
     @Volatile var responde = true

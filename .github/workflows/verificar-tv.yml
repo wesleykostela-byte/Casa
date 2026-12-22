@@ -45,3 +45,51 @@ jobs:
                       print('FALHOU', c.get('classname'), c.get('name'), (e.get('message') or '')[:300])
           print(f'{t} testes, {f} falhas')
           PY
+
+  # O app instalado num Android de verdade (emulador com o Android do Fire OS 8), com o carro e um módulo de mentira do lado de fora
+  aparelho:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Compilar
+        run: ./gradlew -p tv :app:assembleDebug :app:compileDebugUnitTestKotlin --no-daemon --console=plain
+      - name: Liberar o KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          NO_APARELHO: "1"
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          profile: tv_1080p
+          cores: 4
+          ram-size: 3072M
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: ./gradlew -p tv :app:testDebugUnitTest --tests '*NoAparelhoTest*' --no-daemon --console=plain -i | grep -vE "^(Caching|Task|Build cache|file or directory|Resolve|:)" | tail -150
+      - name: Fotos da tela
+        if: always()
+        run: |
+          python3 -m pip install -q --break-system-packages pillow || pip install -q pillow
+          python3 - <<'PY'
+          import glob, io, base64
+          from PIL import Image
+          for f in sorted(glob.glob('tv/app/build/fotos/*.png')):
+              im = Image.open(f).convert('RGB'); im.thumbnail((1100, 1100)); b = io.BytesIO(); im.save(b, 'JPEG', quality=70)
+              print('===== FOTO ' + f.split('/')[-1][:-4]); s = base64.b64encode(b.getvalue()).decode()
+              for i in range(0, len(s), 4000): print(s[i:i + 4000])
+              print('===== FIM')
+          PY
