@@ -2,6 +2,22 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 129: o painel de instrumentos, com o pedido que faltava (teste no carro)
+
+Em 15/12 a janela do Jarvis abriu na tela do painel e nada apareceu. O registro de 21/12 mostra que a central tem o serviço que
+manda o painel mostrar essa tela, e o app nunca pediu. Agora pede, pelo ADB da própria central. É a explicação mais provável, não
+uma certeza: **falta o teste no carro.**
+
+- **Como testar:** carro ligado e parado em P, aba Estrada, botão "painel" (ou "manda para o painel"). Leva uns 5 s. Para voltar,
+  o mesmo botão ou "tira do painel".
+- **Continua só em P.** Ao sair do P, desligar o carro ou parar a leitura, o painel original volta sozinho em 1 a 3 s.
+- **A volta não depende do app.** Antes de ligar, um vigia começa a rodar na central, fora do app. Se o Jarvis travar ou for
+  fechado, ele devolve o painel em uns 4 s. Sem o vigia no ar, o app não liga a projeção.
+- Os comandos de tamanho dos painéis de 12,3 e 10,25 polegadas são proibidos no código: em outros BYD com o painel de 8,8, como o
+  do King, eles deixaram o painel num modo simplificado.
+- O registro anota cada passo e a resposta da central.
+- O caminho veio de dois projetos abertos, BYD-DashCast (Cedric Carre) e ESMER-UI (akyuznet), licença MIT.
+
 ## Versão 128: o portão pela TV de casa, sem a nuvem da Tuya
 
 Pedido do Wesley em 22/12 ("como o portão na rede de casa vai funcionar no carro"). O app Casa do Fire Stick já fala direto com o

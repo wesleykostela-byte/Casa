@@ -130,7 +130,8 @@ object CarLive {
                 Stats.lineIfDue(now)?.let { Registro.i("carro", it) }
                 // v79: a plaquinha de velocidade (GPS rápido e a leitura do Waze) anda junto com a leitura do painel
                 parte("plaquinha de velocidade") { Limite.tick(app, CarLink.live?.speed) }
-                Thread.sleep(delayAfter(ok, took, parked, Abertura.showing))
+                // v129: com o painel de instrumentos projetado, meio segundo mesmo em P (ele sai na hora em que a marcha sai do P)
+                Thread.sleep(delayAfter(ok, took, parked && !Painel.visible, Abertura.showing))
             }
         } catch (e: InterruptedException) {
         } finally {

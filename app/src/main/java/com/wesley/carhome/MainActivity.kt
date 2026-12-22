@@ -247,13 +247,25 @@ class MainActivity : AppCompatActivity() {
      */
     private fun onPainelTap() {
         if (Painel.open()) {
-            Painel.close()
-            showToast("Tirei do painel.")
+            Painel.close(this)
+            showToast("Tirando do painel. O original volta em uns 2 segundos.")
             ui.estrada.invalidate()
             refreshChips()
             return
         }
-        val msg = try { Painel.send(this) } catch (e: Exception) { "Não consegui mandar para o painel." }
+        val tela = java.lang.ref.WeakReference(this)
+        val msg = try {
+            Painel.send(this) { r ->
+                val a = tela.get()
+                if (a != null && !a.isFinishing && !a.isDestroyed) {
+                    a.showToast(r)
+                    a.ui.estrada.invalidate()
+                    a.refreshChips()
+                }
+            }
+        } catch (e: Exception) {
+            "Não consegui mandar para o painel."
+        }
         showToast(msg)
         ui.estrada.invalidate()
         refreshChips()
