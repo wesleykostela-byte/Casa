@@ -41,11 +41,14 @@ jobs:
           gradle-version: "8.10.2"
 
       - name: Testes do parser e APK de teste
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+        # o Maven Central às vezes recusa (429, "Too Many Requests"): espera e tenta de novo
+        run: |
+          for i in 1 2 3; do gradle --no-daemon testDebugUnitTest assembleDebug && exit 0; echo "tentativa $i falhou"; sleep $((i * 45)); done
+          exit 1
 
       - name: APK da versão antiga (para comparar)
         run: |
-          (cd antes && gradle --no-daemon assembleDebug)
+          for i in 1 2 3; do (cd antes && gradle --no-daemon assembleDebug) && break; echo "tentativa $i falhou"; sleep $((i * 45)); done
           mkdir -p /tmp/antes && cp antes/app/build/outputs/apk/debug/app-debug.apk /tmp/antes/app.apk
 
       - name: Pillow (fotos do teste)
