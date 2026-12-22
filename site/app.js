@@ -82,6 +82,18 @@ const AVISOS = [
   { id: 'madrugada', nome: 'Só de madrugada (22h–6h)', padrao: false },
 ];
 
+// A proporção das fotos da câmera: a última foto que abriu diz (e fica guardada), para o lugar das próximas já vir certo.
+const ASPECTO = 'casa_aspecto';
+function usarAspecto(a) { if (/^\d+ \/ \d+$/.test(a || '')) document.documentElement.style.setProperty('--aspecto', a); }
+try { usarAspecto(localStorage.getItem(ASPECTO)); } catch (e) { /* sem memória no navegador */ }
+document.addEventListener('load', (e) => {
+  const i = e.target;
+  if (!(i instanceof HTMLImageElement) || !i.closest('.foto-agora, .foto-grande') || !i.naturalWidth) return;
+  const a = i.naturalWidth + ' / ' + i.naturalHeight;
+  usarAspecto(a);
+  try { localStorage.setItem(ASPECTO, a); } catch (x) { /* tudo bem */ }
+}, true);
+
 // ---------- estado ----------
 
 const S = {
@@ -360,7 +372,7 @@ function telaLinha() {
       <section class="cartao agora" aria-label="Agora">
         <div class="foto-agora" id="foto-agora">
           <span class="selo"><i></i>AGORA</span>
-          <span id="agora-texto">${esc(textoSemFoto())}</span>
+          <div class="sem-foto" id="agora-texto">${esc(textoSemFoto())}</div>
           <img id="agora-img" alt="Foto de agora da garagem" hidden>
         </div>
         <div class="legenda" id="agora-legenda">Atualiza a cada 5 s enquanto a tela está aberta</div>
@@ -471,8 +483,11 @@ async function carregarMais() {
 
 function telaEvento(id) {
   const e = evento(id);
-  if (S.eventoAberto !== id) S.foto = 0;
-  S.eventoAberto = id;
+  // abre na melhor foto (a de quem apareceu), não na primeira, que às vezes sai com a lente ainda girando
+  if (e && S.eventoAberto !== id) {
+    S.foto = Number(e.melhor) || 0;
+    S.eventoAberto = id;
+  }
   if (!e) {
     app.innerHTML = `<div class="tela"><div class="evento"><a class="voltar" href="#linha">${ICONE.voltar}Linha do tempo</a><p class="meta">Carregando o evento…</p></div></div>`;
     buscarEvento(id).then((x) => {

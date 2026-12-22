@@ -41,6 +41,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd site
+          # o commit no endereço do estilo e do código: o celular não mistura a página nova com um arquivo velho guardado
+          sed -i "s/?v=[^\"]*/?v=${GITHUB_SHA::7}/g" index.html
           git init -q -b gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
