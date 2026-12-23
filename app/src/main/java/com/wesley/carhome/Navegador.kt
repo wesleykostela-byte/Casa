@@ -99,6 +99,8 @@ object Navegador {
         var olhos = VistaRota(rota)
         @Volatile var mudo = false
         val desde = SystemClock.elapsedRealtime()
+        /** Quando a rota foi pedida, no relógio de parede (vale depois de o app reabrir). */
+        var pedidaEm = System.currentTimeMillis()
         var previstoS = 0.0
 
         // refazendo o caminho
@@ -256,6 +258,8 @@ object Navegador {
     private fun comeca(c: Curso, f: Guia.Fix?) {
         if (f != null) c.guia.posicao(f)
         vistaPronta = null
+        // o resumo da rota ("12 quilômetros, chegada às...") fala primeiro: o primeiro aviso espera ele começar
+        if (!c.retomando) c.falandoAte = SystemClock.elapsedRealtime() + 4_000L
         curso = c
         MapaAberto.prepara(c.app, c.rota, 0.0)
         c.baixadoAte = MapaAberto.TRECHO_M
@@ -285,7 +289,7 @@ object Navegador {
         c.vivaEm = ACABOU
         passos?.cancel(false)
         passos = null
-        val min = ((SystemClock.elapsedRealtime() - c.desde) / 60_000.0).roundToInt()
+        val min = ((System.currentTimeMillis() - c.pedidaEm) / 60_000.0).roundToInt()
         Registro.i(
             TAG,
             "rota encerrada ($porque) depois de $min min (previsto ${(c.previstoS / 60).roundToInt()}), " +
@@ -383,6 +387,8 @@ object Navegador {
         c.certoDesde = 0L
         val f = ultima ?: return
         if (c.pedindo || now < c.tentarEm) return
+        // uma rota guardada: duas ou três posições dizem se o carro ainda está nela, sem pedir outra
+        if (c.retomando && now - c.desde < 5_000L) return
         if (!c.avisouFora) {
             c.avisouFora = true
             Registro.i(TAG, if (c.retomando) "rota guardada: refaço de onde o carro está" else "saiu da rota (${c.guia.porque}): refazendo")
@@ -616,7 +622,7 @@ object Navegador {
         try {
             val a = c.alvo
             val o = JSONObject().put("nome", a.nome).put("lat", a.lat).put("lon", a.lon).put("casa", a.casa).put("trabalho", a.trabalho)
-                .put("mudo", c.mudo).put("previsto", c.previstoS).put("osrm", c.json)
+                .put("mudo", c.mudo).put("previsto", c.previstoS).put("pedida", c.pedidaEm).put("refeitas", c.refeitas).put("osrm", c.json)
             val f = arquivo(c.app)
             val tmp = File(f.path + ".tmp")
             tmp.writeText(o.toString())
@@ -673,6 +679,8 @@ object Navegador {
                 val c = Curso(app, alvo, rota, json)
                 c.mudo = o.optBoolean("mudo")
                 c.previstoS = o.optDouble("previsto", 0.0)
+                c.pedidaEm = o.optLong("pedida", c.pedidaEm)
+                c.refeitas = o.optInt("refeitas", 0)
                 c.retomando = true
                 // procura o carro na rota inteira (não só no começo) e, se não achar, refaz de onde ele está
                 c.guia.perdido()

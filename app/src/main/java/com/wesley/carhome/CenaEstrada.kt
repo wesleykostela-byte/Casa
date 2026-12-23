@@ -781,6 +781,7 @@ internal class CenaArt(private val art: TelaArt) {
         val ordem = v.nomeadas.filter { it.nome != null && it.nome != nossa }.sortedBy { it.classe }
         // v130: com a câmera da rota, mais longe: cabem mais nomes
         val longe = v.rota?.escala ?: 1.0
+        val naTelaDela = v.rota?.let { linhaNaTela(it) } ?: FloatArray(0)
         for (w in ordem) {
             if (pontos.size >= (if (v.rota != null) 6 else 4)) break
             val nome = w.nome ?: continue
@@ -821,7 +822,7 @@ internal class CenaArt(private val art: TelaArt) {
                     if (a > 90f) a -= 180f
                     if (a < -90f) a += 180f
                     // v130: com a rota, o nome inteiro fora dos cartões e da faixa da rota
-                    if (v.rota != null && !livre(v.rota, gx, gz, mx, my, meio, a)) continue
+                    if (v.rota != null && !livre(naTelaDela, mx, my, meio, a)) continue
                     best = d
                     ax = mx
                     ay = my
@@ -847,26 +848,44 @@ internal class CenaArt(private val art: TelaArt) {
 
     /**
      * v130: um nome de [meio] px para cada lado, no meio em ([x], [y]) e inclinado [graus], cabe sem encostar num cartão nem
-     * cair em cima da rota? ([gx], [gz] = o mesmo ponto no chão)
+     * cair em cima da rota ([linha], de [linhaNaTela])?
      */
-    private fun livre(t: RotaNaVista, gx: Double, gz: Double, x: Float, y: Float, meio: Float, graus: Float): Boolean {
+    private fun livre(linha: FloatArray, x: Float, y: Float, meio: Float, graus: Float): Boolean {
         val a = Math.toRadians(graus.toDouble())
-        val hx = (abs(cos(a)) * meio).toFloat() + art.dp(6f)
-        val hy = (abs(sin(a)) * meio).toFloat() + art.dp(12f)
+        val ca = cos(a).toFloat()
+        val sa = sin(a).toFloat()
+        val hx = abs(ca) * meio + art.dp(6f)
+        val hy = abs(sa) * meio + art.dp(12f)
         fun bate(b: RectF) = !b.isEmpty && x + hx > b.left && x - hx < b.right && y + hy > b.top && y - hy < b.bottom
         if (bate(m3Cartao) || bate(m3Barra) || bate(m3Velocidade) || bate(m3Evitar)) return false
-        val folga = 14.0 * t.escala
-        for (i in 1 until t.xs.size) {
-            val ax = t.xs[i - 1]
-            val az = t.zs[i - 1]
-            val sx = t.xs[i] - ax
-            val sz = t.zs[i] - az
-            val l2 = sx * sx + sz * sz
-            if (l2 < 1e-6) continue
-            val q = (((gx - ax) * sx + (gz - az) * sz) / l2).coerceIn(0.0, 1.0)
-            if (hypot(ax + q * sx - gx, az + q * sz - gz) < folga) return false
+        val folga = art.dp(20f)
+        for (k in -2..2) {
+            val qx = x + ca * meio * k / 2
+            val qy = y + sa * meio * k / 2
+            for (i in linha.indices step 4) {
+                val sx = linha[i + 2] - linha[i]
+                val sy = linha[i + 3] - linha[i + 1]
+                val l2 = sx * sx + sy * sy
+                val q = if (l2 < 1e-3f) 0f else (((qx - linha[i]) * sx + (qy - linha[i + 1]) * sy) / l2).coerceIn(0f, 1f)
+                if (hypot(linha[i] + q * sx - qx, linha[i + 1] + q * sy - qy) < folga) return false
+            }
         }
         return true
+    }
+
+    /** v130: os trechos da rota na tela (x0, y0, x1, y1 de cada um), só os que estão na frente da câmera. */
+    private fun linhaNaTela(t: RotaNaVista): FloatArray {
+        val out = FloatArray(4 * (t.xs.size - 1).coerceAtLeast(0))
+        val zMin = -MapaRuas.ATRAS_M * t.escala
+        var n = 0
+        for (i in 1 until t.xs.size) {
+            if (t.zs[i - 1] < zMin || t.zs[i] < zMin) continue
+            out[n++] = px(t.xs[i - 1], t.zs[i - 1])
+            out[n++] = py(t.zs[i - 1])
+            out[n++] = px(t.xs[i], t.zs[i])
+            out[n++] = py(t.zs[i])
+        }
+        return out.copyOf(n)
     }
 
     // ---------- v130: a rota no chão ----------
