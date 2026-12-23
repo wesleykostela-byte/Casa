@@ -3,6 +3,7 @@ package com.wesley.carhome
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -430,8 +431,13 @@ internal class CenaArt(private val art: TelaArt) {
         // v97: o mapa é desenhado numa imagem só quando a vista muda (1 vez por segundo, andando); a cada quadro vai só a
         // imagem e o carro por cima. Em 15/12 a memória do app subiu de 145 para 320 MB em 5 minutos com o mapa: cada
         // quadro desenhava centenas de caminhos novos na tela.
-        val w = r.width().toInt().coerceAtLeast(1)
-        val h = r.height().toInt().coerceAtLeast(1)
+        // v130: com a rota, a imagem tem uma sobra dos lados e embaixo, porque entre uma vista e a outra ela anda e gira com o
+        // carro
+        val passeio = v?.rota?.passeio
+        mapSobra = if (passeio != null) (r.width() * M3_SOBRA).toInt() else 0
+        mapSobraBaixo = if (passeio != null) (r.height() * M3_SOBRA_BAIXO).toInt() else 0
+        val w = r.width().toInt().coerceAtLeast(1) + 2 * mapSobra
+        val h = r.height().toInt().coerceAtLeast(1) + mapSobraBaixo
         var bmp = mapBmp
         if (bmp == null || bmp.width != w || bmp.height != h) {
             bmp?.recycle()
@@ -444,7 +450,7 @@ internal class CenaArt(private val art: TelaArt) {
         if (mapFor !== key || mapLeft != r.left || mapTop != r.top || mapEvitar != m3Evitar) {
             val bc = mapCanvas!!
             bc.save()
-            bc.translate(-r.left, -r.top)
+            bc.translate(mapSobra - r.left, -r.top)
             desenharMapa3D(bc, r, v)
             bc.restore()
             mapFor = key
@@ -453,7 +459,12 @@ internal class CenaArt(private val art: TelaArt) {
             mapEvitar.set(m3Evitar)
             mapasDesenhados++
         }
-        c.drawBitmap(bmp, r.left, r.top, null)
+        val andando = if (passeio == null) {
+            c.drawBitmap(bmp, r.left, r.top, null)
+            false
+        } else {
+            mapaAndando(c, r, bmp, v.rota, passeio, now)
+        }
         // o nosso sedã no meio da nossa faixa (a cada quadro: as setas piscam)
         if (s.left) leftUntil = now + SIGNAL_HOLD_MS
         if (s.right) rightUntil = now + SIGNAL_HOLD_MS
@@ -465,7 +476,154 @@ internal class CenaArt(private val art: TelaArt) {
         c.scale(carSc, carSc)
         Seda.draw(c, p, s, blinkOn, showLeft, showRight)
         c.restore()
-        nextFrameMs = if (showLeft || showRight) BLINK_FRAME_MS else 0L
+        nextFrameMs = if (andando) FRAME_MS else if (showLeft || showRight) BLINK_FRAME_MS else 0L
+    }
+
+    // ---------- v130: o mapa da rota andando liso ----------
+
+    // a vista que está na tela e o que falta acertar com ela (metros de Mercator, graus e o afastamento da câmera)
+    private var passeioDe: Passeio? = null
+    private var erroX = 0.0
+    private var erroY = 0.0
+    private var erroRumo = 0.0
+    private var erroLonge = 0.0
+    private var erroEm = 0L
+    private var longeDe = 1.0
+    /** Para os testes: de onde o último quadro foi visto. */
+    internal var naTela: Pose? = null
+        private set
+    private val movimento = Matrix()
+    private val deOnde = FloatArray(8)
+    private val paraOnde = FloatArray(8)
+    private val lisa = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /** O giro de [a] para [b] graus, pelo lado mais curto (positivo = para a direita). */
+    private fun giro(a: Double, b: Double): Double = ((b - a) % 360.0 + 540.0) % 360.0 - 180.0
+
+    /**
+     * A imagem do mapa é desenhada duas vezes por segundo; entre uma e outra ela é levada para onde o carro está em [now]. O
+     * chão é plano: para ele, andar, girar e afastar a câmera são só uma mudança de perspectiva da mesma imagem. Quando chega
+     * uma vista nova, a diferença entre onde a tela estava e a conta nova some em meio segundo, sem pulo. Devolve se ainda há
+     * movimento (é preciso outro quadro).
+     */
+    private fun mapaAndando(c: Canvas, r: RectF, bmp: Bitmap, t: RotaNaVista, ps: Passeio, now: Long): Boolean {
+        val alvo = ps.poseEm(now)
+        fun resto() = exp(-(now - erroEm).coerceAtLeast(0L) / ACERTO_MS)
+        val antes = passeioDe
+        if (ps !== antes) {
+            val f = resto()
+            if (antes != null && now - antes.em < 3_000L) {
+                val a = antes.poseEm(now)
+                erroX = alvo.cx - (a.cx - erroX * f)
+                erroY = alvo.cy - (a.cy - erroY * f)
+                erroRumo = giro(a.rumo - erroRumo * f, alvo.rumo)
+                erroLonge = t.escala - (longeDe - erroLonge * f)
+            }
+            // outra rota, ou o GPS achando o carro em outro lugar: vai direto
+            if (antes == null || now - antes.em >= 3_000L || hypot(erroX, erroY) * alvo.k > 60.0 || abs(erroRumo) > 75.0) {
+                erroX = 0.0
+                erroY = 0.0
+                erroRumo = 0.0
+                erroLonge = 0.0
+            }
+            erroEm = now
+            longeDe = t.escala
+            passeioDe = ps
+        }
+        val f = resto()
+        val x = alvo.cx - erroX * f
+        val y = alvo.cy - erroY * f
+        val rumo = alvo.rumo - erroRumo * f
+        val longe = longeDe - erroLonge * f
+        levar(r, ps.base, t.escala, x, y, rumo, longe)
+        naTela = Pose(x, y, alvo.k, rumo)
+        p.style = Paint.Style.FILL
+        p.color = M3_GROUND
+        c.drawRect(r, p)
+        c.save()
+        c.clipRect(r)
+        c.concat(movimento)
+        c.drawBitmap(bmp, 0f, 0f, lisa)
+        c.restore()
+        nevoa(c, r)
+        val falta = (hypot(erroX, erroY) * alvo.k + abs(erroRumo) + abs(erroLonge) * 40.0) * f
+        return (ps.kmh >= 1.0 && now - ps.em < 1_500L) || falta > 0.4
+    }
+
+    /**
+     * Põe em [movimento] a perspectiva que leva a imagem desenhada de [base] (com a câmera em [longeBase]) para a tela vista
+     * de ([x], [y]) olhando para [rumo], com a câmera em [longe]: quatro pontos do chão, antes e depois.
+     */
+    private fun levar(r: RectF, base: Pose, longeBase: Double, x: Double, y: Double, rumo: Double, longe: Double) {
+        val leste = (x - base.cx) * base.k
+        val norte = (y - base.cy) * base.k
+        val b = Math.toRadians(base.rumo)
+        val aoLado = leste * cos(b) - norte * sin(b)
+        val adiante = leste * sin(b) + norte * cos(b)
+        val g = Math.toRadians(giro(base.rumo, rumo))
+        fun ponto(i: Int): Pair<Double, Double> =
+            (if (i == 0 || i == 3) -110.0 else 110.0) * longeBase to (if (i < 2) 0.0 else 380.0) * longeBase
+        camera(r, longeBase, true)
+        for (i in 0..3) {
+            val (px0, pz0) = ponto(i)
+            deOnde[2 * i] = px(px0, pz0) - r.left + mapSobra
+            deOnde[2 * i + 1] = py(pz0) - r.top
+        }
+        camera(r, longe, true)
+        for (i in 0..3) {
+            val (px0, pz0) = ponto(i)
+            val dx = px0 - aoLado
+            val dz = pz0 - adiante
+            val xn = dx * cos(g) - dz * sin(g)
+            val zn = dx * sin(g) + dz * cos(g)
+            paraOnde[2 * i] = px(xn, zn)
+            paraOnde[2 * i + 1] = py(zn)
+        }
+        camera(r, longeBase, true)
+        if (!movimento.setPolyToPoly(deOnde, 0, paraOnde, 0, 4)) movimento.setTranslate(r.left - mapSobra, r.top)
+    }
+
+    /** Para os testes: onde um ponto do chão (metros vistos da base) aparece na tela pela imagem levada. */
+    internal fun levado(r: RectF, base: Pose, longeBase: Double, x: Double, y: Double, rumo: Double, longe: Double, gx: Double, gz: Double): FloatArray {
+        mapSobra = (r.width() * M3_SOBRA).toInt()
+        levar(r, base, longeBase, x, y, rumo, longe)
+        val pt = floatArrayOf(px(gx, gz) - r.left + mapSobra, py(gz) - r.top)
+        movimento.mapPoints(pt)
+        return pt
+    }
+
+    /** Para os testes: onde o mesmo ponto apareceria com o mapa desenhado de novo dali. */
+    internal fun direto(r: RectF, longe: Double, gx: Double, gz: Double): FloatArray {
+        camera(r, longe, true)
+        return floatArrayOf(px(gx, gz), py(gz))
+    }
+
+    /** A névoa no alto do mapa: a distância some. */
+    private fun nevoa(c: Canvas, r: RectF) {
+        val fogB = r.top + r.height() * 0.26f
+        if (fogShader == null || fogTop != r.top || fogBottom != fogB) {
+            fogShader = LinearGradient(0f, r.top, 0f, fogB, SKY, SKY and 0x00FFFFFF, Shader.TileMode.CLAMP)
+            fogTop = r.top
+            fogBottom = fogB
+        }
+        p.shader = fogShader
+        c.drawRect(r.left, r.top, r.right, fogB, p)
+        p.shader = null
+    }
+
+    /** Põe a câmera do mapa: [longe] vezes mais longe que a de sempre; devolve quantos pixels tem um metro no carro. */
+    private fun camera(r: RectF, longe: Double, naRota: Boolean): Double {
+        val h = r.height()
+        camH = M3_HC * longe
+        camB = M3_BC * longe
+        pf = M3_F * h / M3_REF_H
+        psin = sin(Math.toRadians(M3_TH))
+        pcos = cos(Math.toRadians(M3_TH))
+        val d0 = camH * psin + camB * pcos
+        val v0 = -camH * pcos + camB * psin
+        pcx = r.centerX().toDouble()
+        pcy = r.top + h * (if (naRota) M3_YCAR_ROTA else M3_YCAR) + pf * v0 / d0
+        return pf / d0
     }
 
     // v97: a imagem do mapa e para que vista ela foi desenhada
@@ -475,6 +633,9 @@ internal class CenaArt(private val art: TelaArt) {
     private var mapLeft = 0f
     private var mapTop = 0f
     private val mapEvitar = RectF()
+    /** v130: quantos pixels a imagem tem a mais de cada lado e embaixo (só com a rota andando). */
+    private var mapSobra = 0
+    private var mapSobraBaixo = 0
     private var carSc = 1f
 
     /** Onde não pôr nomes de ruas (o cartão dos pneus, em cima na direita), marcado pela tela antes de desenhar. */
@@ -491,25 +652,16 @@ internal class CenaArt(private val art: TelaArt) {
     /** O mapa sem o carro: o chão, as ruas, o trânsito, a nossa via, os nomes e a névoa. Marca onde o carro vai. */
     private fun desenharMapa3D(c: Canvas, r: RectF, v: MapaRuas.Vista?) {
         // a câmera: 70 m de altura, 120 m atrás do carro, olhando 46 graus para baixo; o carro a 81% da altura da vista
-        val h = r.height()
         // v130: com a rota aberta, a câmera se afasta ([RotaNaVista.escala]) e o carro fica um pouco mais para cima (a barra
         // da rota fica embaixo)
         val rota = v?.rota
         val longe = rota?.escala ?: 1.0
-        camH = M3_HC * longe
-        camB = M3_BC * longe
-        pf = M3_F * h / M3_REF_H
-        psin = sin(Math.toRadians(M3_TH))
-        pcos = cos(Math.toRadians(M3_TH))
-        val d0 = camH * psin + camB * pcos
-        val v0 = -camH * pcos + camB * psin
-        pcx = r.centerX().toDouble()
-        pcy = r.top + h * (if (rota != null) M3_YCAR_ROTA else M3_YCAR) + pf * v0 / d0
-        val escala0 = pf / d0
+        val escala0 = camera(r, longe, rota != null)
         p.style = Paint.Style.FILL
         p.color = M3_GROUND
-        c.drawRect(r, p)
-        val zMin = -MapaRuas.ATRAS_M * longe
+        c.drawRect(r.left - mapSobra, r.top, r.right + mapSobra, r.bottom + mapSobraBaixo, p)
+        // girando com o carro, aparece um pouco mais do que ficou para trás
+        val zMin = -(MapaRuas.ATRAS_M + if (rota?.passeio != null) 50.0 else 0.0) * longe
         val zMax = (MapaRuas.FRENTE_M + 100.0) * longe
         // de longe, as ruas engrossam um pouco para não virarem fios
         val grossa = longe.pow(0.6)
@@ -597,16 +749,8 @@ internal class CenaArt(private val art: TelaArt) {
         }
         // os nomes das ruas
         if (v != null) nomes(c, r, v, nossa?.nome)
-        // a névoa no alto: a distância some
-        val fogB = r.top + h * 0.26f
-        if (fogShader == null || fogTop != r.top || fogBottom != fogB) {
-            fogShader = LinearGradient(0f, r.top, 0f, fogB, SKY, SKY and 0x00FFFFFF, Shader.TileMode.CLAMP)
-            fogTop = r.top
-            fogBottom = fogB
-        }
-        p.shader = fogShader
-        c.drawRect(r.left, r.top, r.right, fogB, p)
-        p.shader = null
+        // a névoa no alto: a distância some (com a rota andando, ela fica parada na tela e a imagem anda embaixo)
+        if (rota?.passeio == null) nevoa(c, r)
         // onde vai o nosso sedã: no meio da nossa faixa (desenhado a cada quadro, por cima da imagem)
         val carX = if (maoUnica) 0.0 else laneM / 2
         val sc = carPx / SEDA_W
@@ -1064,6 +1208,11 @@ internal class CenaArt(private val art: TelaArt) {
         const val M3_YCAR = 0.81f
         /** v130: o mesmo com a rota aberta. */
         const val M3_YCAR_ROTA = 0.74f
+        /** v130: a sobra de cada lado da imagem do mapa da rota, para ela girar numa curva sem mostrar a beira. */
+        const val M3_SOBRA = 0.20f
+        const val M3_SOBRA_BAIXO = 0.14f
+        /** v130: em quanto tempo a tela acerta com a conta nova (ms). */
+        private const val ACERTO_MS = 380.0
         /** v130: a rota: a largura perto do carro (dp) e as cores (o que falta, a borda, o que passou, a seta da manobra). */
         const val ROTA_DP = 30f
         const val ROTA_COR = 0xFF3ED6EA.toInt()
