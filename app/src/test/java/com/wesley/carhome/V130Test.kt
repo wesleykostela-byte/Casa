@@ -779,6 +779,15 @@ class V130Test {
     }
 
     @Test
+    fun leituraVelhaNaoRedesenhaSemParar() {
+        assertEquals(4_200L, MainActivity.staleCheckIn(1_000L, 5_000L))
+        assertEquals(200L, MainActivity.staleCheckIn(5_000L, 5_000L))
+        // com o carro desligado a leitura fica velha: nada a conferir (antes, um pedido atrás do outro)
+        assertNull(MainActivity.staleCheckIn(60_000L, 15_000L))
+        assertNull(MainActivity.staleCheckIn(null, 5_000L))
+    }
+
+    @Test
     fun digitarSoParado() {
         assertTrue(RotaDialogo.podeDigitar(null))
         assertTrue(RotaDialogo.podeDigitar(0.0))

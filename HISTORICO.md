@@ -22,6 +22,7 @@ mapa da aba Estrada, com voz nas curvas, a hora da chegada e outro caminho quand
   com a chave grátis. Com a rota aberta, o app não pede nada à TomTom; sem rota, o mapa com o trânsito continua como era.
 - Quem usava o Waze como navegador passou para a rota do Jarvis; em Configurações → Rota dá para voltar. Pedidos como "posto mais
   próximo" e a lista de lugares por perto continuam no Waze.
+- **Conserto antigo, achado neste teste:** com o carro desligado e o Jarvis aberto na tela, ela se redesenhava sem parar, à toa.
 - **Testada sem carro:** 738 viagens simuladas, com rotas de verdade entre lugares públicos e o GPS balançando; e num Android 10
   (emulador), com os serviços de verdade, uma viagem de 10 km com curva errada, a internet caindo e o app fechado no meio.
   **Falta a rua:** nas primeiras viagens, confira o caminho. No fim de cada uma, o registro diz como foram o GPS e o desenho do mapa.

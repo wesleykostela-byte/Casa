@@ -78,7 +78,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Sem leitura nova no prazo: redesenha o painel para apagar o número velho. */
+    /**
+     * Sem leitura nova no prazo: redesenha o painel para apagar o número velho. v130: só enquanto a leitura ainda vale; com o
+     * carro desligado e a leitura já velha, a conta dava "daqui a menos zero" e a tela se redesenhava sem parar.
+     */
     private val staleCheck = Runnable { if (resumed) renderDash() }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -703,7 +706,7 @@ class MainActivity : AppCompatActivity() {
         val age = listOfNotNull(CarLink.live, CarLink.quick, CarLink.full).maxOfOrNull { it.gotAt }?.let { mono - it }
         val stale = CarLive.carOn && age != null && age > limit
         handler.removeCallbacks(staleCheck)
-        if (age != null && !stale) handler.postDelayed(staleCheck, limit - age + 200)
+        staleCheckIn(age, limit)?.let { handler.postDelayed(staleCheck, it) }
         val date = dateFormat.format(java.util.Date(now)).replaceFirstChar { it.uppercase() }
         ui.showDash(date, full, quick, live, stale)
         renderTabs()
@@ -1366,6 +1369,9 @@ class MainActivity : AppCompatActivity() {
             i.getBooleanExtra(EXTRA_LISTEN, false) && i.getStringExtra(EXTRA_LISTEN_TOKEN) == LISTEN_TOKEN
         /** Abrir já numa aba (v75: o "Jarvis" do pop-up da Estrada abre a aba Estrada). */
         const val EXTRA_TAB = "aba"
+
+        /** Daqui a quantos ms conferir se a leitura do carro, com [age] ms, passou do prazo; null = não precisa. */
+        internal fun staleCheckIn(age: Long?, limit: Long): Long? = if (age == null || age > limit) null else limit - age + 200
         private const val REQ_MIC = 7
         private const val UTT_ANSWER = "resposta"
         private const val UTT_PLAIN = "aviso"
