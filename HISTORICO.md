@@ -13,7 +13,7 @@ mapa da aba Estrada, com voz nas curvas, a hora da chegada e outro caminho quand
   Carro e no pop-up, só o cartão da próxima virada. O mapa anda liso, 20 quadros por segundo.
 - **A voz** avisa uns 24 e uns 7 segundos antes de cada virada (na estrada, também a 2 km), com o nome da rua. As frases ficam prontas
   antes da hora, para não atrasar, e esperam uma conversa acabar.
-- **Errou a rua:** percebe de 25 a 60 m depois da esquina e refaz de onde o carro está. Sem internet, insiste até o sinal voltar.
+- **Errou a rua:** percebe de 25 a 60 m depois da esquina e refaz de onde o carro está. Sem internet, tenta de novo a cada 6 s.
 - **Túnel ou GPS ruim:** segue pela velocidade do carro por até 1 minuto e meio.
 - **Parou no meio:** o carro ligado de novo em até 3 horas continua a rota. Para casa, ela acaba 120 m antes, por causa do portão.
 - **O que ela não sabe:** o trânsito de agora, radar, acidente e obra. A hora da chegada vem dos tempos do OpenStreetMap e vai se
@@ -22,8 +22,9 @@ mapa da aba Estrada, com voz nas curvas, a hora da chegada e outro caminho quand
   com a chave grátis. Com a rota aberta, o app não pede nada à TomTom; sem rota, o mapa com o trânsito continua como era.
 - Quem usava o Waze como navegador passou para a rota do Jarvis; em Configurações → Rota dá para voltar. Pedidos como "posto mais
   próximo" e a lista de lugares por perto continuam no Waze.
-- **Testada em viagens simuladas** (738, com rotas de verdade entre lugares públicos e o GPS balançando) e num Android 10 com o GPS
-  andando. **Falta o teste na rua:** nas primeiras viagens, confira o caminho.
+- **Testada sem carro:** 738 viagens simuladas, com rotas de verdade entre lugares públicos e o GPS balançando; e num Android 10
+  (emulador), com os serviços de verdade, uma viagem de 10 km com curva errada, a internet caindo e o app fechado no meio.
+  **Falta a rua:** nas primeiras viagens, confira o caminho. No fim de cada uma, o registro diz como foram o GPS e o desenho do mapa.
 
 ## Versão 129: o painel de instrumentos, com o pedido que faltava (teste no carro)
 
