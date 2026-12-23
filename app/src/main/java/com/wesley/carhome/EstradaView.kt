@@ -217,13 +217,6 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     /** Para os testes: onde ficaram o cartão e os botões da rota. */
     internal val rotaParaTeste: RotaArt get() = rota
 
-    private var contaInv = 0
-    private var contaDes = 0
-    override fun invalidate() {
-        super.invalidate()
-        if (++contaInv % 60 == 0) android.util.Log.w("QUEM", "estrada invalidada $contaInv vezes; desenhada $contaDes; proximo ${cena.nextFrameMs}", Throwable("quem pediu"))
-    }
-
     fun show(d: EstradaData) {
         data = d
         fixoSujo = true
@@ -347,7 +340,6 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     }
 
     override fun onDraw(c: Canvas) {
-        if (++contaDes % 60 == 0) android.util.Log.w("QUEM", "estrada desenhada $contaDes vezes; invalidada $contaInv; proximo ${cena.nextFrameMs}")
         val d = data ?: EMPTY
         val w = width.toFloat()
         val h = height.toFloat()
