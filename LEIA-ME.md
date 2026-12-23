@@ -3,7 +3,7 @@
 App de voz para a central do carro. Você fala e ele:
 
 - **abre o portão** (pela TV de casa, com a nuvem da Tuya de reserva) e **liga/desliga as luzes** de casa (nuvem da Tuya);
-- **abre a rota** no Google Maps ou no Waze;
+- **calcula a rota e guia** no mapa do próprio Jarvis, com voz nas curvas (ou abre no Waze ou no Google Maps);
 - **manda mensagem ao Jarvis pelo WhatsApp** e **lê a resposta em voz alta** quando ela chega;
 - **abre e fecha as janelas, liga o ar e abre o porta-malas**, e mostra bateria, tanque e pneus (pelo ADB da própria central);
 - conversa com o **Claude** sobre qualquer outra coisa.
@@ -92,7 +92,8 @@ O microfone só abre quando você chama: dois toques no mudo do volante ou o bot
 |---|---|
 | "Abre o portão" / "Fecha o portão" | Aciona o portão (direto, mesmo com o Claude fora do ar) |
 | "Acende a luz da varanda" / "Desliga todas as luzes" | Liga/desliga pela Tuya |
-| "Me leva para o aeroporto" | Abre o Waze (ou Maps) com a rota |
+| "Me leva para o aeroporto" / "Me leva pra casa" | Calcula a rota e guia no mapa do Jarvis; "... no Waze" abre no Waze |
+| Com a rota aberta: "Quanto falta?" / "Repete" / "Encerra a rota" / "Abre no Waze" / "Tira a voz da rota" | Responde na hora, sem o Claude |
 | "Jarvis, abre o portão" | É com o próprio carro (o app se chama Jarvis) |
 | "**Pergunta pro Jarvis** como estão as obras de hoje" / "**Manda pro Jarvis** ..." / "**Avisa o Jarvis** que ..." | Vai direto ao Jarvis do trabalho pelo WhatsApp |
 | "**Manda uma mensagem pro meu Jarvis da empresa**" (sem o recado) | Pergunta o que mandar, repete o recado ("Pode mandar?") e só manda com um sim |
@@ -214,10 +215,22 @@ Funciona com o WhatsApp instalado **na multimídia**, conectado à sua conta com
 
 ## Rota
 
-- Padrão: **Waze**. Para um lugar com nome ou um endereço, o app descobre as coordenadas (pelo OpenStreetMap) e o Waze já começa a navegar; o app fala o lugar que encontrou, para você conferir. Se não achar o lugar, ou se o pedido for genérico ("posto mais próximo"), o Waze abre na busca e pede um toque para confirmar.
-- Para o **Google Maps**, que começa a navegar direto, troque nas Configurações ou diga "pelo Maps".
-- Se o app preferido não estiver instalado, ele tenta o outro.
-- Ao procurar um lugar pelo nome, o app dá preferência ao que fica perto do carro (num raio de uns 50 km).
+Desde a versão 130 a rota é do próprio Jarvis: aparece no mapa da aba **Estrada**, com a voz avisando as viradas.
+
+- **Pedir:** "me leva para...", "me leva pra casa", "rota pro trabalho"; ou, na tela, aba Estrada → **Mapa** → **Nova rota** (a casa, o
+  trabalho, os últimos destinos e, com o carro parado, um lugar digitado). O lugar é procurado no OpenStreetMap, dando
+  preferência ao que fica perto do carro; o app fala o que achou, para você conferir.
+- **Na tela:** a próxima virada, a distância e a rua em cima; a hora da chegada, o tempo e os quilômetros embaixo, com os botões
+  **Encerrar** (dois toques), **Waze** (continua o mesmo destino lá) e **Voz** (liga e desliga). Um toque no cartão de cima repete
+  o aviso. No modo Carro e no pop-up aparece o cartão da próxima virada.
+- **Errou a rua:** outro caminho é calculado de onde o carro está, no sentido em que ele anda. Sem internet, a rota de antes
+  continua na tela e o app refaz quando o sinal voltar.
+- **Parou no meio** (posto, almoço): ao ligar o carro de novo em até 3 horas, a rota continua.
+- **Para casa**, ela acaba sozinha uns 120 m antes: ali o assunto é o portão.
+- **O que ela não sabe:** o trânsito de agora, radares, acidentes e obras. A hora da chegada usa os tempos do OpenStreetMap
+  corrigidos pelas suas viagens. Para isso, o Waze está no botão.
+- **Escolher outro navegador:** Configurações → Rota, ou diga "no Waze", "pelo Maps". Pedidos genéricos ("posto mais próximo") e a lista
+  de lugares por perto continuam no Waze, que sabe o que está aberto.
 
 ## Localização do carro
 
@@ -270,6 +283,9 @@ porta-malas e capô, pneus, onde o carro está (com "Ver no mapa" e "Ir até o c
   câmera e o portão, este com uma chave conferida a cada ligação), a Tuya (as luzes, e o portão de reserva), a Anthropic
   (Claude), o Firebase (o app do celular), a TomTom (trânsito), o GitHub (a voz, uma vez), o Open-Meteo (tempo) e o
   OpenStreetMap (mapas e limites), e usa o WhatsApp que já está na central.
+- Na rota (v130): a posição do carro e a do destino vão para o serviço que calcula o caminho (OSRM: `router.project-osrm.org` ou
+  `routing.openstreetmap.de`), só quando uma rota é calculada ou refeita; e os pedaços do mapa do caminho vêm do OpenFreeMap.
+  A posição durante a viagem não sai do carro. O registro não leva nome de rua, destino nem posição da rota.
 - O serviço de acessibilidade só age quando você pede: aperta "Enviar" no WhatsApp, lê a lista de lugares do Waze e percebe os dois toques no mudo. Fora disso, ele ignora o que passa na tela.
 - Apague a mensagem com o texto de configuração depois de importar: ela tem as suas chaves.
 
@@ -285,6 +301,7 @@ porta-malas e capô, pneus, onde o carro está (com "Ver no mapa" e "Ir até o c
 | A voz | `Voice.kt`, `LocalTts.kt`, `VozBaixar.kt` |
 | A janelinha por cima dos outros apps e a tela principal | `OverlayService.kt`, `MainActivity.kt`, `MainScreen.kt` |
 | A aba Estrada e o mapa | `EstradaView.kt`, `CenaEstrada.kt`, `MapaRuas.kt` |
+| A rota do Jarvis (v130) | `Navegador.kt` (a viagem, a voz, os pedidos), `Guia.kt` (onde o carro está nela e o aviso da vez), `Rota.kt` (a resposta do OSRM), `FalaRota.kt` (as frases), `MapaAberto.kt` (as ruas do OpenFreeMap), `VistaRota.kt`, `RotaTela.kt`, `RotaDialogo.kt` |
 | As configurações (ajustes, chaves e estado) | `Config.kt`, `ConfigSegredos.kt`, `ConfigEstado.kt`, `SettingsActivity.kt` |
 | O app do celular e o que vai para a nuvem | `Celular.kt` (no carro), módulo `nuvem` (Firebase e o formato do estado), módulo `celular` |
 | O registro (o log que você manda para o Claude) | `Registro.kt`, `LogShare.kt` |

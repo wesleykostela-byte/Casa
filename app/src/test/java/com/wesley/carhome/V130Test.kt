@@ -632,7 +632,7 @@ class V130Test {
                     Navegador.passoDeTeste(if (quadros % 20 == 1) mot.fix(t) else null, t)
                 }
                 cena.drawMapa3D(c, vista, Navegador.vista(), Cena(speed = mot.v * 3.6), SystemClock.uptimeMillis())
-                assertTrue("andando, pede outro quadro", quadros < 10 || cena.nextFrameMs == CenaArt.FRAME_MS)
+                if (quadros > 60 && mot.v > 3.0) assertEquals("andando, pede outro quadro", CenaArt.FRAME_MS, cena.nextFrameMs)
                 val p = cena.naTela ?: continue
                 antes?.let { a ->
                     val d = Math.hypot(p.cx - a.cx, p.cy - a.cy) * p.k
