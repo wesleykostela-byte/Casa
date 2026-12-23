@@ -303,13 +303,26 @@ def main():
     global ESCALA_VEL
     apk = sys.argv[1]
     adb("wait-for-device")
+    # o emulador diz que ligou antes de os serviços estarem de pé
+    for k in range(60):
+        if "package:" in sh("pm path android") and re.match(r"^\d+$", sh("settings get system screen_off_timeout").strip() or "x"):
+            break
+        time.sleep(2)
+    time.sleep(10)
+    log("sistema de pé depois de", k, "tentativas")
     sh("wm size 1920x1080")
     sh("wm density 240")
     sh("settings put secure location_mode 3")
     sh("settings put secure location_providers_allowed +gps")
     sh("settings put system screen_off_timeout 1800000")
     sh("svc power stayon true")
-    log("instala", adb("install", "-g", "-r", apk, timeout=300).strip()[-60:])
+    for k in range(8):
+        o = subprocess.run(["adb", "install", "-g", "-r", apk], capture_output=True, timeout=300)
+        o = (o.stdout + o.stderr).decode(errors="replace").strip()
+        log("instala", o[-200:])
+        if "Success" in o:
+            break
+        time.sleep(8)
     sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
     sh(f"dumpsys deviceidle whitelist +{PKG}")
     log("android", sh("getprop ro.build.version.release").strip(), sh("wm size").strip().replace("\n", " "))
