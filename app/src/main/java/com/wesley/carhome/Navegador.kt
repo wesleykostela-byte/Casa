@@ -101,6 +101,8 @@ object Navegador {
         val desde = SystemClock.elapsedRealtime()
         /** Quando a rota foi pedida, no relógio de parede (vale depois de o app reabrir). */
         var pedidaEm = System.currentTimeMillis()
+        /** A aba Estrada já estava no modo Mapa antes da rota? (se não, ela volta para o modo Carro no fim) */
+        var eraMapa = true
         var previstoS = 0.0
 
         // refazendo o caminho
@@ -237,6 +239,7 @@ object Navegador {
         }
         val c = Curso(app, alvo, rota, r.json)
         c.previstoS = rota.faltaS(0.0, ritmo(app))
+        c.eraMapa = curso?.eraMapa ?: Config(app).estradaMapa
         Registro.i(
             TAG,
             "rota calculada em ${r.ms} ms ($porque): ${FalaRota.distanciaCurta(rota.totalM)}, ${rota.manobras.size - 2} viradas, " +
@@ -263,7 +266,7 @@ object Navegador {
         curso = c
         MapaAberto.prepara(c.app, c.rota, 0.0)
         c.baixadoAte = MapaAberto.TRECHO_M
-        LocalTts.deixarPronto(c.app, listOf(FalaRota.REFAZENDO) + c.guia.aSeguir())
+        LocalTts.deixarPronto(c.app, c.guia.aSeguir() + FalaRota.REFAZENDO)
         c.prontaPara = c.guia.prox
         CarLocation.setNav(c.app, true)
         passos?.cancel(false)
@@ -295,10 +298,22 @@ object Navegador {
             "rota encerrada ($porque) depois de $min min (previsto ${(c.previstoS / 60).roundToInt()}), " +
                 "faltando ${FalaRota.distanciaCurta(c.guia.falta)}; refeita ${c.refeitas} vez(es); ritmo $ritmoAtual",
         )
+        medidas(c)
         try { arquivo(c.app).delete() } catch (e: Exception) { }
         CarLocation.setNav(c.app, false)
+        if (!c.eraMapa) Config(c.app).estradaMapa = false
         aoMudar?.invoke()
         CarBubble.onReading()
+    }
+
+    /** Como a viagem foi nesta central, para achar um problema pelo registro: o GPS e o desenho do mapa. */
+    private fun medidas(c: Curso) {
+        val g = c.guia
+        Registro.i(
+            TAG,
+            "GPS: ${g.posicoes} posições, a ${String.format(Locale("pt", "BR"), "%.1f", g.desvioMedio)} m da rota em média, " +
+                "maior falta ${g.maiorFalha / 1000} s; ${TempoDoMapa.tira().ifEmpty { "sem o mapa na tela" }}",
+        )
     }
 
     private const val ACABOU = -1L
@@ -412,7 +427,9 @@ object Navegador {
         val now = SystemClock.elapsedRealtime()
         val rota = r.rota
         if (rota == null) {
-            c.tentarEm = now + ESPERAS[minOf(c.falhas, ESPERAS.size - 1)]
+            // sem internet o pedido nem sai do carro: tenta de novo mais cedo do que quando é o serviço que não responde
+            val espera = ESPERAS[minOf(c.falhas, ESPERAS.size - 1)]
+            c.tentarEm = now + if (r.falha == Falha.SEM_NET) minOf(espera, SEM_NET_MS) else espera
             c.falhas++
             if (c.falhas == 1) Registro.w(TAG, "não refiz a rota: ${r.falha} em ${r.ms} ms; continuo tentando")
             if (r.falha == Falha.SEM_NET && !c.semNet && c.guia.onde == Guia.Onde.FORA) {
@@ -622,7 +639,7 @@ object Navegador {
         try {
             val a = c.alvo
             val o = JSONObject().put("nome", a.nome).put("lat", a.lat).put("lon", a.lon).put("casa", a.casa).put("trabalho", a.trabalho)
-                .put("mudo", c.mudo).put("previsto", c.previstoS).put("pedida", c.pedidaEm).put("refeitas", c.refeitas).put("osrm", c.json)
+                .put("mudo", c.mudo).put("previsto", c.previstoS).put("pedida", c.pedidaEm).put("refeitas", c.refeitas).put("mapa_antes", c.eraMapa).put("osrm", c.json)
             val f = arquivo(c.app)
             val tmp = File(f.path + ".tmp")
             tmp.writeText(o.toString())
@@ -681,6 +698,7 @@ object Navegador {
                 c.previstoS = o.optDouble("previsto", 0.0)
                 c.pedidaEm = o.optLong("pedida", c.pedidaEm)
                 c.refeitas = o.optInt("refeitas", 0)
+                c.eraMapa = o.optBoolean("mapa_antes", true)
                 c.retomando = true
                 // procura o carro na rota inteira (não só no começo) e, se não achar, refaz de onde ele está
                 c.guia.perdido()
@@ -700,6 +718,7 @@ object Navegador {
             return
         }
         Registro.i(TAG, "o carro desligou no meio da rota: guardada")
+        medidas(c)
         guardaTudo(c)
         curso = null
         telaPronta = null
@@ -847,6 +866,7 @@ object Navegador {
     private const val SEM_GPS_AVISO_MS = 12_000L
     /** A espera depois de cada falha ao refazer (a regra do serviço é de no máximo um pedido por segundo). */
     private val ESPERAS = longArrayOf(3_000L, 6_000L, 12_000L, 20_000L, 30_000L)
+    private const val SEM_NET_MS = 6_000L
 
     // ---------- para os testes ----------
 

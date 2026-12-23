@@ -349,10 +349,10 @@ class V130Test {
         var tentativas = 0
         Navegador.pede = { if ("project-osrm" in it) tentativas++; throw IOException("sem sinal") }
         repeat(120) { v.passo() }
-        assertTrue("tentou $tentativas vezes em 1 minuto", tentativas in 3..6)
+        assertTrue("tentou $tentativas vezes em 1 minuto", tentativas in 6..12)
         assertTrue(v.telas.last(), "Sem internet" in v.telas.last())
         Navegador.pede = { Cidade.responde(it) }
-        assertTrue(v.ate(80) { Navegador.ondeDeTeste() == Guia.Onde.NA_ROTA })
+        assertTrue("refaz em até 7 s", v.ate(14) { Navegador.ondeDeTeste() == Guia.Onde.NA_ROTA })
     }
 
     @Test
@@ -484,6 +484,7 @@ class V130Test {
         assertTrue(r, r.startsWith("Rota para casa: 1 quilômetro e meio, cerca de "))
         assertTrue(Navegador.ativo)
         assertTrue("o mapa com a rota", Config(app).estradaMapa)
+        assertTrue("guardada", org.json.JSONObject(arquivo.readText()).has("osrm"))
         shadowOf(Looper.getMainLooper()).idle()
         val i = generateSequence { shadowOf(app).nextStartedActivity }.last()
         assertEquals(MainActivity::class.java.name, i.component?.className)
@@ -492,6 +493,7 @@ class V130Test {
         shadowOf(app).checkActivities(false)
         assertEquals("Navegação para casa iniciada no Waze.", Brain.doNavigate("casa", "waze", false))
         assertFalse(Navegador.ativo)
+        assertFalse("a aba Estrada volta para o modo Carro, como estava", Config(app).estradaMapa)
     }
 
     @Test

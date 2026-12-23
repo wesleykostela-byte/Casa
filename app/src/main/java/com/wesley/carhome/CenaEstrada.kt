@@ -451,7 +451,9 @@ internal class CenaArt(private val art: TelaArt) {
             val bc = mapCanvas!!
             bc.save()
             bc.translate(mapSobra - r.left, -r.top)
+            val t0 = System.nanoTime()
             desenharMapa3D(bc, r, v)
+            if (passeio != null) TempoDoMapa.mais(System.nanoTime() - t0)
             bc.restore()
             mapFor = key
             mapLeft = r.left
@@ -1288,4 +1290,28 @@ internal fun svgPath(d: String): Path {
         }
     }
     return path
+}
+
+/** v130: quanto a imagem do mapa da rota leva para ser desenhada nesta central (vai para o registro no fim da rota). */
+internal object TempoDoMapa {
+    private var n = 0
+    private var soma = 0L
+    private var pior = 0L
+
+    @Synchronized
+    fun mais(ns: Long) {
+        n++
+        soma += ns
+        pior = maxOf(pior, ns)
+    }
+
+    /** "540 desenhos do mapa, 12 ms em média, 35 no pior", e zera; vazio = nenhum. */
+    @Synchronized
+    fun tira(): String {
+        val s = if (n == 0) "" else "$n desenhos do mapa, ${soma / n / 1_000_000} ms em média, ${pior / 1_000_000} no pior"
+        n = 0
+        soma = 0L
+        pior = 0L
+        return s
+    }
 }
