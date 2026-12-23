@@ -329,10 +329,14 @@ def main():
     if m and float(m.group(1)) > 0:
         ESCALA_VEL = 10.0 / float(m.group(1))
         log("36 km/h viraram", m.group(1), "m/s; correção", round(ESCALA_VEL, 3))
-    foto("e01-primeira-tela")
-    for _ in range(3):
+    # a primeira abertura tem um aviso falado (a tela da BYD que aqui não existe): espera ele acabar
+    for k in range(110):
         gps(ini[0], ini[1], 0.0, 90.0)
         time.sleep(1)
+        if k % 10 == 9 and any("conversa encerrada" in l for l in reg(r"janelinha")):
+            break
+    log("primeira abertura terminou")
+    foto("e01-primeira-tela")
     # avisos da primeira vez, se houver
     for _ in range(4):
         r = dump()
