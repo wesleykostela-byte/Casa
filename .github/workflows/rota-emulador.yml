@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  rota:
+  apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -19,9 +19,30 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - run: bash tools/baixar-voz.sh
       - run: ./gradlew :app:assembleDebug --no-daemon -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 1
+  emulador:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        roteiro: [roteiro.py, leve.py]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: apk
       - run: |
           pip install pillow grpcio grpcio-tools --break-system-packages -q || pip install pillow grpcio grpcio-tools -q
-          ls -la app/build/outputs/apk/debug/
+          ls -la apk
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
@@ -35,4 +56,4 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -grpc 8554
           disable-animations: true
-          script: python3 tools/rota/roteiro.py app/build/outputs/apk/debug/app-debug.apk
+          script: python3 tools/rota/${{ matrix.roteiro }} apk/app-debug.apk
