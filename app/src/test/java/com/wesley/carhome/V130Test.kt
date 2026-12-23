@@ -511,7 +511,7 @@ class V130Test {
 
     // ---------- o mapa aberto ----------
 
-    private fun pedaco() = javaClass.classLoader!!.getResourceAsStream("rotas/ruas-14-5638-8913.pbf")!!.use { MapaAberto.ler(it.readBytes(), 14, 5638, 8913) }
+    private fun pedaco() = javaClass.classLoader!!.getResourceAsStream("rotas/ruas-14-5638-8909.pbf")!!.use { MapaAberto.ler(it.readBytes(), 14, 5638, 8909) }
 
     @Test
     fun oMapaAberto() {
@@ -551,7 +551,7 @@ class V130Test {
         assertEquals(0.0, t.zs[0], 0.5)
         for (i in t.xs.indices step 5) {
             if (t.zs[i] !in 0.0..400.0) continue
-            val perto = v.vias.minOf { w -> (1 until w.xs.size).minOf { k -> dist(t.xs[i], t.zs[i], w.xs[k - 1], w.zs[k - 1], w.xs[k], w.zs[k]) } }
+            val perto = v.vias.filter { it.xs.size > 1 }.minOf { w -> (1 until w.xs.size).minOf { k -> dist(t.xs[i], t.zs[i], w.xs[k - 1], w.zs[k - 1], w.xs[k], w.zs[k]) } }
             assertTrue("a ${t.zs[i].roundToInt()} m a linha está a $perto m da rua", perto < 4.0)
         }
     }

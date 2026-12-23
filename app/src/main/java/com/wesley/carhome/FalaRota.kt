@@ -42,7 +42,7 @@ internal object FalaRota {
             )
 
     const val REFAZENDO = "Refazendo o caminho."
-    const val SEM_NET = "Você saiu da rota e estou sem internet. Refaço o caminho quando o sinal voltar."
+    const val SEM_NET = "Você saiu da rota e estou sem internet: refaço o caminho quando o sinal voltar."
 
     private val ORDINAL = listOf("primeira", "segunda", "terceira", "quarta", "quinta", "sexta", "sétima", "oitava")
 

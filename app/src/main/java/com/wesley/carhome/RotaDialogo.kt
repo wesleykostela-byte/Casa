@@ -63,7 +63,7 @@ internal object RotaDialogo {
         cfg.home()?.let { h -> lista.addView(botao("Casa") { escolhe(Navegador.Alvo("casa", h.first, h.second, casa = true)) }) }
         cfg.work()?.let { w -> lista.addView(botao("Trabalho") { escolhe(Navegador.Alvo("o trabalho", w.first, w.second, trabalho = true)) }) }
 
-        if (podeDigitar(CarNow.fresh(10_000L)?.speed)) {
+        if (podeDigitar(Navegador.kmhDeAgora())) {
             val achados = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
             val campo = EditText(a).apply {
                 hint = "Digite o lugar ou o endereço, com a cidade"

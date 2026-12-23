@@ -1,5 +1,6 @@
 package com.wesley.carhome
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.location.Location
@@ -132,6 +133,7 @@ object Navegador {
         val realS = DoubleArray(2)
     }
 
+    @SuppressLint("StaticFieldLeak") // guarda só o contexto do app, que vive tanto quanto este objeto
     @Volatile private var curso: Curso? = null
 
     /** Há uma rota aberta aqui. */
@@ -180,6 +182,10 @@ object Navegador {
         if (curso == null) return
         linha.execute { parte("posição na rota") { curso?.guia?.posicao(f) } }
     }
+
+    /** A velocidade de agora (km/h), pelo painel ou, sem ele, pelo GPS; null = não dá para saber. */
+    fun kmhDeAgora(): Double? =
+        CarNow.fresh(10_000L)?.speed ?: ultima?.takeIf { SystemClock.elapsedRealtime() - it.em < 10_000L }?.kmh
 
     /** A velocidade de agora: a do painel, a do GPS ou, num túnel sem o painel, a última que se soube. */
     private fun velocidade(now: Long): Double {
@@ -242,7 +248,7 @@ object Navegador {
         if (!alvo.casa && !alvo.trabalho) lembra(app, alvo)
         // o mapa da aba Estrada na tela, com a rota
         Config(app).estradaMapa = true
-        if (!LogShare.busy()) main.post { parte("abrir a aba Estrada") { AbrirApp.open(app, "Jarvis", "Estrada") } }
+        if (!LogShare.busy()) parte("abrir a aba Estrada") { AbrirApp.jarvis(app, Abas.ESTRADA) }
         val longe = if (rota.sobraM >= 300.0) " O lugar fica a uns ${FalaRota.distancia(rota.sobraM)} da rua mais perto." else ""
         return Resultado(true, FalaRota.resumo(alvo.nome, rota.totalM, c.previstoS) + longe)
     }
@@ -454,6 +460,7 @@ object Navegador {
         diz(c, a.partes)
     }
 
+    @SuppressLint("StaticFieldLeak") // idem
     @Volatile private var vozDoSistema: Voice? = null
 
     /** Fala os pedaços em seguida, sem cortar o que já está no ar. */
