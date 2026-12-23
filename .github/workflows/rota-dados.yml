@@ -1,0 +1,65 @@
+name: Dados públicos para testar a rota
+on:
+  push:
+    branches: [rota-dados]
+permissions:
+  contents: read
+jobs:
+  dados:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Rotas do OSRM entre lugares públicos
+        run: |
+          mkdir -p d && cd d
+          UA="JarvisCarro/1.0 (app pessoal de carro)"
+          B1=https://router.project-osrm.org/route/v1/driving
+          B2=https://routing.openstreetmap.de/routed-car/route/v1/driving
+          Q="steps=true&overview=false&geometries=polyline6&alternatives=false"
+          pega() { # nome, coordenadas, extra
+            for B in $B1 $B2; do
+              n=$1; [ $B = $B2 ] && n=$1-b
+              /usr/bin/curl -s --compressed -A "$UA" -o $n.json -w "$n http=%{http_code} tempo=%{time_total}s baixados=%{size_download}\n" "$B/$2?$Q$3"
+              ls -l $n.json | cut -d' ' -f5; sleep 1.5
+            done
+          }
+          pega pvh "-63.9023,-8.7094;-63.9057,-8.7628"
+          pega pvhshop "-63.9057,-8.7628;-63.8732,-8.7505"
+          pega cuiaba "-56.1167,-15.6529;-56.1010,-15.5790"
+          pega br364 "-63.9057,-8.7628;-63.0408,-9.9133"
+          pega palmas "-48.3336,-10.1840;-48.3640,-10.1830"
+          pega goiania "-49.2560,-16.6809;-49.2300,-16.7160"
+          pega sampa "-46.6564,-23.6266;-46.6784,-23.5275"
+          pega rumo "-56.1167,-15.6529;-56.1010,-15.5790" "&bearings=90,45;&radiuses=60;unlimited"
+          pega semrua "-60.0,-5.5;-56.1010,-15.5790" "&bearings=90,45;&radiuses=60;unlimited"
+          head -c 600 semrua.json; echo; head -c 600 semrua-b.json; echo
+          /usr/bin/curl -s -I -A "$UA" "$B1/-63.9023,-8.7094;-63.9057,-8.7628?$Q" | head -20
+          tar czf ../rotas.tgz .
+      - name: Ruas do OpenFreeMap
+        run: |
+          mkdir -p t && cd t
+          UA="JarvisCarro/1.0 (app pessoal de carro)"
+          /usr/bin/curl -s -A "$UA" https://tiles.openfreemap.org/planet > planet.json
+          head -c 700 planet.json; echo
+          URL=$(python3 -c "import json;print(json.load(open('planet.json'))['tiles'][0])")
+          echo "$URL"
+          python3 - "$URL" <<'P'
+          import math,sys,json,subprocess,os
+          url=sys.argv[1]
+          def tile(lat,lon,z=14):
+              n=2**z; x=int((lon+180)/360*n); y=int((1-math.asinh(math.tan(math.radians(lat)))/math.pi)/2*n); return x,y
+          pts={'pvh':[(-8.7094,-63.9023),(-8.7628,-63.9057),(-8.7360,-63.9040)],'cuiaba':[(-15.6529,-56.1167),(-15.5790,-56.1010)],'estrada':[(-9.30,-63.35)],'palmas':[(-10.1840,-48.3336)]}
+          for k,l in pts.items():
+              for la,lo in l:
+                  x,y=tile(la,lo)
+                  u=url.replace('{z}','14').replace('{x}',str(x)).replace('{y}',str(y))
+                  f=f'{k}_{x}_{y}.pbf'
+                  r=subprocess.run(['/usr/bin/curl','-s','-A','JarvisCarro/1.0 (app pessoal de carro)','--compressed','-o',f,'-w','%{http_code} %{time_total}s baixados=%{size_download} tipo=%{content_type}',u],capture_output=True,text=True)
+                  print(k,x,y,r.stdout,'bytes abertos',os.path.getsize(f))
+          P
+          x=5283; /usr/bin/curl -s -I -A "$UA" "$(echo $URL | sed "s/{z}/14/;s/{x}/$x/;s/{y}/8593/")" | head -20
+          tar czf ../ruas.tgz .
+      - name: No log
+        run: |
+          ls -l *.tgz
+          for f in rotas ruas; do echo "=====INI $f"; base64 -w 120 $f.tgz; echo "=====FIM $f"; done
