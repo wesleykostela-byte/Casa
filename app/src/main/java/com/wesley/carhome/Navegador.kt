@@ -487,16 +487,28 @@ object Navegador {
         if (MapaRuas.aparecendo(c.app)) {
             val naRota = g.onde == Guia.Onde.NA_ROTA
             val f = ultima
-            val olho = if (naRota || f == null) c.olhos.naRota(g.mAgora)
-            else VistaRota.Olho(f.lat, f.lon, f.rumo ?: ultimoRumo ?: c.rota.rumo(0.0))
-            c.escala += (VistaRota.escalaPara(velocidade(now), g.ateManobra) - c.escala) * 0.18
+            val v = velocidade(now)
+            // o relógio do desenho, no instante desta conta
+            val em = SystemClock.uptimeMillis() - (SystemClock.elapsedRealtime() - now)
+            val olho: VistaRota.Olho
+            val passeio: Passeio
+            if (naRota || f == null) {
+                olho = c.olhos.naRota(g.mAgora)
+                passeio = c.olhos.passeioNaRota(g.mAgora, v, em)
+            } else {
+                // a posição é de até um segundo atrás: o que o carro andou desde então, reto
+                val andou = v / 3.6 * ((now - f.em).coerceIn(0L, 1_500L) / 1000.0)
+                olho = VistaRota.Olho(f.lat, f.lon, f.rumo ?: ultimoRumo ?: c.rota.rumo(0.0)).andado(andou)
+                passeio = c.olhos.passeioSolto(olho, v, em)
+            }
+            c.escala += (VistaRota.escalaPara(v, g.ateManobra) - c.escala) * 0.18
             val ps = MapaAberto.perto(c.app, olho.lat, olho.lon, olho.rumo, c.escala)
             if (ps != pedacos || ps.isEmpty()) {
                 pedacos = ps
                 vias = if (ps.isEmpty()) MapaAberto.reserva(c.app, olho.lat, olho.lon) else ps.flatMap { it.vias }
                 nomes = ps.flatMap { it.nomes }
             }
-            vistaPronta = c.olhos.monta(olho, g.mAgora, g.manobra, !naRota, vias, nomes, c.escala)
+            vistaPronta = c.olhos.monta(olho, g.mAgora, g.manobra, !naRota, vias, nomes, c.escala, passeio)
             aoMudar?.invoke()
         } else if (!t.igual(antes)) {
             aoMudar?.invoke()

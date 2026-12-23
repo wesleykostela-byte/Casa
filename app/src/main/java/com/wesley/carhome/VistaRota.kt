@@ -22,7 +22,21 @@ class RotaNaVista(
     val fim: DoubleArray?,
     /** O quanto a câmera se afasta (1 = a do mapa sem rota; 2 = o dobro da distância na mesma tela). */
     val escala: Double,
+    /** Como o carro segue até a próxima vista, para o mapa andar liso; null = a imagem fica parada. */
+    val passeio: Passeio? = null,
 )
+
+/** De onde se olha o mapa: o ponto em metros de Mercator ([k] leva para metros do chão) e o rumo em graus. */
+class Pose(val cx: Double, val cy: Double, val k: Double, val rumo: Double)
+
+/**
+ * Entre uma vista e a outra (meio segundo) o carro continua andando: aqui está de onde a vista foi montada ([base]), quando
+ * ([em], no relógio do desenho) e a que velocidade ele ia. O desenho pergunta onde ele está a cada quadro.
+ */
+class Passeio internal constructor(val base: Pose, val kmh: Double, val em: Long, private val daqui: (Double) -> Pose) {
+    /** Onde o carro está em [now], seguindo na velocidade de antes (até 1,5 s: depois disso ninguém sabe). */
+    fun poseEm(now: Long): Pose = daqui(kmh / 3.6 * ((now - em).coerceIn(0L, 1_500L) / 1000.0))
+}
 
 /** Monta a vista da rota. Sem Android: os testes usam direto. */
 internal class VistaRota(private val rota: Rota) {
@@ -39,7 +53,18 @@ internal class VistaRota(private val rota: Rota) {
         private val c = cos(Math.toRadians(rumo))
         fun x(mx: Double, my: Double) = (mx - cx) * k * c - (my - cy) * k * s
         fun z(mx: Double, my: Double) = (mx - cx) * k * s + (my - cy) * k * c
+        internal val pose get() = Pose(cx, cy, k, rumo)
+
+        /** [metros] adiante, reto. */
+        fun adiante(metros: Double) = Pose(cx + metros * s / k, cy + metros * c / k, k, rumo)
+        fun andado(metros: Double) = Olho(lat + metros * c / 110_574.0, lon + metros * s / (111_320.0 * k), rumo)
     }
+
+    /** O passeio de quem está na rota, a [m] metros: segue por ela, virando com as curvas. */
+    fun passeioNaRota(m: Double, kmh: Double, em: Long) = Passeio(naRota(m).pose, kmh, em) { d -> naRota(m + d).pose }
+
+    /** O passeio de quem está fora dela: reto para onde aponta. */
+    fun passeioSolto(olho: Olho, kmh: Double, em: Long) = Passeio(olho.pose, kmh, em) { d -> olho.adiante(d) }
 
     /**
      * O olho na rota, a [m] metros: em cima da linha, na direção dela. O rumo vem de um pedaço de 30 m, para o mapa ir
@@ -85,6 +110,7 @@ internal class VistaRota(private val rota: Rota) {
      */
     fun monta(
         olho: Olho, m: Double, prox: Manobra, solto: Boolean, vias: List<MapaRuas.Via>, nomes: List<MapaRuas.Via>, escala: Double = 1.0,
+        passeio: Passeio? = null,
     ): MapaRuas.Vista {
         val frente = (MapaRuas.FRENTE_M + 150.0) * escala
         fun gira(l: List<MapaRuas.Via>) = MapaRuas.transformar(
@@ -93,7 +119,7 @@ internal class VistaRota(private val rota: Rota) {
         // de muito longe (a estrada), as ruas pequenas são só um borrão
         val aparecem = if (escala > SEM_RUAS) vias.filter { it.classe <= 3 } else vias
         val (xs, zs) = fatia(olho, m, m + if (solto) 2 * frente else frente)
-        val (fx, fz) = if (solto) VAZIO to VAZIO else fatia(olho, m - 90.0 * escala, m)
+        val (fx, fz) = if (solto) VAZIO to VAZIO else fatia(olho, m - 130.0 * escala, m)
         var sx: DoubleArray? = null
         var sz: DoubleArray? = null
         val longe = prox.m - m
@@ -104,7 +130,7 @@ internal class VistaRota(private val rota: Rota) {
             sz = b
         }
         val fim = if (rota.totalM - m <= frente) fatia(olho, rota.totalM, rota.totalM).let { (a, b) -> doubleArrayOf(a[0], b[0]) } else null
-        return MapaRuas.Vista(null, gira(aparecem), rota = RotaNaVista(xs, zs, fx, fz, sx, sz, fim, escala), nomeadas = gira(if (escala > SEM_RUAS) nomes.filter { it.classe <= 3 } else nomes))
+        return MapaRuas.Vista(null, gira(aparecem), rota = RotaNaVista(xs, zs, fx, fz, sx, sz, fim, escala, passeio), nomeadas = gira(if (escala > SEM_RUAS) nomes.filter { it.classe <= 3 } else nomes))
     }
 
     companion object {

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.RectF
 import android.location.Location
 import android.os.Looper
 import android.os.SystemClock
@@ -582,6 +583,80 @@ class V130Test {
         }
     }
 
+    // ---------- o mapa andando liso ----------
+
+    @Test
+    fun aImagemLevadaBateComOMapaDesenhadoDeNovo() {
+        // o chão é plano: andar, girar e afastar a câmera têm de dar o mesmo que desenhar tudo de novo do lugar novo
+        val cena = CenaArt(TelaArt(app))
+        val r = RectF(36f, 105f, 1254f, 831f)
+        val base = Pose(1_000.0, 2_000.0, 0.96, 40.0)
+        val h = Math.toRadians(40.0)
+        var pior = 0.0
+        for (andou in listOf(0.0, 7.0, 25.0)) for (giro in listOf(-25.0, 0.0, 9.0, 30.0)) for (longe in listOf(1.25, 1.7)) {
+            val x = 1_000.0 + andou * sin(h) / 0.96
+            val y = 2_000.0 + andou * cos(h) / 0.96
+            for (gx in listOf(-150.0, 0.0, 60.0, 170.0)) for (gz in listOf(-30.0, 20.0, 90.0, 260.0, 480.0)) {
+                val levado = cena.levado(r, base, 1.3, x, y, 40.0 + giro, longe, gx, gz)
+                val dz = gz - andou
+                val g = Math.toRadians(giro)
+                val direto = cena.direto(r, longe, gx * cos(g) - dz * sin(g), gx * sin(g) + dz * cos(g))
+                if (r.contains(direto[0], direto[1])) pior = maxOf(pior, Math.hypot((levado[0] - direto[0]).toDouble(), (levado[1] - direto[1]).toDouble()))
+            }
+        }
+        assertTrue("$pior px", pior < 0.5)
+    }
+
+    @Test
+    fun oMapaAndaSemPulosComOGpsBalancando() {
+        Config(app).estradaMapa = true
+        KeepAlive.screenVisible = true
+        Abas.current = Abas.ESTRADA
+        try {
+            val r = rota("goiania")
+            assertTrue(Navegador.paraTeste(app, Navegador.Alvo("Lugar", r.lat.last(), r.lon.last()), json("goiania")))
+            val mot = Motorista(r.lat, r.lon, cruzeiro(r), 7, 4.0)
+            val cena = CenaArt(TelaArt(app))
+            val vista = RectF(0f, 0f, 812f, 484f)
+            val c = Canvas(Bitmap.createBitmap(812, 484, Bitmap.Config.ARGB_8888))
+            var antes: Pose? = null
+            var pior = 0.0
+            var giro = 0.0
+            var paraTras = 0
+            var quadros = 0
+            while (mot.s < 900.0) {
+                ShadowSystemClock.advanceBy(Duration.ofMillis(50))
+                mot.anda(0.05)
+                if (++quadros % 10 == 1) {
+                    val t = SystemClock.elapsedRealtime()
+                    Navegador.passoDeTeste(if (quadros % 20 == 1) mot.fix(t) else null, t)
+                }
+                cena.drawMapa3D(c, vista, Navegador.vista(), Cena(speed = mot.v * 3.6), SystemClock.uptimeMillis())
+                assertTrue("andando, pede outro quadro", quadros < 10 || cena.nextFrameMs == CenaArt.FRAME_MS)
+                val p = cena.naTela ?: continue
+                antes?.let { a ->
+                    val d = Math.hypot(p.cx - a.cx, p.cy - a.cy) * p.k
+                    // o quanto o quadro andou a mais ou a menos que o carro
+                    if (quadros > 20) pior = maxOf(pior, abs(d - mot.v * 0.05))
+                    val g = abs(((p.rumo - a.rumo) % 360 + 540) % 360 - 180)
+                    giro = maxOf(giro, g)
+                    val para = Math.toDegrees(Math.atan2(p.cx - a.cx, p.cy - a.cy))
+                    if (d > 0.3 && abs(((para - p.rumo) % 360 + 540) % 360 - 180) > 100) paraTras++
+                }
+                antes = p
+            }
+            // sem isto, a tela pulava de 5 a 8 metros, duas vezes por segundo
+            assertTrue("um quadro errou $pior m", pior < 1.6)
+            assertTrue("girou $giro graus num quadro", giro < 5.0)
+            assertTrue("$paraTras quadros para trás em $quadros", paraTras < quadros / 100)
+            // a imagem do mapa é desenhada só duas vezes por segundo
+            assertTrue("${cena.mapasDesenhados} imagens em $quadros quadros", cena.mapasDesenhados <= quadros / 10 + 1)
+        } finally {
+            KeepAlive.screenVisible = false
+            Abas.current = Abas.JARVIS
+        }
+    }
+
     // ---------- as telas ----------
 
     private fun desenhar(v: View, w: Int, h: Int, name: String) {
@@ -640,6 +715,24 @@ class V130Test {
         // nada em cima de nada
         assertTrue(a.cartao.bottom < a.barra.top)
         assertTrue(a.btFim.left > a.barra.left && a.btFim.right < a.btWaze.left && a.btWaze.right < a.btVoz.left && a.btVoz.right <= a.barra.right)
+    }
+
+    @Test
+    fun telaDaRotaNoMeioDaCurva() {
+        // a imagem desenhada antes da curva, levada para 0,45 s depois: as ruas chegam até as beiras
+        val r = rota("cuiaba")
+        val olhos = VistaRota(r)
+        val p = pedaco()
+        val x = r.manobras.first { it.m > 12_000 && it.vira == Vira.DIREITA }
+        val em = SystemClock.uptimeMillis()
+        val m = x.m - 6
+        val v = olhos.monta(olhos.naRota(m), m, x, false, p.vias, p.nomes, 1.3, olhos.passeioNaRota(m, 28.0, em))
+        val view = EstradaView(app)
+        view.show(dados(momento(12_200.0).second, v))
+        desenhar(view, 1280, 566, "135-rota-antes-da-curva")
+        ShadowSystemClock.advanceBy(Duration.ofMillis(450))
+        desenhar(view, 1280, 566, "136-rota-no-meio-da-curva")
+        assertEquals("a mesma imagem, levada", 1, view.cenaParaTeste.mapasDesenhados)
     }
 
     @Test
