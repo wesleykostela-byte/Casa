@@ -47,6 +47,14 @@ internal class Guia(
     var porque = ""
         private set
 
+    /** Para o registro: quantas posições vieram, a que distância da rota em média e a maior falta delas (ms). */
+    var posicoes = 0
+        private set
+    var maiorFalha = 0L
+        private set
+    private var somaDesvio = 0.0
+    val desvioMedio: Double get() = if (posicoes == 0) 0.0 else somaDesvio / posicoes
+
     private var fixEm = 0L
     private var andouEm = 0L
     private var kmhFix = 0.0
@@ -126,6 +134,7 @@ internal class Guia(
     fun posicao(f: Fix): Onde {
         val dt = if (fixEm == 0L) 1.0 else ((f.em - fixEm) / 1000.0).coerceIn(0.0, 600.0)
         if (fixEm != 0L && f.em < fixEm) return onde
+        if (fixEm != 0L) maiorFalha = maxOf(maiorFalha, f.em - fixEm)
         fixEm = f.em
         andouEm = f.em
         kmhFix = f.kmh
@@ -134,6 +143,10 @@ internal class Guia(
             Onde.INDO -> indo(f, lim)
             Onde.NA_ROTA -> naRota(f, lim, dt)
             Onde.FORA -> voltou(f, lim)
+        }
+        if (onde == Onde.NA_ROTA) {
+            posicoes++
+            somaDesvio += desvio
         }
         return onde
     }

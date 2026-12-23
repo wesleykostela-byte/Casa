@@ -484,6 +484,7 @@ class V130Test {
         assertTrue(r, r.startsWith("Rota para casa: 1 quilômetro e meio, cerca de "))
         assertTrue(Navegador.ativo)
         assertTrue("o mapa com a rota", Config(app).estradaMapa)
+        assertTrue("guardada", org.json.JSONObject(arquivo.readText()).has("osrm"))
         shadowOf(Looper.getMainLooper()).idle()
         val i = generateSequence { shadowOf(app).nextStartedActivity }.last()
         assertEquals(MainActivity::class.java.name, i.component?.className)
@@ -492,6 +493,7 @@ class V130Test {
         shadowOf(app).checkActivities(false)
         assertEquals("Navegação para casa iniciada no Waze.", Brain.doNavigate("casa", "waze", false))
         assertFalse(Navegador.ativo)
+        assertFalse("a aba Estrada volta para o modo Carro, como estava", Config(app).estradaMapa)
     }
 
     @Test

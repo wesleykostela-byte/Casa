@@ -285,7 +285,8 @@ porta-malas e capô, pneus, onde o carro está (com "Ver no mapa" e "Ir até o c
   OpenStreetMap (mapas e limites), e usa o WhatsApp que já está na central.
 - Na rota (v130): a posição do carro e a do destino vão para o serviço que calcula o caminho (OSRM: `router.project-osrm.org` ou
   `routing.openstreetmap.de`), só quando uma rota é calculada ou refeita; e os pedaços do mapa do caminho vêm do OpenFreeMap.
-  A posição durante a viagem não sai do carro. O registro não leva nome de rua, destino nem posição da rota.
+  A posição durante a viagem não sai do carro. As linhas da rota no registro não têm nome de rua, destino nem posição; a conversa
+  (o que você pediu e a resposta) continua indo para ele, como sempre.
 - O serviço de acessibilidade só age quando você pede: aperta "Enviar" no WhatsApp, lê a lista de lugares do Waze e percebe os dois toques no mudo. Fora disso, ele ignora o que passa na tela.
 - Apague a mensagem com o texto de configuração depois de importar: ela tem as suas chaves.
 
