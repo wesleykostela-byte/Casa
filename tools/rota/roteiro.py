@@ -51,9 +51,6 @@ def dm(v, lat):
 
 
 ESCALA_VEL = 1.0
-MODO_GPS = "fix"
-
-
 def gps_visto():
     l = sh("dumpsys location | grep 'Location\\[gps' | head -1").strip()
     m = re.search(r"Location\[gps (-?[\d.]+),(-?[\d.]+)", l)
@@ -63,20 +60,30 @@ def gps_visto():
     return (float(m.group(1)), float(m.group(2))) if m else None, float(v.group(1)) if v else None, float(b.group(1)) if b else None, e and e.group(1)
 
 
+CONTROLE = None
+
+
+def controle():
+    """O controle do emulador (gRPC): por ele a posição vai com a velocidade e o rumo, e o emulador para de repetir a dele."""
+    global CONTROLE
+    import glob
+    home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "/usr/local/lib/android/sdk"
+    proto = glob.glob(home + "/emulator/lib/emulator_controller.proto")
+    log("proto do emulador:", proto)
+    os.makedirs("/tmp/g", exist_ok=True)
+    d = os.path.dirname(proto[0])
+    r = subprocess.run([sys.executable, "-m", "grpc_tools.protoc", "-I", d, "--python_out=/tmp/g", "--grpc_python_out=/tmp/g", proto[0]], capture_output=True)
+    log("protoc:", r.returncode, r.stderr.decode()[-300:])
+    sys.path.insert(0, "/tmp/g")
+    import grpc
+    import emulator_controller_pb2 as pb
+    import emulator_controller_pb2_grpc as pbg
+    CONTROLE = (pb, pbg.EmulatorControllerStub(grpc.insecure_channel("localhost:8554")))
+
+
 def gps(lat, lon, kmh, rumo):
-    t = time.gmtime()
-    hms = time.strftime("%H%M%S", t) + ".00"
-    la, ns = dm(lat, True)
-    lo, ew = dm(lon, False)
-    nos = kmh / 1.852 * ESCALA_VEL
-    g = nmea(f"GPGGA,{hms},{la},{ns},{lo},{ew},1,10,0.9,180.0,M,0.0,M,,")
-    r = nmea(f"GPRMC,{hms},A,{la},{ns},{lo},{ew},{nos:.2f},{rumo:.1f},{time.strftime('%d%m%y', t)},,,A")
-    if MODO_GPS != "nmea":
-        adb("emu", "geo", "fix", f"{lon:.6f}", f"{lat:.6f}", "180", "10", f"{kmh / 1.852:.2f}")
-    if MODO_GPS == "nmea":
-        adb("emu", "geo", "nmea", g)
-    if MODO_GPS != "fix":
-        adb("emu", "geo", "nmea", r)
+    pb, s_ = CONTROLE
+    s_.setGps(pb.GpsState(passiveUpdate=False, latitude=lat, longitude=lon, speed=kmh / 3.6 * ESCALA_VEL, bearing=rumo % 360, altitude=180, satellites=10), timeout=10)
 
 
 def dump():
@@ -314,7 +321,7 @@ def desempenho(nome):
 
 
 def main():
-    global ESCALA_VEL, MODO_GPS
+    global ESCALA_VEL
     apk = sys.argv[1]
     adb("wait-for-device")
     # o emulador diz que ligou antes de os serviços estarem de pé
@@ -341,6 +348,7 @@ def main():
     sh(f"dumpsys deviceidle whitelist +{PKG}")
     log("android", sh("getprop ro.build.version.release").strip(), sh("wm size").strip().replace("\n", " "))
 
+    controle()
     # sai da Arena Pantanal; o destino é digitado na tela
     ini = (-15.60240, -56.12190)
     for _ in range(4):
@@ -350,23 +358,19 @@ def main():
     for _ in range(12):
         gps(ini[0], ini[1], 36.0, 90.0)
         time.sleep(1)
-    log("ajuda do emulador:", adb("emu", "help", "geo").replace("\r", "").replace("\n", " / ")[:900])
-    log("ajuda do fix:", adb("emu", "help", "geo", "fix").replace("\r", "").replace("\n", " / ")[:900])
-    # três jeitos de dar a posição: qual o Android recebe inteiro?
-    for modo in ("fix", "fix+rmc", "nmea"):
-        MODO_GPS = modo
-        vistos = []
-        for k in range(5):
-            gps(ini[0], ini[1] + k * 0.0001, 36.0, 90.0)
-            for _ in range(3):
-                time.sleep(0.3)
-                vistos.append(gps_visto())
-        log("GPS por", modo, vistos)
-    MODO_GPS = "fix"
-    gps(ini[0], ini[1], 36.0, 90.0)
-    time.sleep(1)
+    vistos = []
+    for k in range(6):
+        gps(ini[0], ini[1] + k * 0.0001, 36.0, 90.0)
+        for _ in range(3):
+            time.sleep(0.3)
+            vistos.append(gps_visto())
+    log("GPS:", vistos)
     p, v, b, e = gps_visto()
-    log("fica o fix:", p, v, b, e)
+    if v:
+        ESCALA_VEL = 10.0 / v
+        gps(ini[0], ini[1], 36.0, 90.0)
+        time.sleep(1.2)
+        log("36 km/h viraram", v, "m/s; com a correção:", gps_visto())
     # a primeira abertura tem um aviso falado (a tela da BYD que aqui não existe): espera ele acabar
     for k in range(110):
         gps(ini[0], ini[1], 0.0, 90.0)
@@ -416,7 +420,6 @@ def main():
     foto("e03-digitando")
     sh("input keyevent 66")
     time.sleep(6)
-    sh("input keyevent 111") if False else None
     r = dump()
     foto("e04-resultados")
     achados = [(n.get("text"), list(map(int, re.findall(r"-?\d+", n.get("bounds"))))) for n in r.iter("node") if n.get("class", "").endswith("Button") and n.get("text")]
