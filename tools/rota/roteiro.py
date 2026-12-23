@@ -326,9 +326,17 @@ def desempenho(nome):
     sh(f"dumpsys gfxinfo {PKG} reset")
 
 
-def main():
-    global ESCALA_VEL
-    apk = sys.argv[1]
+VISTA = [0, 204, 1920, 1007]
+
+
+def ponto(x, y):
+    """dp dentro da aba Estrada (1280 dp de largura, 535 de altura, a partir de 136) -> toque; y negativo = de baixo para cima."""
+    b = VISTA
+    yy = y if y >= 0 else (b[3] - b[1]) / 1.5 + y
+    sh(f"input tap {round(b[0] + x * 1.5)} {round(b[1] + yy * 1.5)}")
+
+
+def prepara(apk):
     adb("wait-for-device")
     # o emulador diz que ligou antes de os serviços estarem de pé
     for k in range(60):
@@ -355,8 +363,11 @@ def main():
     log("android", sh("getprop ro.build.version.release").strip(), sh("wm size").strip().replace("\n", " "))
 
     controle()
-    # sai da Arena Pantanal; o destino é digitado na tela
-    ini = (-15.60240, -56.12190)
+
+
+def abre(ini):
+    """Abre o app no lugar [ini], acerta a velocidade do GPS e espera o aviso da primeira vez acabar; fica na aba Estrada."""
+    global ESCALA_VEL
     for _ in range(4):
         gps(ini[0], ini[1], 36.0, 90.0)
         time.sleep(1)
@@ -398,20 +409,14 @@ def main():
     # a aba Estrada, no modo Mapa
     sh(f"am start -n {PKG}/.MainActivity --ei aba 1")
     time.sleep(4)
-    # a aba Estrada ocupa a tela toda embaixo das abas: 1280 dp de largura, 535 de altura, a partir de 136
-    b = [0, 204, 1920, 1007]
-    alt = (b[3] - b[1]) / 1.5
     foto("e02-aba-estrada")
-
-    def ponto(x, y):
-        """dp dentro da vista -> toque (y negativo = de baixo para cima)."""
-        yy = y if y >= 0 else alt + y
-        sh(f"input tap {round(b[0] + x * 1.5)} {round(b[1] + yy * 1.5)}")
 
     ponto(779, -50)
     time.sleep(2)
     foto("e02-mapa-sem-rota")
-    desempenho("mapa sem rota")
+
+
+def pede_rota(texto, acha_nome):
     ponto(738, -112)
     time.sleep(2)
     r = dump()
@@ -421,7 +426,7 @@ def main():
         raise SystemExit("o diálogo não abriu")
     toca(campo[1], 0.3)
     time.sleep(1)
-    sh("input text 'Parque%sTia%sNair%sCuiaba'")
+    sh(f"input text '{texto}'")
     time.sleep(1)
     foto("e03-digitando")
     sh("input keyevent 66")
@@ -430,7 +435,7 @@ def main():
     foto("e04-resultados")
     achados = [(n.get("text"), list(map(int, re.findall(r"-?\d+", n.get("bounds"))))) for n in r.iter("node") if n.get("class", "").endswith("Button") and n.get("text")]
     log("botões:", [a[0] for a in achados])
-    bon = [a for a in achados if "nair" in a[0].lower()]
+    bon = [a for a in achados if acha_nome in a[0].lower()]
     if not bon:
         raise SystemExit("não achei o destino")
     t0 = time.time()
@@ -444,6 +449,14 @@ def main():
     time.sleep(3)
     foto("e05-rota-aberta")
     ultimo[0] = time.time()
+    return r
+
+
+def main():
+    prepara(sys.argv[1])
+    # sai da Arena Pantanal; o destino é digitado na tela
+    abre((-15.60240, -56.12190))
+    r = pede_rota("Parque%sTia%sNair%sCuiaba", "nair")
 
     def erra(c, r, depois, com_rede):
         """Segue até a primeira virada de verdade a mais de [depois] metros daqui, e nela passa reto."""
