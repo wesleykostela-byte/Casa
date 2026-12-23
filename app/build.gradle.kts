@@ -16,7 +16,7 @@ android {
         versionCode = versao.toInt()
         versionName = "0.$versao"
         // a central da BYD é arm64; só essa arquitetura vai no APK, para ele não ficar enorme
-        ndk { abiFilters += "arm64-v8a" }
+        ndk { abiFilters += "x86_64" }
     }
 
     // Chave fixa para que cada APK novo instale POR CIMA do anterior, sem perder as configurações.
