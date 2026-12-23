@@ -106,7 +106,9 @@ object PostoNoCaminho {
     }
 
     /** O aviso falado (termina com a pergunta). [home] = o destino é a casa. */
-    internal fun message(level: Int, home: Boolean, rangeKm: Int, roadKm: Int, next: Posto?, last: Posto?, tomtom: Boolean): String {
+    internal fun message(
+        level: Int, home: Boolean, rangeKm: Int, roadKm: Int, next: Posto?, last: Posto?, tomtom: Boolean, aqui: Boolean = false,
+    ): String {
         val where = if (home) "em casa" else "no destino"
         val until = if (home) "casa" else "o destino"
         val head = if (level >= 2)
@@ -126,7 +128,8 @@ object PostoNoCaminho {
         } else if (last == null) {
             sb.append(" Ele fica além da autonomia com folga: vá devagar até lá.")
         }
-        sb.append(" Quer que eu coloque o próximo no Waze?")
+        // v130: com a rota aberta no próprio Jarvis, o posto entra nela
+        sb.append(if (aqui) " Quer que eu leve você até o próximo?" else " Quer que eu coloque o próximo no Waze?")
         return sb.toString()
     }
 
@@ -205,7 +208,7 @@ object PostoNoCaminho {
             null
         } else null
         val (next, last) = pick(postos.orEmpty(), range)
-        val text = message(lvl, home, range, roadKm, next, last, tomtom && postos != null)
+        val text = message(lvl, home, range, roadKm, next, last, tomtom && postos != null, aqui = Navegador.ativo)
         Registro.i(
             "posto no caminho",
             (if (lvl >= 2) "não dá" else "no limite") + ": autonomia ${CarState.num(range)} km, ${if (home) "casa" else "destino"} a ${CarState.num(roadKm)} km pela estrada; " +
@@ -221,8 +224,16 @@ object PostoNoCaminho {
         Handler(Looper.getMainLooper()).post { OverlayService.ask(app, text) }
     }
 
-    /** Leva o Waze até o posto. */
-    private fun openWaze(app: Context, p: Posto): String = try {
+    /** Leva até o posto: pela rota do Jarvis, se ela está aberta (v130), ou pelo Waze. */
+    private fun openWaze(app: Context, p: Posto): String {
+        if (Navegador.ativo) {
+            val r = Navegador.iniciar(app, Navegador.Alvo(p.name, p.lat, p.lon), "posto no caminho")
+            if (r.ok) return "${r.frase} Depois de abastecer, é só pedir a rota de novo."
+        }
+        return noWaze(app, p)
+    }
+
+    private fun noWaze(app: Context, p: Posto): String = try {
         val uri = String.format(Locale.US, "waze://?ll=%.6f,%.6f&navigate=yes", p.lat, p.lon)
         app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage("com.waze").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         Registro.i("posto no caminho", "posto colocado no Waze")

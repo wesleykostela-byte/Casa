@@ -29,6 +29,10 @@ object SaidaDeCasa {
     const val DEFAULT_JARVIS_TEXT =
         "Bom dia, Jarvis! Estou saindo de casa para o trabalho. Me manda o resumo do meu dia: agenda, reuniões e pendências."
     const val QUESTION = "Abro a rota para o trabalho no Waze?"
+    /** v130: a pergunta com a rota no próprio Jarvis. */
+    const val QUESTION_JARVIS = "Abro a rota para o trabalho?"
+
+    internal fun question(cfg: Config): String = if (cfg.navApp == "jarvis") QUESTION_JARVIS else QUESTION
     /** v93: a saída de casa espera o carro estar a esta distância de casa (pedido do Wesley em 15/12). */
     const val AFTER_HOME_M = 200f
     private const val START_DELAY_MS = 20_000L
@@ -281,10 +285,11 @@ object SaidaDeCasa {
                 Handler(Looper.getMainLooper()).post { OverlayService.notice(app, text) }
                 return
             }
-            parts += QUESTION
+            val q = question(cfg)
+            parts += q
             val text = parts.joinToString(" ")
-            Brain.askConfirm(QUESTION, close = false) { openRoute(app, "saída de casa") }
-            Registro.i(TAG, "perguntei: $QUESTION")
+            Brain.askConfirm(q, close = false) { openRoute(app, "saída de casa") }
+            Registro.i(TAG, "perguntei: $q")
             Handler(Looper.getMainLooper()).post { OverlayService.ask(app, text) }
         } else {
             if (cfg.departRoute) Registro.i(TAG, "sem a pergunta da rota: o trabalho não está salvo")
@@ -340,14 +345,20 @@ object SaidaDeCasa {
     // ---------- a rota e o tempo de viagem ----------
 
     /**
-     * Abre a rota para o trabalho (Waze; sem ele, Google Maps) e, com o serviço de acessibilidade rodando, lê o tempo de
-     * viagem na tela do Waze e fala. As coordenadas não vão para o registro.
+     * Abre a rota para o trabalho: no próprio Jarvis (v130, [nav] = "jarvis"), que já diz o tempo; ou no Waze (sem ele, no
+     * Google Maps), onde o tempo de viagem é lido na tela pelo serviço de acessibilidade. As coordenadas não vão para o registro.
      */
-    fun openRoute(ctx: Context, why: String): String {
+    fun openRoute(ctx: Context, why: String, nav: String? = null): String {
         val app = ctx.applicationContext
         val cfg = Config(app)
         val w = cfg.work()
             ?: return "O trabalho ainda não está salvo. Quando estiver lá, diga \"salva o trabalho aqui\", ou coloque o endereço em Configurações."
+        if ((nav ?: cfg.navApp) == "jarvis") {
+            val r = Navegador.iniciar(app, Navegador.Alvo("o trabalho", w.first, w.second, trabalho = true), why)
+            if (r.ok || !r.tentaWaze) return r.frase
+        } else {
+            Navegador.encerrar("rota pedida em outro app")
+        }
         val waze = Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, "waze://?ll=%.6f,%.6f&navigate=yes", w.first, w.second)))
             .setPackage(WAZE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {

@@ -2,6 +2,31 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 130: a rota no próprio Jarvis
+
+Pedido do Wesley em 22/12 ("o nosso mapa, conseguimos criar rotas com ele? para eu não precisar usar o Waze"). A rota aparece no
+mapa da aba Estrada, com voz nas curvas, a hora da chegada e outro caminho quando o carro erra a rua. O Waze fica num botão.
+
+- **Pedir:** "me leva para...", "me leva pra casa", "rota pro trabalho"; ou aba Estrada → Mapa → "Nova rota".
+- **Com ela aberta:** "quanto falta?", "repete", "encerra a rota", "abre no Waze", "tira a voz da rota".
+- **Na tela:** a próxima virada em cima, com a seta no chão; embaixo, a chegada e os botões Encerrar (dois toques), Waze e Voz. No modo
+  Carro e no pop-up, só o cartão da próxima virada. O mapa anda liso, 20 quadros por segundo.
+- **A voz** avisa uns 24 e uns 7 segundos antes de cada virada (na estrada, também a 2 km), com o nome da rua. As frases ficam prontas
+  antes da hora, para não atrasar, e esperam uma conversa acabar.
+- **Errou a rua:** percebe de 25 a 60 m depois da esquina e refaz de onde o carro está. Sem internet, tenta de novo a cada 6 s.
+- **Túnel ou GPS ruim:** segue pela velocidade do carro por até 1 minuto e meio.
+- **Parou no meio:** o carro ligado de novo em até 3 horas continua a rota. Para casa, ela acaba 120 m antes, por causa do portão.
+- **O que ela não sabe:** o trânsito de agora, radar, acidente e obra. A hora da chegada vem dos tempos do OpenStreetMap e vai se
+  corrigindo com as suas viagens.
+- **O caminho vem do OpenStreetMap** (serviço OSRM), e as ruas da tela, do OpenFreeMap: os termos da TomTom não permitem navegação
+  com a chave grátis. Com a rota aberta, o app não pede nada à TomTom; sem rota, o mapa com o trânsito continua como era.
+- Quem usava o Waze como navegador passou para a rota do Jarvis; em Configurações → Rota dá para voltar. Pedidos como "posto mais
+  próximo" e a lista de lugares por perto continuam no Waze.
+- **Conserto antigo, achado neste teste:** com o carro desligado e o Jarvis aberto na tela, ela se redesenhava sem parar, à toa.
+- **Testada sem carro:** 738 viagens simuladas, com rotas de verdade entre lugares públicos e o GPS balançando; e num Android 10
+  (emulador), com os serviços de verdade, uma viagem de 10 km com curva errada, a internet caindo e o app fechado no meio.
+  **Falta a rua:** nas primeiras viagens, confira o caminho. No fim de cada uma, o registro diz como foram o GPS e o desenho do mapa.
+
 ## Versão 129: o painel de instrumentos, com o pedido que faltava (teste no carro)
 
 Em 15/12 a janela do Jarvis abriu na tela do painel e nada apareceu. O registro de 21/12 mostra que a central tem o serviço que

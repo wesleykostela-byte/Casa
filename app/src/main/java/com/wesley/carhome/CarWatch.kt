@@ -268,6 +268,10 @@ object CarWatch {
         // v78: a saída de casa confere uns 20 s depois de ligar
         if (on && was != true) SaidaDeCasa.carOn(app)
         if (on && was != true) try { Celular.onCarOn(app) } catch (e: Exception) { }
+        // v130: a rota que ficou no meio (o posto, o almoço, o app fechado pela central) continua na partida; ao desligar (ou
+        // com o app reaberto com o carro já desligado), ela fica guardada
+        if (on && was != true) parte("rota na partida") { Navegador.onCarOn(app) }
+        if (!on && was != false) parte("rota no desligar") { Navegador.onCarOff(app) }
         if (!on) SaidaDeCasa.carOff()
         // v100: a abertura do Mark 100, só na partida de verdade (não no app reaberto com o carro ligado)
         if (Abertura.realStart(was, on, prevSeenOn, now)) {

@@ -20,8 +20,8 @@ portao_codigo=switch_1
 casa_coordenadas=COLE-A-LATITUDE-E-A-LONGITUDE
 portao_raio=500
 
-# Rota: waze ou maps
-navegador=waze
+# Rota: jarvis (o mapa do próprio app), waze ou maps
+navegador=jarvis
 
 # Jarvis pelo WhatsApp: número com 55 + DDD, e o nome do contato como aparece no WhatsApp
 jarvis_numero=5500900000000

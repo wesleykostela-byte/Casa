@@ -40,6 +40,14 @@ object AbrirApp {
             ?: apps.firstOrNull { w.length >= 4 && it.second.lowercase().contains(w.replace(" ", "")) }
     }
 
+    /** A tela principal do Jarvis, na aba [tab] (null = a que estiver), por cima do que estiver aberto. */
+    fun jarvis(ctx: Context, tab: Int?) {
+        val intent = Intent(ctx.applicationContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        if (tab != null) intent.putExtra(MainActivity.EXTRA_TAB, tab)
+        ctx.applicationContext.startActivity(intent)
+    }
+
     /** Abre o app [name] (ou o Jarvis na aba [tab]). Devolve a frase para a resposta. */
     fun open(ctx: Context, name: String, tab: String?): String {
         val app = ctx.applicationContext
@@ -51,11 +59,8 @@ object AbrirApp {
         val spokenTab = tabFor(spoken)
         if (n.contains("jarvis") || (spokenTab != null && apps.none { norm(it.first) == n })) {
             val t = tabFor(tab) ?: spokenTab?.takeIf { !n.contains("jarvis") || it != Abas.JARVIS }
-            val intent = Intent(app, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            if (t != null) intent.putExtra(MainActivity.EXTRA_TAB, t)
             return try {
-                app.startActivity(intent)
+                jarvis(app, t)
                 "Abri o Jarvis" + (t?.let { " na aba ${Abas.LABELS[it]}" } ?: "") + "."
             } catch (e: Exception) {
                 "Não consegui abrir o Jarvis: ${e.javaClass.simpleName}."

@@ -668,6 +668,14 @@ object CarBubble {
         if (v is EstradaPopupView) {
             val app = appCtx ?: return
             v.show(estradaNow(app, withHome = false))
+            // v130: com a rota, o pop-up cresce para baixo: se passar da tela, sobe só o que falta (o lugar guardado não muda)
+            val p = params
+            val alto = v.measuredHeight
+            val tela = v.resources.displayMetrics.heightPixels
+            if (p != null && alto > 0 && p.y + alto > tela && p.y > 0) {
+                p.y = maxOf(0, tela - alto)
+                try { wm?.updateViewLayout(v, p) } catch (e: Exception) { }
+            }
             return
         }
         if (v !is CarBubbleView) return

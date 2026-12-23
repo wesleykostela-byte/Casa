@@ -102,6 +102,8 @@ class KeepAliveService : Service() {
         handler.postDelayed(tick, 3000)
         // posição do carro sempre pronta para "o que tem perto daqui"
         CarLocation.startTracking(this)
+        // v130: o app caiu ou atualizou com uma rota aberta: continua dela
+        parte("rota ao abrir") { Navegador.aoAbrir(this) }
         // dados do carro para a tela e o aviso de "desligou com janela aberta"
         CarWatch.start(this)
         // v103: o portão no sinal de luz substitui as perguntas da ré e do D (uma vez só)
