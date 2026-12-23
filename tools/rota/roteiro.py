@@ -181,6 +181,11 @@ class Carro:
                 return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f), rumo(a, b)
         return self.p[-1], self.h
 
+    def onde_fica(self, x):
+        """Em que metro do caminho DO CARRO fica a manobra [x]."""
+        i = min(range(len(self.p)), key=lambda k: dist(self.p[k], (x["lat"], x["lon"])))
+        return self.ac[i] if dist(self.p[i], (x["lat"], x["lon"])) < 8 else -1.0
+
     def anda(self, dt, alvo):
         # freia nas curvas dos próximos 40 m
         _, h0 = self.onde(self.s)
@@ -244,7 +249,7 @@ def rota_do_app():
     pts, man, m = [], [], 0.0
     for s_ in r["legs"][0]["steps"]:
         x = s_["maneuver"]
-        man.append(dict(m=m, tipo=x["type"], mod=x.get("modifier"), a=x.get("bearing_before"), b=x.get("bearing_after"), nome=s_.get("name")))
+        man.append(dict(m=m, lat=x["location"][1], lon=x["location"][0], tipo=x["type"], mod=x.get("modifier"), a=x.get("bearing_before"), b=x.get("bearing_after"), nome=s_.get("name")))
         g = poli(s_["geometry"])
         for q in (g if not pts else g[1:]):
             if pts:
@@ -269,8 +274,9 @@ def segue(c, ate, alvo=46.0, fotos=(), max_s=600):
 
 
 def reto(c, metros, alvo=40.0, para=None):
-    """Segue reto para onde o carro aponta, sem ligar para a rota."""
-    p, h = c.onde(c.s)
+    """Segue reto para onde o carro aponta (a direção de uns metros antes), sem ligar para a rota."""
+    p, _ = c.onde(c.s)
+    h = rumo(c.onde(c.s - 25)[0], p)
     r = math.radians(h)
     pts = [(p[0] + d * math.cos(r) / 110574, p[1] + d * math.sin(r) / (111320 * math.cos(math.radians(p[0])))) for d in range(0, metros + 60, 20)]
     c.novo(pts)
@@ -314,7 +320,7 @@ def desempenho(nome):
     pid = sh(f"pidof {PKG}").strip()
     g = sh(f"dumpsys gfxinfo {PKG}")
     pega = [l.strip() for l in g.splitlines() if re.search(r"Total frames|Janky frames:|50th percentile:|90th percentile:|99th percentile:", l)][:5]
-    cpu = [l for l in sh("top -b -n 2 -d 3 | grep carhome").splitlines()][-1:]
+    cpu = [l for l in sh(f"top -b -n 2 -d 4 -p {pid}").splitlines() if l.strip().startswith(pid)][-1:]
     mem = [l.strip() for l in sh(f"dumpsys meminfo {PKG} | grep -E 'TOTAL|Native Heap|Dalvik Heap'").splitlines()][:3]
     log("DESEMPENHO", nome, pega, "cpu:", cpu, "mem:", mem)
     sh(f"dumpsys gfxinfo {PKG} reset")
@@ -415,7 +421,7 @@ def main():
         raise SystemExit("o diálogo não abriu")
     toca(campo[1], 0.3)
     time.sleep(1)
-    sh("input text 'Parque%sMae%sBonifacia%sCuiaba'")
+    sh("input text 'Parque%sTia%sNair%sCuiaba'")
     time.sleep(1)
     foto("e03-digitando")
     sh("input keyevent 66")
@@ -424,7 +430,7 @@ def main():
     foto("e04-resultados")
     achados = [(n.get("text"), list(map(int, re.findall(r"-?\d+", n.get("bounds"))))) for n in r.iter("node") if n.get("class", "").endswith("Button") and n.get("text")]
     log("botões:", [a[0] for a in achados])
-    bon = [a for a in achados if "bonif" in a[0].lower()]
+    bon = [a for a in achados if "nair" in a[0].lower()]
     if not bon:
         raise SystemExit("não achei o destino")
     t0 = time.time()
@@ -439,36 +445,80 @@ def main():
     foto("e05-rota-aberta")
     ultimo[0] = time.time()
 
+    def erra(c, r, depois, com_rede):
+        """Segue até a primeira virada de verdade a mais de [depois] metros daqui, e nela passa reto."""
+        vir = [x for x in r["man"] if x["tipo"] in ("turn", "end of road", "roundabout", "rotary") and x["mod"] != "straight"]
+        x = next((x for x in vir if c.onde_fica(x) > c.s + depois and 60 <= curva(x) <= 120), None)
+        if x is None:
+            log("não há virada para errar")
+            return None
+        s = c.onde_fica(x)
+        log(f"vou errar a virada de {round(x['m'])} m ({x['mod']}, {round(curva(x))} graus, {x['nome']})")
+        segue(c, s - 22, alvo=52.0, fotos=[(max(c.s + 1, s - 130), "e08-antes-da-que-vou-errar" + ("" if com_rede else "-sem-rede"))])
+        falta = s - c.s
+        if not com_rede:
+            sh("svc wifi disable")
+            sh("svc data disable")
+            log("sem internet")
+            ultimo[0] = time.time()
+        antes = r["cru"]
+        t = time.time()
+        andou = reto(c, 330 if com_rede else 260, alvo=40.0, para=lambda: (rota_do_app() or r)["cru"] != antes)
+        nova = rota_do_app()
+        log("PASSEI RETO: a esquina ficou", round(andou - falta), "m para trás; rota nova:", nova["cru"] != antes, "em", round(time.time() - t, 1), "s")
+        foto("e09-refeita" if com_rede else "e12-fora-sem-internet")
+        if not com_rede:
+            espera(lambda: False, 8, c, 25.0)
+            sh("svc wifi enable")
+            sh("svc data enable")
+            t1 = time.time()
+            ok = espera(lambda: (rota_do_app() or r)["cru"] != antes, 60, c, 25.0)
+            nova = rota_do_app()
+            log("a internet voltou; rota refeita:", ok, "em", round(time.time() - t1), "s")
+        if nova["cru"] == antes:
+            return None
+        entra(c, nova)
+        log("viradas da nova:", [(round(x["m"]), x["mod"], x["nome"]) for x in nova["man"]][:8])
+        return nova
+
     c = Carro(r["pts"])
-    total = c.total()
     vir = [x for x in r["man"] if x["tipo"] in ("turn", "end of road", "fork", "roundabout", "rotary") and x["m"] > 60]
     log("viradas:", [(round(x["m"]), x["mod"], x["nome"]) for x in vir])
-    f = []
     if vir:
-        f += [(max(5, vir[0]["m"] - 160), "e06-antes-da-primeira"), (max(8, vir[0]["m"] - 45), "e07-na-primeira")]
-    # a curva errada: a primeira virada de verdade depois de 900 m
-    err = next((x for x in vir if x["m"] > 900 and curva(x) >= 45), None)
-    log("curva que vou errar:", err)
-    if err:
-        f = [q for q in f if q[0] < err["m"] - 30]
-        segue(c, err["m"] - 6, fotos=f + [(err["m"] - 120, "e08-antes-da-que-vou-errar")])
-        antes = r["cru"]
-        andou = reto(c, 260, para=lambda: (rota_do_app() or r)["cru"] != antes)
-        nova = rota_do_app()
-        log("ERREI A CURVA: a rota nova chegou depois de", round(andou), "m; mudou:", nova["cru"] != antes)
-        foto("e09-refeita")
-        if nova["cru"] != antes:
-            entra(c, nova)
-            log("viradas da nova:", [(round(x["m"]), x["mod"], x["nome"]) for x in nova["man"]])
-    segue(c, c.s + 350)
+        s0 = c.onde_fica(vir[0])
+        segue(c, s0 + 30, fotos=[(max(5, s0 - 160), "e06-antes-da-primeira"), (max(8, s0 - 12), "e07-na-primeira")])
+    sh(f"dumpsys gfxinfo {PKG} reset")
+    nova = erra(c, r, 250.0, True)
+    segue(c, c.s + 250, alvo=52.0)
     desempenho("mapa com rota")
 
-    # outro app na frente: o pop-up
-    sh("input keyevent 3")
+    # os botões e o modo Carro
+    ponto(698, -50)
+    segue(c, c.s + 40)
+    foto("e17-modo-carro")
+    ponto(779, -50)
+    segue(c, c.s + 15)
+    ponto(592, -58)
+    segue(c, c.s + 15)
+    foto("e18-sem-voz")
+    ponto(592, -58)
+    segue(c, c.s + 15)
+    ponto(494, -58)
+    segue(c, c.s + 10)
+    foto("e19-waze-nao-instalado")
+    ponto(396, -58)
+    segue(c, c.s + 12)
+    foto("e20-encerrar-pede-outro-toque")
     segue(c, c.s + 60)
-    foto("e10-inicio-com-popup")
+    ponto(515, 90)
+    segue(c, c.s + 30)
+    # o pop-up por cima da tela inicial
+    ponto(80, 34)
+    segue(c, c.s + 60)
+    foto("e10-popup")
+    desempenho("pop-up com rota")
     sh(f"am start -n {PKG}/.MainActivity --ei aba 1")
-    segue(c, c.s + 60)
+    segue(c, c.s + 40)
 
     # o app cai no meio da viagem
     log("fecho o app à força")
@@ -478,29 +528,14 @@ def main():
     segue(c, c.s + 160)
     foto("e11-reaberto")
 
-    # sem internet e fora da rota
-    if c.total() - c.s > 500:
-        sh("svc wifi disable")
-        sh("svc data disable")
-        time.sleep(2)
-        ultimo[0] = time.time()
-        log("sem internet")
-        antes = rota_do_app()["cru"]
-        reto(c, 170, alvo=30.0)
-        foto("e12-fora-sem-internet")
-        espera(lambda: False, 12, c, 0.0)
-        sh("svc wifi enable")
-        sh("svc data enable")
-        t1 = time.time()
-        ok = espera(lambda: (rota_do_app() or dict(cru=antes))["cru"] != antes, 60, c, 0.0)
-        log("a internet voltou; rota refeita:", ok, "em", round(time.time() - t1), "s")
-        nova = rota_do_app()
-        if ok:
-            entra(c, nova)
+    # fora da rota e sem internet; o sinal volta depois
+    r = rota_do_app()
+    m = entra(c, r)
+    erra(c, r, 300.0, False)
 
     # até o fim
     fim = c.total()
-    segue(c, fim, fotos=[(max(c.s + 5, fim - 260), "e13-chegando"), (max(c.s + 8, fim - 60), "e14-perto-do-fim")], max_s=420)
+    segue(c, fim, alvo=55.0, fotos=[(max(c.s + 5, fim - 260), "e13-chegando"), (max(c.s + 8, fim - 60), "e14-perto-do-fim")], max_s=900)
     for _ in range(4):
         passo(c, 0.0)
         novas()
