@@ -1,9 +1,12 @@
 package com.wesley.carhome
 
+import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -38,14 +41,26 @@ internal object RotaDialogo {
             .setView(ScrollView(a).apply { addView(lista) })
             .setNegativeButton("Fechar", null)
             .create()
+        // as cores da tela, e não o cinza do sistema
+        dialogo.window?.setBackgroundDrawable(
+            GradientDrawable().apply {
+                setColor(a.getColor(R.color.panel))
+                cornerRadius = 18f * d
+                setStroke(dp(1), a.getColor(R.color.contorno))
+            },
+        )
 
-        fun botao(texto: String, quando: () -> Unit) = Button(a).apply {
+        fun botao(texto: String, cor: Int = R.color.text, quando: () -> Unit) = Button(a).apply {
             text = texto
             isAllCaps = false
             textSize = 18f
+            setTextColor(a.getColor(cor))
+            setBackgroundResource(R.drawable.btn_contorno)
+            stateListAnimator = null
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setPadding(dp(18), dp(10), dp(18), dp(10))
             minHeight = dp(60)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
             setOnClickListener { quando() }
         }
         fun escolhe(alvo: Navegador.Alvo) {
@@ -75,6 +90,9 @@ internal object RotaDialogo {
             val procurar = {
                 val texto = campo.text.toString().trim()
                 if (texto.length >= 3) {
+                    // o teclado cobre meia tela: sai para os lugares achados aparecerem
+                    a.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(campo.windowToken, 0)
+                    campo.clearFocus()
                     achados.removeAllViews()
                     achados.addView(nota("Procurando..."))
                     val perto = CarLocation.recent() ?: CarLocation.lastNamed()
@@ -92,16 +110,13 @@ internal object RotaDialogo {
                     }
                 }
             }
-            campo.setOnEditorActionListener { _, acao, _ ->
-                if (acao == EditorInfo.IME_ACTION_SEARCH || acao == EditorInfo.IME_ACTION_DONE) {
-                    procurar()
-                    true
-                } else {
-                    false
-                }
+            // a lupa ou o "ir" do teclado, ou o Enter de um teclado de verdade (que vem sem ação, ao apertar e ao soltar)
+            campo.setOnEditorActionListener { _, acao, tecla ->
+                if (tecla == null || tecla.action == KeyEvent.ACTION_DOWN) procurar()
+                acao != EditorInfo.IME_ACTION_NONE
             }
             lista.addView(campo)
-            lista.addView(botao("Procurar") { procurar() })
+            lista.addView(botao("Procurar", R.color.ciano) { procurar() })
             lista.addView(achados)
         } else {
             lista.addView(nota("Com o carro andando, peça pela voz: \"me leva para...\"."))
