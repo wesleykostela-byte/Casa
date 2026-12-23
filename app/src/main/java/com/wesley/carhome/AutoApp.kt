@@ -80,6 +80,9 @@ object AutoApp {
     private fun goBack(app: Context, prev: String?, opened: String) {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val intent = when {
+            // v130: com a rota aberta no Jarvis, sem uma tela de antes, volta para o mapa dela
+            (prev == null || prev == opened) && Navegador.ativo ->
+                Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT).putExtra(MainActivity.EXTRA_TAB, Abas.ESTRADA)
             prev == null || prev == opened -> home
             prev == app.packageName -> Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             else -> app.packageManager.getLaunchIntentForPackage(prev) ?: home

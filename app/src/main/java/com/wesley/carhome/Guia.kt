@@ -9,7 +9,11 @@ import kotlin.math.hypot
  *
  * Entre uma posição e outra (e num túnel, sem GPS), segue pela velocidade do carro ([andar]).
  */
-internal class Guia(val rota: Rota) {
+internal class Guia(
+    val rota: Rota,
+    /** Andando tantos metros por fora sem entrar na rota (ela começou na rua de trás), é preciso calcular de onde o carro está. */
+    private val paciencia: Double = 60.0,
+) {
     /** Uma posição do GPS. [rumo] = para onde o carro anda (null = parado ou sem saber); [em] = relógio que só anda (ms). */
     class Fix(val lat: Double, val lon: Double, val rumo: Double?, val kmh: Double, val precisao: Double, val em: Long)
 
@@ -54,8 +58,12 @@ internal class Guia(val rota: Rota) {
     private var contra = 0
     private var contraDe = 0.0
     // chegando à rota pela primeira vez
-    private var primeira = -1.0
     private var menor = Double.MAX_VALUE
+    private var andou = 0.0
+    private var antes: Fix? = null
+    /** O carro já esteve nela (antes disso, "fora da rota" é só ela ter começado na rua errada). */
+    var entrou = false
+        private set
     // voltando a ela mais à frente (sem internet para refazer)
     private var volta = -1.0
 
@@ -135,8 +143,10 @@ internal class Guia(val rota: Rota) {
         // a rota começa perto daqui: não procura o caminho inteiro (uma viagem que volta pela mesma rua)
         val p = procura(f, 0.0, 1_500.0, null) ?: return
         desvio = p.d
-        if (primeira < 0) primeira = p.d
         menor = minOf(menor, p.d)
+        // parado, o GPS passeia: só conta andando
+        antes?.let { a -> if (f.kmh >= 5.0) andou += Rota.dist(a.lat, a.lon, f.lat, f.lon) }
+        antes = f
         if (p.d <= lim && (f.rumo == null || f.kmh < 8.0 || p.dif <= 75.0)) {
             // parado ou manobrando em cima dela já serve; o sentido é conferido andando
             entra(p.m)
@@ -145,10 +155,12 @@ internal class Guia(val rota: Rota) {
         // indo embora: a mais de 120 m além do mais perto que chegou, ou em cima da rota no sentido contrário
         if (p.d > maxOf(menor, 20.0) + 120.0) fora("afastou-se do começo da rota (${p.d.toInt()} m)")
         else if (p.d <= lim && p.dif > 120.0 && f.kmh >= 12.0 && ++contra >= 3) fora("o carro saiu no sentido contrário")
+        else if (andou >= paciencia && p.d > lim && f.rumo != null && f.kmh >= 10.0) fora("andou ${andou.toInt()} m por outra rua, sem entrar nela")
     }
 
     private fun entra(em: Double) {
         onde = Onde.NA_ROTA
+        entrou = true
         m = em
         mAgora = em
         longe = 0
@@ -206,6 +218,11 @@ internal class Guia(val rota: Rota) {
         onde = Onde.FORA
         porque = por
         volta = -1.0
+    }
+
+    /** Não se sabe onde o carro está nela (uma rota guardada, ou um pedido de refazer): procura na rota inteira. */
+    fun perdido() {
+        fora("posição desconhecida")
     }
 
     /** Fora da rota (sem internet ainda não veio outra): se o carro voltar a ela, no sentido certo, segue dali. */

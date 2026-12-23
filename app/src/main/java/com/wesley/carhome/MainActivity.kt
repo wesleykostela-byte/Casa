@@ -197,6 +197,7 @@ class MainActivity : AppCompatActivity() {
         ui.estrada.onPainel = { onPainelTap() }
         ui.chipPainel.setOnClickListener { if (Painel.open()) onPainelTap() }
         ui.estrada.onModo = { mapa -> onModoTap(mapa) }
+        ui.estrada.onRota = { o -> onRotaTap(o) }
         ui.showTab(Abas.current)
         ui.tabs.post { logArea() }
         ui.showExchange(said, answer, answerMuted, greetingShown)
@@ -239,6 +240,45 @@ class MainActivity : AppCompatActivity() {
         cfg.estradaMapa = mapa
         Registro.i("mapa", if (mapa) "a aba Estrada mudou para o mapa" + (if (cfg.tomtomKey.isBlank()) " (sem a chave do TomTom)" else "") else "a aba Estrada voltou para o carro")
         ui.estrada.show(estradaData())
+    }
+
+    /** v130: os botões da rota aberta no mapa (encerrar em dois toques, Waze, voz, repetir) e o "Nova rota". */
+    private fun onRotaTap(o: Int) {
+        when (o) {
+            EstradaView.ROTA_FIM -> if (Navegador.toqueEncerrar()) showToast("Rota encerrada.")
+            EstradaView.ROTA_WAZE -> showToast(Navegador.noWaze(this, "botão"))
+            EstradaView.ROTA_VOZ -> Navegador.trocaVoz()
+            EstradaView.ROTA_REPETE -> Navegador.repeteNaVoz()
+            EstradaView.ROTA_NOVA -> try {
+                RotaDialogo.show(this) { alvo -> comecaRota(alvo) }
+            } catch (e: Exception) {
+                Registro.e("tela", "a escolha da rota não abriu", e)
+            }
+        }
+        renderTabs()
+    }
+
+    /** v130: uma rota escolhida na tela: calcula, mostra e fala o resumo. */
+    private fun comecaRota(alvo: Navegador.Alvo) {
+        showToast("Calculando a rota...")
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                try {
+                    Navegador.iniciar(applicationContext, alvo, "tela")
+                } catch (e: Exception) {
+                    Falhas.anota("rota pela tela", e)
+                    Navegador.Resultado(false, "Não consegui calcular a rota agora.")
+                }
+            }
+            showExchange(null, r.frase, muted = false)
+            if (!r.ok) showToast(r.frase)
+            if (!listening && !thinking) speakPlain(r.frase, flush = true)
+        }
+    }
+
+    /** v130: a rota andou (meio segundo): a aba Estrada redesenha. */
+    private val rotaListener: () -> Unit = {
+        handler.post { if (resumed && Abas.current == Abas.ESTRADA) renderTabs() }
     }
 
     /**
@@ -458,6 +498,8 @@ class MainActivity : AppCompatActivity() {
         Brain.gateListener = gateListener
         CarLink.listener = carListener
         CarLocation.onMove = moveListener
+        Navegador.aoMudar = rotaListener
+        Navegador.telaFalando = orbMode != OrbView.Mode.IDLE
         PortaoLog.listener = gateLogListener
         ui.setGateStyle(Brain.cfg.gateStyle == "basculante")
         if (greetingShown) showExchange(null, greeting(), muted = false, greeting = true)
@@ -485,6 +527,8 @@ class MainActivity : AppCompatActivity() {
         if (Brain.gateListener === gateListener) Brain.gateListener = null
         if (CarLink.listener === carListener) CarLink.listener = null
         if (CarLocation.onMove === moveListener) CarLocation.onMove = null
+        if (Navegador.aoMudar === rotaListener) Navegador.aoMudar = null
+        Navegador.telaFalando = false
         if (PortaoLog.listener === gateLogListener) PortaoLog.listener = null
         if (listening) stopListening()
         holdMusic(false)
@@ -531,6 +575,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setOrb(mode: OrbView.Mode) {
         orbMode = mode
+        // v130: ouvindo, pensando ou falando aqui: a voz da rota espera a vez dela
+        Navegador.telaFalando = resumed && mode != OrbView.Mode.IDLE
         ui.setOrb(mode, orbHint())
         holdMusic(mode != OrbView.Mode.IDLE)
     }

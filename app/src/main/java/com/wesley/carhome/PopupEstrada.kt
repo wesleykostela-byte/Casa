@@ -28,12 +28,19 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
     private val shrinkButton = RectF()
     private val jarvisButton = RectF()
 
+    /** v130: a próxima virada da rota aberta no Jarvis, numa faixa em cima (só com rota). */
+    private val rota = RotaArt(art)
+    private val setaBox = RectF()
+    private val faixaDaRota: Float get() = if (data?.rota != null) art.dp(ROTA_DP) else 0f
+
     fun show(d: EstradaData) {
         val old = data
         if (old != null && same(old, d)) return
         data = d
-        contentDescription = "Pop-up da estrada: " + (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade") +
-            (d.limit?.let { ", máxima $it" } ?: "")
+        contentDescription = "Pop-up da estrada: " + (d.rota?.let { it.descreve() + ", " } ?: "") +
+            (d.speed?.let { "$it quilômetros por hora" } ?: "sem velocidade") + (d.limit?.let { ", máxima $it" } ?: "")
+        // com a rota, a janelinha cresce para caber a faixa
+        if ((old?.rota == null) != (d.rota == null)) requestLayout()
         invalidate()
     }
 
@@ -43,10 +50,10 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
             a.ev == b.ev && a.fuel == b.fuel && a.fuelRange == b.fuelRange && a.fuelRangeReal == b.fuelRangeReal && a.battery == b.battery &&
             a.evRange == b.evRange && a.tyres == b.tyres && a.tyreAlerts == b.tyreAlerts &&
             a.hevKmL == b.hevKmL && a.overallKmL == b.overallKmL && (a.measuredL == null) == (b.measuredL == null) &&
-            a.limit == b.limit
+            a.limit == b.limit && (if (a.rota == null) b.rota == null else a.rota.igual(b.rota))
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(art.dp(WIDTH_DP).toInt(), art.dp(HEIGHT_DP).toInt())
+        setMeasuredDimension(art.dp(WIDTH_DP).toInt(), (art.dp(HEIGHT_DP) + faixaDaRota).toInt())
         layoutButtons()
     }
 
@@ -67,8 +74,10 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
     }
 
     /** O que um toque em ([x], [y]) da janelinha faz: [SHRINK], [OPEN_JARVIS] ou [NONE] (arrastar). */
-    fun actionAt(x: Float, y: Float): Int {
+    fun actionAt(x: Float, y0: Float): Int {
         val slop = art.dp(6f)
+        // os botões ficam na parte de sempre, embaixo da faixa da rota
+        val y = y0 - faixaDaRota
         fun hit(r: RectF) = x in r.left - slop..r.right + slop && y in r.top - slop..r.bottom + slop
         return when {
             hit(shrinkButton) -> SHRINK
@@ -85,6 +94,11 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         val r = art.dp(16f)
         c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, panel)
         c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, border)
+        c.save()
+        d.rota?.let { t ->
+            faixa(c, t, w, pad)
+            c.translate(0f, faixaDaRota)
+        }
 
         // velocidade, com a marcha na direita (a ré em âmbar)
         val speedTop = pad
@@ -151,6 +165,21 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
         // os dois botões embaixo
         button(c, shrinkButton, "diminuir")
         button(c, jarvisButton, "Jarvis")
+        c.restore()
+    }
+
+    /** v130: a seta, a distância, a rua e a hora da chegada, em cima dos números. */
+    private fun faixa(c: Canvas, t: RotaTela, w: Float, pad: Float) {
+        val alto = art.dp(ROTA_DP)
+        val lado = art.dp(50f)
+        setaBox.set(pad, (alto - lado) / 2, pad + lado, (alto + lado) / 2)
+        rota.seta(c, setaBox, t.vira, t.angulo, t.saida, art.ciano)
+        val x = setaBox.right + art.dp(10f)
+        val chega = art.dp(15f)
+        val wh = art.text(c, t.chegada, w - pad, art.dp(29f), chega, art.muted, art.medium, Paint.Align.RIGHT)
+        art.text(c, t.dist, x, art.dp(33f), art.dp(25f), art.text, art.semibold, maxW = w - pad - x - wh - art.dp(8f))
+        rota.rua(c, t.aviso ?: t.rua, x, art.dp(58f), art.dp(15f), if (t.aviso != null) art.ambar else art.text, w - pad - x)
+        c.drawLine(pad, alto - art.dp(1f), w - pad, alto - art.dp(1f), border)
     }
 
     /**
@@ -210,6 +239,8 @@ class EstradaPopupView(ctx: Context) : View(ctx) {
          */
         const val WIDTH_DP = 232f
         const val HEIGHT_DP = 364f
+        /** v130: a faixa da rota em cima, só com uma rota aberta. */
+        const val ROTA_DP = 72f
         private const val PAD_DP = 12f
         private const val BUTTON_DP = 68f
         private const val PANEL = 0xF0152538.toInt()

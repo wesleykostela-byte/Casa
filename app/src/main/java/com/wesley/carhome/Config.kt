@@ -26,6 +26,11 @@ class Config(ctx: Context) {
         if (!p.contains("nav_default_waze")) {
             p.edit().putString("nav_app", "waze").putString("nav_default_waze", "1").apply()
         }
+        // v130 (pedido do Wesley: "para eu não precisar usar o Waze"): a rota no próprio Jarvis, uma vez; depois vale o que
+        // estiver em Configurações
+        if (!p.contains("nav_default_jarvis")) {
+            p.edit().putString("nav_app", "jarvis").putString("nav_default_jarvis", "1").apply()
+        }
         // v44: até a v43 o app adivinhava como ler os fins de curso e errou (dizia "já está aberto" com o
         // portão fechado). Pelo registro de 11/12/2026, neste portão gate1_fca ligado = fechado, e o
         // sensor de aberto (gate1_fcf) nunca liga. Começa com essa leitura (e desfaz um "desligado"
@@ -310,10 +315,10 @@ class Config(ctx: Context) {
         get() = s("lights")
         set(v) = put("lights", v)
 
-    /** "maps" ou "waze" */
+    /** Onde a rota abre: "jarvis" (v130, o mapa daqui: [Navegador]), "waze" ou "maps". */
     var navApp: String
-        get() = s("nav_app", "waze")
-        set(v) = put("nav_app", if (v.lowercase().contains("waze")) "waze" else "maps")
+        get() = s("nav_app", "jarvis")
+        set(v) = put("nav_app", v.lowercase().let { if (it.contains("waze")) "waze" else if (it.contains("jarvis")) "jarvis" else "maps" })
 
     /** Número do WhatsApp do Jarvis, com país e DDD (ex.: 5500999998888). */
     var jarvisNumber: String
@@ -691,7 +696,7 @@ class Config(ctx: Context) {
 
     companion object {
         /** v112: a versão do esquema das preferências (as migrações de [migrate] rodam uma vez para cada uma). */
-        const val SCHEMA = "1"
+        const val SCHEMA = "2"
         /** "a casa", "a casa e o raio", "a casa, o raio e o PIN". */
         internal fun joinWhat(items: List<String>): String =
             if (items.size <= 1) items.joinToString("") else items.dropLast(1).joinToString(", ") + " e " + items.last()
@@ -742,7 +747,7 @@ class Config(ctx: Context) {
             "Índia" to "https://openapi.tuyain.com",
         )
 
-        val NAV_APPS = listOf("Waze" to "waze", "Google Maps" to "maps")
+        val NAV_APPS = listOf("Jarvis (a rota no mapa daqui)" to "jarvis", "Waze" to "waze", "Google Maps" to "maps")
 
         /** Valores de exemplo do config-exemplo.txt ("COLE-...", "DEVICE-ID-...", o número de exemplo). */
         private fun isPlaceholder(v: String): Boolean =

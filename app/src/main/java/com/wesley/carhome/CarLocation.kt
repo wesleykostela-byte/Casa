@@ -101,6 +101,11 @@ object CarLocation {
      */
     const val FAST_MS = 2_000L
     @Volatile private var fast = false
+    /** v130: com uma rota aberta no Jarvis ([Navegador]), uma posição por segundo, em qualquer distância de casa. */
+    @Volatile private var nav = false
+
+    /** O ritmo do GPS agora: o da distância de casa ([base]), ou mais rápido com a rota ou a plaquinha na tela. */
+    private fun ritmoDe(base: Long): Long = if (nav) minOf(base, NEAR_MS) else if (fast) minOf(base, FAST_MS) else base
 
     /** Perto de casa o GPS entrega a posição a cada segundo; longe, a cada 5 s. */
     const val NEAR_HOME_M = 1500f
@@ -210,6 +215,8 @@ object CarLocation {
         if (ageMs(l) < 60_000L) remember(l)
         // v79: a plaquinha de velocidade usa toda posição (ela mesma não faz nada sem a tela aparecendo)
         appCtx?.let { c -> try { Limite.onLocation(c, l) } catch (e: Exception) { } }
+        // v130: a rota aberta anda com toda posição
+        parte("posição para a rota") { Navegador.onLocation(l) }
         // v85: o lugar de agora (para a cidade na tela, a busca e o tempo) acompanha toda posição, com ou sem nome
         try { noteHere(l) } catch (e: Exception) { }
         // viagem (50 km ou mais de casa): as contas só a cada 10 minutos ou a cada hora
@@ -225,7 +232,7 @@ object CarLocation {
             try {
                 val base = rateFor(homeDistance(l), if (baseMs != 0L) baseMs else gpsMs)
                 baseMs = base
-                val want = if (fast) minOf(base, FAST_MS) else base
+                val want = ritmoDe(base)
                 if (tracking && gpsMs != 0L && want != gpsMs) setGpsRate(c, want)
             } catch (e: Exception) { }
         }
@@ -301,7 +308,7 @@ object CarLocation {
             if (tracking) return@post
             val base = rateFor(latest?.let { homeDistance(it) }, 0L)
             baseMs = base
-            val gps = if (fast) minOf(base, FAST_MS) else base
+            val gps = ritmoDe(base)
             var any = false
             // v85: com o carro desligado (GPS parado), só o passivo
             val wanted = if (paused) listOf(Triple(LocationManager.PASSIVE_PROVIDER, 0L, 0f)) else listOf(
@@ -331,7 +338,7 @@ object CarLocation {
             if (!tracking || paused || gpsMs != ms) return@post
             try {
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, tracker, Looper.getMainLooper())
-                Registro.i("localização", rateText(ms))
+                Registro.i("localização", if (nav) "rota aberta: GPS a cada segundo" else rateText(ms))
             } catch (e: Exception) {
                 Registro.w("localização", "não consegui trocar o ritmo do GPS: ${e.message}")
             }
@@ -345,9 +352,20 @@ object CarLocation {
     fun setFast(ctx: Context, on: Boolean) {
         if (fast == on) return
         fast = on
+        aplicaRitmo(ctx)
+    }
+
+    /** v130: a rota aberta (ou encerrada) no Jarvis: uma posição por segundo enquanto ela durar. */
+    fun setNav(ctx: Context, on: Boolean) {
+        if (nav == on) return
+        nav = on
+        if (on) startTracking(ctx)
+        aplicaRitmo(ctx)
+    }
+
+    private fun aplicaRitmo(ctx: Context) {
         if (!tracking || gpsMs == 0L) return
-        val base = if (baseMs != 0L) baseMs else FAR_MS
-        val want = if (on) minOf(base, FAST_MS) else base
+        val want = ritmoDe(if (baseMs != 0L) baseMs else FAR_MS)
         if (want != gpsMs) setGpsRate(ctx.applicationContext, want)
     }
 

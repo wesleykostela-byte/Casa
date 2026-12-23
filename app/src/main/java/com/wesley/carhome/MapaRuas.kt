@@ -130,6 +130,10 @@ object MapaRuas {
         val fluxos: List<FluxoCarro> = emptyList(),
         val nossa: Nossa? = null,
         val aviso: String? = null,
+        /** v130: a rota aberta no próprio Jarvis, vista do carro; null = sem rota (aí vale a [nossa] via). */
+        val rota: RotaNaVista? = null,
+        /** v130: as linhas com nome, quando vêm separadas das vias (o mapa aberto da rota). */
+        val nomeadas: List<ViaCarro> = vias,
     ) {
         /**
          * v110 (auditoria EST-05): as vias na ordem do desenho (as menores primeiro, as maiores por cima; na mesma classe, a
@@ -177,6 +181,9 @@ object MapaRuas {
         if (!aparecendo(ctx)) return
         posicao = doubleArrayOf(lat, lon)
         if (heading != null && kmh >= 4.0) rumo = heading
+        // v130: com uma rota aberta no Jarvis, as ruas vêm do mapa aberto ([MapaAberto]): nenhum pedido ao TomTom, que não
+        // deixa usar o mapa dele para guiar
+        if (Navegador.ativo) return
         val key = Config(ctx).tomtomKey
         if (key.isBlank() || key == mapaRecusado) return
         val h = rumo ?: return
@@ -321,8 +328,9 @@ object MapaRuas {
         "memória: ?"
     }
 
-    /** A vista para a tela agora (as ruas guardadas, vistas de onde o carro está). */
+    /** A vista para a tela agora (as ruas guardadas, vistas de onde o carro está); com uma rota aberta, a dela. */
     fun vista(ctx: Context): Vista {
+        if (Navegador.ativo) return Navegador.vista()
         val key = Config(ctx).tomtomKey
         if (key.isBlank()) return Vista(SEM_CHAVE)
         if (key == mapaRecusado) return Vista(MAPA_RECUSADO)
@@ -725,7 +733,9 @@ object MapaRuas {
     internal fun partes(k: Long) = Triple((k ushr 50).toInt(), ((k ushr 25) and 0x1FFFFFF).toInt(), (k and 0x1FFFFFF).toInt())
 
     /** Os pedaços que a vista de [lat], [lon] olhando para [heading] precisa, do mais perto do carro para o mais longe. */
-    internal fun pedacosDaVista(lat: Double, lon: Double, heading: Double, lado: Double = LADO_M): List<Long> {
+    internal fun pedacosDaVista(
+        lat: Double, lon: Double, heading: Double, lado: Double = LADO_M, zoom: Int = ZOOM, frente: Double = FRENTE_M, atras: Double = ATRAS_M,
+    ): List<Long> {
         val k = cos(Math.toRadians(lat))
         val cx = mercX(lon)
         val cy = mercY(lat)
@@ -736,20 +746,20 @@ object MapaRuas {
         var minY = Double.MAX_VALUE
         var maxX = -Double.MAX_VALUE
         var maxY = -Double.MAX_VALUE
-        val atrasLado = minOf(160.0, lado)
-        for ((x, z) in listOf(-lado to FRENTE_M, lado to FRENTE_M, -atrasLado to -ATRAS_M, atrasLado to -ATRAS_M)) {
+        val atrasLado = minOf(160.0 * atras / ATRAS_M, lado)
+        for ((x, z) in listOf(-lado to frente, lado to frente, -atrasLado to -atras, atrasLado to -atras)) {
             val e = x * ch + z * sh
             val n = -x * sh + z * ch
             val mx = cx + e / k
             val my = cy + n / k
             minX = minOf(minX, mx); minY = minOf(minY, my); maxX = maxOf(maxX, mx); maxY = maxOf(maxY, my)
         }
-        val s = tamanho(ZOOM)
+        val s = tamanho(zoom)
         val out = ArrayList<Pair<Long, Double>>()
-        for (tx in pedacoX(minX, ZOOM)..pedacoX(maxX, ZOOM)) for (ty in pedacoY(maxY, ZOOM)..pedacoY(minY, ZOOM)) {
+        for (tx in pedacoX(minX, zoom)..pedacoX(maxX, zoom)) for (ty in pedacoY(maxY, zoom)..pedacoY(minY, zoom)) {
             val mx = -MUNDO / 2 + (tx + 0.5) * s
             val my = MUNDO / 2 - (ty + 0.5) * s
-            out += chave(ZOOM, tx, ty) to hypot(mx - cx, my - cy)
+            out += chave(zoom, tx, ty) to hypot(mx - cx, my - cy)
         }
         return out.sortedBy { it.second }.map { it.first }
     }
@@ -832,8 +842,11 @@ object MapaRuas {
     /** Uma feição: o tipo (1 ponto, 2 linha, 3 área), as etiquetas e as linhas em coordenadas do pedaço (x0, y0, ...). */
     internal class Feicao(val tipo: Int, val tags: Map<String, Any?>, val linhas: List<IntArray>)
 
-    /** Lê um pedaço (aceita também o pedaço ainda em gzip). */
-    internal fun lerMvt(bytes: ByteArray): List<Camada> {
+    /**
+     * Lê um pedaço (aceita também o pedaço ainda em gzip). [so] (v130) = só as camadas com estes nomes: o mapa aberto traz
+     * também prédios, rios e lojas, que aqui não servem e são a maior parte do pedaço.
+     */
+    internal fun lerMvt(bytes: ByteArray, so: Set<String>? = null): List<Camada> {
         val data = if (bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
             GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
         } else bytes
@@ -841,9 +854,24 @@ object MapaRuas {
         val r = Pb(data, 0, data.size)
         while (r.mais()) {
             val tag = r.varint().toInt()
-            if (tag ushr 3 == 3 && tag and 7 == 2) out += camada(r.sub()) else r.pular(tag and 7)
+            if (tag ushr 3 == 3 && tag and 7 == 2) {
+                val c = r.sub()
+                if (so == null || nomeDa(c.copia()) in so) out += camada(c)
+            } else {
+                r.pular(tag and 7)
+            }
         }
         return out
+    }
+
+    /** O nome de uma camada, sem ler o resto dela. */
+    private fun nomeDa(r: Pb): String {
+        while (r.mais()) {
+            val tag = r.varint().toInt()
+            if (tag ushr 3 == 1 && tag and 7 == 2) return r.string()
+            r.pular(tag and 7)
+        }
+        return ""
     }
 
     private fun camada(r: Pb): Camada {
@@ -944,7 +972,7 @@ object MapaRuas {
 
     private fun zig(n: Int) = (n ushr 1) xor -(n and 1)
 
-    private fun mercDe(linha: IntArray, z: Int, tx: Int, ty: Int, extent: Int): DoubleArray {
+    internal fun mercDe(linha: IntArray, z: Int, tx: Int, ty: Int, extent: Int): DoubleArray {
         val s = tamanho(z)
         val x0 = -MUNDO / 2 + tx * s
         val y0 = MUNDO / 2 - ty * s
@@ -1030,6 +1058,9 @@ object MapaRuas {
     /** Um leitor de protobuf, só com o que o formato dos pedaços usa. */
     internal class Pb(private val b: ByteArray, private var pos: Int, private val end: Int) {
         fun mais() = pos < end
+
+        /** Outro leitor, do mesmo ponto. */
+        fun copia() = Pb(b, pos, end)
 
         fun varint(): Long {
             var r = 0L

@@ -82,6 +82,9 @@ internal object FalaRota {
     private fun na(nome: String): String =
         if (nome.substringBefore(' ').lowercase(Locale("pt", "BR")) in NO) "no" else "na"
 
+    /** "a" ou "o", para o nome da via ("a Rua Tal", "o Viaduto Tal"). */
+    fun artigo(nome: String): String = if (na(nome) == "no") "o" else "a"
+
     /** " na Rua Tal", " para a BR 364", ", sentido Centro"; vazio sem nome. */
     private fun para(x: Manobra, entra: Boolean): String {
         val nome = (x.rua ?: x.ref)?.let(::lido)
@@ -182,19 +185,19 @@ internal object FalaRota {
         return "%02d:%02d".format(Locale.US, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
     }
 
-    /** "19:42" como se fala: "19 horas e 42". Uma hora cheia: "19 horas"; "00:30": "meia-noite e 30". */
+    /** "19:42" como se fala: "19 e 42". Uma hora cheia: "19 horas"; "00:30": "meia-noite e 30". */
     fun horaFalada(hhmm: String): String {
         val h = hhmm.substringBefore(':').toIntOrNull() ?: return hhmm
         val m = hhmm.substringAfter(':').toIntOrNull() ?: return hhmm
-        val hs = when (h) { 0 -> "meia-noite"; 1 -> "1 hora"; 12 -> "meio-dia"; else -> "$h horas" }
-        return if (m == 0) hs else "$hs e $m"
+        val hs = when (h) { 0 -> "meia-noite"; 12 -> "meio-dia"; else -> "$h" }
+        return if (m > 0) "$hs e $m" else if (h == 0 || h == 12) hs else if (h == 1) "1 hora" else "$h horas"
     }
 
-    /** "às 19 horas e 42", "à 1 hora", "ao meio-dia". */
+    /** "às 19 e 42", "à 1 hora", "ao meio-dia". */
     fun asHoras(hhmm: String): String {
         val t = horaFalada(hhmm)
         return when {
-            t.startsWith("meia-noite") || t.startsWith("1 hora") -> "à $t"
+            t.startsWith("meia-noite") || t.startsWith("1 ") -> "à $t"
             t.startsWith("meio-dia") -> "ao $t"
             else -> "às $t"
         }
@@ -203,13 +206,13 @@ internal object FalaRota {
     /** O nome do destino para falar: a primeira parte ("Shopping Tal, Avenida Tal, Bairro" → "Shopping Tal"). */
     fun destino(nome: String): String = lido(nome.substringBefore(',').trim()).ifBlank { "o destino" }
 
-    /** O resumo de uma rota nova: "Rota para Shopping Tal: 12 quilômetros, uns 20 minutos, chegada às 19 horas e 42." */
+    /** O resumo de uma rota nova: "Rota para Shopping Tal: 12 quilômetros, cerca de 20 minutos, chegada às 19 e 42." */
     fun resumo(nome: String, m: Double, s: Double, agora: Long = System.currentTimeMillis()): String =
-        "Rota para ${destino(nome)}: ${distancia(m)}, uns ${tempo(s)}, chegada ${asHoras(chegada(s, agora))}."
+        "Rota para ${destino(nome)}: ${distancia(m)}, cerca de ${tempo(s)}, chegada ${asHoras(chegada(s, agora))}."
 
-    /** "Faltam 8 quilômetros, uns 12 minutos. Você chega às 19 horas e 42." */
+    /** "Faltam 8 quilômetros, cerca de 12 minutos. Você chega às 19 e 42." */
     fun falta(m: Double, s: Double, agora: Long = System.currentTimeMillis()): String {
         val d = distancia(m)
-        return "${if (d.startsWith("1 ")) "Falta" else "Faltam"} $d, uns ${tempo(s)}. Você chega ${asHoras(chegada(s, agora))}."
+        return "${if (d.startsWith("1 ")) "Falta" else "Faltam"} $d, cerca de ${tempo(s)}. Você chega ${asHoras(chegada(s, agora))}."
     }
 }

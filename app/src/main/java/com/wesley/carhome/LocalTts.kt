@@ -149,7 +149,59 @@ object LocalTts {
         GateFlash.SAY_JUST_DONE,
         "Estou sem internet para falar com o portão agora.",
         "Não consegui acionar o portão agora.",
-    )
+        // v130: os começos dos avisos da rota ("Em 300 metros,") e as viradas sem nome de rua
+    ) + FalaRota.GRAVADAS
+
+    // ---------- v130: a voz da rota, sem atraso ----------
+
+    /** Frases da rota geradas antes da hora (só na memória; as mais antigas saem). */
+    private val prontas = object : LinkedHashMap<String, Clip>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Clip>): Boolean = size > MAX_PRONTAS
+    }
+    private const val MAX_PRONTAS = 14
+    private val gerando = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Gera [textos] agora, em segundo plano, para tocarem na hora depois: a central leva 1 a 2 s para gerar uma frase, e uma
+     * virada não espera. Uma por vez: um pedido de fala entra entre elas.
+     */
+    fun deixarPronto(ctx: Context, textos: List<String>) {
+        val app = ctx.applicationContext
+        if (!Config(app).embeddedVoice || !installed(app)) return
+        for (t in textos) {
+            if (cached(app, t) != null || !gerando.add(t)) continue
+            genExec.execute {
+                try {
+                    if (cached(app, t) == null && ensure(app)) {
+                        val a = engine!!.generate(text = t, sid = 0, speed = SPEED)
+                        val clip = Clip(a.sampleRate, a.samples)
+                        if (t in FIXED) save(app, t, clip) else synchronized(prontas) { prontas[t] = clip }
+                    }
+                } catch (e: Throwable) {
+                    state = "A voz embutida falhou ao gerar: ${e.javaClass.simpleName}: ${e.message}"
+                } finally {
+                    gerando.remove(t)
+                }
+            }
+        }
+    }
+
+    /** Fala [partes] em seguida, na mesma faixa de som: as gravadas e as deixadas prontas tocam na hora. Não corta outra fala. */
+    fun speakParts(ctx: Context, partes: List<String>, onDone: () -> Unit) {
+        val app = ctx.applicationContext
+        val tem = partes.map { cached(app, it) }
+        if (tem.isNotEmpty() && tem.all { it != null }) {
+            val mine = epoch.get()
+            val queue = java.util.concurrent.LinkedBlockingQueue<Clip>()
+            tem.forEach { queue.put(it!!) }
+            queue.put(END_CLIP)
+            exec.execute { play(app, mine, queue, onDone, recorded = true) }
+            return
+        }
+        val st = stream(app, flush = false, onDone)
+        for (p in partes) st.add(p)
+        st.end()
+    }
 
     /** Fala o texto inteiro sem pausas entre as frases. */
     fun speak(ctx: Context, text: String, flush: Boolean, onDone: () -> Unit) {
@@ -321,7 +373,7 @@ object LocalTts {
 
     /** A frase fixa já gravada, ou null (frase que não é fixa, ou ainda não gravada). */
     internal fun cached(app: Context, text: String): Clip? {
-        if (text !in FIXED) return null
+        if (text !in FIXED) return synchronized(prontas) { prontas[text] }
         clips[text]?.let { return it }
         val f = cacheFile(app, text)
         if (!f.exists()) return null

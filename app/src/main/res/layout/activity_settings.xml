@@ -187,7 +187,7 @@
             android:text="Continuar ouvindo depois de cada resposta" />
 
         <TextView style="@style/Section" android:text="Rota" />
-        <TextView style="@style/Label" android:text="Aplicativo de navegação preferido" />
+        <TextView style="@style/Label" android:text="Onde a rota abre (peça &quot;me leva para...&quot;; no mapa dela tem um botão para continuar no Waze)" />
         <Spinner
             android:id="@+id/spNav"
             android:layout_width="match_parent"
@@ -663,7 +663,7 @@
         <CheckBox
             android:id="@+id/cbDepart"
             style="@style/Check"
-            android:text="Ao ligar o carro em casa, no horário abaixo: bom dia com a previsão do tempo, o resumo do dia pelo Jarvis do trabalho e a rota para o trabalho no Waze (uma vez por dia)" />
+            android:text="Ao ligar o carro em casa, no horário abaixo: bom dia com a previsão do tempo, o resumo do dia pelo Jarvis do trabalho e a rota para o trabalho (uma vez por dia)" />
         <TextView
             style="@style/Label"
             android:text="Horário: das ... às ..." />
@@ -704,7 +704,7 @@
         <CheckBox
             android:id="@+id/cbDepartRoute"
             style="@style/Check"
-            android:text="Perguntar se abro a rota para o trabalho no Waze e dizer o tempo de viagem" />
+            android:text="Perguntar se abro a rota para o trabalho e dizer o tempo de viagem" />
         <TextView
             style="@style/Label"
             android:text="Trabalho: endereço com a cidade, ou latitude, longitude (fica só no aparelho). Ou, estando lá, toque no botão ou diga &quot;salva o trabalho aqui&quot;." />

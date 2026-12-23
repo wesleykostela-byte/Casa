@@ -54,6 +54,8 @@ class EstradaData(
     val modoMapa: Boolean = false,
     /** v96: as ruas por perto e o trânsito ([MapaRuas]); null fora do modo mapa. */
     val mapa: MapaRuas.Vista? = null,
+    /** v130: a rota aberta no próprio Jarvis ([Navegador]); null = nenhuma. */
+    val rota: RotaTela? = null,
 )
 
 /** A viagem e o consumo real mudam devagar: a aba e o pop-up leem no máximo a cada 5 s (a leitura do carro vem a cada meio segundo). */
@@ -127,6 +129,7 @@ internal fun estradaNow(ctx: Context, withHome: Boolean = true): EstradaData {
         scene = CarLink.live?.takeIf { cfg.carEnabled && mono - it.gotAt < SCENE_MS }?.scene?.copy(speed = newest?.speed),
         modoMapa = cfg.estradaMapa,
         mapa = if (cfg.estradaMapa) MapaRuas.vista(app) else null,
+        rota = Navegador.tela,
     )
 }
 
@@ -202,6 +205,18 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
     /** v95: a setinha da curva (reaproveitada a cada desenho). */
     private val iconPath = Path()
 
+    /** v130: o cartão, a seta e os botões da rota aberta. */
+    private val rota = RotaArt(art)
+
+    /** v130: um toque na rota: [ROTA_FIM], [ROTA_WAZE], [ROTA_VOZ], [ROTA_REPETE] ou [ROTA_NOVA]. */
+    var onRota: ((Int) -> Unit)? = null
+
+    /** v130: o botão "Rota" do mapa, sem rota aberta (escolher para onde ir sem falar). */
+    private val btRota = RectF()
+
+    /** Para os testes: onde ficaram o cartão e os botões da rota. */
+    internal val rotaParaTeste: RotaArt get() = rota
+
     fun show(d: EstradaData) {
         data = d
         fixoSujo = true
@@ -217,6 +232,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             sb.append(", máxima ").append(limit).append(" pelo ").append(d.limitSource ?: "mapa")
             if (!d.stale && Limite.over(d.speed, limit)) sb.append(", acima da máxima")
         }
+        d.rota?.let { sb.append(", ").append(it.descreve()) }
         if (d.modoMapa) {
             // v95: o mapa
             val v = d.mapa
@@ -271,6 +287,8 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             } else if (!button2.isEmpty && e.x in button2.left - gapHalf..button2.right + slop && e.y in button2.top - slop..button2.bottom + slop) {
                 performClick()
                 onPainel?.invoke()
+            } else if (toqueNaRota(e.x, e.y)) {
+                performClick()
             } else if (!modoCarro.isEmpty && e.x in modoCarro.left - slop..modoCarro.right && e.y in modoCarro.top - slop..modoCarro.bottom + slop) {
                 performClick()
                 onModo?.invoke(false)
@@ -279,6 +297,22 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
                 onModo?.invoke(true)
             }
         }
+        return true
+    }
+
+    /** v130: o toque caiu na rota? (avisa quem ouve e devolve true) */
+    private fun toqueNaRota(x: Float, y: Float): Boolean {
+        val f = art.dp(3f)
+        fun dentro(b: RectF) = !b.isEmpty && x in b.left - f..b.right + f && y in b.top - f..b.bottom + f
+        val o = when {
+            data?.rota == null -> if (dentro(btRota)) ROTA_NOVA else return false
+            dentro(rota.btFim) -> ROTA_FIM
+            dentro(rota.btWaze) -> ROTA_WAZE
+            dentro(rota.btVoz) -> ROTA_VOZ
+            dentro(rota.cartao) -> ROTA_REPETE
+            else -> return false
+        }
+        onRota?.invoke(o)
         return true
     }
 
@@ -414,9 +448,18 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             val pneus = d.tyres.any { it != null }
             if (pneus) tyreBox(r) else tyreRect.setEmpty()
             cena.m3Evitar.set(tyreRect)
+            val t = d.rota
+            lugarDaRota(t, r, compacto = false)
+            if (t != null) cena.m3Velocidade.set(r.left + art.dp(14f), r.top + art.dp(14f), r.left + art.dp(172f), speedBlockBottom(d, r) + art.dp(4f))
             cena.drawMapa3D(c, r, d.mapa, s, now)
+            if (t != null) {
+                // a rota passa por trás da velocidade: um fundo, para o número não se perder nela
+                chip.style = Paint.Style.FILL
+                chip.color = MAP_CARD
+                c.drawRoundRect(cena.m3Velocidade, art.dp(12f), art.dp(12f), chip)
+            }
             speedOverlay(c, d, r)
-            mapOverlay(c, d, r)
+            if (t == null) mapOverlay(c, d, r) else rotaOverlay(c, d, r, t)
             if (pneus) tyreCard(c, d)
         } else {
             cena.draw(c, r, s, now, moving = !d.stale && d.speed != null)
@@ -424,6 +467,10 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
             laneWarning(c, s)
             speedOverlay(c, d, r)
             accOverlay(c, s, r)
+            // v130: no modo Carro, só o cartão (a barra ficaria em cima do carro)
+            tyreRect.setEmpty()
+            lugarDaRota(d.rota, r, compacto = true)
+            d.rota?.let { rota.desenhaCartao(c, it, compacto = true) }
         }
         modoToggle(c, d, r)
         c.restore()
@@ -431,6 +478,39 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         edge.strokeWidth = art.dp(1f)
         val e = edge.strokeWidth / 2
         c.drawRoundRect(r.left + e, r.top + e, r.right - e, r.bottom - e, rad, rad, edge)
+    }
+
+    // ---------- v130: a rota aberta no Jarvis ----------
+
+    /** Onde ficam o cartão da próxima manobra e a barra (vazios sem rota), marcados antes de desenhar o mapa. */
+    private fun lugarDaRota(t: RotaTela?, r: RectF, compacto: Boolean) {
+        rota.limpa()
+        if (t != null) {
+            // entre a velocidade e os pneus (ou, no modo Carro, o ACC)
+            val x0 = r.left + art.dp(184f)
+            val x1 = if (compacto) r.right - art.dp(210f) else if (tyreRect.isEmpty) r.right - art.dp(14f) else tyreRect.left - art.dp(12f)
+            rota.lugarDoCartao(t, x0, x1, r.top + art.dp(14f), compacto)
+            if (!compacto) rota.lugarDaBarra(t, r.left + art.dp(14f), modoEsquerda(r) - art.dp(10f), r.bottom - art.dp(12f))
+        }
+        cena.m3Cartao.set(rota.cartao)
+        cena.m3Barra.set(rota.barra)
+        cena.m3Velocidade.setEmpty()
+    }
+
+    /** Por cima do mapa com a rota: o cartão, a barra e o crédito do mapa aberto. */
+    private fun rotaOverlay(c: Canvas, d: EstradaData, r: RectF, t: RotaTela) {
+        d.mapa?.status?.let { statusCard(c, it, r) }
+        rota.desenhaCartao(c, t, compacto = false)
+        rota.desenhaBarra(c, t)
+        val size = art.dp(11f)
+        val y = rota.barra.top - art.dp(9f)
+        art.fit(CREDITO_ROTA, size, art.regular, r.width() * 0.44f)
+        val w = art.paint.measureText(CREDITO_ROTA)
+        val x = rota.barra.left + art.dp(6f)
+        chip.style = Paint.Style.FILL
+        chip.color = CREDITO_FUNDO
+        c.drawRoundRect(x - art.dp(6f), y - art.dp(12f), x + w + art.dp(6f), y + art.dp(4f), art.dp(5f), art.dp(5f), chip)
+        art.text(c, CREDITO_ROTA, x, y, size, art.muted, art.regular, maxW = r.width() * 0.44f)
     }
 
     // ---------- v95: o mapa ----------
@@ -453,15 +533,7 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         val v = d.mapa
         val status = v?.status ?: if (v == null) MapaRuas.BAIXANDO else null
         if (status != null) {
-            // entre a velocidade (em cima) e o carro (embaixo)
-            val size = art.dp(17f)
-            val w = r.width() * 0.72f
-            val y0 = r.top + r.height() * 0.50f
-            val box = RectF(r.centerX() - w / 2, y0, r.centerX() + w / 2, y0 + art.dp(50f))
-            chip.style = Paint.Style.FILL
-            chip.color = MAP_CARD
-            c.drawRoundRect(box, art.dp(10f), art.dp(10f), chip)
-            art.text(c, status, box.centerX(), box.centerY() + size * 0.36f, size, art.text, art.medium, Paint.Align.CENTER, w - art.dp(24f))
+            statusCard(c, status, r)
             return
         }
         // um ponto na beira da via onde começa cada trecho lento ou parado (quando ele aparece na tela)
@@ -522,6 +594,18 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         art.text(c, "ruas e trânsito: TomTom", x, y, size, art.muted, art.regular)
         // um recado pequeno em cima da legenda (sem o trânsito: a chave sem o Traffic API, sem internet)
         v?.aviso?.let { art.text(c, it, r.left + art.dp(22f), y - art.dp(22f), size, art.ambar, art.regular, maxW = r.width() * 0.62f) }
+    }
+
+    /** Um aviso no meio do mapa, entre a velocidade (em cima) e o carro (embaixo). */
+    private fun statusCard(c: Canvas, status: String, r: RectF) {
+        val size = art.dp(17f)
+        val w = r.width() * 0.72f
+        val y0 = r.top + r.height() * 0.50f
+        val box = RectF(r.centerX() - w / 2, y0, r.centerX() + w / 2, y0 + art.dp(50f))
+        chip.style = Paint.Style.FILL
+        chip.color = MAP_CARD
+        c.drawRoundRect(box, art.dp(10f), art.dp(10f), chip)
+        art.text(c, status, box.centerX(), box.centerY() + size * 0.36f, size, art.text, art.medium, Paint.Align.CENTER, w - art.dp(24f))
     }
 
     /** O texto da próxima mudança do trânsito à frente ("lento em 400 m"); null = livre ou sem dado. */
@@ -605,15 +689,21 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         )
     }
 
+    private fun modoLargura(texto: String): Float {
+        art.fit(texto, art.dp(17f), art.medium, 0f)
+        return art.paint.measureText(texto) + art.dp(36f)
+    }
+
+    /** v130: a beira esquerda do botão Carro/Mapa. */
+    private fun modoEsquerda(r: RectF): Float = r.right - art.dp(14f) - modoLargura("Carro") - modoLargura("Mapa") - art.dp(12f)
+
     /** v95: o botão Carro/Mapa, embaixo na direita da visão (o lado escolhido aceso). */
     private fun modoToggle(c: Canvas, d: EstradaData, r: RectF) {
         val h = art.dp(44f)
         val pad = art.dp(4f)
         val size = art.dp(17f)
-        art.fit("Carro", size, art.medium, 0f)
-        val w1 = art.paint.measureText("Carro") + art.dp(36f)
-        art.fit("Mapa", size, art.medium, 0f)
-        val w2 = art.paint.measureText("Mapa") + art.dp(36f)
+        val w1 = modoLargura("Carro")
+        val w2 = modoLargura("Mapa")
         val right = r.right - art.dp(14f)
         val bottom = r.bottom - art.dp(12f)
         val outer = RectF(right - w1 - w2 - 3 * pad, bottom - h - 2 * pad, right, bottom)
@@ -627,6 +717,14 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         c.drawRoundRect(on, art.dp(9f), art.dp(9f), chip)
         art.text(c, "Carro", modoCarro.centerX(), modoCarro.centerY() + size * 0.36f, size, if (d.modoMapa) art.muted else TOGGLE_INK, art.medium, Paint.Align.CENTER)
         art.text(c, "Mapa", modoMapa.centerX(), modoMapa.centerY() + size * 0.36f, size, if (d.modoMapa) TOGGLE_INK else art.muted, art.medium, Paint.Align.CENTER)
+        // v130: no mapa sem rota, o botão para começar uma, em cima do Carro/Mapa
+        btRota.setEmpty()
+        if (d.modoMapa && d.rota == null) {
+            btRota.set(outer.left, outer.top - art.dp(10f) - h - 2 * pad, outer.right, outer.top - art.dp(10f))
+            chip.color = MAP_CARD
+            c.drawRoundRect(btRota, art.dp(12f), art.dp(12f), chip)
+            art.text(c, "Nova rota", btRota.centerX(), btRota.centerY() + size * 0.36f, size, art.ciano, art.medium, Paint.Align.CENTER)
+        }
     }
 
     /** A velocidade em cima, na esquerda, e embaixo dela a plaquinha da máxima com de onde veio. */
@@ -931,6 +1029,15 @@ class EstradaView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) 
         /** v95: o fundo dos avisos por cima do mapa e do botão Carro/Mapa. */
         const val MAP_CARD = 0xE60A111E.toInt()
         const val TOGGLE_INK = 0xFF06222A.toInt()
+
+        /** v130: os toques na rota. */
+        const val ROTA_FIM = 1
+        const val ROTA_WAZE = 2
+        const val ROTA_VOZ = 3
+        const val ROTA_REPETE = 4
+        const val ROTA_NOVA = 5
+        internal const val CREDITO_ROTA = MapaAberto.CREDITO + " · rota: OSRM"
+        private const val CREDITO_FUNDO = 0x990A111E.toInt()
 
         /** O fundo dos números dos pneus em cima da estrada. */
         const val PILL = 0xD90A111E.toInt()

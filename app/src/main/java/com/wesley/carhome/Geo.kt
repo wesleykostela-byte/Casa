@@ -39,26 +39,43 @@ object Geo {
      */
     fun lookup(query: String, near: CarLocation.Here? = null): Place? {
         return try {
-            val state = hasState(query)
-            var url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=br" +
-                "&accept-language=pt-BR&q=" + URLEncoder.encode(query, "UTF-8")
-            if (near != null && !state) {
-                // caixa de ~1 grau (uns 110 km) em volta do carro: só dá preferência, não limita
-                url += "&viewbox=" + String.format(
-                    Locale.US, "%.4f,%.4f,%.4f,%.4f",
-                    near.lon - 0.5, near.lat + 0.5, near.lon + 0.5, near.lat - 0.5,
-                )
-            }
-            val req = Request.Builder().url(url).header("User-Agent", UA).build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val best = pick(parseSearch(resp.body?.string().orEmpty()), query) ?: return null
-                val name = best.display.split(",").map { it.trim() }
-                    .filter { it.isNotEmpty() }.take(3).joinToString(", ")
-                Place(best.lat, best.lon, name.ifBlank { query })
-            }
+            pick(ask(query, near) ?: return null, query)?.let { place(it, query) }
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** v130: os lugares achados, para escolher na tela (o primeiro é o que [lookup] usaria); null = sem resposta. */
+    fun search(query: String, near: CarLocation.Here? = null): List<Place>? = try {
+        ask(query, near)?.let { all ->
+            val first = pick(all, query)
+            (listOfNotNull(first) + all.filter { it !== first }).map { place(it, query) }
+                .distinctBy { "%.3f %.3f".format(Locale.US, it.lat, it.lon) }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun place(c: Cand, query: String): Place {
+        val name = c.display.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(3).joinToString(", ")
+        return Place(c.lat, c.lon, name.ifBlank { query })
+    }
+
+    /** Os resultados do Nominatim; null = ele não respondeu. */
+    private fun ask(query: String, near: CarLocation.Here?): List<Cand>? {
+        val state = hasState(query)
+        var url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=br" +
+            "&accept-language=pt-BR&q=" + URLEncoder.encode(query, "UTF-8")
+        if (near != null && !state) {
+            // caixa de ~1 grau (uns 110 km) em volta do carro: só dá preferência, não limita
+            url += "&viewbox=" + String.format(
+                Locale.US, "%.4f,%.4f,%.4f,%.4f",
+                near.lon - 0.5, near.lat + 0.5, near.lon + 0.5, near.lat - 0.5,
+            )
+        }
+        val req = Request.Builder().url(url).header("User-Agent", UA).build()
+        return http.newCall(req).execute().use { resp ->
+            if (resp.isSuccessful) parseSearch(resp.body?.string().orEmpty()) else null
         }
     }
 

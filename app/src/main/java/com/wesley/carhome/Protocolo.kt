@@ -12,7 +12,7 @@ import java.util.Locale
  *   pneus.
  * - "protocolo cidade": a janelinha pequena no lugar do pop-up, a vista do carro na aba Estrada, a música tocando e a
  *   bateria (quanto dá no elétrico).
- * - "protocolo casa": a rota para casa no Waze e se dá para chegar sem abastecer; o portão pergunta na chegada, como sempre.
+ * - "protocolo casa": a rota para casa (v130: no navegador escolhido) e se dá para chegar sem abastecer; o portão pergunta na chegada, como sempre.
  * A frase com "protocolo" é resolvida aqui, sem esperar o Claude; outras formas ("ativa o modo viagem") vão pela
  * ferramenta protocolo do Claude. Nada do carro é acionado (janelas, ar, portão): só telas, rota e música.
  */
@@ -60,8 +60,13 @@ object Protocolo {
         Registro.i("protocolo", "protocolo ${tipo.nome}" + (if (destino != null) " com destino" else ""))
         return when (tipo) {
             Tipo.VIAGEM -> {
-                val route = if (!destino.isNullOrBlank()) Brain.doNavigate(destino, "waze", false) else AbrirApp.open(app, "Waze", null)
+                // v130: com destino, a rota no navegador escolhido; no do Jarvis ela já abre em tela cheia (sem o pop-up por cima)
+                val route = if (!destino.isNullOrBlank()) Brain.doNavigate(destino, null, false) else AbrirApp.open(app, "Waze", null)
                 cfg.estradaMapa = true
+                if (Navegador.ativo) {
+                    Musica.run(app, "tocar")
+                    return "Protocolo viagem ativado. $route" + checkLine(app, tipo)
+                }
                 CarBubble.popup(app)
                 Musica.run(app, "tocar")
                 val opened = when {
@@ -81,9 +86,9 @@ object Protocolo {
             }
             Tipo.CASA -> {
                 if (cfg.home() == null) return "Para o protocolo casa eu preciso da casa salva em Configurações."
-                val route = Brain.doNavigate("casa", "waze", false)
-                val ok = route.startsWith("Navegação para casa") || route.startsWith("Rota para casa")
-                "Protocolo casa ativado: " + (if (ok) "rota para casa no Waze." else route) + checkLine(app, tipo) +
+                val route = Brain.doNavigate("casa", null, false)
+                val ok = route.startsWith("Navegação para casa") || (route.startsWith("Rota para casa") && !Navegador.ativo)
+                "Protocolo casa ativado: " + (if (ok) "rota para casa no Waze." else route.replaceFirstChar { it.lowercase() }) + checkLine(app, tipo) +
                     " Quando chegar, eu pergunto do portão."
             }
         }

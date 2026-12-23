@@ -13,6 +13,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 /**
@@ -277,10 +278,13 @@ internal class CenaArt(private val art: TelaArt) {
     private var pcy = 0.0
     private var psin = 0.0
     private var pcos = 0.0
+    /** v130: a altura e a distância da câmera (com a rota, ela se afasta para ver mais longe). */
+    private var camH = M3_HC
+    private var camB = M3_BC
 
-    private fun dep(z: Double) = maxOf(M3_HC * psin + (z + M3_BC) * pcos, 1.0)
+    private fun dep(z: Double) = maxOf(camH * psin + (z + camB) * pcos, 1.0)
     private fun px(x: Double, z: Double): Float = (pcx + pf * x / dep(z)).toFloat()
-    private fun py(z: Double): Float = (pcy - pf * (-M3_HC * pcos + (z + M3_BC) * psin) / dep(z)).toFloat()
+    private fun py(z: Double): Float = (pcy - pf * (-camH * pcos + (z + camB) * psin) / dep(z)).toFloat()
 
     // um pedaço de linha cortado entre a frente e o fundo da vista (reaproveitado a cada desenho)
     private var bx = DoubleArray(256)
@@ -475,6 +479,10 @@ internal class CenaArt(private val art: TelaArt) {
 
     /** Onde não pôr nomes de ruas (o cartão dos pneus, em cima na direita), marcado pela tela antes de desenhar. */
     internal val m3Evitar = RectF()
+    /** v130: o mesmo, para o cartão da próxima manobra, a barra e o fundo da velocidade (vazios sem rota aberta). */
+    internal val m3Cartao = RectF()
+    internal val m3Barra = RectF()
+    internal val m3Velocidade = RectF()
 
     /** Para os testes: quantas vezes a imagem do mapa foi desenhada. */
     internal var mapasDesenhados = 0
@@ -484,26 +492,34 @@ internal class CenaArt(private val art: TelaArt) {
     private fun desenharMapa3D(c: Canvas, r: RectF, v: MapaRuas.Vista?) {
         // a câmera: 70 m de altura, 120 m atrás do carro, olhando 46 graus para baixo; o carro a 81% da altura da vista
         val h = r.height()
+        // v130: com a rota aberta, a câmera se afasta ([RotaNaVista.escala]) e o carro fica um pouco mais para cima (a barra
+        // da rota fica embaixo)
+        val rota = v?.rota
+        val longe = rota?.escala ?: 1.0
+        camH = M3_HC * longe
+        camB = M3_BC * longe
         pf = M3_F * h / M3_REF_H
         psin = sin(Math.toRadians(M3_TH))
         pcos = cos(Math.toRadians(M3_TH))
-        val d0 = M3_HC * psin + M3_BC * pcos
-        val v0 = -M3_HC * pcos + M3_BC * psin
+        val d0 = camH * psin + camB * pcos
+        val v0 = -camH * pcos + camB * psin
         pcx = r.centerX().toDouble()
-        pcy = r.top + h * M3_YCAR + pf * v0 / d0
+        pcy = r.top + h * (if (rota != null) M3_YCAR_ROTA else M3_YCAR) + pf * v0 / d0
         val escala0 = pf / d0
         p.style = Paint.Style.FILL
         p.color = M3_GROUND
         c.drawRect(r, p)
-        val zMin = -MapaRuas.ATRAS_M
-        val zMax = MapaRuas.FRENTE_M + 100.0
+        val zMin = -MapaRuas.ATRAS_M * longe
+        val zMax = (MapaRuas.FRENTE_M + 100.0) * longe
+        // de longe, as ruas engrossam um pouco para não virarem fios
+        val grossa = longe.pow(0.6)
         // as ruas: as menores primeiro, as maiores por cima; depois o trânsito delas
         if (v != null) {
             // v110 (auditoria EST-05): numa passada só, na ordem já separada (as menores primeiro)
             for (w in v.paraDesenhar) {
                 val classe = w.classe
                 if (classe !in 0..4) continue
-                val half = M3_LARG[classe] / 2
+                val half = M3_LARG[classe] / 2 * grossa
                 pedacos(w.xs, w.zs, zMin, zMax) { fita(c, -half, half, M3_COR[classe]) }
             }
             for (f in v.fluxos) {
@@ -516,7 +532,8 @@ internal class CenaArt(private val art: TelaArt) {
         val carPx = r.width() * M3_CARRO
         val laneM = carPx / M3_CABE / escala0
         val nossa = v?.nossa
-        val maoUnica = nossa?.maoUnica ?: false
+        // v130: com a rota, o carro anda em cima da linha dela
+        val maoUnica = rota != null || nossa?.maoUnica ?: false
         val cxs: DoubleArray
         val czs: DoubleArray
         if (nossa != null && nossa.xs.size >= 2) {
@@ -545,7 +562,7 @@ internal class CenaArt(private val art: TelaArt) {
         val esq = if (maoUnica) -laneM / 2 else -laneM
         val dir = if (maoUnica) laneM / 2 else laneM
         val faixaDe = if (maoUnica) -laneM / 2 else 0.0
-        pedacos(cxs, czs, zMin, zMax) {
+        if (rota == null) pedacos(cxs, czs, zMin, zMax) {
             fita(c, esq, dir, M3_OUTRA)
             fita(c, faixaDe, dir, M3_NOSSA)
         }
@@ -573,7 +590,7 @@ internal class CenaArt(private val art: TelaArt) {
             }
         }
         // as bordas e a linha do meio da nossa via
-        pedacos(cxs, czs, zMin, zMax) {
+        if (rota != null) desenharRota(c, rota, art.dp(ROTA_DP) / escala0, zMin, zMax) else pedacos(cxs, czs, zMin, zMax) {
             linha(c, esq, EDGE, art.dp(1.5f), false)
             linha(c, dir, EDGE, art.dp(1.5f), false)
             if (!maoUnica) linha(c, 0.0, LINE and 0x00FFFFFF or 0x8C000000.toInt(), art.dp(2f), true)
@@ -617,9 +634,11 @@ internal class CenaArt(private val art: TelaArt) {
         m3Text.typeface = art.regular
         m3Text.textSize = size
         m3Text.textAlign = Paint.Align.CENTER
-        val ordem = v.vias.filter { it.nome != null && it.nome != nossa }.sortedBy { it.classe }
+        val ordem = v.nomeadas.filter { it.nome != null && it.nome != nossa }.sortedBy { it.classe }
+        // v130: com a câmera da rota, mais longe: cabem mais nomes
+        val longe = v.rota?.escala ?: 1.0
         for (w in ordem) {
-            if (pontos.size >= 4) break
+            if (pontos.size >= (if (v.rota != null) 6 else 4)) break
             val nome = w.nome ?: continue
             if (nome in feitos) continue
             // o ponto da rua mais perto do meio da tela, fora da nossa via (35 m para cada lado), entre 40 e 420 m à
@@ -628,6 +647,7 @@ internal class CenaArt(private val art: TelaArt) {
             var ax = 0f
             var ay = 0f
             var ang = 0f
+            val meio = m3Text.measureText(nome) / 2
             for (i in 0 until w.xs.size - 1) {
                 val sx = w.xs[i + 1] - w.xs[i]
                 val sz = w.zs[i + 1] - w.zs[i]
@@ -636,11 +656,11 @@ internal class CenaArt(private val art: TelaArt) {
                     val t = q / 20.0
                     val gx = w.xs[i] + t * sx
                     val gz = w.zs[i] + t * sz
-                    if (gz !in 40.0..420.0 || abs(gx) < 35.0) continue
+                    if (gz !in 40.0 * longe..420.0 * longe || abs(gx) < 35.0 * longe) continue
                     val mx = px(gx, gz)
                     val my = py(gz)
                     if (mx < r.left + r.width() * 0.06f || mx > r.right - r.width() * 0.06f) continue
-                    if (mx < r.left + r.width() * 0.36f && my < r.top + r.height() * 0.68f) continue
+                    if (v.rota == null && mx < r.left + r.width() * 0.36f && my < r.top + r.height() * 0.68f) continue
                     if (my < r.top + r.height() * 0.12f || my > r.bottom - r.height() * 0.18f) continue
                     if (!m3Evitar.isEmpty && mx in m3Evitar.left - art.dp(70f)..m3Evitar.right + art.dp(70f) &&
                         my in m3Evitar.top - art.dp(16f)..m3Evitar.bottom + art.dp(16f)) continue
@@ -656,6 +676,8 @@ internal class CenaArt(private val art: TelaArt) {
                     var a = Math.toDegrees(atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())).toFloat()
                     if (a > 90f) a -= 180f
                     if (a < -90f) a += 180f
+                    // v130: com a rota, o nome inteiro fora dos cartões e da faixa da rota
+                    if (v.rota != null && !livre(v.rota, gx, gz, mx, my, meio, a)) continue
                     best = d
                     ax = mx
                     ay = my
@@ -677,6 +699,144 @@ internal class CenaArt(private val art: TelaArt) {
             c.drawText(nome, ax, ay + size * 0.35f, m3Text)
             c.restore()
         }
+    }
+
+    /**
+     * v130: um nome de [meio] px para cada lado, no meio em ([x], [y]) e inclinado [graus], cabe sem encostar num cartão nem
+     * cair em cima da rota? ([gx], [gz] = o mesmo ponto no chão)
+     */
+    private fun livre(t: RotaNaVista, gx: Double, gz: Double, x: Float, y: Float, meio: Float, graus: Float): Boolean {
+        val a = Math.toRadians(graus.toDouble())
+        val hx = (abs(cos(a)) * meio).toFloat() + art.dp(6f)
+        val hy = (abs(sin(a)) * meio).toFloat() + art.dp(12f)
+        fun bate(b: RectF) = !b.isEmpty && x + hx > b.left && x - hx < b.right && y + hy > b.top && y - hy < b.bottom
+        if (bate(m3Cartao) || bate(m3Barra) || bate(m3Velocidade) || bate(m3Evitar)) return false
+        val folga = 14.0 * t.escala
+        for (i in 1 until t.xs.size) {
+            val ax = t.xs[i - 1]
+            val az = t.zs[i - 1]
+            val sx = t.xs[i] - ax
+            val sz = t.zs[i] - az
+            val l2 = sx * sx + sz * sz
+            if (l2 < 1e-6) continue
+            val q = (((gx - ax) * sx + (gz - az) * sz) / l2).coerceIn(0.0, 1.0)
+            if (hypot(ax + q * sx - gx, az + q * sz - gz) < folga) return false
+        }
+        return true
+    }
+
+    // ---------- v130: a rota no chão ----------
+
+    /** O caminho (o que falta forte, o que passou apagado), a seta branca na próxima manobra e o alfinete da chegada. */
+    private fun desenharRota(c: Canvas, t: RotaNaVista, larga: Double, zMin: Double, zMax: Double) {
+        faixa(c, t.feitoXs, t.feitoZs, larga / 2, ROTA_FEITA, zMin, zMax)
+        faixa(c, t.xs, t.zs, larga * 0.64, ROTA_BORDA, zMin, zMax)
+        faixa(c, t.xs, t.zs, larga / 2, ROTA_COR, zMin, zMax)
+        val sx = t.setaXs
+        val sz = t.setaZs
+        if (sx != null && sz != null && sx.size >= 2) seta(c, sx, sz, larga, zMin, zMax)
+        t.fim?.let { alfinete(c, it[0], it[1], zMin, zMax) }
+    }
+
+    /**
+     * Uma linha grossa no chão, sem falha nas dobras: um pedaço por trecho e uma bolinha em cada ponto, tudo num desenho só
+     * (a [fita] das ruas afina na esquina, e na rota isso aparece).
+     */
+    private fun faixa(c: Canvas, xs: DoubleArray, zs: DoubleArray, meia: Double, color: Int, zMin: Double, zMax: Double) {
+        if (xs.size < 2) return
+        m3Path.reset()
+        m3Path.fillType = Path.FillType.WINDING
+        pedacos(xs, zs, zMin, zMax) {
+            for (i in 0 until bn) {
+                bola(bx[i], bz[i], meia)
+                if (i > 0) tijolo(bx[i - 1], bz[i - 1], bx[i], bz[i], meia)
+            }
+        }
+        p.style = Paint.Style.FILL
+        p.color = color
+        c.drawPath(m3Path, p)
+    }
+
+    /** Um círculo no chão (na tela, uma elipse), no desenho atual. */
+    private fun bola(x: Double, z: Double, raio: Double) {
+        val cx = px(x, z)
+        val rx = (pf * raio / dep(z)).toFloat()
+        m3Path.addOval(cx - rx, py(z + raio), cx + rx, py(z - raio), Path.Direction.CW)
+    }
+
+    /** Um retângulo no chão de um ponto ao outro, sempre no mesmo sentido (no sentido contrário, abriria um buraco). */
+    private fun tijolo(x1: Double, z1: Double, x2: Double, z2: Double, meia: Double) {
+        val dx = x2 - x1
+        val dz = z2 - z1
+        val len = hypot(dx, dz)
+        if (len < 1e-3) return
+        val ox = dz / len * meia
+        val oz = -dx / len * meia
+        quatro(x1 + ox, z1 + oz, x2 + ox, z2 + oz, x2 - ox, z2 - oz, x1 - ox, z1 - oz)
+    }
+
+    private fun quatro(ax: Double, az: Double, bx: Double, bz: Double, cx: Double, cz: Double, dx: Double, dz: Double) {
+        val x = floatArrayOf(px(ax, az), px(bx, bz), px(cx, cz), px(dx, dz))
+        val y = floatArrayOf(py(az), py(bz), py(cz), py(dz))
+        var area = 0f
+        for (i in 0..3) {
+            val j = (i + 1) and 3
+            area += x[i] * y[j] - x[j] * y[i]
+        }
+        val ordem = if (area >= 0f) DIRETO else INVERSO
+        m3Path.moveTo(x[ordem[0]], y[ordem[0]])
+        for (i in 1..3) m3Path.lineTo(x[ordem[i]], y[ordem[i]])
+        m3Path.close()
+    }
+
+    /** A seta branca no chão, pelo caminho da manobra (a rota tem [larga] metros de largura). */
+    private fun seta(c: Canvas, xs: DoubleArray, zs: DoubleArray, larga: Double, zMin: Double, zMax: Double) {
+        val n = xs.size
+        // a ponta: na direção dos últimos metros, com o cabo parando antes dela
+        var j = n - 2
+        while (j > 0 && hypot(xs[n - 1] - xs[j], zs[n - 1] - zs[j]) < larga) j--
+        val dx = xs[n - 1] - xs[j]
+        val dz = zs[n - 1] - zs[j]
+        val len = hypot(dx, dz)
+        if (len < 1.0 || zs[n - 1] !in zMin..zMax) return
+        val ux = dx / len
+        val uz = dz / len
+        faixa(c, xs, zs, larga * 0.22, SETA_COR, zMin, zMax)
+        val bico = larga * 1.15
+        val aba = larga * 0.72
+        val tx = xs[n - 1] + ux * bico
+        val tz = zs[n - 1] + uz * bico
+        val bx0 = xs[n - 1] - ux * larga * 0.2
+        val bz0 = zs[n - 1] - uz * larga * 0.2
+        m3Path.reset()
+        m3Path.moveTo(px(tx, tz), py(tz))
+        m3Path.lineTo(px(bx0 + uz * aba, bz0 - ux * aba), py(bz0 - ux * aba))
+        m3Path.lineTo(px(bx0 - uz * aba, bz0 + ux * aba), py(bz0 + ux * aba))
+        m3Path.close()
+        p.color = SETA_COR
+        c.drawPath(m3Path, p)
+    }
+
+    /** O alfinete da chegada, em pé no fim da rota. */
+    private fun alfinete(c: Canvas, x: Double, z: Double, zMin: Double, zMax: Double) {
+        if (z !in zMin..zMax) return
+        val cx = px(x, z)
+        val by = py(z)
+        val alto = art.dp(38f)
+        val raio = art.dp(13f)
+        p.style = Paint.Style.FILL
+        p.color = SHADOW and 0x00FFFFFF or 0x66000000
+        c.drawOval(cx - raio * 0.7f, by - raio * 0.28f, cx + raio * 0.7f, by + raio * 0.28f, p)
+        m3Path.reset()
+        m3Path.moveTo(cx, by)
+        m3Path.lineTo(cx - raio * 0.86f, by - alto + raio * 0.5f)
+        m3Path.lineTo(cx + raio * 0.86f, by - alto + raio * 0.5f)
+        m3Path.close()
+        p.color = SETA_COR
+        c.drawPath(m3Path, p)
+        c.drawCircle(cx, by - alto, raio, p)
+        p.color = MAP_STOP
+        c.drawCircle(cx, by - alto, raio * 0.5f, p)
     }
 
     /** Uma faixa pintada no chão de [d1] a [d2] metros, com [wM] metros de largura, centrada em [m]. */
@@ -902,6 +1062,16 @@ internal class CenaArt(private val art: TelaArt) {
         const val M3_REF_H = 408f
         /** Onde fica o carro, na altura da vista. */
         const val M3_YCAR = 0.81f
+        /** v130: o mesmo com a rota aberta. */
+        const val M3_YCAR_ROTA = 0.74f
+        /** v130: a rota: a largura perto do carro (dp) e as cores (o que falta, a borda, o que passou, a seta da manobra). */
+        const val ROTA_DP = 30f
+        const val ROTA_COR = 0xFF3ED6EA.toInt()
+        const val ROTA_BORDA = 0xFF0B4A5A.toInt()
+        const val ROTA_FEITA = 0xFF3A5373.toInt()
+        const val SETA_COR = 0xFFF5FAFF.toInt()
+        private val DIRETO = intArrayOf(0, 1, 2, 3)
+        private val INVERSO = intArrayOf(3, 2, 1, 0)
         /** A largura do carro (fração da largura da vista) e quanto da faixa dele ele ocupa. */
         const val M3_CARRO = 0.064f
         const val M3_CABE = 0.82f
