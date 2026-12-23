@@ -349,10 +349,10 @@ class V130Test {
         var tentativas = 0
         Navegador.pede = { if ("project-osrm" in it) tentativas++; throw IOException("sem sinal") }
         repeat(120) { v.passo() }
-        assertTrue("tentou $tentativas vezes em 1 minuto", tentativas in 3..6)
+        assertTrue("tentou $tentativas vezes em 1 minuto", tentativas in 6..12)
         assertTrue(v.telas.last(), "Sem internet" in v.telas.last())
         Navegador.pede = { Cidade.responde(it) }
-        assertTrue(v.ate(80) { Navegador.ondeDeTeste() == Guia.Onde.NA_ROTA })
+        assertTrue("refaz em até 7 s", v.ate(14) { Navegador.ondeDeTeste() == Guia.Onde.NA_ROTA })
     }
 
     @Test

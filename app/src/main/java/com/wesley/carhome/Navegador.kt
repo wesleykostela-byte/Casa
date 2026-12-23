@@ -266,7 +266,7 @@ object Navegador {
         curso = c
         MapaAberto.prepara(c.app, c.rota, 0.0)
         c.baixadoAte = MapaAberto.TRECHO_M
-        LocalTts.deixarPronto(c.app, listOf(FalaRota.REFAZENDO) + c.guia.aSeguir())
+        LocalTts.deixarPronto(c.app, c.guia.aSeguir() + FalaRota.REFAZENDO)
         c.prontaPara = c.guia.prox
         CarLocation.setNav(c.app, true)
         passos?.cancel(false)
@@ -427,7 +427,9 @@ object Navegador {
         val now = SystemClock.elapsedRealtime()
         val rota = r.rota
         if (rota == null) {
-            c.tentarEm = now + ESPERAS[minOf(c.falhas, ESPERAS.size - 1)]
+            // sem internet o pedido nem sai do carro: tenta de novo mais cedo do que quando é o serviço que não responde
+            val espera = ESPERAS[minOf(c.falhas, ESPERAS.size - 1)]
+            c.tentarEm = now + if (r.falha == Falha.SEM_NET) minOf(espera, SEM_NET_MS) else espera
             c.falhas++
             if (c.falhas == 1) Registro.w(TAG, "não refiz a rota: ${r.falha} em ${r.ms} ms; continuo tentando")
             if (r.falha == Falha.SEM_NET && !c.semNet && c.guia.onde == Guia.Onde.FORA) {
@@ -864,6 +866,7 @@ object Navegador {
     private const val SEM_GPS_AVISO_MS = 12_000L
     /** A espera depois de cada falha ao refazer (a regra do serviço é de no máximo um pedido por segundo). */
     private val ESPERAS = longArrayOf(3_000L, 6_000L, 12_000L, 20_000L, 30_000L)
+    private const val SEM_NET_MS = 6_000L
 
     // ---------- para os testes ----------
 

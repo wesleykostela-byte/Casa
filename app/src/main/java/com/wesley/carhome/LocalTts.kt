@@ -159,30 +159,41 @@ object LocalTts {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Clip>): Boolean = size > MAX_PRONTAS
     }
     private const val MAX_PRONTAS = 14
-    private val gerando = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** O que falta gerar para a rota, do mais urgente para o menos. */
+    private val aFazer = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    private val fazendo = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Gera [textos] agora, em segundo plano, para tocarem na hora depois: a central leva 1 a 2 s para gerar uma frase, e uma
-     * virada não espera. Uma por vez: um pedido de fala entra entre elas.
+     * virada não espera. Cada pedido troca a lista do anterior (o carro já passou daquelas viradas).
      */
     fun deixarPronto(ctx: Context, textos: List<String>) {
         val app = ctx.applicationContext
         if (!Config(app).embeddedVoice || !installed(app)) return
-        for (t in textos) {
-            if (cached(app, t) != null || !gerando.add(t)) continue
-            genExec.execute {
-                try {
-                    if (cached(app, t) == null && ensure(app)) {
-                        val a = engine!!.generate(text = t, sid = 0, speed = SPEED)
-                        val clip = Clip(a.sampleRate, a.samples)
-                        if (t in FIXED) save(app, t, clip) else synchronized(prontas) { prontas[t] = clip }
-                    }
-                } catch (e: Throwable) {
-                    state = "A voz embutida falhou ao gerar: ${e.javaClass.simpleName}: ${e.message}"
-                } finally {
-                    gerando.remove(t)
-                }
+        aFazer.clear()
+        aFazer.addAll(textos.filter { cached(app, it) == null })
+        if (aFazer.isNotEmpty() && fazendo.compareAndSet(false, true)) genExec.execute { umaPronta(app) }
+    }
+
+    /** Gera uma e volta para o fim da fila da voz: uma fala pedida enquanto isso passa na frente das que faltam. */
+    private fun umaPronta(app: Context) {
+        val t = aFazer.poll()
+        if (t == null) {
+            fazendo.set(false)
+            // chegou mais uma lista bem nesta hora
+            if (aFazer.isNotEmpty() && fazendo.compareAndSet(false, true)) genExec.execute { umaPronta(app) }
+            return
+        }
+        try {
+            if (cached(app, t) == null && ensure(app)) {
+                val a = engine!!.generate(text = t, sid = 0, speed = SPEED)
+                val clip = Clip(a.sampleRate, a.samples)
+                if (t in FIXED) save(app, t, clip) else synchronized(prontas) { prontas[t] = clip }
             }
+        } catch (e: Throwable) {
+            state = "A voz embutida falhou ao gerar: ${e.javaClass.simpleName}: ${e.message}"
+        } finally {
+            genExec.execute { umaPronta(app) }
         }
     }
 
