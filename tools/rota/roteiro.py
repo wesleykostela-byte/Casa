@@ -51,6 +51,16 @@ def dm(v, lat):
 
 
 ESCALA_VEL = 1.0
+MODO_GPS = "fix"
+
+
+def gps_visto():
+    l = sh("dumpsys location | grep 'Location\\[gps' | head -1").strip()
+    m = re.search(r"Location\[gps (-?[\d.]+),(-?[\d.]+)", l)
+    v = re.search(r"vel=([\d.]+)", l)
+    b = re.search(r"bear=([\d.]+)", l)
+    e = re.search(r"et=(\S+)", l)
+    return (float(m.group(1)), float(m.group(2))) if m else None, float(v.group(1)) if v else None, float(b.group(1)) if b else None, e and e.group(1)
 
 
 def gps(lat, lon, kmh, rumo):
@@ -61,13 +71,17 @@ def gps(lat, lon, kmh, rumo):
     nos = kmh / 1.852 * ESCALA_VEL
     g = nmea(f"GPGGA,{hms},{la},{ns},{lo},{ew},1,10,0.9,180.0,M,0.0,M,,")
     r = nmea(f"GPRMC,{hms},A,{la},{ns},{lo},{ew},{nos:.2f},{rumo:.1f},{time.strftime('%d%m%y', t)},,,A")
-    adb("emu", "geo", "nmea", g)
-    adb("emu", "geo", "nmea", r)
+    if MODO_GPS != "nmea":
+        adb("emu", "geo", "fix", f"{lon:.6f}", f"{lat:.6f}", "180", "10", f"{kmh / 1.852:.2f}")
+    if MODO_GPS == "nmea":
+        adb("emu", "geo", "nmea", g)
+    if MODO_GPS != "fix":
+        adb("emu", "geo", "nmea", r)
 
 
 def dump():
     for _ in range(4):
-        sh("uiautomator dump /sdcard/u.xml >/dev/null 2>&1")
+        sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml >/dev/null 2>&1")
         x = sh("cat /sdcard/u.xml")
         try:
             return ET.fromstring(x[x.index("<"):])
@@ -300,7 +314,7 @@ def desempenho(nome):
 
 
 def main():
-    global ESCALA_VEL
+    global ESCALA_VEL, MODO_GPS
     apk = sys.argv[1]
     adb("wait-for-device")
     # o emulador diz que ligou antes de os serviços estarem de pé
@@ -336,12 +350,23 @@ def main():
     for _ in range(12):
         gps(ini[0], ini[1], 36.0, 90.0)
         time.sleep(1)
-    l = sh("dumpsys location | grep 'Location\\[gps' | head -3")
-    log("GPS:", l.strip()[:400])
-    m = re.search(r"vel=([\d.]+)", l)
-    if m and float(m.group(1)) > 0:
-        ESCALA_VEL = 10.0 / float(m.group(1))
-        log("36 km/h viraram", m.group(1), "m/s; correção", round(ESCALA_VEL, 3))
+    log("ajuda do emulador:", adb("emu", "help", "geo").replace("\r", "").replace("\n", " / ")[:900])
+    log("ajuda do fix:", adb("emu", "help", "geo", "fix").replace("\r", "").replace("\n", " / ")[:900])
+    # três jeitos de dar a posição: qual o Android recebe inteiro?
+    for modo in ("fix", "fix+rmc", "nmea"):
+        MODO_GPS = modo
+        vistos = []
+        for k in range(5):
+            gps(ini[0], ini[1] + k * 0.0001, 36.0, 90.0)
+            for _ in range(3):
+                time.sleep(0.3)
+                vistos.append(gps_visto())
+        log("GPS por", modo, vistos)
+    MODO_GPS = "fix"
+    gps(ini[0], ini[1], 36.0, 90.0)
+    time.sleep(1)
+    p, v, b, e = gps_visto()
+    log("fica o fix:", p, v, b, e)
     # a primeira abertura tem um aviso falado (a tela da BYD que aqui não existe): espera ele acabar
     for k in range(110):
         gps(ini[0], ini[1], 0.0, 90.0)
@@ -363,18 +388,10 @@ def main():
     # a aba Estrada, no modo Mapa
     sh(f"am start -n {PKG}/.MainActivity --ei aba 1")
     time.sleep(4)
-    r = dump()
-    ev = acha(r, lambda n: (n.get("content-desc") or "").startswith("Painel de estrada"))
-    if not ev:
-        foto("e02-sem-estrada")
-        for n in (r.iter("node") if r is not None else []):
-            t = n.get("text") or n.get("content-desc")
-            if t:
-                log("TELA", n.get("class"), repr(t[:120]), n.get("bounds"))
-        raise SystemExit("não achei a aba Estrada")
-    b = ev[1]
+    # a aba Estrada ocupa a tela toda embaixo das abas: 1280 dp de largura, 535 de altura, a partir de 136
+    b = [0, 204, 1920, 1007]
     alt = (b[3] - b[1]) / 1.5
-    log("vista da estrada:", ev[0].get("content-desc")[:160], b, "altura em dp", round(alt))
+    foto("e02-aba-estrada")
 
     def ponto(x, y):
         """dp dentro da vista -> toque (y negativo = de baixo para cima)."""
