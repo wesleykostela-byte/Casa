@@ -10,6 +10,8 @@ object Visao {
     @Volatile var vendo = false
     @Volatile var quadrosPorSegundo = 0f
     @Volatile var motor = ""
+    /** v18: quanto o vídeo do vigia está atrás do que a câmera já mandou, em ms (-1 = o motor não diz). */
+    @Volatile var atrasoMs = -1L
     @Volatile var ultimoMovimento = 0L
 
     /** O último evento guardado ("14:12 Entregador com pacote"). */

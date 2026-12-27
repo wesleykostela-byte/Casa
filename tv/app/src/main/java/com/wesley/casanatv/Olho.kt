@@ -49,6 +49,7 @@ class Olho(private val app: Context, private val cameras: Cameras) {
     private var ultimoMov = 0L
     private var ultimaCandidata = 0L
     private var esperaAte = 0L
+    private val reaberturas = ArrayList<Long>()
 
     fun ligar() {
         if (ligado) return
@@ -107,6 +108,20 @@ class Olho(private val app: Context, private val cameras: Cameras) {
         }
         if (agora - qq.ultimoQuadro > 20_000L) {
             falhar("a imagem da câmera parou")
+            return
+        }
+        // v18: o vídeo em dia com a câmera: acelera para gastar a sobra (não perde imagem); reabrir é o último recurso
+        val atraso = qq.acertarRitmo()
+        Visao.atrasoMs = atraso ?: -1L
+        if (atraso != null && Ritmo.reabrir(atraso, emMovimento = inicio != 0L)) {
+            reabrirPorAtraso(agora, atraso)
+            return
+        }
+        // o VLC não diz o atraso: de 6 em 6 horas, com a garagem parada há 5 min e ninguém olhando o site, começa o vídeo de novo
+        // (uns 3 s sem imagem; o VLC acerta o relógio pelo da câmera, isto é só uma garantia)
+        if (atraso == null && agora - abertoEm > ROTINA_MS && inicio == 0L && agora - ultimoMov > 5 * 60_000L && !cameras.agoraPedido()) {
+            fechar("reabrindo o vídeo (rotina)")
+            proximaTentativa = agora + 1_000L
             return
         }
         if (qq.quadros == vistos) return
@@ -262,7 +277,21 @@ class Olho(private val app: Context, private val cameras: Cameras) {
         } catch (e: Throwable) { }
         Visao.vendo = false
         Visao.quadrosPorSegundo = 0f
+        Visao.atrasoMs = -1L
         if (motivo.isNotBlank()) Visao.estado = motivo
+    }
+
+    /** v18: o vídeo ficou para trás: começa de novo. Se nem assim fica em dia (3 vezes em 10 min), conta como falha. */
+    private fun reabrirPorAtraso(agora: Long, atraso: Long) {
+        reaberturas.removeAll { agora - it > 10 * 60_000L }
+        reaberturas += agora
+        if (reaberturas.size >= 3) {
+            reaberturas.clear()
+            falhar("o vídeo fica atrasado mesmo reaberto (${atraso / 1000} s)")
+            return
+        }
+        fechar("reabrindo o vídeo: estava ${atraso / 1000} s atrasado")
+        proximaTentativa = agora + 1_000L
     }
 
     private fun falhar(motivo: String) {
@@ -282,6 +311,8 @@ class Olho(private val app: Context, private val cameras: Cameras) {
         private const val PL = 256
         private const val FOTO_L = 640
         private const val AGORA_MS = 5_000L
+        /** v18: com o VLC, de quanto em quanto tempo o vídeo recomeça. */
+        private const val ROTINA_MS = 6 * 60 * 60_000L
         /**
          * As fotos do movimento: uma a cada 0,8 s nos primeiros 12 s (a lente de baixo leva uns segundos para virar) e, v15, uma
          * a cada 2,5 s até o fim.

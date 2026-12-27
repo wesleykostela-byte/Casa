@@ -93,3 +93,37 @@ jobs:
               for i in range(0, len(s), 4000): print(s[i:i + 4000])
               print('===== FIM')
           PY
+
+  # v18: o vídeo do vigia em dia com a câmera: o ExoPlayer de verdade, num Android, contra uma câmera de mentira "adiantada"
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Compilar
+        run: ./gradlew -p tv :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --console=plain
+      - name: Liberar o KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          profile: tv_1080p
+          cores: 4
+          ram-size: 3072M
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash -c "./gradlew -p tv :app:connectedDebugAndroidTest --no-daemon --console=plain; r=\$?; echo ===== MEDIDAS; adb logcat -d -s VideoEmDia:I | tail -20; echo ===== FIM; exit \$r"
+

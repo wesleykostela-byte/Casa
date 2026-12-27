@@ -19,6 +19,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -74,6 +75,7 @@ class Quadros(
     private var janelaCerta = false
 
     private var exo: ExoPlayer? = null
+    private var ritmo = 1f
     private var lib: LibVLC? = null
     private var vlc: MediaPlayer? = null
 
@@ -85,6 +87,24 @@ class Quadros(
     fun parar() {
         soltarPlayer()
         soltarGl()
+    }
+
+    /**
+     * v18: quanto vídeo já chegou da câmera e ainda não foi mostrado, em milissegundos: é o quanto a imagem está atrasada.
+     * null = este motor não diz (o VLC acerta o próprio relógio pelo da câmera e joga fora o que chega tarde).
+     */
+    fun atrasoMs(): Long? = exo?.totalBufferedDuration
+
+    /** v18: acelera o vídeo enquanto houver sobra (ver [Ritmo]) e devolve o atraso. Chamado pelo vigia a cada passo. */
+    fun acertarRitmo(): Long? {
+        val p = exo ?: return null
+        val atraso = p.totalBufferedDuration
+        val v = Ritmo.velocidade(atraso, ritmo)
+        if (v != ritmo) {
+            ritmo = v
+            p.setPlaybackSpeed(v)
+        }
+        return atraso
     }
 
     // ---------- OpenGL ----------
@@ -289,7 +309,10 @@ class Quadros(
             MediaCodecSelector.DEFAULT.getDecoderInfos(tipo, seguro, tunel).sortedBy { if (it.softwareOnly) 0 else 1 }
         }
         val fabrica = DefaultRenderersFactory(ctx).setMediaCodecSelector(seletor).setEnableDecoderFallback(true)
-        val p = ExoPlayer.Builder(ctx, fabrica).setLooper(h.looper).build()
+        // v18: começa a tocar com meio segundo guardado (o padrão, 2,5 s e 5 s depois de uma falha, já nasce atrasado)
+        val carga = DefaultLoadControl.Builder().setBufferDurationsMs(2_000, 10_000, 500, 1_000).build()
+        val p = ExoPlayer.Builder(ctx, fabrica).setLooper(h.looper).setLoadControl(carga).build()
+        ritmo = 1f
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
         p.volume = 0f
         p.setVideoSurface(superficie)

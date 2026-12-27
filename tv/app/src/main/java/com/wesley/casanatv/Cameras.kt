@@ -167,11 +167,14 @@ class Cameras(private val app: Context) {
             return
         }
         agoraOcupado = true
+        // v18: junto com a foto vai o quanto o vídeo estava atrasado quando ela foi tirada (o site não chama de "agora" o que não é)
+        val atraso = Visao.atrasoMs
         try {
             agoraExec.execute {
                 try {
                     val j = jpegDe(b, 70)
                     val o = JSONObject().put("t", System.currentTimeMillis()).put("img", b64(j)).put("w", b.width).put("h", b.height)
+                    if (atraso >= 0L) o.put("atraso", atraso)
                     banco.put("agora", o.toString())
                     Visao.nuvem = ""
                 } catch (e: Exception) {
@@ -967,6 +970,7 @@ class Cameras(private val app: Context) {
             .put("vendo", Visao.vendo)
             .put("qps", Math.round(Visao.quadrosPorSegundo * 10f) / 10.0)
             .put("motor", Visao.motor)
+            .put("atraso", Visao.atrasoMs)
             .put("claude", when {
                 aj.claudeChave.isBlank() -> "falta a chave"
                 Visao.claude.isNotBlank() -> Visao.claude

@@ -415,7 +415,7 @@ function atualizarStatus() {
 function cartaoAgora() {
   return `<section class="cartao agora" aria-label="Agora">
         <div class="foto-agora" id="foto-agora">
-          <span class="selo"><i></i>AGORA</span>
+          <span class="selo" id="agora-selo"><i></i><b>AGORA</b></span>
           <div class="sem-foto" id="agora-texto">${esc(textoSemFoto())}</div>
           <img id="agora-img" alt="Foto de agora da garagem" hidden>
         </div>
@@ -431,7 +431,15 @@ function ouvirAgora(depois) {
   pulsoAgora = setInterval(() => { pedir(); atualizarAgora(); depois?.(); }, 15000);
 }
 
-function fotoAtual() { return S.agora?.img && Date.now() - (S.agora.t || 0) <= 40000; }
+/** O vídeo do vigia ficou para trás na TV (a TV manda o atraso junto com a foto): a imagem não é de agora. */
+const ATRASADA_MS = 10000;
+function atrasoDaFoto(a) { return a && Number(a.atraso) >= ATRASADA_MS ? Number(a.atraso) : 0; }
+function duracao(ms) {
+  const s = Math.round(ms / 1000);
+  return s < 90 ? s + ' s' : Math.round(s / 60) + ' min';
+}
+
+function fotoAtual() { return S.agora?.img && Date.now() - (S.agora.t || 0) <= 40000 && !atrasoDaFoto(S.agora); }
 
 // ---------- Portão ----------
 
@@ -562,10 +570,18 @@ function atualizarAgora() {
     img.hidden = false;
     txt.hidden = true;
     const velha = Date.now() - (a.t || 0) > 40000;
+    const atraso = velha ? 0 : atrasoDaFoto(a);
     img.classList.toggle('velha', velha);
+    const selo = document.getElementById('agora-selo');
+    if (selo) {
+      selo.classList.toggle('atrasada', !!atraso);
+      selo.querySelector('b').textContent = atraso ? 'HÁ ' + duracao(atraso).toUpperCase() : 'AGORA';
+    }
     leg.textContent = velha
       ? 'Foto de ' + quando(a.t).replace(/^Hoje/, 'hoje').replace(/^Ontem/, 'ontem') + ' · ' + textoSemFoto()
-      : 'Atualiza a cada 5 s enquanto a tela está aberta · ' + hhmmss(a.t);
+      : atraso
+        ? 'Esta imagem é de ' + duracao(atraso) + ' atrás: o vídeo da câmera atrasou na TV, que já está se acertando.'
+        : 'Atualiza a cada 5 s enquanto a tela está aberta · ' + hhmmss(a.t);
   } else {
     img.hidden = true;
     txt.hidden = false;
@@ -1161,7 +1177,8 @@ function atualizarAjustesUso() {
   }
   if (chip) chip.innerHTML = online ? '<span class="chip verde"><i></i>Online</span>' : '<span class="chip laranja"><i></i>Offline</span>';
   const rod = document.getElementById('rodape');
-  if (rod && S.status) rod.textContent = `App da TV v${st.versao || '?'} · último sinal ${haQuanto(st.vigia || 0)}` + (st.qps ? ` · ${String(st.qps).replace('.', ',')} imagens/s` : '');
+  if (rod && S.status) rod.textContent = `App da TV v${st.versao || '?'} · último sinal ${haQuanto(st.vigia || 0)}` + (st.qps ? ` · ${String(st.qps).replace('.', ',')} imagens/s` : '') +
+    (st.vendo && st.motor ? ` · ${st.motor}` : '') + (st.vendo && Number(st.atraso) >= 2000 ? ` · vídeo ${duracao(Number(st.atraso))} atrasado` : '');
 }
 
 // ---------- avisos no celular (Web Push, pelo navegador) ----------

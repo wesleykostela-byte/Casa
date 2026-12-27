@@ -1016,7 +1016,9 @@ class MainActivity : Activity() {
         val partes = ArrayList<String>()
         partes += "Site das câmeras: " + when {
             !aj.olhoLigado -> "vigia desligado"
-            Visao.vendo -> "vigiando" + (if (Visao.quadrosPorSegundo > 0f) " (${String.format(ptBR, "%.1f", Visao.quadrosPorSegundo)} imagens/s, ${Visao.motor})" else "")
+            Visao.vendo -> "vigiando" + (if (Visao.quadrosPorSegundo > 0f) " (${String.format(ptBR, "%.1f", Visao.quadrosPorSegundo)} imagens/s, ${Visao.motor})" else "") +
+                // v18: o vídeo atrasado aparece aqui também
+                (if (Visao.atrasoMs >= 2_000L) ", vídeo ${Visao.atrasoMs / 1000} s atrasado" else "")
             else -> Visao.estado
         }
         if (Visao.ultimoEvento.isNotBlank()) partes += "último: ${Visao.ultimoEvento}"

@@ -65,6 +65,9 @@ h1 { margin: 4px 0 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size
 .foto-agora img.velha { opacity: .45; }
 .selo { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px; background: rgba(13,17,23,.85); font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--texto); z-index: 1; }
 .selo i { width: 8px; height: 8px; border-radius: 50%; background: var(--laranja); }
+.selo b { font-weight: 700; }
+.selo.atrasada { background: var(--laranja); color: #0d1117; }
+.selo.atrasada i { background: #0d1117; }
 .legenda { padding: 10px 4px 2px; font-size: 13px; color: var(--suave); }
 
 .resumo { padding: 16px; }

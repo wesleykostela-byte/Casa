@@ -19,6 +19,8 @@ android {
         versionName = versao
         // o Fire TV Stick 4K roda apps de 32 e de 64 bits: as duas, para a câmera funcionar em qualquer um
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        // v18: o teste do vídeo em dia roda com o ExoPlayer de verdade, num Android (verificar-tv.yml)
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // a mesma chave fixa dos outros apps: cada APK novo instala por cima do anterior, sem perder a configuração
@@ -72,4 +74,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // v11: o JSON de verdade nos testes do pedido ao Claude (o do Android, no computador, é só um molde vazio)
     testImplementation("org.json:json:20240303")
+    // v18: o teste dentro do Android (emulador)
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
