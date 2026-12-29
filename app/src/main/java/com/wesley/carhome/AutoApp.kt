@@ -58,7 +58,7 @@ object AutoApp {
         }
         busy = true
         // v86: uma tela que a BYD abre sozinha (câmera) não é "a tela de antes": com o carro andando, volta para a tela
-        // inicial (em 13 e 14/12 o Jarvis voltaria para com.byd.avc depois do CamSam)
+        // inicial (em 13 e 14/12 o Jarvis voltaria para com.byd.avc depois do CamSam). v131: nem a de inicialização automática
         val prev = front?.takeUnless { transientScreen(it) }
         val back = when (prev) {
             null -> "a tela inicial"
@@ -71,10 +71,16 @@ object AutoApp {
         }, SHOW_MS)
     }
 
-    /** Telas de câmera e de visão do carro, que somem sozinhas com o carro andando: não se volta para elas. */
+    /**
+     * Telas para as quais não se volta: as de câmera e de visão do carro, que somem sozinhas com o carro andando, e (v131)
+     * duas da BYD que ninguém deixou na tela de propósito: a de "Desativar inicialização automática" e o descanso de tela.
+     * De 21 a 29/12 a central avisou 15 vezes, depois de ligar, que a tela de inicialização automática estava na frente (sem
+     * ninguém abrir), e o Jarvis "voltava" para ela 5 s depois de abrir o app de radar: era ele que abria a tela toda vez.
+     */
     internal fun transientScreen(pkg: String): Boolean {
         val p = pkg.lowercase()
-        return p == "com.byd.avc" || p.contains("camera") || p.contains(".avm") || p.contains("panorama") || p.contains("360")
+        return p == "com.byd.avc" || p.contains("camera") || p.contains(".avm") || p.contains("panorama") || p.contains("360") ||
+            p == InicioAutomatico.BYD_PKG || p == "com.byd.screensaver"
     }
 
     private fun goBack(app: Context, prev: String?, opened: String) {

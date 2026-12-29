@@ -2,6 +2,18 @@
 
 O que mudou em cada versão, da mais nova para a mais antiga. Como instalar, configurar e usar está no [LEIA-ME](LEIA-ME.md).
 
+## Versão 131: a tela de "Desativar inicialização automática" não abre mais sozinha
+
+Pedido do Wesley em 29/12, com o registro ("está abrindo a tela de desativar início toda vez que liga, mas já está desativado").
+
+- **O que era:** ao começar a andar, o Jarvis abre o app de radar por 5 s e volta para a tela que estava na frente. Em 15 das
+  partidas de 21 a 29/12, a central tinha avisado que a tela da BYD de inicialização automática estava na frente, sem ninguém
+  ter aberto, e o Jarvis "voltava" para ela. Não era a conferência da chave: essa rodou pela última vez em 23/12, e a chave
+  estava mesmo desligada.
+- **Agora:** essa tela e o descanso de tela da BYD não contam como "a tela de antes". Nesses casos o Jarvis volta para a tela
+  inicial (ou para o mapa, com uma rota aberta).
+- A conferência da chave depois de cada atualização continua igual.
+
 ## Versão 130: a rota no próprio Jarvis
 
 Pedido do Wesley em 22/12 ("o nosso mapa, conseguimos criar rotas com ele? para eu não precisar usar o Waze"). A rota aparece no
